@@ -24,3 +24,24 @@
 - README 只作中英产品介绍和稳定入口，不写逐版更新日志、版本号或安装包文件名。更新日志写 GitHub Releases；必要的具体使用规则和验证证据放 docs。
 - main 保留源码和当前文档，APK 放 Releases；保留历史与标签。按当前签名发布，覆盖安装前核对包名和证书，不以卸载解决签名冲突。
 - 本机日志、截图及分析产物放已忽略的 `artifacts/`，不提交账号内容或设备私有资料。
+<!-- TRELLIS:START -->
+# Trellis Instructions
+
+These instructions are for AI assistants working in this project.
+
+This project is managed by Trellis. The working knowledge you need lives under `.trellis/`:
+
+- `.trellis/workflow.md` — development phases, when to create tasks, skill routing
+- `.trellis/spec/` — package- and layer-scoped coding guidelines (read before writing code in a given layer)
+- `.trellis/workspace/` — per-developer journals and session traces
+- `.trellis/tasks/` — active and archived tasks (PRDs, research, jsonl context)
+
+If a Trellis command is available on your platform (e.g. `/trellis:finish-work`, `/trellis:continue`), prefer it over manual steps. Not every platform exposes every command.
+
+If you're using Codex or another agent-capable tool, additional project-scoped helpers may live in:
+- `.agents/skills/` — reusable Trellis skills
+- `.codex/agents/` — optional custom subagents
+
+Managed by Trellis. Edits outside this block are preserved; edits inside may be overwritten by a future `trellis update`.
+
+<!-- TRELLIS:END -->

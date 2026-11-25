@@ -20,6 +20,7 @@
 | 周报、月报、年报、统计口径与资源占用 | [我的聆听](MY_LISTENING.md) |
 | vivo / OriginOS 的标准接入与原子岛边界 | [系统兼容性](ORIGINOS_COMPATIBILITY.md) |
 | 协议参考与许可证 | [第三方说明](THIRD_PARTY_NOTICES.md) |
+| AI 协作流程与项目规范入口 | [Trellis 工作流](../.trellis/workflow.md)、[项目规范](../.trellis/spec/backend/index.md) |
 
 下载入口始终是 [GitHub 最新发布](https://github.com/longzhousz/AMI-Android/releases/latest)。本地开发助手先读根目录 [AGENTS.md](../AGENTS.md)，再读当前交接和本地开发说明。
 

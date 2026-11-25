@@ -66,7 +66,7 @@ LibraryScanner
 | 增量指纹 | `ScanCache.kt`、`core/ScanFingerprint.kt` | `stamp()`、`ScanRecord.reusable()`、`ScanFingerprint.of()` | `modified<=0` 或 `size<0` 时不可复用 |
 | 数据库与表结构 | `LibraryDatabase.kt` | `songs`、`song_lyrics`、`lyric_overrides`、`netease_lyrics`、`scan_cache`、`upsert()` | `upsert` 的 UPDATE 保留用户字段 |
 | 歌词文件夹导入 | `LyricImporter.kt` | `folders()`、`attach()` | 数字文件名映射到 `netease_lyrics` |
-| 备份链接补写 | `BackupSongLinks.kt` | `captureBackupLinks()`、`applyBackupLinks()` | 扫描**正常完成**时尝试应用 pending 链接，取消/异常时不会执行 |
+| 备份链接补写 | `BackupSongLinks.kt` | `captureBackupLinks()`、`applyBackupLinks()` | `scan()` 的 `finally` 在正常完成、取消或异常时都会 flush 并应用 pending 链接 |
 
 ### 3.2 在线账号
 
@@ -173,7 +173,7 @@ LibraryScanner
 4. **增量**：指纹由文件时间/大小、CUE 文件、同目录 LRC、封面等依赖的 stamp 组成。`ScanRecord.reusable()` 还要求记录里的歌曲 ID 都仍在 `songs`、封面和 NCM 解码文件都仍在磁盘；否则重读。
 5. **读取**：`readSong()` 用 `MediaMetadataRetriever` 取标签和时长；NCM 先解码到 `filesDir/AudioCache`；封面依次尝试内嵌、NCM 容器、同目录 `cover/folder/front`、NCM 元数据里的网易云图片；同名 LRC 解码为侧载歌词；MP3/FLAC/NCM 的网易云 ID 写入 `netease_id`。CUE 虚拟曲目以 `includeLyrics=false` 读取，`neteaseId` 为空。
 6. **写库**：按 64 首或约 100 万字符歌词批量 flush，一个事务内执行 `upsert`、CUE 来源行迁移与删除、`scan_cache` 增删。`upsert` 先 UPDATE；UPDATE 不包含 `favorite`、`user_order`、`imported_at`，所以重扫保留收藏、手排曲序和首次导入时间。手动歌词在 `lyric_overrides`，扫描的 `upsert` 不覆盖；CUE 接管删除来源行前，会先把来源行的 `favorite`、`user_order` 和 `lyric_overrides` 迁移到新分轨（`LibraryDatabase.inheritUserData()`）。
-7. **收尾**：扫描**正常完成**时调用 `applyBackupLinks()`，再 `reload()`；错误按文件收集，取消/异常时 `finally` 仍会 flush 已完成批次，但不会执行 `applyBackupLinks()`。界面顶部导入条带取消按钮。
+7. **收尾**：`scan()` 的 `finally` 在正常完成、取消或异常时都会 `flush()` 已完成批次、调用 `applyBackupLinks()` 并 `reload()`；错误按文件收集。界面顶部导入条带取消按钮。
 
 ## 5. 在线账号流程
 
