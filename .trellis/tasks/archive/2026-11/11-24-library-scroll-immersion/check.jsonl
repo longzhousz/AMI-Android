@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/index.md","reason":"Project spec index"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Compose interaction and verification"}
+{"file":"docs/UI_DESIGN.md","reason":"Motion, accessibility, backdrop and layout"}
+{"file":"docs/LOCAL_DEVELOPMENT.md","reason":"Wrapper and emulator verification"}

@@ -1,0 +1,6 @@
+{"file":".trellis/spec/backend/index.md","reason":"项目分层及检查入口"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Compose 状态、异步、格式和验证约定"}
+{"file":".trellis/spec/backend/directory-structure.md","reason":"在线状态持有者与 UI、data、core 的职责"}
+{"file":".trellis/spec/backend/error-handling.md","reason":"取消传播、登录会话隔离和可重试错误"}
+{"file":"docs/UI_DESIGN.md","reason":"玻璃工具栏、菜单与共享封面验收"}
+{"file":"docs/LOCAL_DEVELOPMENT.md","reason":"Gradle Wrapper、JDK 和专用模拟器验证边界"}
