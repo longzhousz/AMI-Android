@@ -4,7 +4,7 @@
 
 修改 AMI 助手、可发现的原生组件、用户体验文档，以及播放动作的事件绑定时，遵循本契约。外部交换目录的鉴权和确认规则见 [Agent Bridge](../../../docs/AGENT_BRIDGE.md)。
 
-本文件记录现有代码的行为。统一材质和主界面只固定 AI 对话入口的产品要求，见[界面设计规范](../../../docs/UI_DESIGN.md)与[整页组件化实施顺序](../../tasks/11-25-ai-native-library-modularity/implement.md#整页组件化的实施顺序)。迁移后按实际行为同步本契约。
+本文件记录现有代码的行为。统一材质、按来源配置可见性以及保留可移动的 AI 对话入口等产品要求，见[界面设计规范](../../../docs/UI_DESIGN.md)与[整页组件化实施顺序](../../tasks/11-25-ai-native-library-modularity/implement.md#整页组件化的实施顺序)。迁移后按实际行为同步本契约。
 
 ## 2. 入口
 
