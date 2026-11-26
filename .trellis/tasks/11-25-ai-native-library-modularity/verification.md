@@ -22,3 +22,13 @@
 - 交付包由 `assembleAssistantTest` 构建，包名 `com.longzhousz.ami.assistanttest`，安装名 **AMI Test**，版本 `0.5.0-test / 56`。本地 APK 为 `artifacts/AMI-Android-0.5.0-test-56.apk`，SHA-256 为 `3bbf07f05421da3ac3db310e8862053e72ee06a37fa380a9570a9372c614e356`，开发签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。从版本代码 55 同签名更新成功，原版 MusicPreview 的版本、初装和更新时间一致。
 - 最终 `spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`、`assembleDebugAndroidTest` 和 `assembleAssistantTest` 通过。JVM 179 项、Android 定向回归 34 项通过。Gradle 和 Android 日志见 `artifacts/ai-experience-qa/assistant-test-final-checks.log`、`assistant-test-final-instrument.log`。
 - 最终包的即时跳转、界面时长和取消预览见 `artifacts/ai-experience-qa/assistant-test-final-seek-*`、`assistant-test-final-duration-*` 和 `assistant-test-final-cancel-preview.txt`。
+
+## 保存可靠性复验 · 2026-11-26
+
+- 本机交付 `AMI Test`，包名 `com.longzhousz.ami.assistanttest`，版本 `0.5.0-test / 58`。本地 APK 为 `artifacts/AMI-Android-0.5.0-test-58.apk`，SHA-256 为 `5463c2137afd602cb64a60148aaf333c7862f9f0949f0f9ce39ad42e6ed6e222`。检查签名后在模拟器和 vivo V2509A（API 37）覆盖更新独立测试包。手机上 MusicPreview 0.4.4 的版本、初装和更新时间一致。
+- 最终 `spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`、`assembleDebugAndroidTest` 和 `assembleAssistantTest` 通过。JVM 185 项、API 36 模拟器定向回归 35 项通过。新增回归模拟模型漏调用、断网和写入失败，验证重开助手仍读取提交状态和成功回执。切回默认、再打开已保存体验，以及普通曲库里取消预览后重新定制均通过。
+- 独立包版本代码 57 使用真实 DeepSeek 验证「就这样吧」与「以后都用这个布局」，两轮都收到保存回执。模拟器关闭网络后，对话提示中断，原生「保存布局」仍成功落盘，冷启动读回唱片架。版本代码 58 复验「以后都用这个布局」并在断网冷启动后实际启动随机播放。在 320 dp 宽、1.5 倍字号和深色模式下，保存与默认体验入口可见，点按「取消预览」收到原生回执。
+- 真机通过真实 DeepSeek 从默认体验预览本地专辑架，使用「保存布局」命名为 `Record Shelf`。专辑架切到已登录账号的网易云收藏并显示实际封面。手机本地收藏为空时，按钮明确提示，播放器保持原状态。更新版本代码 58 后，已保存唱片架仍能打开。临时收藏一首本地曲目后，点同一按钮使媒体会话由 `PAUSED` 进入 `PLAYING`，唱片架保持网易云来源。测试后移除临时收藏，确认恢复为空。
+- 真机从默认播放页生成并保存 `Practice`。先后在两首无可用时间轴的本地歌曲点「Replay Line」，分别保持 37,880 ms 和 8,723 ms，应用显示缺少可跳转时间。之后从已登录账号的收藏专辑播放一首带时间轴的曲目，切回 `Practice` 点重听，实际从 9,055 ms 定位到 9,000 ms，保持暂停。冷启动后「我的体验」仍显示 `Practice` 和 `Record Shelf`。
+- 真机熄屏先进入 `Dozing`，随后进入 `Asleep`。媒体会话在熄屏时仍处于 `PLAYING`，切回暂停后核对播放位置累计推进 7,785 ms。
+- 检查及设备证据记录于 `artifacts/ai-experience-qa/save-authority-gradle.log`、`save-authority-android.log`、`save-refinement-first-approval.txt`、`save-refinement-second-approval.txt`、`save-refinement-offline-*`、`save-refinement-phone-shelf.txt` 和 `save-authority-phone-*`。手机记录只保留测试动作、固定界面状态与媒体会话状态。

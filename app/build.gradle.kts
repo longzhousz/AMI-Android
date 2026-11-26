@@ -89,7 +89,7 @@ androidComponents {
         val testVersion = "0.5.0-test"
         variant.outputs.forEach { output ->
             output.versionName.set(testVersion)
-            output.versionCode.set(56)
+            output.versionCode.set(58)
             output.outputFileName.set("AMI-Android-$testVersion.apk")
         }
     }
