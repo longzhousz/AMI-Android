@@ -138,7 +138,8 @@ fun AmiApp(
                 experience.layout.pages[ExperiencePage.PLAYER]?.let { model.experienceRuntime.renderableComponents(ExperiencePage.PLAYER, it) }
             }
         val onlineAlbum = experienceAlbum?.takeIf { customLibrary != null && cloudConfigured && it.session == onlineLikes.session }
-        val atOriginalLibrary = page == 0 && originalLibrary && experience.layout.pages[ExperiencePage.LIBRARY] != null
+        val hasLibraryLayout = experience.layout.pages[ExperiencePage.LIBRARY] != null
+        val atOriginalLibrary = page == 0 && originalLibrary && hasLibraryLayout
         val floatingInset = (if (current != null) 156.dp else 88.dp) + if (atOriginalLibrary) 52.dp else 0.dp
         var lastNavPage by remember { mutableIntStateOf(-1) }
         var lastNavTap by remember { mutableLongStateOf(0L) }
@@ -167,7 +168,7 @@ fun AmiApp(
                 revision = experience.revision,
             )
         }
-        LaunchedEffect(experience.activeId) {
+        LaunchedEffect(experience.activeId, hasLibraryLayout) {
             originalLibrary = false
             experienceAlbum = null
         }

@@ -17,6 +17,13 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal data class ExperienceManagementState(
+    val running: Boolean = false,
+    val operation: String? = null,
+    val revision: Long? = null,
+    val outcome: ExperienceOutcome? = null,
+)
+
 /** The in-app assistant has its own tool allowlist. The external bridge keeps its own caller permissions. */
 internal class ExperienceRuntime(
     private val model: AmiViewModel,
@@ -26,6 +33,8 @@ internal class ExperienceRuntime(
     private val store get() = model.experiences
     private val music = ExperienceMusic(model)
     private val pageSession = ExperiencePageSession(catalog)
+    private val _management = MutableStateFlow(ExperienceManagementState())
+    val management = _management.asStateFlow()
     val selectedComponent: StateFlow<ExperienceComponent?> = pageSession.selectedComponent
 
     init {
@@ -59,6 +68,8 @@ internal class ExperienceRuntime(
         val selected = pageSession.reconcileSelection(snapshot, projection)?.id
         return origin(pageInfo(snapshot, projection, selected), selected)
     }
+
+    override fun hasUnsavedChanges(): Boolean = store.state.value.hasUnsavedChanges
 
     private fun origin(
         info: JSONObject,
@@ -123,13 +134,36 @@ internal class ExperienceRuntime(
         }
     }
 
+    @MainThread
+    fun clearManagementNotice() {
+        if (!_management.value.running) _management.value = ExperienceManagementState()
+    }
+
+    @MainThread
     fun manageInUi(
         operation: String,
-        target: String? = null,
-        onResult: (ExperienceOutcome) -> Unit,
+        target: String?,
+        revision: Long,
     ) {
-        val revision = store.state.value.revision
-        scope.launch { onResult(manageLayout(operation, target, revision) { true }) }
+        if (_management.value.running) return
+        _management.value = ExperienceManagementState(running = true)
+        scope.launch {
+            try {
+                val outcome = manageLayout(operation, target, revision) { true }
+                val resultRevision =
+                    when {
+                        !outcome.ok -> store.state.value.revision
+
+                        outcome.code == "unchanged" -> revision
+
+                        // A mutation publishes one revision, even if a newer layout is already visible.
+                        else -> revision + 1
+                    }
+                _management.value = ExperienceManagementState(operation = operation, revision = resultRevision, outcome = outcome)
+            } finally {
+                if (_management.value.running) _management.value = ExperienceManagementState()
+            }
+        }
     }
 
     private fun current(origin: ExperienceChatContext) = pageSession.visit == origin.pageVisit && model.cloud.likes.value.session == origin.accountSession
@@ -167,8 +201,10 @@ internal class ExperienceRuntime(
             .put("layoutReady", snapshot.ready && !snapshot.readOnly)
             .put("selectedInstanceId", selectedInstanceId ?: JSONObject.NULL)
             .put("preview", snapshot.previewing)
+            .put("dirty", snapshot.dirty)
             .put("canUndo", snapshot.canUndo)
             .put("activeExperience", snapshot.activeId ?: "default")
+            .put("activeExperienceName", snapshot.saved.firstOrNull { it.id == snapshot.activeId }?.name ?: JSONObject.NULL)
             .put("experiences", JSONArray(snapshot.saved.map { JSONObject().put("id", it.id).put("name", it.name) }))
 
     private fun capabilities(arguments: JSONObject): ExperienceChatReceipt {

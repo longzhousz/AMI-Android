@@ -115,6 +115,10 @@ class ExperienceStateHolderTest {
             assertEquals("唱片架", shelf.name)
             assertFalse(holder.state.value.previewing)
             assertFalse(holder.state.value.dirty)
+            val saved = holder.state.value
+            assertTrue(saved.canUndo)
+            assertEquals(ExperienceOutcome("unchanged", true), holder.activate(shelf.id, saved.revision))
+            assertEquals(saved, holder.state.value)
 
             assertTrue(holder.activate(null, holder.revision()).ok)
             assertTrue(
@@ -185,6 +189,32 @@ class ExperienceStateHolderTest {
                 holder.state.value.layout.pages
                     .isEmpty(),
             )
+            assertEquals(preview.layout, open(disk).state.value.layout)
+        }
+
+    @Test(timeout = 10000)
+    fun savingAPreviewRevertedToTheSavedLayoutStillVerifiesTheWrite() =
+        runBlocking {
+            val disk = Disk()
+            val holder = open(disk)
+            assertTrue(holder.edit(library, baseline, holder.revision(), largeCover(), preview = false).ok)
+            assertTrue(holder.save("唱片架", holder.revision()).ok)
+            val bytes = disk.bytes
+            val compactCover = JSONArray("""[{"op":"configure","id":"shelf","properties":{"cover":"compact"}}]""")
+            assertTrue(holder.edit(library, baseline, holder.revision(), compactCover, preview = true).ok)
+            assertTrue(holder.edit(library, baseline, holder.revision(), largeCover(), preview = true).ok)
+            val preview = holder.state.value
+            assertTrue(preview.previewing)
+            assertFalse(preview.dirty)
+
+            disk.failWrites = true
+            assertEquals(ExperienceOutcome("storage_failed", false), holder.save(null, preview.revision))
+            assertEquals(preview, holder.state.value)
+            assertArrayEquals(bytes, disk.bytes)
+
+            disk.failWrites = false
+            assertEquals(ExperienceOutcome("experience_saved", true), holder.save(null, preview.revision))
+            assertFalse(holder.state.value.previewing)
             assertEquals(preview.layout, open(disk).state.value.layout)
         }
 

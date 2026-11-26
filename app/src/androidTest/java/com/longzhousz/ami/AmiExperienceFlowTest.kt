@@ -10,6 +10,8 @@ import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.data.ExperienceChatCall
 import com.longzhousz.ami.data.ExperienceChatClient
+import com.longzhousz.ami.data.ExperienceChatCode
+import com.longzhousz.ami.data.ExperienceChatFailure
 import com.longzhousz.ami.data.ExperienceChatReply
 import com.longzhousz.ami.data.ExperienceStore
 import com.longzhousz.ami.data.TranslationClient
@@ -25,6 +27,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(AndroidJUnit4::class)
 class AmiExperienceFlowTest {
@@ -35,7 +41,7 @@ class AmiExperienceFlowTest {
         withModel(ScriptedModel()) { model, songs ->
             compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
             openAssistant("曲库")
-            send("看看这个曲库")
+            send(model, "看看这个曲库")
             compose.closeAssistant()
 
             val album =
@@ -51,13 +57,13 @@ class AmiExperienceFlowTest {
             compose.runOnIdle { model.player.mode(PlayMode.One) }
             compose.onNodeWithTag("mini-player").performClick()
             openAssistant("正在播放")
-            send("给我放个复听的按钮，再把一首歌有多长搁在封面底下")
-            send("把刚才那个按钮挪到上面")
+            send(model, "给我放个复听的按钮，再把一首歌有多长搁在封面底下")
+            send(model, "把刚才那个按钮挪到上面")
             compose.closeAssistant()
             compose.onNodeWithText("再听这句").performTouchInput { longClick() }
             compose.onNodeWithTag("experience-selected-component").assertTextEquals("正在调整：再听这句")
-            send("把这个挪到时长下面")
-            send("把这份布局保存为练歌")
+            send(model, "把这个挪到时长下面")
+            send(model, "把这份布局保存为练歌")
             val playerVisit = compose.runOnIdle { model.experienceRuntime.context() }
             compose.closeAssistant()
 
@@ -91,6 +97,123 @@ class AmiExperienceFlowTest {
             assertEquals(layout, model.experiences.state.value.layout.pages[ExperiencePage.PLAYER])
             compose.closeAssistant()
         }
+
+    @Test
+    fun unconfirmedSaveKeepsPreviewAvailableForNativeSaveAndRetry() {
+        val failFirstWrite = AtomicBoolean(true)
+        val writeStarted = CountDownLatch(1)
+        val finishWrite = CountDownLatch(1)
+        val unsupportedClaim = "已经把唱片架保存好了。"
+        val client =
+            ExperienceChatClient { _, messages, _ ->
+                when (messages.last { it.optString("role") == "user" }.getString("content")) {
+                    "就这样吧" -> ExperienceChatReply(unsupportedClaim)
+                    "以后都用这个布局" -> throw ExperienceChatFailure(ExperienceChatCode.NETWORK_ERROR)
+                    else -> previewShelf(messages)
+                }
+            }
+        withModel(client, beforeExperienceWrite = {
+            if (failFirstWrite.getAndSet(false)) throw IOException()
+            writeStarted.countDown()
+            check(finishWrite.await(25, TimeUnit.SECONDS))
+        }) { model, _ ->
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            openAssistant("曲库")
+
+            send(model, "先预览唱片架")
+            compose.closeAssistant()
+            compose.onNodeWithText("打开普通曲库").performClick()
+            openAssistant("曲库")
+            compose.onNodeWithTag("experience-cancel-preview").performClick()
+            compose.waitUntil(10_000) { !model.experiences.state.value.hasUnsavedChanges }
+            send(model, "再预览唱片架")
+            compose.closeAssistant()
+            compose.onNodeWithText("打开普通曲库").assertIsDisplayed()
+            openAssistant("曲库")
+            compose.onNodeWithText("正在预览").assertIsDisplayed()
+            val preview = model.experiences.state.value
+            assertTrue(preview.previewing)
+            send(model, "就这样吧")
+            assertEquals(preview, model.experiences.state.value)
+            compose.onNodeWithText(unsupportedClaim).assertDoesNotExist()
+            compose
+                .onAllNodesWithTag("experience-assistant-detail")
+                .onLast()
+                .assertIsDisplayed()
+                .performClick()
+            compose.onNodeWithText(unsupportedClaim).assertIsDisplayed()
+            compose.onNodeWithTag("experience-quick-save").assertIsDisplayed().assertIsEnabled()
+
+            send(model, "以后都用这个布局")
+            assertEquals(
+                ExperienceChatCode.NETWORK_ERROR,
+                model.experienceChat.state.value.messages
+                    .last()
+                    .code,
+            )
+            assertEquals(preview, model.experiences.state.value)
+            compose.onNodeWithTag("experience-quick-save").performClick()
+            compose.onNodeWithTag("experience-save-name").performTextReplacement("手动唱片架")
+            compose.onNodeWithTag("experience-save-confirm").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("体验未保存，请稍后重试").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(preview, model.experiences.state.value)
+
+            try {
+                compose.onNodeWithTag("experience-save-confirm").performClick()
+                compose.waitUntil(10_000) { writeStarted.count == 0L }
+                compose.onNodeWithText("取消").performClick()
+                compose.closeAssistant()
+                openAssistant("曲库")
+                compose.onNodeWithTag("experience-quick-save").assertIsNotEnabled()
+            } finally {
+                finishWrite.countDown()
+            }
+            compose.waitUntil(10_000) { model.experiences.state.value.activeId != null }
+            compose.onNodeWithTag("experience-management-result").assertTextEquals("体验已保存")
+            val saved = model.experiences.state.value
+            assertEquals(preview.revision + 1, saved.revision)
+            assertFalse(saved.hasUnsavedChanges)
+            assertEquals(preview.layout, saved.saved.single().layout)
+            assertEquals("手动唱片架", saved.saved.single().name)
+
+            compose.onNodeWithTag("experience-manage").performClick()
+            val savedChoice = compose.onNodeWithTag("experience-choice-${saved.activeId}")
+            savedChoice.performClick()
+            compose.waitUntil(10_000) {
+                model.experienceRuntime.management.value.outcome
+                    ?.code == "unchanged"
+            }
+            compose.onNodeWithTag("experience-undo").performClick()
+            compose.waitUntil(10_000) { model.experiences.state.value.dirty }
+            assertTrue(
+                model.experiences.state.value.layout.pages
+                    .isEmpty(),
+            )
+            compose.onNodeWithTag("experience-default-choice").performClick()
+            compose.waitUntil(10_000) { model.experiences.state.value.activeId == null }
+            assertTrue(
+                model.experiences.state.value.layout.pages
+                    .isEmpty(),
+            )
+            savedChoice.performClick()
+            compose.waitUntil(10_000) { model.experiences.state.value.activeId == saved.activeId }
+            assertEquals(preview.layout, model.experiences.state.value.layout)
+            compose.closeAssistant()
+            compose.onNodeWithText("打开普通曲库").assertIsDisplayed()
+        }
+    }
+
+    private fun previewShelf(messages: List<JSONObject>): ExperienceChatReply {
+        if (messages.last().optString("role") == "tool") return ExperienceChatReply("可以先看看唱片架。")
+        val page = JSONObject(messages.first().getString("content").substringAfter("Current AMI page data:\n"))
+        val arguments =
+            JSONObject()
+                .put("visit", page.getLong("visit"))
+                .put("revision", page.getLong("revision"))
+                .put("preview", true)
+                .put("operations", JSONArray("""[{"op":"add","id":"fixture_shelf","type":"album_shelf","properties":{"source":"local","cover":"large"}}]"""))
+        return ExperienceChatReply(toolCalls = listOf(ExperienceChatCall("edit", "edit_layout", arguments.toString())))
+    }
 
     @Test
     fun nativeActionsCheckTheSongAndReadLocalFavoritesAtExecution() =
@@ -172,15 +295,21 @@ class AmiExperienceFlowTest {
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.closeAssistant() = onNodeWithTag("experience-close").performClick()
 
-    private fun send(message: String) {
+    private fun send(
+        model: AmiViewModel,
+        message: String,
+    ) {
         compose.onNodeWithTag("experience-input").performTextReplacement(message)
         compose.onNodeWithContentDescription("发送").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("等你继续调整。").fetchSemanticsNodes().isNotEmpty() }
-        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("停止回复").fetchSemanticsNodes().isEmpty() }
+        compose.waitUntil(10_000) {
+            val chat = model.experienceChat.state.value
+            !chat.running && chat.messages.lastOrNull { it.kind == ExperienceChatMessageKind.USER }?.text == message
+        }
     }
 
     private fun withModel(
         client: ExperienceChatClient,
+        beforeExperienceWrite: () -> Unit = {},
         test: (AmiViewModel, List<Song>) -> Unit,
     ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -209,7 +338,11 @@ class AmiExperienceFlowTest {
                         { repo, catalog -> TranslationClient(repo, catalog) },
                         experienceChatClient = client,
                         readExperienceKey = { "fixture-key" },
-                        experienceStore = ExperienceStore({ raw }, { raw = it }),
+                        experienceStore =
+                            ExperienceStore({ raw }, {
+                                beforeExperienceWrite()
+                                raw = it
+                            }),
                     )
                 owner.put("experience-test", checkNotNull(activeModel))
             }

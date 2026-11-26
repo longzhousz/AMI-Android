@@ -1,9 +1,13 @@
 package com.longzhousz.ami
 
+import com.longzhousz.ami.core.experience.ExperienceCatalog
+import com.longzhousz.ami.core.experience.ExperienceLayoutState
+import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.data.ExperienceChatCall
 import com.longzhousz.ami.data.ExperienceChatClient
 import com.longzhousz.ami.data.ExperienceChatCode
 import com.longzhousz.ami.data.ExperienceChatReply
+import com.longzhousz.ami.data.ExperienceStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
@@ -138,10 +142,12 @@ class ExperienceChatHolderTest {
             assertFalse(nextRequest.contains("query-payload"))
             assertFalse(nextRequest.contains("write-payload"))
             assertEquals(
-                ExperienceChatCode.NO_OPERATION,
+                listOf(
+                    ExperienceChatMessage(ExperienceChatMessageKind.STATUS, "", ExperienceChatCode.NO_OPERATION),
+                    ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT_DETAIL, "Which position would you like?"),
+                ),
                 holder.state.value.messages
-                    .last()
-                    .code,
+                    .takeLast(2),
             )
         }
 
@@ -201,7 +207,7 @@ class ExperienceChatHolderTest {
             val host =
                 TestHost { name, _, _ ->
                     executed += name
-                    ExperienceChatReceipt(name)
+                    ExperienceChatReceipt(if (name == "edit_layout") "layout_updated" else "page")
                 }
             val write = call("write", "edit_layout", """{"id":"button","options":{"height":2,"width":1}}""")
             val client =
@@ -219,11 +225,19 @@ class ExperienceChatHolderTest {
             holder.awaitIdle()
 
             assertEquals(listOf("inspect_page", "edit_layout", "inspect_page"), executed)
-            assertEquals(listOf("edit_layout"), holder.receiptCodes())
+            assertEquals(
+                listOf(
+                    ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", "layout_updated"),
+                    ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", ExperienceChatCode.CALL_CONFLICT),
+                    ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT_DETAIL, "The layout details are ready."),
+                ),
+                holder.state.value.messages
+                    .drop(1),
+            )
             val firstResults = client.requests[1].takeLast(3)
             assertEquals(listOf("read", "write", "write"), firstResults.map { it.getString("tool_call_id") })
             val nextResults = client.requests[2].takeLast(3)
-            assertEquals(listOf("edit_layout", "inspect_page", ExperienceChatCode.CALL_CONFLICT), nextResults.map { toolResult(it).getString("code") })
+            assertEquals(listOf("layout_updated", "page", ExperienceChatCode.CALL_CONFLICT), nextResults.map { toolResult(it).getString("code") })
         }
 
     @Test
@@ -264,6 +278,214 @@ class ExperienceChatHolderTest {
         }
 
     @Test
+    fun aSaveClaimWithoutAToolCallKeepsTheNativeStatusFirstAndInHistory() =
+        runBlocking {
+            val preview = ExperienceLayoutState(previewing = true)
+            val host =
+                object : TestHost() {
+                    override fun hasUnsavedChanges() = preview.hasUnsavedChanges
+                }
+            val claim = "体验已保存。"
+            val client = ScriptedClient(ExperienceChatReply(claim), ExperienceChatReply("可以用保存入口。"))
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+            holder.send("以后都用这个布局")
+            holder.awaitIdle()
+
+            assertEquals(
+                listOf(
+                    ExperienceChatMessage(ExperienceChatMessageKind.STATUS, "", ExperienceChatCode.NO_OPERATION),
+                    ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT_DETAIL, claim),
+                ),
+                holder.state.value.messages
+                    .drop(1),
+            )
+            assertTrue(holder.receiptCodes().isEmpty())
+
+            holder.send("刚才保存了吗")
+            holder.awaitIdle()
+            val history =
+                client.requests
+                    .last()
+                    .drop(1)
+                    .dropLast(1)
+            assertEquals(listOf("user", "assistant", "system"), history.map { it.getString("role") })
+            assertEquals(claim, history[1].getString("content"))
+            assertTrue(history.last().getString("content").contains(ExperienceChatCode.NO_OPERATION))
+        }
+
+    @Test
+    fun aCleanLayoutSaveClaimWithoutAToolCallRemainsDetail() =
+        runBlocking {
+            val host =
+                object : TestHost() {
+                    override val tools = experienceTools
+                }
+            val claim = "体验已保存。"
+            val holder = ExperienceChatHolder(this, ScriptedClient(ExperienceChatReply(claim)), { "fixture-key" }, host)
+            holder.send("把当前布局另存为「日常」")
+            holder.awaitIdle()
+
+            assertEquals(
+                listOf(
+                    ExperienceChatMessage(ExperienceChatMessageKind.STATUS, "", ExperienceChatCode.NO_OPERATION),
+                    ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT_DETAIL, claim),
+                ),
+                holder.state.value.messages
+                    .drop(1),
+            )
+        }
+
+    @Test
+    fun cleanLayoutSaveClaimsStayBehindFailureAndUnchangedReceipts() =
+        runBlocking {
+            val claim = "体验已保存。"
+            for ((code, applied) in listOf("storage_failed" to false, "unchanged" to true)) {
+                val host =
+                    object : TestHost({ _, _, _ -> ExperienceChatReceipt(code, JSONObject().put("applied", applied)) }) {
+                        override val tools = experienceTools
+                    }
+                val client =
+                    ScriptedClient(
+                        calls(call("save", "manage_experience", """{"operation":"save","name":"日常","revision":0}""")),
+                        ExperienceChatReply(claim),
+                    )
+                val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+                holder.send("将当前布局保存为「日常」")
+                holder.awaitIdle()
+
+                assertEquals(
+                    listOf(
+                        ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", code),
+                        ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT_DETAIL, claim),
+                    ),
+                    holder.state.value.messages
+                        .drop(1),
+                )
+            }
+        }
+
+    @Test
+    fun anUnconfirmedSaveReplyRemainsDetailAfterTheDraftIsClearedDuringTheTurn() =
+        runBlocking {
+            val requested = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            var dirty = true
+            val host =
+                object : TestHost({ _, _, _ -> ExperienceChatReceipt("line_replayed") }) {
+                    override val tools = experienceTools
+
+                    override fun hasUnsavedChanges() = dirty
+                }.apply { origin.info.put("dirty", dirty) }
+            val claim = "体验已保存。"
+            val client =
+                ExperienceChatClient { _, messages, _ ->
+                    if (messages.last().getString("role") == "tool") {
+                        requested.complete(Unit)
+                        release.await()
+                        ExperienceChatReply(claim)
+                    } else {
+                        calls(call("replay", "playback_action", """{"action":"replay_current_line"}"""))
+                    }
+                }
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+            holder.send("以后都用这个布局")
+            try {
+                withTimeout(5_000) { requested.await() }
+                dirty = false
+                host.origin.info.put("dirty", dirty)
+            } finally {
+                release.complete(Unit)
+            }
+            holder.awaitIdle()
+
+            assertEquals(
+                listOf(
+                    ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", "line_replayed"),
+                    ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT_DETAIL, claim),
+                ),
+                holder.state.value.messages
+                    .drop(1),
+            )
+        }
+
+    @Test
+    fun aNamedDraftUsesTheActualSaveReceiptAndStateAfterAWriteFailureAndRetry() =
+        runBlocking {
+            var bytes: ByteArray? = null
+            var failWrite = false
+            val disk =
+                ExperienceStore({ bytes }) { value ->
+                    if (failWrite) throw IOException()
+                    bytes = value
+                }
+            val layouts = ExperienceStateHolder(this, ExperienceCatalog(), disk)
+            val initial = layouts.state.first { it.ready }
+            assertTrue(layouts.save("练歌", initial.revision).ok)
+            val previous = disk.load()
+            val edit = JSONArray("""[{"op":"add","id":"cover","type":"cover"}]""")
+            assertTrue(layouts.edit(ExperiencePage.PLAYER, emptyList(), layouts.state.value.revision, edit, preview = false).ok)
+            val draft = layouts.state.value
+            val saveArguments = """{"operation":"save","revision":${draft.revision}}"""
+            val submitSave: suspend (String, JSONObject, ExperienceChatContext) -> ExperienceChatReceipt = { name, arguments, _ ->
+                assertEquals("manage_experience", name)
+                assertEquals("save", arguments.getString("operation"))
+                val outcome = layouts.save(arguments.opt("name") as? String, arguments.getLong("revision"))
+                ExperienceChatReceipt(outcome.code)
+            }
+            val host =
+                object : TestHost(submitSave) {
+                    override val tools = experienceTools
+
+                    override fun hasUnsavedChanges() = layouts.state.value.hasUnsavedChanges
+                }.apply { origin.info.put("dirty", draft.dirty) }
+            val claim = "体验已保存。"
+            val client =
+                ScriptedClient(
+                    calls(call("save", "manage_experience", saveArguments)),
+                    ExperienceChatReply(claim),
+                    calls(call("retry", "manage_experience", saveArguments)),
+                    ExperienceChatReply(claim),
+                )
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+
+            failWrite = true
+            holder.send("就这样吧")
+            holder.awaitIdle()
+            assertEquals(draft, layouts.state.value)
+            assertEquals(previous, disk.load())
+            assertEquals(
+                listOf(
+                    ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", "storage_failed"),
+                    ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT_DETAIL, claim),
+                ),
+                holder.state.value.messages
+                    .takeLast(2),
+            )
+
+            failWrite = false
+            holder.send("重试保存")
+            holder.awaitIdle()
+            assertFalse(layouts.state.value.hasUnsavedChanges)
+            assertEquals(
+                draft.layout,
+                disk
+                    .load()
+                    ?.saved
+                    ?.single()
+                    ?.layout,
+            )
+            assertEquals(listOf("storage_failed", "experience_saved"), holder.receiptCodes())
+            assertEquals(
+                listOf(
+                    ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", "experience_saved"),
+                    ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT, claim),
+                ),
+                holder.state.value.messages
+                    .takeLast(2),
+            )
+        }
+
+    @Test
     fun cancellationStopsModelRequestsAndKeepsTheSessionUsable() =
         runBlocking {
             val entered = CompletableDeferred<Unit>()
@@ -297,10 +519,12 @@ class ExperienceChatHolderTest {
             holder.awaitIdle()
             assertEquals(2, requests)
             assertEquals(
-                ExperienceChatCode.NO_OPERATION,
+                listOf(
+                    ExperienceChatMessage(ExperienceChatMessageKind.STATUS, "", ExperienceChatCode.NO_OPERATION),
+                    ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT_DETAIL, "Hello again."),
+                ),
                 holder.state.value.messages
-                    .last()
-                    .code,
+                    .takeLast(2),
             )
         }
 
@@ -440,8 +664,8 @@ class ExperienceChatHolderTest {
                     .last()
                     .drop(1)
                     .dropLast(1)
-            assertTrue(history.size in 2..14)
-            assertEquals(0, history.size % 2)
+            assertTrue(history.size in 3..21)
+            assertEquals(0, history.size % 3)
             assertEquals(
                 "9",
                 client.requests
@@ -450,10 +674,12 @@ class ExperienceChatHolderTest {
                     .getString("content")
                     .take(1),
             )
-            for ((user, answer) in history.chunked(2)) {
+            for ((user, answer, native) in history.chunked(3)) {
                 assertEquals("user", user.getString("role"))
                 assertEquals("assistant", answer.getString("role"))
                 assertEquals(user.getString("content").take(1), answer.getString("content").take(1))
+                assertEquals("system", native.getString("role"))
+                assertTrue(native.getString("content").contains(ExperienceChatCode.NO_OPERATION))
             }
             holder.send("z".repeat(4_001))
             holder.awaitIdle()

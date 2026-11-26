@@ -101,7 +101,7 @@ internal class ExperienceStateHolder(
                 } else {
                     current.saved.firstOrNull { it.id == id }?.layout ?: return@mutate failure("unknown_experience")
                 }
-            if (current.activeId == id && current.layout == layout && !current.canUndo) return@mutate success("unchanged")
+            if (current.activeId == id && current.layout == layout && !current.previewing) return@mutate success("unchanged")
             commit(current, current.copy(activeId = id, layout = layout), previousLayout = null, guard, "experience_switched")
         }
 
@@ -180,7 +180,7 @@ internal class ExperienceStateHolder(
         // Once a disk commit starts, publish its matching state even if the caller is cancelled.
         val outcome =
             withContext(NonCancellable) {
-                if (current.saved != next.saved || current.activeId != next.activeId) {
+                if (code == "experience_saved" || current.saved != next.saved || current.activeId != next.activeId) {
                     if (!store.save(ExperienceDocument(next.saved, next.activeId))) return@withContext failure("storage_failed")
                 }
                 previewBaseline = null

@@ -49,7 +49,9 @@ internal data class ExperienceLayoutState(
     val previewing: Boolean = false,
     val canUndo: Boolean = false,
     val dirty: Boolean = false,
-)
+) {
+    val hasUnsavedChanges: Boolean get() = previewing || dirty
+}
 
 internal data class ExperienceOutcome(
     val code: String,

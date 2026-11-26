@@ -12,7 +12,7 @@ internal val experienceTools =
         ),
         ExperienceChatTool(
             "inspect_page",
-            "查看当前显示的 instances、固定控件 fixedControls、有序的 editableInstances、selectedInstanceId、修订和预览状态。" +
+            "查看当前显示的 instances、固定控件 fixedControls、有序的 editableInstances、selectedInstanceId、revision、preview、dirty 和当前体验名称。" +
                 "曲库首次有效编辑进入自定义显示，打开普通曲库的固定入口会保留。native_browse 表示从该入口进入的只读浏览视图。",
             objectSchema(),
         ),
@@ -39,7 +39,7 @@ internal val experienceTools =
         ),
         ExperienceChatTool(
             "manage_experience",
-            "按用户要求保存、切换或撤销。save 可传名称创建命名体验，省略名称会保存到当前已命名体验。" +
+            "按用户要求保存、切换或撤销。save 使用最新 revision，可传用户给出的名称。当前体验已命名时可省略 name，未命名且用户没给名称时先询问。" +
                 "switch 使用已保存体验 ID，default 还原默认。undo 撤销一组布局变更，cancel_preview 取消预览。",
             objectSchema(
                 mapOf(

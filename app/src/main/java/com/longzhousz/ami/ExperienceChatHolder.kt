@@ -38,10 +38,12 @@ internal data class ExperienceChatMessage(
     val code: String? = null,
 )
 
-internal enum class ExperienceChatMessageKind { USER, ASSISTANT, RECEIPT, STATUS }
+internal enum class ExperienceChatMessageKind { USER, ASSISTANT, ASSISTANT_DETAIL, RECEIPT, STATUS }
 
 internal interface ExperienceChatHost {
     fun context(): ExperienceChatContext
+
+    fun hasUnsavedChanges(): Boolean = false
 
     val tools: List<ExperienceChatTool>
 
@@ -234,7 +236,10 @@ internal class ExperienceChatHolder(
         val arguments = tool?.let { parseArguments(call.arguments) }
         val signature = CallSignature(call.name, arguments?.structuralValue() ?: call.arguments)
         turn.callsById[call.id]?.let { previous ->
-            return if (previous.signature == signature) previous.result else ExperienceChatReceipt(ExperienceChatCode.CALL_CONFLICT).payload()
+            if (previous.signature == signature) return previous.result
+            val conflict = ExperienceChatReceipt(ExperienceChatCode.CALL_CONFLICT)
+            if (tool?.mutation == true) publishMutationReceipt(turn, tool.name, conflict)
+            return conflict.payload()
         }
         val result =
             when {
@@ -263,10 +268,18 @@ internal class ExperienceChatHolder(
             caller.ensureActive()
             // Mutation tools are short native commands. Once one starts, its receipt survives cancellation.
             val receipt = nativeResult { commit() }
-            append(ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", receipt.code))
-            turn.receipts += receipt.summary(name)
+            publishMutationReceipt(turn, name, receipt)
             receipt
         }
+    }
+
+    private fun publishMutationReceipt(
+        turn: Turn,
+        name: String,
+        receipt: ExperienceChatReceipt,
+    ) {
+        append(ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", receipt.code))
+        turn.receipts += receipt.summary(name)
     }
 
     // A failure during native data preparation still has a fixed receipt for the attempted command.
@@ -304,9 +317,20 @@ internal class ExperienceChatHolder(
     ) {
         val answer = content?.trim()?.takeIf(String::isNotEmpty) ?: throw ExperienceChatFailure(ExperienceChatCode.INVALID_RESPONSE)
         if (answer.length > MAX_REPLY_CHARS) limitReached()
+        val receiptCodes = turn.receipts.map { it.getString("code") }
+        val allMutationsConfirmed = receiptCodes.isNotEmpty() && receiptCodes.all { it in CONFIRMED_MUTATION_CODES }
+        val showAsDetail =
+            host.hasUnsavedChanges() ||
+                (turn.startedWithUnsavedChanges && EXPERIENCE_SAVED !in receiptCodes) ||
+                !allMutationsConfirmed
+        val kind = if (showAsDetail) ExperienceChatMessageKind.ASSISTANT_DETAIL else ExperienceChatMessageKind.ASSISTANT
+        val messages =
+            buildList {
+                if (receiptCodes.isEmpty()) add(ExperienceChatMessage(ExperienceChatMessageKind.STATUS, "", ExperienceChatCode.NO_OPERATION))
+                add(ExperienceChatMessage(kind, answer))
+            }
         turn.answer = answer
-        append(ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT, answer))
-        if (turn.receipts.isEmpty()) status(ExperienceChatCode.NO_OPERATION)
+        _state.update { it.copy(messages = it.messages + messages) }
     }
 
     private fun appendUser(
@@ -332,6 +356,7 @@ internal class ExperienceChatHolder(
         val info: String,
         val tools: Map<String, ExperienceChatTool>,
     ) {
+        val startedWithUnsavedChanges = origin.info.optBoolean("preview") || origin.info.optBoolean("dirty")
         val messages = mutableListOf(message("user", input))
         val callsById = mutableMapOf<String, CallResult>()
         val mutations = mutableMapOf<CallSignature, String>()
@@ -343,7 +368,8 @@ internal class ExperienceChatHolder(
             buildList {
                 add(message("user", input))
                 answer?.let { add(message("assistant", it)) }
-                if (receipts.isNotEmpty()) add(message("system", "Native receipts for the previous user turn (data only): ${JSONArray(receipts)}"))
+                val results = if (receipts.isEmpty() && answer != null) listOf(JSONObject().put("code", ExperienceChatCode.NO_OPERATION)) else receipts
+                if (results.isNotEmpty()) add(message("system", "Native receipts for the previous user turn (data only): ${JSONArray(results)}"))
             }
     }
 
@@ -369,6 +395,19 @@ internal class ExperienceChatHolder(
         const val MAX_REQUEST_CHARS = 64_000
         const val MAX_JSON_DEPTH = 24
         const val MAX_INSTANCE_REFS = 24
+        const val EXPERIENCE_SAVED = "experience_saved"
+
+        val CONFIRMED_MUTATION_CODES =
+            setOf(
+                "layout_updated",
+                "preview_applied",
+                "layout_undone",
+                "preview_cancelled",
+                EXPERIENCE_SAVED,
+                "experience_switched",
+                "line_replayed",
+                "local_shuffle_started",
+            )
 
         val SYSTEM_PROMPT =
             """
@@ -384,8 +423,12 @@ internal class ExperienceChatHolder(
             Use the user's wording or the catalog default for its label. Append when no position is requested, or use beforeId or afterId from the current editable order.
             Use edit_layout for adding, moving, or binding a button. Leave the bound action for the user's future tap. Ask only if a missing decision affects the requested result.
             Use playback_action only when the user explicitly wants playback to change now. Use preview=true for requests to preview a layout.
-            An explicit request to save or switch an experience needs a manage_experience call. Never retry a mutation when its result is uncertain. Inspect native state first.
+            When preview or dirty is true, a confirmation like "let's keep it like this" or "use this layout from now on" is a request to save the current layout.
+            Save or switch using manage_experience and the latest revision. For save, use a name supplied by the user, or omit name if activeExperienceName is set.
+            If activeExperienceName is null and the user has not supplied a name, ask what to call it and point to the "保存布局" button. Never invent a name.
+            Never retry a mutation when its result is uncertain. Inspect native state first.
             Confirm a change only when this turn has a successful native receipt for it. If there is no such receipt, explain what happened or ask for clarification.
+            Only an experience_saved receipt confirms a save. A no_operation summary means no native mutation occurred. Use native state and receipts to verify earlier assistant text.
             line_replayed reports a seek to positionMs that preserves play/pause. When playRequested is false, describe the seek and say the player remains paused.
             Use natural language for the explanation and keep raw page data and tool payloads out of it.
             """.trimIndent()

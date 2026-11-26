@@ -4,9 +4,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -21,11 +26,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -36,8 +47,12 @@ import com.longzhousz.ami.ExperienceChatMessageKind
 import com.longzhousz.ami.ExperienceChatState
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.ExperienceComponent
+import com.longzhousz.ami.core.experience.ExperienceLayoutState
+import com.longzhousz.ami.core.experience.ExperienceLimits
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.data.ExperienceChatCode
+
+private val ExperienceLayoutState.writable: Boolean get() = ready && !readOnly
 
 @Composable
 internal fun ExperienceEntry(
@@ -62,13 +77,29 @@ internal fun ExperienceAssistantPanel(
     val chat by model.experienceChat.state.collectAsStateWithLifecycle()
     val layout by model.experiences.state.collectAsStateWithLifecycle()
     val hasKey by model.hasKey.collectAsStateWithLifecycle()
-    val selected by model.experienceRuntime.selectedComponent.collectAsStateWithLifecycle()
+    val runtime = model.experienceRuntime
+    val selected by runtime.selectedComponent.collectAsStateWithLifecycle()
+    val management by runtime.management.collectAsStateWithLifecycle()
     var manage by rememberSaveable { mutableStateOf(false) }
+    var namingRevision by rememberSaveable(layout.activeId) { mutableStateOf<Long?>(null) }
     var keyDialog by remember { mutableStateOf(false) }
     var input by rememberSaveable { mutableStateOf("") }
-    var notice by remember { mutableStateOf<String?>(null) }
-    val manageLayout: (String, String?) -> Unit = { operation, target ->
-        model.experienceRuntime.manageInUi(operation, target) { notice = it.code }
+    val noticeCode = management.outcome?.code?.takeIf { management.revision == layout.revision }
+    val panelNotice = noticeCode.takeIf { namingRevision == null }
+
+    LaunchedEffect(management) {
+        val result = management.outcome ?: return@LaunchedEffect
+        if (management.operation != "save" || namingRevision == null) return@LaunchedEffect
+        when {
+            result.ok -> namingRevision = null
+            result.code == "stale_revision" -> namingRevision = management.revision
+        }
+    }
+
+    val manageLayout = { operation: String, target: String? -> runtime.manageInUi(operation, target, layout.revision) }
+    val nameLayout = {
+        runtime.clearManagementNotice()
+        namingRevision = layout.revision
     }
     val dismiss = { if (manage) manage = false else onDismiss() }
     val source = LocalGlassBackdrop.current
@@ -91,18 +122,19 @@ internal fun ExperienceAssistantPanel(
                 AssistantHeader(page, manage, selected, { manage = !manage }, onDismiss)
                 if (manage) {
                     ExperienceManager(
-                        model,
-                        notice,
+                        layout,
+                        panelNotice,
+                        management.running,
+                        nameLayout,
                         manageLayout,
                         Modifier.weight(1f),
                     )
                 } else {
                     AssistantHistory(chat, Modifier.weight(1f))
-                    notice?.let { Text(stringResource(experienceStatus(it)), style = MaterialTheme.typography.labelMedium) }
-                    if (layout.previewing) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.experience_preview), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
-                            TextButton({ manageLayout("cancel_preview", null) }) { Text(stringResource(R.string.experience_discard_preview)) }
+                    ExperienceNotice(panelNotice)
+                    if (layout.hasUnsavedChanges) {
+                        PendingExperienceLayout(layout, !management.running, manageLayout) {
+                            if (layout.activeId == null) nameLayout() else manageLayout("save", null)
                         }
                     }
                     AssistantComposer(chat.running, hasKey, input, { input = it }, {
@@ -111,6 +143,18 @@ internal fun ExperienceAssistantPanel(
                     }, model.experienceChat::cancel, { keyDialog = true })
                 }
             }
+        }
+        namingRevision?.let { revision ->
+            ExperienceSaveDialog(
+                layout.saved
+                    .firstOrNull { it.id == layout.activeId }
+                    ?.name
+                    .orEmpty(),
+                noticeCode,
+                layout.writable && !management.running,
+                { namingRevision = null },
+                { runtime.manageInUi("save", it, revision) },
+            )
         }
         if (keyDialog) DeepSeekKeyDialog(model) { keyDialog = false }
     }
@@ -181,12 +225,17 @@ private fun AssistantHistory(
                 Text(stringResource(R.string.experience_privacy), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        items(chat.messages) { message -> AssistantMessage(message) }
+        itemsIndexed(chat.messages) { index, message ->
+            AssistantMessage(message) { list.requestScrollToItem(index) }
+        }
     }
 }
 
 @Composable
-private fun AssistantMessage(message: ExperienceChatMessage) {
+private fun AssistantMessage(
+    message: ExperienceChatMessage,
+    onExpandDetail: () -> Unit,
+) {
     val code = message.code
     val text = if (code != null) stringResource(experienceStatus(code)) else message.text
     when (message.kind) {
@@ -209,9 +258,36 @@ private fun AssistantMessage(message: ExperienceChatMessage) {
             Text(text, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyMedium)
         }
 
-        else -> {
+        ExperienceChatMessageKind.ASSISTANT_DETAIL -> {
+            AssistantDetail(message, text, onExpandDetail)
+        }
+
+        ExperienceChatMessageKind.RECEIPT, ExperienceChatMessageKind.STATUS -> {
             Text(text, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+@Composable
+private fun AssistantDetail(
+    message: ExperienceChatMessage,
+    text: String,
+    onExpand: () -> Unit,
+) {
+    var expandedMessage by remember { mutableStateOf<ExperienceChatMessage?>(null, referentialEqualityPolicy()) }
+    val expanded = expandedMessage === message
+    val state = stringResource(if (expanded) R.string.experience_detail_expanded else R.string.experience_detail_collapsed)
+    Column(Modifier.padding(horizontal = 4.dp)) {
+        TextButton(
+            {
+                expandedMessage = if (expanded) null else message
+                if (!expanded) onExpand()
+            },
+            Modifier.heightIn(min = 48.dp).testTag("experience-assistant-detail").semantics { stateDescription = state },
+        ) {
+            Text(stringResource(if (expanded) R.string.experience_hide_assistant_detail else R.string.experience_show_assistant_detail))
+        }
+        if (expanded) Text(text, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -253,49 +329,154 @@ private fun AssistantComposer(
 }
 
 @Composable
+private fun PendingExperienceLayout(
+    state: ExperienceLayoutState,
+    idle: Boolean,
+    onChange: (String, String?) -> Unit,
+    onSave: () -> Unit,
+) {
+    val enabled = state.writable && idle
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("experience-pending-layout")) {
+        HorizontalDivider()
+        ExperienceDraftStatus(state, Modifier.padding(top = 6.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            Button(onSave, Modifier.heightIn(min = 48.dp).testTag("experience-quick-save"), enabled = enabled) {
+                Text(stringResource(R.string.experience_save_layout))
+            }
+            ExperienceRevertButton(state, enabled, onChange)
+        }
+    }
+}
+
+@Composable
 private fun ExperienceManager(
-    model: AmiViewModel,
+    state: ExperienceLayoutState,
     notice: String?,
+    managing: Boolean,
+    onName: () -> Unit,
     onChange: (String, String?) -> Unit,
     modifier: Modifier,
 ) {
-    val state by model.experiences.state.collectAsStateWithLifecycle()
-    val current = state.saved.firstOrNull { it.id == state.activeId }
-    var name by rememberSaveable(current?.id) { mutableStateOf(current?.name.orEmpty()) }
-    LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        item {
-            val status =
-                when {
-                    state.readOnly -> R.string.experience_storage_read_only
-                    state.previewing -> R.string.experience_preview
-                    state.dirty -> R.string.experience_draft
-                    else -> null
-                }
-            status?.let { Text(stringResource(it), Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyMedium) }
-            notice?.let { Text(stringResource(experienceStatus(it)), Modifier.padding(horizontal = 4.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium) }
-        }
-        item {
-            ExperienceChoice(stringResource(R.string.experience_default), state.activeId == null, state.ready && !state.readOnly) { onChange("switch", null) }
-        }
-        items(state.saved, key = { it.id }) { entry ->
-            ExperienceChoice(entry.name, state.activeId == entry.id, state.ready && !state.readOnly) { onChange("switch", entry.id) }
-        }
-        if (state.ready && !state.readOnly) {
+    val enabled = state.writable && !managing
+    Column(modifier.fillMaxWidth()) {
+        ExperienceChoice(
+            stringResource(R.string.experience_default),
+            state.activeId == null,
+            enabled,
+            Modifier.testTag("experience-default-choice"),
+        ) { onChange("switch", null) }
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             item {
+                if (state.readOnly) {
+                    Text(
+                        stringResource(R.string.experience_storage_read_only),
+                        Modifier.padding(horizontal = 4.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                if (state.hasUnsavedChanges) ExperienceDraftStatus(state, Modifier.padding(horizontal = 4.dp))
+                ExperienceNotice(notice)
+                if (state.writable) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                        Button(onName, Modifier.heightIn(min = 48.dp).testTag("experience-manage-save"), enabled = enabled) {
+                            Text(stringResource(R.string.experience_save))
+                        }
+                        ExperienceRevertButton(state, enabled, onChange)
+                    }
+                }
+            }
+            items(state.saved, key = { it.id }) { entry ->
+                ExperienceChoice(
+                    entry.name,
+                    state.activeId == entry.id,
+                    enabled,
+                    Modifier.testTag("experience-choice-${entry.id}"),
+                ) { onChange("switch", entry.id) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExperienceSaveDialog(
+    initialName: String,
+    notice: String?,
+    enabled: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var name by rememberSaveable(initialName) { mutableStateOf(initialName) }
+    val focus = remember { FocusRequester() }
+    val canSave = enabled && name.isNotBlank()
+    val submit = { onSave(name) }
+    GlassAlertDialog(
+        onDismiss,
+        confirmButton = {
+            Button(submit, Modifier.heightIn(min = 48.dp).testTag("experience-save-confirm"), enabled = canSave) {
+                Text(stringResource(R.string.experience_save_layout))
+            }
+        },
+        dismissButton = { TextButton(onDismiss, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.common_cancel)) } },
+        title = { Text(stringResource(R.string.experience_save)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     name,
-                    { if (it.length <= 48) name = it },
-                    Modifier.fillMaxWidth(),
+                    { if (enabled && it.length <= ExperienceLimits.TEXT) name = it },
+                    Modifier.fillMaxWidth().focusRequester(focus).testTag("experience-save-name"),
                     label = { Text(stringResource(R.string.experience_save_name)) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (canSave) submit() }),
                 )
+                ExperienceNotice(notice)
+                LaunchedEffect(Unit) { focus.requestFocus() }
             }
-            item {
-                Button({ onChange("save", name) }, Modifier.fillMaxWidth(), enabled = name.isNotBlank()) { Text(stringResource(R.string.experience_save)) }
-                if (state.canUndo) TextButton({ onChange("undo", null) }) { Text(stringResource(R.string.experience_undo)) }
-                if (state.previewing) TextButton({ onChange("cancel_preview", null) }) { Text(stringResource(R.string.experience_discard_preview)) }
-            }
+        },
+    )
+}
+
+@Composable
+private fun ExperienceRevertButton(
+    state: ExperienceLayoutState,
+    enabled: Boolean,
+    onChange: (String, String?) -> Unit,
+) {
+    if (state.previewing) {
+        TextButton({ onChange("cancel_preview", null) }, Modifier.heightIn(min = 48.dp).testTag("experience-cancel-preview"), enabled = enabled) {
+            Text(stringResource(R.string.experience_discard_preview))
         }
+    } else if (state.canUndo) {
+        TextButton({ onChange("undo", null) }, Modifier.heightIn(min = 48.dp).testTag("experience-undo"), enabled = enabled) {
+            Text(stringResource(R.string.experience_undo))
+        }
+    }
+}
+
+@Composable
+private fun ExperienceDraftStatus(
+    state: ExperienceLayoutState,
+    modifier: Modifier,
+) {
+    Text(
+        stringResource(if (state.previewing) R.string.experience_preview else R.string.experience_draft),
+        modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.labelLarge,
+    )
+}
+
+@Composable
+private fun ExperienceNotice(code: String?) {
+    if (code != null) {
+        Text(
+            stringResource(if (code == "stale_revision") R.string.experience_management_stale else experienceStatus(code)),
+            Modifier.padding(horizontal = 4.dp, vertical = 4.dp).testTag("experience-management-result").semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.labelMedium,
+        )
     }
 }
 
@@ -304,9 +485,10 @@ private fun ExperienceChoice(
     name: String,
     active: Boolean,
     enabled: Boolean,
+    modifier: Modifier,
     onClick: () -> Unit,
 ) {
-    TextButton(onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { selected = active }, enabled = enabled) {
+    TextButton(onClick, modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { selected = active }, enabled = enabled) {
         Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         if (active) Icon(Icons.Rounded.Check, stringResource(R.string.experience_selected))
     }
@@ -347,6 +529,8 @@ internal fun experienceStatus(code: String): Int =
         "storage_failed" -> R.string.experience_save_failed
         "name_required" -> R.string.experience_name_required
         "name_taken" -> R.string.experience_name_taken
+        "invalid_name" -> R.string.experience_name_invalid
+        "saved_limit" -> R.string.experience_saved_limit
         "nothing_to_undo" -> R.string.experience_no_changes
         "no_changes", ExperienceChatCode.NO_OPERATION -> R.string.experience_no_action
         ExperienceChatCode.MISSING_KEY, ExperienceChatCode.KEY_UNAVAILABLE -> R.string.experience_key_required
