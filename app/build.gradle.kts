@@ -73,9 +73,26 @@ android {
             applicationIdSuffix = ".musicpreview"
             matchingFallbacks += "release"
         }
+        create("assistantTest") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".assistanttest"
+            matchingFallbacks += "release"
+        }
     }
     packaging { resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1") }
     testOptions { unitTests.isReturnDefaultValues = true }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("assistantTest")) { variant ->
+        val testVersion = "0.5.0-test"
+        variant.outputs.forEach { output ->
+            output.versionName.set(testVersion)
+            output.versionCode.set(56)
+            output.outputFileName.set("AMI-Android-$testVersion.apk")
+        }
+    }
 }
 
 dependencies {
