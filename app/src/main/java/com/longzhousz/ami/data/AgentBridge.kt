@@ -11,6 +11,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
@@ -349,7 +350,9 @@ class AgentBridge(
         } catch (timeout: TimeoutCancellationException) {
             return descriptor.settle(ActionResult(AgentProtocol.STATUS_TIMEOUT))
         } catch (cancelled: CancellationException) {
-            throw cancelled
+            currentCoroutineContext().ensureActive()
+            // The cancelled child can win select even though the request already has a final receipt.
+            return descriptor.settledResult()?.takeIf { it.status == AgentProtocol.STATUS_CANCELLED } ?: throw cancelled
         } catch (_: Exception) {
             return descriptor.settle(ActionResult(AgentProtocol.STATUS_FAILED))
         } finally {

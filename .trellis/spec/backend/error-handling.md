@@ -58,7 +58,7 @@ Media3 的播放/解码/网络失败不走 `ErrorJournal`：`PlaybackService` �
 ## Cancellation and Isolation
 
 - 在会把失败转成 UI 文案或 Agent 结果的宽泛 `catch` 中，先 `catch (cancelled: CancellationException) { throw cancelled }`；`runCatching` 的 `onFailure` 里也要 `if (it is CancellationException) throw it`（PlaybackStateHolder.kt:270-283）。
-- 取消不是错误：不记录、不提示，`finally` 只清理资源；`TimeoutCancellationException` 是唯一允许转成固定结果的取消，见 `AgentBridge.kt:349-350` 的 `STATUS_TIMEOUT`。
+- 取消不记诊断，`finally` 只清理资源。Bridge 超时返回 `STATUS_TIMEOUT`。当调用协程仍存活且请求已被 `agent.cancel` 结算，`executeSafely` 返回已有的 `STATUS_CANCELLED`，即使 `select` 先观察到执行子协程的取消。调用协程自身取消继续向上传播。
 - 账号切换在 `NeteaseLikes.set` 和 `NeteaseAccount.stream` 中以 `CancellationException("网易云账号已变化")` 表示；必须继续抛出，不记录、不提示（NeteaseLikes.kt:51, 62；NeteaseAccount.kt:462, 471, 515, 527）。
 - 歌词按 `LyricsKey(id, revision, model, style)` 加 `translationEpoch` 校验后才发布，旧请求不能覆盖新歌或新译文（PlaybackStateHolder.kt:94-109, 176-185）。
 - 在线分页回写前检查列表 key、访问轮次 `selectedVisit` 和 `likes.session`，旧访问或旧账号的响应直接丢弃（OnlineLibraryScreen.kt:253-293）。
@@ -100,7 +100,7 @@ Media3 的播放/解码/网络失败不走 `ErrorJournal`：`PlaybackService` �
 - 确认后的执行仍走同一持有者路径：`confirmBridgePending` -> `AgentActions.execute` -> 现有 holder 方法，不新增旁路（LibraryStateHolder.kt:170-173）。
 - 权限判断只在 `AgentBridge.hasPermissions()`：先取 `AgentProtocol.permissionsFor(action)`，再按 `like.*` 的 `target` 追加 `agentOnline`/`agentLibrary`，`lyrics.import`/`lyrics.clear` 一律追加 `agentLibrary`（AgentBridge.kt:301-313）；不要只改协议权限表。
 - 新增 action 必须归类：需要界面授权、凭据、文件选择或安装的进 `AgentProtocol.uiOnlyActions` 并返回 `requires_ui`；破坏性操作进 `confirmationActions`；其余在 `permissions` 声明权限，不留下空权限集。payload 统一经 `forbiddenPayloadField` 拒绝 `uri`、`path`、`cookie`、`token`、`apiKey`、`lyrics` 等字段及含 `://` 或以 `/` 开头的字符串；确认请求 15 分钟未处理按超时收尾，进程重启遗留 pending 也要清理；Bridge 只走 SAF，不新增网络监听端口（AgentProtocol.kt:99-133、AgentBridge.kt:243-251,428-432）。
-- 结果只写固定 `status`/`error` 枚举；异常转 `STATUS_FAILED`，取消继续抛出，45 秒超时转 `STATUS_TIMEOUT`（AgentBridge.kt:315-358）。
+- 结果只写固定 `status`/`error` 枚举。普通异常转 `STATUS_FAILED`，45 秒超时转 `STATUS_TIMEOUT`，显式请求取消回传已结算的 `STATUS_CANCELLED`（`AgentBridge.executeSafely`）。
 - payload、令牌、URI、路径不写结果、不写库；`finalize` 只写 request_id/action/status/ok/created_at、可选 `error`/`data`，并记一条动作状态（AgentBridge.kt:471-498）。Bridge 轮询自身异常不能影响播放（AgentBridge.kt:182-188）。
 
 ## Forbidden Patterns
