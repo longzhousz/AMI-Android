@@ -10,7 +10,7 @@
 | 状态边界、静态检查与安全诊断 | [开发约束](ENGINEERING.md) |
 | 本地导入与在线账号的数据边界、代码地图与整理入口 | [本地导入与在线账号](LOCAL_IMPORT_CLOUD_MAP.md) |
 | 长期产品取舍 | [产品约束](PRODUCT_CONSTRAINTS.md) |
-| 界面层级、液态玻璃、手势和验收 | [界面设计规范](UI_DESIGN.md) |
+| 组件样式、液态玻璃、可编辑布局与验收 | [界面设计规范](UI_DESIGN.md) |
 | 安装、登录、曲库、红心、歌词、音质、缓存 | [使用说明](USER_GUIDE.md) |
 | 当前代码、安装包身份、验证结果、后续方向 | [当前交接](LOCAL_HANDOFF.md) |
 | Windows／macOS／Linux 构建与真机采集 | [本地开发](LOCAL_DEVELOPMENT.md) |
