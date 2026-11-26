@@ -3,7 +3,7 @@
 ## 开始工作
 
 - 与用户用中文交流；先检查分支、远端基线和未提交改动，保留用户已有工作。
-- 工程根目录包含 `app/` 和 Gradle Wrapper。先读 [文档索引](docs/README.md)、[当前交接](docs/LOCAL_HANDOFF.md)、[本地开发](docs/LOCAL_DEVELOPMENT.md) 与 [产品约束](docs/PRODUCT_CONSTRAINTS.md)。归档只用于历史追溯。
+- 工程根目录包含 `app/` 和 Gradle Wrapper。先读 [文档索引](docs/README.md) 与 [当前交接](docs/LOCAL_HANDOFF.md)；涉及构建、真机、测试或交付时读 [本地开发](docs/LOCAL_DEVELOPMENT.md)，涉及产品取舍时读 [产品约束](docs/PRODUCT_CONSTRAINTS.md)。归档只用于历史追溯。
 - 直接完成用户已授权的工作。常规实现选择、可逆修复和只读检查不重复索要确认。
 
 ## 实现边界

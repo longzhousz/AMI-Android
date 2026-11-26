@@ -1,6 +1,6 @@
 # AMI 当前交接
 
-当前版本 **0.2.13 / versionCode 35**，最低 Android 13，数据库 schema 6、在线音频缓存 schema 1 与签名不变。应用源码 `e600e7ff47888a9fb195f74b59bc6d7b80c86a5c`，之后的提交只更新交付文档。上一版证据见 [0.2.12 交接](archive/LOCAL_HANDOFF_0.2.12.md)。
+当前版本 **0.2.13 / versionCode 35**，最低 Android 13，数据库 schema 6、在线音频缓存 schema 1 与签名不变。应用源码 `e600e7ff47888a9fb195f74b59bc6d7b80c86a5c`，之后的提交只更新交付文档。上一版证据见 [0.2.12 交接](LOCAL_HANDOFF_0.2.12.md)。
 
 ## 本轮修改
 

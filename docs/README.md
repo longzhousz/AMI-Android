@@ -1,6 +1,6 @@
 # AMI 文档
 
-当前版本 **0.4.4 / versionCode 52**。本目录只保留当前使用与开发说明；旧版交付、旧界面和已退出主流程的试验放入 [archive/](archive/README.md)。
+当前发布 **0.4.4 / versionCode 52**；当前分支的助手测试版为 **0.5.0-test / 58**。本目录只保留当前使用与开发说明；旧版交付、旧界面和已退出主流程的试验放入 [archive/](archive/README.md)。
 
 | 需要了解什么 | 文档 |
 | --- | --- |
@@ -23,7 +23,7 @@
 | 协议参考与许可证 | [第三方说明](THIRD_PARTY_NOTICES.md) |
 | AI 协作流程与项目规范入口 | [Trellis 工作流](../.trellis/workflow.md)、[项目规范](../.trellis/spec/backend/index.md) |
 
-下载入口始终是 [GitHub 最新发布](https://github.com/longzhousz/AMI-Android/releases/latest)。本地开发助手先读根目录 [AGENTS.md](../AGENTS.md)，再读当前交接和本地开发说明。
+下载入口始终是 [GitHub 最新发布](https://github.com/longzhousz/AMI-Android/releases/latest)。本地开发助手先读根目录 [AGENTS.md](../AGENTS.md) 和当前交接；涉及构建、真机、测试或交付时再读本地开发说明。
 
 历史文件保留原版本的事实与验证范围，不作为当前版本的使用指引。只有应用代码变动才需要产生新应用版本；整理文档不重新生成安装包。
 

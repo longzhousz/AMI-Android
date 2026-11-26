@@ -84,6 +84,8 @@ LibraryScanner
 
 ### 3.3 播放、备份与 Agent
 
+> 应用内助手体验层（`Experience*`、`core/experience/*`）见 [应用内 Agent 体验](../.trellis/spec/backend/ami-experiences.md)；下表保留本地、在线与外部 Bridge 主链路。
+
 | 职责 | 文件 | 关键符号 | 备注 |
 | --- | --- | --- | --- |
 | 播放队列持久化 | `PlaybackStore.kt`、`LibraryDatabase.kt` | `savePlayback()`、`playbackSnapshot()`、`playbackSongs()` | `playback_queue` 保存完整活动队列，可含 `netease:` ID，无账号字段 |

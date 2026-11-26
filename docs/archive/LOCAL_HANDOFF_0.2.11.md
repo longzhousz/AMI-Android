@@ -1,6 +1,6 @@
 # AMI 当前交接
 
-当前版本 **0.2.11 / versionCode 33**，最低 Android 13，数据库 schema 6、在线音频缓存 schema 1 与签名不变。应用源码 `aa795d7dc6fb0e6d6808a88de881a7a0a08ad7a2`，之后的提交只更新交付文档。上一版证据见 [0.2.10 交接](archive/LOCAL_HANDOFF_0.2.10.md)。
+当前版本 **0.2.11 / versionCode 33**，最低 Android 13，数据库 schema 6、在线音频缓存 schema 1 与签名不变。应用源码 `aa795d7dc6fb0e6d6808a88de881a7a0a08ad7a2`，之后的提交只更新交付文档。上一版证据见 [0.2.10 交接](LOCAL_HANDOFF_0.2.10.md)。
 
 ## 本轮修改
 
