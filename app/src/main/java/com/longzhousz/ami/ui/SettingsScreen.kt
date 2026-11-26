@@ -50,6 +50,7 @@ fun SettingsScreen(
     onListening: () -> Unit = {},
     onInstallUpdate: () -> Unit = {},
     settingsVisible: Boolean = true,
+    experienceEntrySpace: Boolean = false,
 ) {
     val repo = model.repository
     val songs by repo.songs.collectAsStateWithLifecycle()
@@ -107,7 +108,7 @@ fun SettingsScreen(
         if (dialog != null) dialog = null else section = SettingsSection.HOME
     }
     AnimatedContent(section, transitionSpec = { AmiMotion.page(targetState != SettingsSection.HOME) }, label = "settings-section") { current ->
-        SettingsMenu(current, { section = SettingsSection.HOME }) {
+        SettingsMenu(current, { section = SettingsSection.HOME }, experienceEntrySpace) {
             when (current) {
                 SettingsSection.HOME -> {
                     item {
@@ -127,7 +128,7 @@ fun SettingsScreen(
                     item {
                         SettingsGroup {
                             SettingRow(Icons.Rounded.Lyrics, stringResource(R.string.settings_netease_lyrics), { dialog = "neteaseLyrics" })
-                            SettingRow(Icons.Rounded.Key, "DeepSeek API Key", { dialog = "key" })
+                            SettingRow(Icons.Rounded.Key, stringResource(R.string.experience_key_title), { dialog = "key" })
                             SettingRow(Icons.Rounded.AutoAwesome, stringResource(R.string.settings_model), {
                                 model.refreshModels()
                                 dialog = "model"
@@ -303,33 +304,7 @@ fun SettingsScreen(
         }
 
         "key" -> {
-            var key by remember { mutableStateOf("") }
-            GlassAlertDialog({ dialog = null }, title = { Text("DeepSeek API Key") }, text = {
-                Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
-                    Text(stringResource(if (savedKey) R.string.settings_saved_key else R.string.settings_key_not_saved), style = MaterialTheme.typography.titleSmall)
-                    Text(stringResource(R.string.settings_key_summary), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium)
-                    Text("密钥使用设备密钥加密。AMI 不会显示已保存的密钥。", style = MaterialTheme.typography.bodyMedium)
-                    Text(stringResource(R.string.settings_test_info), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    OutlinedTextField(key, { key = it }, Modifier.fillMaxWidth().padding(top = 16.dp), label = { Text("粘贴新的 API Key") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false), singleLine = true)
-                    if (savedKey) {
-                        TextButton({
-                            model.saveKey("")
-                            dialog = null
-                        }) { Text("删除已保存的密钥") }
-                    }
-                }
-            }, confirmButton = {
-                TextButton({
-                    model.saveKey(key)
-                    key = ""
-                    dialog = null
-                }, enabled = key.isNotBlank()) { Text("加密保存") }
-            }, dismissButton = {
-                TextButton({
-                    key = ""
-                    dialog = null
-                }) { Text(stringResource(R.string.common_cancel)) }
-            })
+            DeepSeekKeyDialog(model) { dialog = null }
         }
 
         "model" -> {
@@ -431,6 +406,47 @@ fun SettingsScreen(
             InfoDialog(stringResource(R.string.settings_privacy), stringResource(R.string.settings_privacy_body) + if (com.longzhousz.ami.BuildConfig.BUILD_TYPE == "cloudPreview") "\n\n电脑连接试验包的搜索、歌单和播放请求经你选择的电脑连接端发送到网易云，开放平台凭证只在电脑保存，连接码在 Android 加密保存。" else "", { dialog = null })
         }
     }
+}
+
+@Composable
+internal fun DeepSeekKeyDialog(
+    model: AmiViewModel,
+    onDismiss: () -> Unit,
+) {
+    var key by remember { mutableStateOf("") }
+    val savedKey by model.hasKey.collectAsStateWithLifecycle()
+    val close = {
+        key = ""
+        onDismiss()
+    }
+    GlassAlertDialog(close, title = { Text(stringResource(R.string.experience_key_title)) }, text = {
+        Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+            Text(stringResource(if (savedKey) R.string.settings_saved_key else R.string.settings_key_not_saved), style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.settings_key_summary), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.experience_key_privacy), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.settings_test_info), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedTextField(
+                key,
+                { key = it },
+                Modifier.fillMaxWidth().padding(top = 16.dp),
+                label = { Text(stringResource(R.string.experience_key_input)) },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                singleLine = true,
+            )
+            if (savedKey) {
+                TextButton({
+                    model.saveKey("")
+                    close()
+                }) { Text(stringResource(R.string.experience_key_remove)) }
+            }
+        }
+    }, confirmButton = {
+        TextButton({
+            model.saveKey(key)
+            close()
+        }, enabled = key.isNotBlank()) { Text(stringResource(R.string.experience_key_save)) }
+    }, dismissButton = { TextButton(close) { Text(stringResource(R.string.common_cancel)) } })
 }
 
 @Composable private fun AgentDialog(

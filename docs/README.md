@@ -6,6 +6,7 @@
 | --- | --- |
 | 备份、换机、合并规则与格式边界 | [备份恢复](DATA_BACKUP.md) |
 | Agent 交换协议、权限、动作与确认取消 | [Agent Bridge](AGENT_BRIDGE.md) |
+| 应用内 AI 对话、自定义曲库与播放页、命名体验 | [AMI 助手](USER_GUIDE.md#ami-助手与我的体验) |
 | 状态边界、静态检查与安全诊断 | [开发约束](ENGINEERING.md) |
 | 本地导入与在线账号的数据边界、代码地图与整理入口 | [本地导入与在线账号](LOCAL_IMPORT_CLOUD_MAP.md) |
 | 长期产品取舍 | [产品约束](PRODUCT_CONSTRAINTS.md) |

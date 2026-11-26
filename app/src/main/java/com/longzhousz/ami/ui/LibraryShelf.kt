@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.core.OnlineAlbumOrder
 
+internal val LibraryExperienceEntryWidth = 52.dp
+
 @Composable internal fun LibraryNavigationRefresh(
     request: Int,
     grid: LazyGridState,
@@ -85,11 +87,12 @@ import com.longzhousz.ami.core.OnlineAlbumOrder
     contentTop: Dp,
     bottomInset: Dp,
     modifier: Modifier = Modifier,
+    columns: GridCells = GridCells.Adaptive(145.dp),
     content: LazyGridScope.() -> Unit,
 ) {
     KeepLibraryAtTop(firstKey, { state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0 }) { state.requestScrollToItem(0) }
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(145.dp),
+        columns = columns,
         state = state,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = contentTop, bottom = bottomInset),
@@ -107,8 +110,21 @@ import com.longzhousz.ami.core.OnlineAlbumOrder
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     coverModifier: Modifier = Modifier,
+    maxCardWidth: Dp = Dp.Unspecified,
 ) {
-    Column(modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = spring(stiffness = 320f)).clickable(enabled = enabled, onClick = onClick)) {
+    val width =
+        if (maxCardWidth == Dp.Unspecified) {
+            Modifier
+        } else {
+            Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = maxCardWidth)
+        }
+    Column(
+        Modifier
+            .animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = spring(stiffness = 320f))
+            .then(width)
+            .then(modifier)
+            .clickable(enabled = enabled, onClick = onClick),
+    ) {
         Cover(cover, title, Modifier.fillMaxWidth().aspectRatio(1f).then(coverModifier))
         Text(title, Modifier.padding(top = 10.dp, start = 2.dp), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(subtitle, Modifier.padding(start = 2.dp, top = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -127,25 +143,28 @@ internal fun <T> LibraryCollectionTransition(
     collection: T?,
     collectionKey: String?,
     visit: Int,
+    accountSession: Long? = null,
     content: @Composable SharedTransitionScope.(T?, Int, Boolean, AnimatedVisibilityScope) -> Unit,
 ) {
     val target = LibraryCollectionScene(collection, visit, collectionKey?.let { "$it:$visit" } ?: "shelf")
-    SharedTransitionLayout(Modifier.fillMaxSize()) {
-        val shelfTransition = remember { fadeIn(tween(200, 80)) togetherWith fadeOut(tween(140)) }
-        val detailTransition = remember { fadeIn(tween(200, 80)) togetherWith fadeOut(tween(140)) }
-        // Independent transforms keep the active scene above the outgoing scene during a reversal.
-        SideEffect {
-            shelfTransition.targetContentZIndex = if (collection == null) 1f else 0f
-            detailTransition.targetContentZIndex = if (collection != null) 1f else 0f
-        }
-        AnimatedContent(
-            target,
-            Modifier.fillMaxSize(),
-            contentKey = { it.key },
-            transitionSpec = { if (targetState.collection == null) shelfTransition else detailTransition },
-            label = "library-collection-transition",
-        ) { scene ->
-            content(scene.collection, scene.visit, scene.key == target.key, this)
+    key(accountSession) {
+        SharedTransitionLayout(Modifier.fillMaxSize()) {
+            val shelfTransition = remember { fadeIn(tween(200, 80)) togetherWith fadeOut(tween(140)) }
+            val detailTransition = remember { fadeIn(tween(200, 80)) togetherWith fadeOut(tween(140)) }
+            // Independent transforms keep the active scene above the outgoing scene during a reversal.
+            SideEffect {
+                shelfTransition.targetContentZIndex = if (collection == null) 1f else 0f
+                detailTransition.targetContentZIndex = if (collection != null) 1f else 0f
+            }
+            AnimatedContent(
+                target,
+                Modifier.fillMaxSize(),
+                contentKey = { it.key },
+                transitionSpec = { if (targetState.collection == null) shelfTransition else detailTransition },
+                label = "library-collection-transition",
+            ) { scene ->
+                content(scene.collection, scene.visit, scene.key == target.key, this)
+            }
         }
     }
 }

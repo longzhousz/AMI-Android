@@ -127,17 +127,30 @@ class PlaybackStateHolder internal constructor(
         name: String,
         block: () -> Unit,
     ) {
-        try {
+        tryAction(name) {
             block()
-            if (name == "player.play" || name == "player.jump") _playerSelection.value++
-            repository.scope.launch { repository.db.log(name, "user", "success") }
+            true
+        }
+    }
+
+    internal fun tryAction(
+        name: String,
+        block: () -> Boolean,
+    ): Boolean =
+        try {
+            block().also { applied ->
+                if (applied) {
+                    if (name == "player.play" || name == "player.jump") _playerSelection.value++
+                    repository.scope.launch { repository.db.log(name, "user", "success") }
+                }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             AppDiagnostics.errors.record(ErrorCode.PLAYER_COMMAND, failure)
             message("操作未完成，播放服务可能正在连接，请稍后重试")
+            false
         }
-    }
 
     internal fun actForAgent(
         name: String,

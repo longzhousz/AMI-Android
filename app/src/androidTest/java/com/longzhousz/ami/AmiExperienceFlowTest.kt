@@ -1,0 +1,304 @@
+package com.longzhousz.ami
+
+import android.net.Uri
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.lifecycle.ViewModelStore
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.data.ExperienceChatCall
+import com.longzhousz.ami.data.ExperienceChatClient
+import com.longzhousz.ami.data.ExperienceChatReply
+import com.longzhousz.ami.data.ExperienceStore
+import com.longzhousz.ami.data.TranslationClient
+import com.longzhousz.ami.playback.PlayMode
+import com.longzhousz.ami.ui.AmiApp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+@RunWith(AndroidJUnit4::class)
+class AmiExperienceFlowTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun sameConversationFromFourDestinationsDiscoversAndMovesNativeComponent() =
+        withModel(ScriptedModel()) { model, songs ->
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            openAssistant("曲库")
+            send("看看这个曲库")
+            compose.closeAssistant()
+
+            val album =
+                model.repository.library.value.albums
+                    .first { it.songs.any { song -> song.id == songs.first().id } }
+            compose.onNodeWithTag("local-album:${album.key}").performClick()
+            openAssistant("专辑详情")
+            compose.onNodeWithText("看看这个曲库").assertIsDisplayed()
+            compose.closeAssistant()
+
+            compose.onNodeWithText(songs.first().title).performClick()
+            compose.waitUntil(10_000) { model.player.state.value.id == songs.first().id }
+            compose.runOnIdle { model.player.mode(PlayMode.One) }
+            compose.onNodeWithTag("mini-player").performClick()
+            openAssistant("正在播放")
+            send("给我放个复听的按钮，再把一首歌有多长搁在封面底下")
+            send("把刚才那个按钮挪到上面")
+            compose.closeAssistant()
+            compose.onNodeWithText("再听这句").performTouchInput { longClick() }
+            compose.onNodeWithTag("experience-selected-component").assertTextEquals("正在调整：再听这句")
+            send("把这个挪到时长下面")
+            send("把这份布局保存为练歌")
+            val playerVisit = compose.runOnIdle { model.experienceRuntime.context() }
+            compose.closeAssistant()
+
+            val layout =
+                model.experiences.state.value.layout.pages
+                    .getValue(ExperiencePage.PLAYER)
+            assertEquals(listOf("cover", "duration", "again", "controls"), layout.map { it.id })
+            assertEquals(REPLAY_CURRENT_LINE, layout[2].binding)
+            assertNull(compose.runOnIdle { model.experienceRuntime.selectedComponent.value })
+            assertEquals(
+                "练歌",
+                model.experiences.state.value.saved
+                    .single()
+                    .name,
+            )
+            compose.onNodeWithText("再听这句").assertIsDisplayed()
+            assertEquals(songs.first().id, model.player.state.value.id)
+            assertTrue(model.player.state.value.playing)
+
+            compose.onNodeWithContentDescription("收起播放页").performClick()
+            compose.onNodeWithContentDescription("设置").performClick()
+            openAssistant("设置")
+            compose.onNodeWithText("把这份布局保存为练歌").assertIsDisplayed()
+            val stale =
+                runBlocking {
+                    withContext(Dispatchers.Main) {
+                        model.experienceRuntime.execute("edit_layout", JSONObject(), playerVisit)
+                    }
+                }
+            assertEquals("stale_page", stale.code)
+            assertEquals(layout, model.experiences.state.value.layout.pages[ExperiencePage.PLAYER])
+            compose.closeAssistant()
+        }
+
+    @Test
+    fun nativeActionsCheckTheSongAndReadLocalFavoritesAtExecution() =
+        withModel(ExperienceChatClient { _, _, _ -> error("offline fixture") }) { model, songs ->
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            compose.waitUntil(10_000) { model.player.state.value.connected }
+            compose.runOnIdle { model.play(songs) }
+            compose.waitUntil(10_000) {
+                model.lyrics.value.document
+                    ?.lines
+                    ?.size == 2 && model.player.state.value.duration > 0
+            }
+
+            fun playAt(
+                index: Int,
+                position: Long,
+            ) {
+                compose.runOnIdle {
+                    if (model.player.state.value.id != songs[index].id) model.player.jump(index)
+                    model.player.pause()
+                }
+                compose.waitUntil(10_000) {
+                    model.player.state.value.id == songs[index].id && !model.player.state.value.playing && model.player.state.value.duration > 0 &&
+                        model.lyrics.value.songId == songs[index].id && model.lyrics.value.document != null
+                }
+                compose.runOnIdle { model.player.seek(position) }
+                compose.waitUntil(10_000) {
+                    runBlocking { withContext(Dispatchers.Main) { model.player.currentPosition(songs[index].id) } } == position
+                }
+            }
+
+            fun playback(
+                action: String,
+                origin: ExperienceChatContext? = null,
+            ): ExperienceChatReceipt =
+                runBlocking {
+                    withContext(Dispatchers.Main) {
+                        val runtime = model.experienceRuntime
+                        runtime.execute("playback_action", JSONObject().put("action", action), origin ?: runtime.context())
+                    }
+                }
+
+            fun replayTo(position: Long) {
+                val result = playback(REPLAY_CURRENT_LINE)
+                assertEquals("line_replayed", result.code)
+                assertEquals(position, result.body.getLong("positionMs"))
+                assertEquals(false, result.body.getBoolean("playRequested"))
+                compose.waitUntil(10_000) {
+                    !model.player.state.value.playing && runBlocking { withContext(Dispatchers.Main) { model.player.currentPosition() } } == position
+                }
+            }
+
+            playAt(0, 1_500)
+            replayTo(1_000L)
+            playAt(0, 600)
+            replayTo(200L)
+            val old = runBlocking { withContext(Dispatchers.Main) { model.experienceRuntime.context() } }
+
+            playAt(1, 1_500)
+            assertEquals("stale_song", playback(REPLAY_CURRENT_LINE, old).code)
+            replayTo(900L)
+
+            playAt(2, 1_500)
+            assertEquals("no_timed_lyric_line", playback(REPLAY_CURRENT_LINE).code)
+            assertEquals(1_500L, runBlocking { withContext(Dispatchers.Main) { model.player.currentPosition() } })
+            assertEquals("local_favorites_empty", playback(SHUFFLE_LOCAL_FAVORITES).code)
+            assertEquals(songs.map { it.id }, model.player.state.value.queue)
+
+            model.repository.db.favorite(songs[1].id, true)
+            model.repository.reload()
+            assertEquals("local_shuffle_started", playback(SHUFFLE_LOCAL_FAVORITES).code)
+            compose.waitUntil(10_000) { model.player.state.value.queue == listOf(songs[1].id) && model.player.state.value.shuffle }
+        }
+
+    private fun openAssistant(page: String) {
+        compose.onNodeWithTag("experience-open").performClick()
+        compose.onNodeWithTag("experience-page").assertTextEquals(page)
+    }
+
+    private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.closeAssistant() = onNodeWithTag("experience-close").performClick()
+
+    private fun send(message: String) {
+        compose.onNodeWithTag("experience-input").performTextReplacement(message)
+        compose.onNodeWithContentDescription("发送").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("等你继续调整。").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("停止回复").fetchSemanticsNodes().isEmpty() }
+    }
+
+    private fun withModel(
+        client: ExperienceChatClient,
+        test: (AmiViewModel, List<Song>) -> Unit,
+    ) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext.applicationContext as AmiApplication
+        val repo = app.repository
+        val audio = File.createTempFile("experience-test-", ".wav", app.cacheDir)
+        val fixture = Uri.parse("content://com.longzhousz.ami.test.fixtures/document/album.wav")
+        app.contentResolver.openInputStream(fixture)!!.use { input -> audio.outputStream().use { input.copyTo(it) } }
+        val songs =
+            listOf("[00:00.200]First\n[00:01.000]Second", "[00:00.400]First\n[00:00.900]Second", "Untimed").mapIndexed { index, lyrics ->
+                Song("experience-test-$index", Uri.fromFile(audio).toString(), folder = "experience-test", title = "Agent fixture $index", album = "Agent fixture album", duration = 6_000, lyrics = lyrics)
+            }
+        val addedKey = !repo.secrets.configured()
+        val owner = ViewModelStore()
+        var raw: ByteArray? = null
+        var activeModel: AmiViewModel? = null
+        try {
+            if (addedKey) repo.secrets.save("fixture-key")
+            songs.forEach(repo.db::upsert)
+            repo.load()
+            repo.reload()
+            instrumentation.runOnMainSync {
+                activeModel =
+                    AmiViewModel(
+                        app,
+                        { repo, catalog -> TranslationClient(repo, catalog) },
+                        experienceChatClient = client,
+                        readExperienceKey = { "fixture-key" },
+                        experienceStore = ExperienceStore({ raw }, { raw = it }),
+                    )
+                owner.put("experience-test", checkNotNull(activeModel))
+            }
+            val model = checkNotNull(activeModel)
+            compose.waitUntil(10_000) { !repo.loading.value && model.experiences.state.value.ready }
+            test(model, songs)
+        } finally {
+            activeModel?.let { model ->
+                instrumentation.runOnMainSync {
+                    model.player.pause()
+                    songs.forEach { model.player.remove(it.id) }
+                    owner.clear()
+                }
+            }
+            songs.forEach { repo.db.remove(it.id) }
+            repo.reload()
+            audio.delete()
+            if (addedKey) repo.secrets.save("")
+        }
+    }
+
+    private class ScriptedModel : ExperienceChatClient {
+        override suspend fun complete(
+            apiKey: String,
+            messages: List<JSONObject>,
+            tools: List<JSONObject>,
+        ): ExperienceChatReply {
+            val turn = messages.last { it.optString("role") == "user" }.getString("content")
+            val result =
+                messages
+                    .last()
+                    .takeIf { it.optString("role") == "tool" }
+                    ?.getString("content")
+                    ?.let(::JSONObject)
+            val page = JSONObject(messages.first().getString("content").substringAfter("Current AMI page data:\n"))
+            if (turn == "把这份布局保存为练歌") {
+                if (result?.optString("code") == "experience_saved") return ExperienceChatReply("等你继续调整。")
+                return tool("save", "manage_experience", JSONObject().put("operation", "save").put("name", "练歌").put("revision", page.getLong("revision")))
+            }
+            val operations =
+                when {
+                    turn == "看看这个曲库" -> {
+                        return ExperienceChatReply("等你继续调整。")
+                    }
+
+                    result?.optString("code") == "layout_updated" -> {
+                        return ExperienceChatReply("等你继续调整。")
+                    }
+
+                    turn == "把这个挪到时长下面" -> {
+                        val target = page.getString("selectedInstanceId")
+                        assertEquals("again", target)
+                        JSONArray().put(JSONObject().put("op", "move").put("id", target).put("afterId", "duration"))
+                    }
+
+                    turn.contains("搁在封面底下") && result == null -> {
+                        return tool("catalog", "get_capabilities", JSONObject())
+                    }
+
+                    turn.contains("搁在封面底下") -> {
+                        assertTrue(
+                            result
+                                ?.getJSONObject("body")
+                                ?.getJSONArray("components")
+                                .toString()
+                                .contains("track_duration"),
+                        )
+                        JSONArray("""[{"op":"add","id":"duration","type":"track_duration","index":1},{"op":"add","id":"again","type":"action_button","properties":{"label":"再听这句"},"binding":"replay_current_line"}]""")
+                    }
+
+                    else -> {
+                        assertTrue(messages.any { it.optString("role") == "system" && it.optString("content").contains("Native receipts") && it.optString("content").contains("again") })
+                        JSONArray("""[{"op":"move","id":"again","index":0}]""")
+                    }
+                }
+            assertEquals("player", page.getString("page"))
+            val arguments =
+                JSONObject()
+                    .put("visit", page.getLong("visit"))
+                    .put("revision", page.getLong("revision"))
+                    .put("preview", false)
+                    .put("operations", operations)
+            return tool("edit", "edit_layout", arguments)
+        }
+
+        private fun tool(
+            id: String,
+            name: String,
+            arguments: JSONObject,
+        ) = ExperienceChatReply(toolCalls = listOf(ExperienceChatCall(id, name, arguments.toString())))
+    }
+}

@@ -69,7 +69,7 @@
     <string name="settings_translation_section" formatted="false">歌词与翻译</string>
     <string name="settings_netease_lyrics" formatted="false">网易云歌词</string>
     <string name="settings_saved_key" formatted="false">已加密保存 · 点击更换或删除</string>
-    <string name="settings_key_summary" formatted="false">用于翻译与获取官方模型列表</string>
+    <string name="settings_key_summary" formatted="false">用于 AMI 助手、翻译与获取官方模型列表</string>
     <string name="settings_model" formatted="false">翻译模型</string>
     <string name="settings_style" formatted="false">翻译风格</string>
     <string name="settings_style_summary" formatted="false">按顺序遵循你的表达偏好</string>

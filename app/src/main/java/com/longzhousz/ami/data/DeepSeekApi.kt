@@ -28,22 +28,48 @@ internal class DeepSeekHttpApi(
 ) : DeepSeekApi {
     private val closer = Dispatchers.IO.limitedParallelism(1)
 
-    override suspend fun models(apiKey: String) = request(apiKey, "/models", null)
+    override suspend fun models(apiKey: String) = translationRequest(apiKey, "/models", null)
 
     override suspend fun complete(
         apiKey: String,
         body: JSONObject,
     ): String =
-        JSONObject(request(apiKey, "/chat/completions", body))
-            .getJSONArray("choices")
-            .getJSONObject(0)
+        completionChoice(translationRequest(apiKey, "/chat/completions", body))
             .getJSONObject("message")
             .getString("content")
+
+    suspend fun chatChoice(
+        apiKey: String,
+        body: JSONObject,
+    ): JSONObject = completionChoice(request(apiKey, "/chat/completions", body, responseLimit = 64_000))
+
+    private fun completionChoice(raw: String): JSONObject = JSONObject(raw).getJSONArray("choices").getJSONObject(0)
+
+    private suspend fun translationRequest(
+        apiKey: String,
+        path: String,
+        body: JSONObject?,
+    ): String =
+        try {
+            request(apiKey, path, body, responseLimit = 2_000_000)
+        } catch (failure: DeepSeekHttpFailure) {
+            error(
+                when (val code = failure.status) {
+                    401, 403 -> "API Key 无效或没有权限，请检查后重新保存"
+                    402 -> "DeepSeek 余额不足"
+                    429 -> "请求过于频繁，请稍后再试"
+                    else -> "DeepSeek 请求失败（HTTP $code）"
+                },
+            )
+        } catch (_: DeepSeekResponseTooLarge) {
+            error("DeepSeek 响应过大")
+        }
 
     private suspend fun request(
         apiKey: String,
         path: String,
         body: JSONObject?,
+        responseLimit: Int,
     ): String =
         withContext(Dispatchers.IO) {
             val connection = openConnection(path)
@@ -51,7 +77,7 @@ internal class DeepSeekHttpApi(
                 val worker =
                     launch {
                         try {
-                            response.resume(read(connection, apiKey, body))
+                            response.resume(read(connection, apiKey, body, responseLimit))
                         } catch (
                             error: Exception,
                         ) {
@@ -72,6 +98,7 @@ internal class DeepSeekHttpApi(
         connection: HttpURLConnection,
         apiKey: String,
         body: JSONObject?,
+        responseLimit: Int,
     ): String {
         connection.connectTimeout = if (body == null) 5000 else 20000
         connection.readTimeout = if (body == null) 5000 else 90000
@@ -85,24 +112,23 @@ internal class DeepSeekHttpApi(
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         }
         val code = connection.responseCode
-        check(code in 200..299) {
-            when (code) {
-                401, 403 -> "API Key 无效或没有权限，请检查后重新保存"
-                402 -> "DeepSeek 余额不足"
-                429 -> "请求过于频繁，请稍后再试"
-                else -> "DeepSeek 请求失败（HTTP $code）"
-            }
-        }
+        if (code !in 200..299) throw DeepSeekHttpFailure(code)
         return connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
             val buffer = CharArray(4096)
             val result = StringBuilder()
             while (true) {
                 val n = reader.read(buffer)
                 if (n < 0) break
-                check(result.length + n <= 2_000_000) { "DeepSeek 响应过大" }
+                if (result.length + n > responseLimit) throw DeepSeekResponseTooLarge()
                 result.append(buffer, 0, n)
             }
             result.toString()
         }
     }
 }
+
+internal class DeepSeekHttpFailure(
+    val status: Int,
+) : IllegalStateException()
+
+internal class DeepSeekResponseTooLarge : IllegalStateException()

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="experience_library_default">打开普通曲库</string>
+    <string name="experience_library_local_albums">本地专辑</string>
+    <string name="experience_library_netease_albums">网易云收藏专辑</string>
+    <string name="experience_library_loading">正在读取专辑…</string>
+    <string name="experience_library_local_empty">还没有导入本地音乐</string>
+    <string name="experience_library_import">导入本地音乐</string>
+    <string name="experience_library_netease_signed_out">登录网易云后可以查看收藏专辑</string>
+    <string name="experience_library_netease_login">登录网易云</string>
+    <string name="experience_library_netease_error">暂时无法读取网易云收藏专辑</string>
+    <string name="experience_library_netease_empty">还没有收藏的网易云专辑</string>
+    <string name="experience_library_source_unavailable">这个专辑来源暂不可用</string>
+    <string name="experience_library_component_unavailable">这个组件暂不可用</string>
+    <string name="experience_library_action">快捷操作</string>
+    <string name="experience_library_select_component">选中并打开 AMI 助手</string>
+</resources>

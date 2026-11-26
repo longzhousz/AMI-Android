@@ -39,6 +39,7 @@
 | [数据库规范](./database-guidelines.md) | 手写 SQLite、迁移、事务、查询模式、数据不变量 | 已整理 |
 | [错误处理](./error-handling.md) | ErrorJournal、取消传播、账号隔离、失败回滚、诊断边界 | 已整理 |
 | [网易云个人曲库搜索](./online-library-search.md) | 搜索范围、分页和账号隔离 | 已整理 |
+| [应用内 Agent 体验](./ami-experiences.md) | 组件目录、工具回执、体验存储和播放动作 | 已整理 |
 | [质量规范](./quality-guidelines.md) | 架构边界、状态/UI 规则、异步规则、格式与静态检查、测试与交付流程 | 已整理 |
 | [日志规范](./logging-guidelines.md) | 错误日志 vs `android.util.Log`、允许/禁止记录的内容、StrictMode | 已整理 |
 

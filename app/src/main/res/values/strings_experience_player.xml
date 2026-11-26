@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="experience_player_action">快捷操作</string>
+    <string name="experience_player_component_unavailable">组件暂不可用</string>
+    <string name="experience_player_show_lyrics">查看歌词</string>
+    <string name="experience_player_track_duration">曲目时长 %1$s</string>
+    <string name="experience_player_cover">歌曲封面</string>
+    <string name="experience_player_lyrics">歌词</string>
+    <string name="experience_player_select_component">选中并打开 AMI 助手</string>
+</resources>

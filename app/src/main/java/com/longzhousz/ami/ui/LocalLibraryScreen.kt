@@ -66,6 +66,8 @@ internal fun LocalLibraryScreen(
     favorites: Boolean = false,
     showSourceSwitch: Boolean = true,
     active: Boolean = true,
+    experienceEntrySpace: Boolean = false,
+    onPresentation: (Boolean) -> Unit = {},
 ) {
     var visit by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -118,6 +120,8 @@ internal fun LocalLibraryScreen(
                         active = sceneActive,
                         favorites = favorites,
                         showSourceSwitch = showSourceSwitch,
+                        experienceEntrySpace = experienceEntrySpace,
+                        onPresentation = onPresentation,
                     )
                 }
             } else {
@@ -133,6 +137,7 @@ internal fun LocalLibraryScreen(
                     modifier = sceneModifier,
                     coverModifier = libraryCoverTransition(album.key, visibility),
                     active = sceneActive,
+                    experienceEntrySpace = experienceEntrySpace,
                 )
             }
         }
@@ -152,6 +157,7 @@ internal fun LocalAlbumDetail(
     modifier: Modifier = Modifier,
     coverModifier: Modifier = Modifier,
     active: Boolean = true,
+    experienceEntrySpace: Boolean = false,
 ) {
     val canReorder = album.songs.size >= 3
     var reorder by remember(album.key, canReorder) { mutableStateOf(false) }
@@ -168,6 +174,7 @@ internal fun LocalAlbumDetail(
         coverModifier = coverModifier,
         trackListModifier = Modifier.testTag("local-album-tracks"),
         active = active,
+        experienceEntrySpace = experienceEntrySpace,
         actions = {
             if (canReorder) {
                 TextButton({ reorder = true }, enabled = active) {
@@ -220,8 +227,13 @@ private fun LocalLibraryHome(
     active: Boolean,
     favorites: Boolean,
     showSourceSwitch: Boolean,
+    experienceEntrySpace: Boolean,
+    onPresentation: (Boolean) -> Unit,
 ) {
     var mode by rememberSaveable { mutableIntStateOf(if (favorites) 1 else 0) }
+    LaunchedEffect(active, mode) {
+        if (active) onPresentation(mode == 0)
+    }
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var requestSearchFocus by remember { mutableStateOf(false) }
     val density = LocalDensity.current
@@ -321,6 +333,7 @@ private fun LocalLibraryHome(
                         searchExpanded,
                         showSourceSwitch,
                         onCloud,
+                        experienceEntrySpace,
                         onSearchToggle = {
                             searchExpanded = !searchExpanded
                             if (searchExpanded) {
@@ -353,9 +366,13 @@ private fun LocalLibraryHome(
     searchExpanded: Boolean,
     showSourceSwitch: Boolean,
     onCloud: () -> Unit,
+    experienceEntrySpace: Boolean,
     onSearchToggle: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().padding(end = if (experienceEntrySpace) LibraryExperienceEntryWidth else 0.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         if (showSourceSwitch) LibrarySourceSwitch(true, {}, onCloud)
         Spacer(Modifier.weight(1f))
         ActionIcon(

@@ -6,7 +6,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.longzhousz.ami.core.CloudTrack
 import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.experience.ExperienceCatalog
 import com.longzhousz.ami.core.isCloudSong
+import com.longzhousz.ami.data.DeepSeekExperienceChatClient
+import com.longzhousz.ami.data.ExperienceChatClient
+import com.longzhousz.ami.data.ExperienceStore
 import com.longzhousz.ami.data.LibraryRepository
 import com.longzhousz.ami.data.TranslationClient
 import com.longzhousz.ami.data.TranslationModelCatalog
@@ -17,6 +21,9 @@ class AmiViewModel internal constructor(
     app: Application,
     clientFactory: (LibraryRepository, TranslationModelCatalog) -> TranslationClient,
     catalogFactory: (LibraryRepository) -> TranslationModelCatalog = { TranslationModelCatalog(it) },
+    experienceChatClient: ExperienceChatClient = DeepSeekExperienceChatClient(),
+    readExperienceKey: (suspend () -> String?)? = null,
+    experienceStore: ExperienceStore? = null,
 ) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, { repository, models -> TranslationClient(repository, models) })
 
@@ -29,6 +36,11 @@ class AmiViewModel internal constructor(
     val playback = PlaybackStateHolder(app, repository, viewModelScope, ::showMessage, clientFactory, catalogFactory)
     val online = OnlineStateHolder(repository, viewModelScope, playback, ::showMessage)
     val library = LibraryStateHolder(app, repository, viewModelScope, playback, online, ::showMessage, ::restoreSettings)
+    private val experienceCatalog = ExperienceCatalog(includeTrackDuration = BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "assistantTest")
+    internal val experiences = ExperienceStateHolder(viewModelScope, experienceCatalog, experienceStore ?: ExperienceStore(app))
+    internal val experienceRuntime = ExperienceRuntime(this, experienceCatalog, viewModelScope)
+    internal val experienceChat =
+        ExperienceChatHolder(viewModelScope, experienceChatClient, readExperienceKey ?: { repository.secrets.read() }, experienceRuntime)
     val player get() = playback.player
     val playerSelection get() = playback.playerSelection
     val lyrics get() = playback.lyrics
@@ -123,13 +135,31 @@ class AmiViewModel internal constructor(
         songs: List<Song>,
         index: Int = 0,
     ) {
+        prepareLocalPlayback()
+        playback.act("player.play") { player.play(songs, index) }
+    }
+
+    internal fun shuffleLocalFavorites(
+        songs: List<Song>,
+        index: Int,
+    ): Boolean =
+        playback.tryAction("player.play") {
+            if (!player.canStartShuffle()) {
+                false
+            } else {
+                prepareLocalPlayback()
+                player.shuffle(songs, index)
+                true
+            }
+        }
+
+    private fun prepareLocalPlayback() {
         online.cancelCloudPreparation()
         cloud.stopRadio()
         repository.prefs
             .edit()
             .putBoolean("phoneFollowing", false)
             .apply()
-        playback.act("player.play") { player.play(songs, index) }
     }
 
     fun favorite(song: Song) {

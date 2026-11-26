@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
@@ -918,6 +919,67 @@ class OnlineLibraryTest {
             assertEquals(0, playlistsRetried)
         }
         compose.onAllNodesWithText("重试歌单").assertCountEquals(0)
+    }
+
+    @Test fun externallyOpenedAlbumReturnsToItsCallerAndExpiresWithItsAccount() {
+        val shelf = library()
+        val album = shelf.collections.first { it.key == "album:201" }
+        val albumSession = cloud.likes.value.session
+        var state by mutableStateOf(CloudLibraryState(shelf, albumsLoaded = true, session = albumSession))
+        var opened by mutableStateOf<CloudPlaylist?>(album)
+        var visibleDetail: String? = null
+        var closeCount = 0
+        var refreshes = 0
+        compose.setContent {
+            AmiTheme("light") {
+                Surface {
+                    val request = opened
+                    if (request == null) {
+                        Text("自定义唱片架")
+                    } else {
+                        OnlineLibraryContent(
+                            cloud,
+                            state,
+                            false,
+                            null,
+                            onRefresh = { refreshes++ },
+                            onPlay = { _, _ -> },
+                            onLogin = {},
+                            refreshRequest = 7,
+                            openedAlbum = request,
+                            openedAlbumSession = albumSession,
+                            onDetailChanged = { visibleDetail = it },
+                            onCloseOpenedAlbum = {
+                                closeCount++
+                                opened = null
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        compose.waitUntil(10000) { visible("专辑曲目 01") }
+        compose.runOnIdle {
+            assertEquals(album.key, visibleDetail)
+            assertEquals(0, refreshes)
+        }
+        compose.onNodeWithContentDescription("返回曲库").performClick()
+        compose.onNodeWithText("自定义唱片架").assertIsDisplayed()
+        compose.runOnIdle {
+            assertNull(visibleDetail)
+            assertEquals(1, closeCount)
+        }
+
+        runBlocking { cloud.login("MUSIC_U=qa-only-second-session") }
+        val newAccountAlbum = album.copy(title = "另一个账号收藏的唱片")
+        compose.runOnIdle {
+            state = CloudLibraryState(CloudLibrary(listOf(newAccountAlbum)), albumsLoaded = true, session = cloud.likes.value.session)
+            opened = album
+        }
+        compose.onNodeWithText("自定义唱片架").assertIsDisplayed()
+        compose.onNodeWithTag("online-tracks").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(2, closeCount) }
     }
 
     @Test fun heartsWriteTheFirstPartyAccountAndAnotherClientReadsTheSameResult() =

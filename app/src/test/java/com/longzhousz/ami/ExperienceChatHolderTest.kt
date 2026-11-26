@@ -1,0 +1,589 @@
+package com.longzhousz.ami
+
+import com.longzhousz.ami.data.ExperienceChatCall
+import com.longzhousz.ami.data.ExperienceChatClient
+import com.longzhousz.ami.data.ExperienceChatCode
+import com.longzhousz.ami.data.ExperienceChatReply
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+
+class ExperienceChatHolderTest {
+    @Test
+    fun readsEditsAndBuildsTheNextTurnFromNativeReferences() =
+        runBlocking {
+            val origins = mutableListOf<ExperienceChatContext>()
+            val host =
+                TestHost { name, _, from ->
+                    origins += from
+                    if (name == "inspect_page") {
+                        ExperienceChatReceipt("page", JSONObject().put("privateFixture", "query-payload"))
+                    } else {
+                        ExperienceChatReceipt(
+                            "layout_applied",
+                            JSONObject()
+                                .put("revision", 9)
+                                .put("instances", JSONArray().put(JSONObject().put("id", "replay-1")))
+                                .put("editableInstances", JSONArray().put(JSONObject().put("id", "replay-1").put("type", "action_button")))
+                                .put("addedInstanceIds", JSONArray().put("replay-1"))
+                                .put("privateFixture", "write-payload"),
+                        )
+                    }
+                }
+            val origin = host.origin
+            val client =
+                ScriptedClient(
+                    calls(call("read", "inspect_page")),
+                    calls(call("write", "edit_layout", """{"revision":8}"""), content = "Preparing the edit"),
+                    ExperienceChatReply("You can move the button again."),
+                    ExperienceChatReply("Which position would you like?"),
+                )
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+            holder.send("Add a replay button.")
+            host.origin = origin.copy(pageVisit = 91, info = JSONObject().put("page", "library"))
+            holder.awaitIdle()
+
+            assertEquals(listOf(origin, origin), origins)
+            assertEquals(1, host.contextReads)
+            assertTrue(
+                client.requests
+                    .first()
+                    .first()
+                    .getString("content")
+                    .contains("player"),
+            )
+            assertFalse(
+                client.requests
+                    .first()
+                    .toString()
+                    .contains("playbackRevision"),
+            )
+            assertFalse(
+                client.requests
+                    .first()
+                    .toString()
+                    .contains("lyricLineStart"),
+            )
+            assertFalse(
+                client.requests
+                    .first()
+                    .toString()
+                    .contains("accountSession"),
+            )
+            assertFalse(
+                client.requests
+                    .first()
+                    .toString()
+                    .contains("pageVisit"),
+            )
+            assertFalse(
+                client.requests
+                    .first()
+                    .toString()
+                    .contains("fixture-key"),
+            )
+            assertEquals(
+                "function",
+                client.tools
+                    .first()
+                    .first()
+                    .getString("type"),
+            )
+            assertEquals(
+                "object",
+                client.tools
+                    .first()
+                    .first()
+                    .getJSONObject("function")
+                    .getJSONObject("parameters")
+                    .getString("type"),
+            )
+
+            val activeRound = client.requests[2].takeLast(4)
+            assertEquals(listOf("assistant", "tool", "assistant", "tool"), activeRound.map { it.getString("role") })
+            assertEquals("Preparing the edit", activeRound[2].getString("content"))
+            assertEquals("write", activeRound[2].getJSONArray("tool_calls").getJSONObject(0).getString("id"))
+            assertEquals("read", activeRound[1].getString("tool_call_id"))
+            assertEquals("write", activeRound[3].getString("tool_call_id"))
+            assertEquals("query-payload", toolResult(activeRound[1]).getJSONObject("body").getString("privateFixture"))
+            assertEquals(listOf("layout_applied"), holder.receiptCodes())
+            assertFalse(
+                holder.state.value.messages
+                    .toString()
+                    .contains("write-payload"),
+            )
+
+            holder.send("Move the button from just now.")
+            holder.awaitIdle()
+            val nextRequest = client.requests.last().toString()
+            assertTrue(nextRequest.contains("library"))
+            assertTrue(nextRequest.contains("replay-1"))
+            val receiptHistory =
+                client.requests
+                    .last()
+                    .map { it.getString("content") }
+                    .first { it.startsWith("Native receipts") }
+            assertTrue(receiptHistory.contains(""""addedInstanceIds":["replay-1"]"""))
+            assertTrue(receiptHistory.contains(""""editableInstances":"""))
+            assertTrue(nextRequest.contains("Add a replay button."))
+            assertFalse(nextRequest.contains("query-payload"))
+            assertFalse(nextRequest.contains("write-payload"))
+            assertEquals(
+                ExperienceChatCode.NO_OPERATION,
+                holder.state.value.messages
+                    .last()
+                    .code,
+            )
+        }
+
+    @Test
+    fun aSentTurnKeepsItsOwnComponentSelectionWhenTheUserSelectsAnotherInstance() =
+        runBlocking {
+            val capture = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val seen = mutableListOf<ExperienceChatContext>()
+            val host =
+                TestHost { _, _, origin ->
+                    seen += origin
+                    ExperienceChatReceipt("layout_updated")
+                }
+            val original = host.origin.copy(info = JSONObject().put("selectedInstanceId", "cover"), selectedInstanceId = "cover")
+            host.origin = original
+            var round = 0
+            val client =
+                ExperienceChatClient { _, messages, _ ->
+                    when (++round) {
+                        1 -> {
+                            assertTrue(messages.first().getString("content").contains(""""selectedInstanceId":"cover""""))
+                            capture.complete(Unit)
+                            release.await()
+                            calls(call("edit-cover", "edit_layout", """{"id":"cover"}"""))
+                        }
+
+                        2 -> {
+                            ExperienceChatReply("封面已调整。")
+                        }
+
+                        else -> {
+                            assertTrue(messages.first().getString("content").contains(""""selectedInstanceId":"lyrics""""))
+                            ExperienceChatReply("当前选中歌词。")
+                        }
+                    }
+                }
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+            holder.send("把这一块缩小")
+            try {
+                withTimeout(5_000) { capture.await() }
+                host.origin = original.copy(info = JSONObject().put("selectedInstanceId", "lyrics"), selectedInstanceId = "lyrics")
+            } finally {
+                release.complete(Unit)
+            }
+            holder.awaitIdle()
+            assertEquals(listOf(original), seen)
+            holder.send("这是什么")
+            holder.awaitIdle()
+            assertEquals(3, round)
+        }
+
+    @Test
+    fun repeatedIdsAndIdenticalMutationsRunOnceAndNewQueriesCanReread() =
+        runBlocking {
+            val executed = mutableListOf<String>()
+            val host =
+                TestHost { name, _, _ ->
+                    executed += name
+                    ExperienceChatReceipt(name)
+                }
+            val write = call("write", "edit_layout", """{"id":"button","options":{"height":2,"width":1}}""")
+            val client =
+                ScriptedClient(
+                    calls(call("read", "inspect_page"), write, write),
+                    calls(
+                        call("fresh-write", "edit_layout", """{ "options": { "width":1, "height":2 }, "id":"button" }"""),
+                        call("fresh-read", "inspect_page"),
+                        call("write", "edit_layout", """{"id":"different"}"""),
+                    ),
+                    ExperienceChatReply("The layout details are ready."),
+                )
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+            holder.send("Edit the layout.")
+            holder.awaitIdle()
+
+            assertEquals(listOf("inspect_page", "edit_layout", "inspect_page"), executed)
+            assertEquals(listOf("edit_layout"), holder.receiptCodes())
+            val firstResults = client.requests[1].takeLast(3)
+            assertEquals(listOf("read", "write", "write"), firstResults.map { it.getString("tool_call_id") })
+            val nextResults = client.requests[2].takeLast(3)
+            assertEquals(listOf("edit_layout", "inspect_page", ExperienceChatCode.CALL_CONFLICT), nextResults.map { toolResult(it).getString("code") })
+        }
+
+    @Test
+    fun aNetworkFailureKeepsOnlyVerifiedNativeResults() =
+        runBlocking {
+            var requests = 0
+            var applied = false
+            val client =
+                ExperienceChatClient { _, _, _ ->
+                    if (++requests == 1) calls(call("write", "edit_layout"), content = "Unconfirmed intermediate text") else throw IOException("private response")
+                }
+            val host =
+                TestHost { _, _, _ ->
+                    applied = true
+                    ExperienceChatReceipt("layout_applied")
+                }
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+            holder.send("Apply this change.")
+            holder.awaitIdle()
+
+            assertTrue(applied)
+            assertEquals(listOf("layout_applied"), holder.receiptCodes())
+            assertEquals(
+                ExperienceChatCode.NETWORK_ERROR,
+                holder.state.value.messages
+                    .last()
+                    .code,
+            )
+            assertFalse(
+                holder.state.value.messages
+                    .any { it.kind == ExperienceChatMessageKind.ASSISTANT },
+            )
+            assertFalse(
+                holder.state.value.messages
+                    .toString()
+                    .contains("private response"),
+            )
+        }
+
+    @Test
+    fun cancellationStopsModelRequestsAndKeepsTheSessionUsable() =
+        runBlocking {
+            val entered = CompletableDeferred<Unit>()
+            val released = CompletableDeferred<Unit>()
+            var requests = 0
+            val client =
+                ExperienceChatClient { _, _, _ ->
+                    if (++requests == 1) {
+                        entered.complete(Unit)
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            released.complete(Unit)
+                        }
+                    }
+                    ExperienceChatReply("Hello again.")
+                }
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, TestHost())
+            holder.send("Read the page.")
+            withTimeout(5_000) { entered.await() }
+            holder.cancel()
+            holder.awaitIdle()
+
+            assertTrue(released.isCompleted)
+            assertEquals(
+                listOf(ExperienceChatMessageKind.USER),
+                holder.state.value.messages
+                    .map { it.kind },
+            )
+            holder.send("Hello.")
+            holder.awaitIdle()
+            assertEquals(2, requests)
+            assertEquals(
+                ExperienceChatCode.NO_OPERATION,
+                holder.state.value.messages
+                    .last()
+                    .code,
+            )
+        }
+
+    @Test
+    fun cancellationLeavesAnInProgressCommitAndItsReceiptIntact() =
+        runBlocking {
+            val entered = CompletableDeferred<Unit>()
+            val committed = CompletableDeferred<Unit>()
+            var writes = 0
+            val host =
+                TestHost { _, _, _ ->
+                    writes++
+                    entered.complete(Unit)
+                    committed.await()
+                    ExperienceChatReceipt("layout_applied")
+                }
+            val client = ScriptedClient(calls(call("first", "edit_layout"), call("second", "edit_layout", """{"id":"other"}""")))
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+            try {
+                holder.send("Apply changes.")
+                withTimeout(5_000) { entered.await() }
+                holder.cancel()
+                assertTrue(holder.state.value.running)
+            } finally {
+                committed.complete(Unit)
+            }
+            holder.awaitIdle()
+
+            assertEquals(1, writes)
+            assertEquals(1, client.requests.size)
+            assertEquals(listOf("layout_applied"), holder.receiptCodes())
+            assertEquals(
+                "layout_applied",
+                holder.state.value.messages
+                    .last()
+                    .code,
+            )
+        }
+
+    @Test
+    fun cancellationDuringDataPreparationPreventsCommit() =
+        runBlocking {
+            val entered = CompletableDeferred<Unit>()
+            val host =
+                object : TestHost() {
+                    override suspend fun prepareMutation(
+                        name: String,
+                        arguments: JSONObject,
+                        origin: ExperienceChatContext,
+                    ): suspend () -> ExperienceChatReceipt {
+                        entered.complete(Unit)
+                        awaitCancellation()
+                    }
+                }
+            val client = ScriptedClient(calls(call("prepare", "edit_layout")))
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+            holder.send("Apply this change.")
+            withTimeout(5_000) { entered.await() }
+            holder.cancel()
+            holder.awaitIdle()
+
+            assertTrue(holder.receiptCodes().isEmpty())
+            assertEquals(1, client.requests.size)
+        }
+
+    @Test
+    fun unknownToolsAndInvalidArgumentsReturnFixedResultsWithoutDispatch() =
+        runBlocking {
+            val client =
+                ScriptedClient(
+                    calls(
+                        call("unknown", "sign_in"),
+                        call("broken", "edit_layout", "{}{}"),
+                        call("deep", "edit_layout", """{"n":${"[".repeat(25)}0${"]".repeat(25)}}"""),
+                    ),
+                    ExperienceChatReply("Which layout do you mean?"),
+                )
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, TestHost())
+            holder.send("Help with the layout.")
+            holder.awaitIdle()
+
+            val results = client.requests[1].takeLast(3).map { toolResult(it).getString("code") }
+            assertEquals(listOf(ExperienceChatCode.UNKNOWN_TOOL, ExperienceChatCode.INVALID_ARGUMENTS, ExperienceChatCode.INVALID_ARGUMENTS), results)
+            assertEquals(listOf(ExperienceChatCode.INVALID_ARGUMENTS, ExperienceChatCode.INVALID_ARGUMENTS), holder.receiptCodes())
+        }
+
+    @Test
+    fun roundAndCallLimitsKeepUnreportableBatchesFromRunning() =
+        runBlocking {
+            var requests = 0
+            var queries = 0
+            val host =
+                TestHost { _, _, _ ->
+                    queries++
+                    ExperienceChatReceipt("page")
+                }
+            val repeat = ExperienceChatClient { _, _, _ -> calls(call("${++requests}", "inspect_page")) }
+            val looping = ExperienceChatHolder(this, repeat, { "fixture-key" }, host)
+            looping.send("Look up the page.")
+            looping.awaitIdle()
+            assertEquals(7, requests)
+            assertEquals(6, queries)
+            assertEquals(
+                ExperienceChatCode.CHAT_LIMIT,
+                looping.state.value.messages
+                    .last()
+                    .code,
+            )
+
+            val batch = ScriptedClient(calls(*Array(17) { call("over-$it", "edit_layout") }))
+            val overloaded = ExperienceChatHolder(this, batch, { "fixture-key" }, TestHost())
+            overloaded.send("Change the page.")
+            overloaded.awaitIdle()
+            assertEquals(
+                ExperienceChatCode.CHAT_LIMIT,
+                overloaded.state.value.messages
+                    .last()
+                    .code,
+            )
+            assertTrue(overloaded.receiptCodes().isEmpty())
+        }
+
+    @Test
+    fun lengthBudgetRemovesWholeHistoryTurnsAndPreventsOversizedRequests() =
+        runBlocking {
+            val host = TestHost()
+            val text = "x".repeat(3_900)
+            val reply = "y".repeat(3_900)
+            val client = ScriptedClient(*Array(10) { ExperienceChatReply("$it$reply") })
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+            repeat(10) {
+                holder.send("$it$text")
+                holder.awaitIdle()
+            }
+            val history =
+                client.requests
+                    .last()
+                    .drop(1)
+                    .dropLast(1)
+            assertTrue(history.size in 2..14)
+            assertEquals(0, history.size % 2)
+            assertEquals(
+                "9",
+                client.requests
+                    .last()
+                    .last()
+                    .getString("content")
+                    .take(1),
+            )
+            for ((user, answer) in history.chunked(2)) {
+                assertEquals("user", user.getString("role"))
+                assertEquals("assistant", answer.getString("role"))
+                assertEquals(user.getString("content").take(1), answer.getString("content").take(1))
+            }
+            holder.send("z".repeat(4_001))
+            holder.awaitIdle()
+            assertEquals(
+                ExperienceChatCode.INPUT_TOO_LONG,
+                holder.state.value.messages
+                    .last()
+                    .code,
+            )
+            host.origin = host.origin.copy(info = JSONObject().put("huge", "z".repeat(64_001)))
+            holder.send("Look at the page.")
+            holder.awaitIdle()
+            assertEquals(
+                ExperienceChatCode.CHAT_LIMIT,
+                holder.state.value.messages
+                    .last()
+                    .code,
+            )
+            assertEquals(10, client.requests.size)
+        }
+
+    @Test
+    fun accountChangesDropPreviousProviderHistory() =
+        runBlocking {
+            val host = TestHost()
+            val client = ScriptedClient(ExperienceChatReply("First account answer."), ExperienceChatReply("Second account answer."))
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+            holder.send("First account question.")
+            holder.awaitIdle()
+            host.origin = host.origin.copy(accountSession = host.origin.accountSession + 1)
+            holder.send("Second account question.")
+            holder.awaitIdle()
+
+            assertEquals(listOf("system", "user"), client.requests[1].map { it.getString("role") })
+            assertEquals("Second account question.", client.requests[1].last().getString("content"))
+        }
+
+    @Test
+    fun missingAndUnreadableKeysUseFixedStatusesWithoutCallingTheProvider() =
+        runBlocking {
+            val client = ScriptedClient()
+            val withoutKey = ExperienceChatHolder(this, client, { null }, TestHost())
+            withoutKey.send("Hello.")
+            withoutKey.awaitIdle()
+            assertEquals(
+                ExperienceChatCode.MISSING_KEY,
+                withoutKey.state.value.messages
+                    .last()
+                    .code,
+            )
+
+            val unreadable = ExperienceChatHolder(this, client, { throw IOException("private detail") }, TestHost())
+            unreadable.send("Hello.")
+            unreadable.awaitIdle()
+            assertEquals(
+                ExperienceChatCode.KEY_UNAVAILABLE,
+                unreadable.state.value.messages
+                    .last()
+                    .code,
+            )
+            assertFalse(
+                unreadable.state.value.messages
+                    .toString()
+                    .contains("private detail"),
+            )
+            assertTrue(client.requests.isEmpty())
+        }
+
+    private suspend fun ExperienceChatHolder.awaitIdle() {
+        withTimeout(5_000) { state.first { !it.running } }
+    }
+
+    private fun ExperienceChatHolder.receiptCodes() =
+        state.value.messages
+            .filter { it.kind == ExperienceChatMessageKind.RECEIPT }
+            .map { it.code }
+
+    private fun toolResult(message: JSONObject) = JSONObject(message.getString("content"))
+
+    private fun calls(
+        vararg calls: ExperienceChatCall,
+        content: String? = null,
+    ) = ExperienceChatReply(content, calls.toList())
+
+    private fun call(
+        id: String,
+        name: String,
+        arguments: String = "{}",
+    ) = ExperienceChatCall(id, name, arguments)
+
+    private class ScriptedClient(
+        vararg replies: ExperienceChatReply,
+    ) : ExperienceChatClient {
+        private val replies = ArrayDeque(replies.toList())
+        val requests = mutableListOf<List<JSONObject>>()
+        val tools = mutableListOf<List<JSONObject>>()
+
+        override suspend fun complete(
+            apiKey: String,
+            messages: List<JSONObject>,
+            tools: List<JSONObject>,
+        ): ExperienceChatReply {
+            assertEquals("fixture-key", apiKey)
+            requests += messages.toList()
+            this.tools += tools.toList()
+            return replies.removeFirst()
+        }
+    }
+
+    private open class TestHost(
+        private val run: suspend (String, JSONObject, ExperienceChatContext) -> ExperienceChatReceipt = { _, _, _ -> error("Unexpected tool execution") },
+    ) : ExperienceChatHost {
+        var origin = ExperienceChatContext(43, 81, JSONObject().put("page", "player"), playbackRevision = 934, lyricLineStart = 12_342)
+        var contextReads = 0
+
+        override val tools =
+            listOf(
+                ExperienceChatTool("inspect_page", "Read the current page", JSONObject().put("type", "object")),
+                ExperienceChatTool("edit_layout", "Edit the current page", JSONObject().put("type", "object"), mutation = true),
+            )
+
+        override fun context(): ExperienceChatContext {
+            contextReads++
+            return origin
+        }
+
+        override suspend fun execute(
+            name: String,
+            arguments: JSONObject,
+            origin: ExperienceChatContext,
+        ) = run(name, arguments, origin)
+    }
+}

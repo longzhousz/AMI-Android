@@ -33,11 +33,12 @@ internal enum class SettingsSection(
 internal fun SettingsMenu(
     section: SettingsSection,
     onBack: () -> Unit,
+    experienceEntrySpace: Boolean = false,
     content: LazyListScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize().testTag("settings-${section.name.lowercase(java.util.Locale.ROOT)}")) {
         if (section != SettingsSection.HOME) {
-            Row(Modifier.fillMaxWidth().padding(start = if (section == SettingsSection.HOME) 28.dp else 8.dp, end = 24.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = if (experienceEntrySpace) 64.dp else 24.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (section != SettingsSection.HOME) {
                     ActionIcon(Icons.Rounded.ArrowBack, stringResource(R.string.settings_back), onBack)
                     Spacer(Modifier.width(8.dp))
@@ -47,7 +48,13 @@ internal fun SettingsMenu(
         }
         LazyColumn(
             Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = if (section == SettingsSection.HOME) 12.dp else 0.dp, bottom = 30.dp),
+            contentPadding =
+                PaddingValues(
+                    start = 24.dp,
+                    end = 24.dp,
+                    top = if (section == SettingsSection.HOME) (if (experienceEntrySpace) 64.dp else 12.dp) else 0.dp,
+                    bottom = 30.dp,
+                ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             content = content,
         )

@@ -31,6 +31,7 @@ internal fun LibraryCollectionDetail(
     trackListModifier: Modifier = Modifier,
     active: Boolean = true,
     padStatusBar: Boolean = true,
+    experienceEntrySpace: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
     tracks: LazyListScope.() -> Unit,
 ) {
@@ -40,7 +41,7 @@ internal fun LibraryCollectionDetail(
             Modifier
                 .fillMaxWidth()
                 .then(if (padStatusBar) Modifier.statusBarsPadding().padding(top = 12.dp) else Modifier)
-                .padding(start = 8.dp, end = 24.dp, bottom = 12.dp)
+                .padding(start = 8.dp, end = 24.dp + if (experienceEntrySpace) LibraryExperienceEntryWidth else 0.dp, bottom = 12.dp)
                 .testTag("collection-toolbar"),
             verticalAlignment = Alignment.CenterVertically,
         ) {

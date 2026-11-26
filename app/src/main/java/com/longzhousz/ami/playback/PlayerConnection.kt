@@ -58,12 +58,17 @@ class PlayerConnection(
     private val future = MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync()
     private var controller: MediaController? = null
     private var queue: List<String> = emptyList()
+    internal var mediaRevision = 0L
+        private set
     private val listener =
         object : Player.Listener {
             override fun onEvents(
                 player: Player,
                 events: Player.Events,
-            ) = update(events.contains(Player.EVENT_TIMELINE_CHANGED))
+            ) {
+                if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) mediaRevision++
+                update(events.contains(Player.EVENT_TIMELINE_CHANGED))
+            }
         }
 
     init {
@@ -111,6 +116,27 @@ class PlayerConnection(
         songs: List<Song>,
         index: Int = 0,
         radio: Boolean = false,
+    ) = playQueue(songs, index, radio, null)
+
+    internal fun canStartShuffle(): Boolean =
+        controller?.let {
+            it.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) &&
+                it.isCommandAvailable(Player.COMMAND_PREPARE) &&
+                it.isCommandAvailable(Player.COMMAND_PLAY_PAUSE) &&
+                it.isCommandAvailable(Player.COMMAND_SET_SHUFFLE_MODE) &&
+                it.isCommandAvailable(Player.COMMAND_SET_REPEAT_MODE)
+        } == true
+
+    internal fun shuffle(
+        songs: List<Song>,
+        index: Int,
+    ) = playQueue(songs, index, radio = false, requestedMode = PlayMode.Shuffle)
+
+    private fun playQueue(
+        songs: List<Song>,
+        index: Int,
+        radio: Boolean,
+        requestedMode: PlayMode?,
     ) {
         val c = controller ?: error("播放服务正在连接，请稍后再试")
         require(songs.isNotEmpty() && index in songs.indices)
@@ -132,6 +158,7 @@ class PlayerConnection(
             c.setMediaItems(items, index, 0)
             c.prepare()
         }
+        if (requestedMode != null) mode(requestedMode)
         c.play()
     }
 
@@ -164,6 +191,24 @@ class PlayerConnection(
     fun seek(ms: Long) {
         controller?.seekTo(ms.coerceAtLeast(0))
     }
+
+    internal fun positionForReplay(id: String): Long? = seekableController(id)?.currentPosition
+
+    internal fun replay(
+        id: String,
+        position: Long,
+    ): Boolean {
+        val c = seekableController(id) ?: return false
+        if (position < 0 || position >= c.duration) return false
+        c.seekTo(position)
+        return true
+    }
+
+    private fun seekableController(id: String): MediaController? =
+        controller?.takeIf {
+            it.currentMediaItem?.mediaId == id && it.playerError == null && it.isCurrentMediaItemSeekable &&
+                it.duration > 0 && it.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+        }
 
     // Only player events publish structural state. Visible progress/lyrics read the controller's
     // locally interpolated clock; advancing time must not rebuild the queue or the library UI.
