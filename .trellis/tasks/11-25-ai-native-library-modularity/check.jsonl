@@ -1,0 +1,8 @@
+{"file":".trellis/spec/backend/index.md","reason":"定位本任务涉及的项目规范。"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"核对状态、资源开销及静态和行为检查。"}
+{"file":".trellis/spec/backend/error-handling.md","reason":"覆盖取消、重复请求、异步隔离和失败后的状态。"}
+{"file":".trellis/spec/backend/logging-guidelines.md","reason":"确认聊天、媒体、授权和模型资料的诊断边界。"}
+{"file":"docs/UI_DESIGN.md","reason":"核对全局对话可达性、音乐页面连续性、组合布局与读屏操作。"}
+{"file":"docs/PLAYBACK_FLOW.md","reason":"核对歌词时间轴、随机顺序、专辑曲序与账号队列恢复。"}
+{"file":"docs/AGENT_BRIDGE.md","reason":"核对即时动作和持久绑定的执行时机以及外部协议兼容。"}
+{"file":"docs/LOCAL_DEVELOPMENT.md","reason":"选择项目规定的 Wrapper、测试变体与专用设备。"}

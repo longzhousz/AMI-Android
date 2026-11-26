@@ -1,0 +1,9 @@
+{"file":".trellis/spec/backend/index.md","reason":"从当前项目约束出发，评估面向 Agent 的跨层重构。"}
+{"file":".trellis/spec/backend/directory-structure.md","reason":"查清模型客户端、音乐状态持有者、组件声明和 Compose 的现有落点。"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"沿用工程的只读状态、局部更新和交付检查。"}
+{"file":".trellis/spec/backend/error-handling.md","reason":"处理取消、晚到结果、失败恢复与账号隔离。"}
+{"file":"docs/UI_DESIGN.md","reason":"设计全局对话入口及组合页面的手势、可访问性和原生呈现。"}
+{"file":"docs/PLAYBACK_FLOW.md","reason":"核对歌词行跳转、当前曲目、播放队列和随机模式的行为。"}
+{"file":"docs/AGENT_BRIDGE.md","reason":"查现有可复用动作与外部调用方权限，确定内部模型工具的调用范围。"}
+{"file":"docs/ENGINEERING.md","reason":"约束组件状态、工具执行回执、取消和账户隔离的责任归属。"}
+{"file":"docs/PRODUCT_CONSTRAINTS.md","reason":"约束来源授权、用户数据、翻译和后台行为，详细数据不变量由设计文档指向原文。"}
