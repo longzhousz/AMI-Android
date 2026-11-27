@@ -32,3 +32,17 @@
 - 真机从默认播放页生成并保存 `Practice`。先后在两首无可用时间轴的本地歌曲点「Replay Line」，分别保持 37,880 ms 和 8,723 ms，应用显示缺少可跳转时间。之后从已登录账号的收藏专辑播放一首带时间轴的曲目，切回 `Practice` 点重听，实际从 9,055 ms 定位到 9,000 ms，保持暂停。冷启动后「我的体验」仍显示 `Practice` 和 `Record Shelf`。
 - 真机熄屏先进入 `Dozing`，随后进入 `Asleep`。媒体会话在熄屏时仍处于 `PLAYING`，切回暂停后核对播放位置累计推进 7,785 ms。
 - 检查及设备证据记录于 `artifacts/ai-experience-qa/save-authority-gradle.log`、`save-authority-android.log`、`save-refinement-first-approval.txt`、`save-refinement-second-approval.txt`、`save-refinement-offline-*`、`save-refinement-phone-shelf.txt` 和 `save-authority-phone-*`。手机记录只保留测试动作、固定界面状态与媒体会话状态。
+
+## 整页组件化 · 2026-11-27
+
+| 用例 | 本版验证 |
+| --- | --- |
+| A8 · 共用工具栏 | 登录夹具在浅色、深色下实测搜索、指南针和 AI 的触控框为 48 dp，间距为 8 dp，图标中线对齐，末端安全边距为 16 dp。截图核对单层玻璃。曲库与播放页的自定义快捷按钮使用同一组件，原有动作测试通过。 |
+| A9 · 来源和搜索 | Android 复验分别隐藏和恢复本地、网易云。使用登录夹具核对网易云会话标识保持一致，另用 JVM 注册第三来源后核对独立显隐。验证搜索收起、指南针移除和自定义本地专辑退场。 |
+| A10 · 入口与清空 | Android 回归覆盖无模型密钥的操作、播放不断、从只有 AI 的布局重新加入导航，并从「我的体验」取回默认。独立包用飞行模式和关闭 Wi-Fi 复验，冷启动继续显示左下角自定义图标和文案。 |
+| A11 · 迁移和回执 | JVM 覆盖 v1 组件标识、布局顺序、绑定和选中体验，验证新格式保存后能读回显式空布局。专用模拟器从测试版 58 同签名更新到 59，先前的「唱片架」「练歌」均能读回，原版安装信息一致。最终独立包使用真实 `deepseek-flash` 预览隐藏本地并移动 AI 到左下角，核对原生回执和实际界面，再取消预览恢复默认。 |
+
+- 完整 Gradle 检查通过。JVM 192 项和专用 API 36 模拟器 51 项定向用例通过。证据为 `artifacts/ai-experience-qa/ui-modularity-final-gates.log` 和 `ui-modularity-instrument.log`。
+- 工具栏浅、深色截图见 `artifacts/ai-experience-qa/ui-modularity-toolbar-light.png` 和 `ui-modularity-toolbar-dark.png`。最终独立包在 320 dp、1.5 倍字号和深色主题下完成离线恢复默认。设备及持久化证据见 `artifacts/ai-experience-qa/ui-modularity-v5*`、`ui-modularity-final-*` 和 `ui-modularity-only-ai.png`。
+- 独立包 `artifacts/AMI-Android-0.5.1-test-59.apk` 的包名为 `com.longzhousz.ami.assistanttest`，安装名为 **AMI Test**。APK SHA-256 为 `7b5a34774922795d08e948553232e59774478e642be02c5c4f9e8884faac5771`，开发签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
+- 本版真机、真实网易云账号、TalkBack、横屏及 2 倍字号留待复验。第三来源用例覆盖目录、布局和存储契约。来源切换栏沿用默认排列，体验当前可独立控制各来源的显隐。
