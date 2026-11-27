@@ -1,6 +1,6 @@
 # AMI 当前交接
 
-当前发布 **0.4.4 / versionCode 52**（`com.longzhousz.ami.musicpreview`，最低 Android 13）。开发分支 `codex/ai-native-library-modularity` 以 `origin/main@d421174` 为基线。助手测试版 **0.5.1-test / 59** 使用 `com.longzhousz.ami.assistanttest`，安装名 **AMI Test**，可与原版并存。
+当前发布 **0.4.4 / versionCode 52**（`com.longzhousz.ami.musicpreview`，最低 Android 13）。开发分支 `codex/ai-native-library-modularity` 以 `origin/main@d421174` 为基线。助手测试版 **0.5.2-test / 60** 使用 `com.longzhousz.ami.assistanttest`，安装名 **AMI Test**，可与原版并存。
 
 ## 当前方向
 
@@ -8,8 +8,8 @@ AMI 正在从本地播放器转为 agent-native。应用内对话可以发现和
 
 ## 验证范围
 
-`spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`、`assembleDebugAndroidTest` 和 `assembleAssistantTest` 通过。JVM 通过 192 项，专用 API 36 模拟器通过 51 项定向回归。新版覆盖本地与网易云显隐、登录夹具下的顶栏对齐、来源退场、播放连续性及旧体验升级。真机、TalkBack 和真实网易云账号留待本版复验。真机保存及锁屏播放证据来自 `0.5.0-test / 58`。详细结果与证据位置见 [助手实施与验证](../.trellis/tasks/11-25-ai-native-library-modularity/verification.md)。
+`spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`、`assembleDebugAndroidTest` 和 `assembleAssistantTest` 通过。JVM 通过 192 项，专用 API 36 模拟器此前通过 51 项定向回归；本轮另跑 3 项助手布局与上下文回归，全部通过。新版覆盖本地与网易云显隐、登录夹具下的顶栏对齐、来源退场、播放连续性及旧体验升级。真机、TalkBack 和真实网易云账号留待本版复验。真机保存及锁屏播放证据来自 `0.5.0-test / 58`。详细结果与证据位置见 [助手实施与验证](../.trellis/tasks/11-25-ai-native-library-modularity/verification.md)。
 
-安装包为 `artifacts/AMI-Android-0.5.1-test-59.apk`，SHA-256 为 `7b5a34774922795d08e948553232e59774478e642be02c5c4f9e8884faac5771`。测试包签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
+安装包为 `artifacts/AMI-Android-0.5.2-test-60.apk`，SHA-256 为 `b8dea21ea8128cbfb37b26976cce86572885a59da54ef92765b40afede891a3c`。测试包签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
 
 0.4.4 的发布说明、行为清单与验证数字保留在 [0.4.4 归档](archive/LOCAL_HANDOFF_0.4.4.md)；更早记录见 Git 历史。构建、真机与测试边界见 [本地开发](LOCAL_DEVELOPMENT.md)。
