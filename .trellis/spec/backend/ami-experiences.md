@@ -13,6 +13,8 @@
 - `ExperienceChatHost.context()` 在发送时捕获界面访问轮次、网易云会话和歌曲状态。`prepareMutation` 支持取消读取，完成准备后由短提交校验并发布回执。
 - `ExperienceStateHolder` 持有只读 `state`，通过 `edit`、`save`、`activate`、`undo`、`cancelPreview` 更新。Compose 从该状态渲染默认与自定义组件。手动编辑调用 `ExperienceRuntime.editLayoutInUi(page, operations, revision, preview)`，模型通过 `edit_layout` 调用同一个校验器。原生按钮通过 `ExperienceRuntime.onButton` 执行当前绑定。
 - 对话浮层可能在测量过程中构建历史列表。使用 `requestScrollToItem` 在下一次布局定位新消息，避免同步测量重入。
+- `AmiApp` 渲染唯一的 AI 入口。页面的 `LocalAssistantClearance` 来自入口实测大小，窄屏的备用行用于其他控件。入口位置独立于页面滚动和播放器动画。
+- `ami_assistant.properties.position` 继续接受原有五个值。各值以系统安全区为参照，`toolbar` 表示顶部居中。用 `configure` 改变固定坐标，组件的数组顺序供其他工具栏和内容控件使用。页面和长按目标继续从 `ExperienceRuntime.context()` 传给模型。
 
 ## 3. 请求和存储契约
 

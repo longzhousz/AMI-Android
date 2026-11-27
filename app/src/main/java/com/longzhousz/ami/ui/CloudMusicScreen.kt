@@ -108,7 +108,7 @@ import kotlinx.coroutines.launch
         offset = 0
     }
     Column(Modifier.fillMaxSize().testTag("cloud-page")) {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        LibrarySceneToolbar(minContentWidth = if (showingTracks && configured) 204.dp else 156.dp) {
             if (showingTracks) {
                 ActionIcon(Icons.Rounded.ArrowBack, "返回网易云歌单", {
                     selected = null

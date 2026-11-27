@@ -51,9 +51,7 @@ internal fun SettingsScreen(
     onListening: () -> Unit = {},
     onInstallUpdate: () -> Unit = {},
     settingsVisible: Boolean = true,
-    experienceEntrySpace: Boolean = false,
     layout: ExperienceLayout = ExperienceLayout(),
-    assistant: (@Composable () -> Unit)? = null,
 ) {
     val repo = model.repository
     val songs by repo.songs.collectAsStateWithLifecycle()
@@ -119,7 +117,7 @@ internal fun SettingsScreen(
     }
     AnimatedContent(selectedSection, transitionSpec = { AmiMotion.page(targetState != SettingsSection.HOME) }, label = "settings-section") { current ->
         if (current != SettingsSection.HOME && !current.visibleIn(layout)) return@AnimatedContent
-        SettingsMenu(current, { section = SettingsSection.HOME }, experienceEntrySpace, layout, assistant.takeIf { current == selectedSection }) {
+        SettingsMenu(current, { section = SettingsSection.HOME }) {
             when (current) {
                 SettingsSection.HOME -> {
                     if (showHome) {

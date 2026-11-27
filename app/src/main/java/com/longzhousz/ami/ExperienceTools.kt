@@ -20,7 +20,7 @@ internal val experienceTools =
             "edit_layout",
             "按最新 visit/revision 成组编辑。省略 area 编辑当前曲库或播放页的 editableInstances，新增自选唯一短 ID。" +
                 "area=shell 编辑 inspect_page 的有序 shell。用相同 id/type add 恢复内置控件。clear_optional 无 id，只保留助手。" +
-                "hide_source/show_source 的 id 是已登记来源。ami_assistant 可移动或配置 position/icon/label，label 空字符串恢复纯图标。" +
+                "hide_source/show_source 的 id 是已登记来源。用 configure 的 position 改变 ami_assistant 在所有页面的固定位置。icon 和 label 控制外观，空 label 恢复图标。" +
                 "add 默认追加。move 和 add 可用 beforeId、afterId 或从 0 开始的最终位置 index。configure 合并属性。" +
                 "对页面内容，replace 保留 ID，add 和 bind 可设点击动作，bind 的 null 清除绑定。预览请求用 preview=true。",
             objectSchema(

@@ -1,6 +1,9 @@
 package com.longzhousz.ami.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -28,12 +31,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -43,6 +53,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.ExperienceChatMessage
@@ -52,7 +64,6 @@ import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayoutState
 import com.longzhousz.ami.core.experience.ExperienceLimits
-import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.data.ExperienceChatCode
 
 internal val ExperienceLayoutState.writable: Boolean get() = ready && !readOnly
@@ -91,7 +102,6 @@ internal fun ExperienceEntry(
 @Composable
 internal fun ExperienceAssistantPanel(
     model: AmiViewModel,
-    page: ExperiencePage,
     onDismiss: () -> Unit,
 ) {
     val chat by model.experienceChat.state.collectAsStateWithLifecycle()
@@ -122,63 +132,100 @@ internal fun ExperienceAssistantPanel(
         runtime.clearManagementNotice()
         namingRevision = layout.revision
     }
-    val dismiss = {
+    val back = {
         when {
             editing -> editing = false
             manage -> manage = false
             else -> onDismiss()
         }
     }
-    val source = LocalGlassBackdrop.current
-    Dialog(dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+    val backdrop = (LocalGlassBackdrop.current as? GlassLayer)?.inPopup
+    Dialog(back, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        AssistantDialogSystemBars()
+        var panelBounds by remember { mutableStateOf<Rect?>(null) }
+        var actionsBounds by remember { mutableStateOf<Rect?>(null) }
+        val onOutsideTap by rememberUpdatedState(back)
+        CompositionLocalProvider(LocalGlassBackdrop provides backdrop, LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             BoxWithConstraints(
-                Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+                Modifier
+                    .fillMaxSize()
+                    // The dialog window fills the screen, including the space outside the bottom-aligned content.
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            val outside = panelBounds?.contains(down.position) == false && actionsBounds?.contains(down.position) == false
+                            if (outside && waitForUpOrCancellation() != null) onOutsideTap()
+                        }
+                    }.safeDrawingPadding()
+                    .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.BottomCenter,
             ) {
+                // Reclaim vertical margins before the IME can compress the text field.
+                val compact = maxHeight < 152.dp
                 val shape = RoundedCornerShape(28.dp)
                 Column(
-                    Modifier
-                        .widthIn(max = 560.dp)
-                        .fillMaxWidth()
-                        .height(minOf(maxHeight, 570.dp))
-                        .liquidGlass(shape, prominent = true, backdrop = (source as? GlassLayer)?.inPopup ?: source, forMenu = true)
-                        .clip(shape)
-                        .padding(horizontal = 16.dp)
-                        .testTag("experience-panel"),
+                    Modifier.padding(vertical = if (compact) 0.dp else 8.dp).widthIn(max = 560.dp).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.End,
                 ) {
-                    AssistantHeader(page, manage, editing, selected, { if (editing) editing = false else manage = !manage }, onDismiss)
-                    if (editing) {
-                        ExperienceLayoutEditor(
-                            layout,
-                            runtime.sourceNames,
-                            panelNotice,
-                            management.running,
-                            onEdit = { area, operations -> runtime.editLayoutInUi(area, operations, layout.revision) },
-                            Modifier.weight(1f),
-                        )
-                    } else if (manage) {
-                        ExperienceManager(
-                            layout,
-                            panelNotice,
-                            management.running,
-                            nameLayout,
-                            manageLayout,
-                            { editing = true },
-                            Modifier.weight(1f),
-                        )
-                    } else {
-                        AssistantHistory(chat, Modifier.weight(1f))
-                        ExperienceNotice(panelNotice)
-                        if (layout.hasUnsavedChanges) {
-                            PendingExperienceLayout(layout, !management.running, manageLayout) {
-                                if (layout.activeId == null) nameLayout() else manageLayout("save", null)
+                    AssistantActions(
+                        manage,
+                        editing,
+                        { manage = true },
+                        back,
+                        onDismiss,
+                        Modifier.onGloballyPositioned { actionsBounds = it.boundsInRoot() },
+                    )
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .height(570.dp)
+                            .testTag("experience-panel")
+                            .onGloballyPositioned { panelBounds = it.boundsInRoot() }
+                            .liquidGlass(shape, forMenu = true)
+                            .clip(shape)
+                            .padding(horizontal = 16.dp),
+                    ) {
+                        if (manage) {
+                            AssistantTitle(manage, editing, selected)
+                            if (editing) {
+                                ExperienceLayoutEditor(
+                                    layout,
+                                    runtime.sourceNames,
+                                    panelNotice,
+                                    management.running,
+                                    onEdit = { area, operations -> runtime.editLayoutInUi(area, operations, layout.revision) },
+                                    Modifier.weight(1f),
+                                )
+                            } else {
+                                ExperienceManager(
+                                    layout,
+                                    panelNotice,
+                                    management.running,
+                                    nameLayout,
+                                    manageLayout,
+                                    { editing = true },
+                                    Modifier.weight(1f),
+                                )
                             }
+                        } else {
+                            // Give the composer room first when the keyboard shrinks the panel.
+                            Column(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+                                AssistantTitle(manage, editing, selected)
+                                AssistantHistory(chat, Modifier.weight(1f))
+                                ExperienceNotice(panelNotice)
+                                if (layout.hasUnsavedChanges) {
+                                    PendingExperienceLayout(layout, !management.running, manageLayout) {
+                                        if (layout.activeId == null) nameLayout() else manageLayout("save", null)
+                                    }
+                                }
+                            }
+                            AssistantComposer(chat.running, hasKey, compact, input, { input = it }, {
+                                model.experienceChat.send(input)
+                                input = ""
+                            }, model.experienceChat::cancel, { keyDialog = true })
                         }
-                        AssistantComposer(chat.running, hasKey, input, { input = it }, {
-                            model.experienceChat.send(input)
-                            input = ""
-                        }, model.experienceChat::cancel, { keyDialog = true })
                     }
                 }
             }
@@ -200,40 +247,63 @@ internal fun ExperienceAssistantPanel(
 }
 
 @Composable
-private fun AssistantHeader(
-    page: ExperiencePage,
+private fun AssistantDialogSystemBars() {
+    val view = LocalView.current
+    val window = (view.parent as? DialogWindowProvider)?.window ?: return
+    val light = !MaterialTheme.colorScheme.isDark
+    SideEffect {
+        WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
+    }
+}
+
+@Composable
+private fun AssistantActions(
+    manage: Boolean,
+    editing: Boolean,
+    onManage: () -> Unit,
+    onBack: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(Modifier.padding(end = 16.dp).then(modifier), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (manage) {
+            ActionIcon(
+                Icons.AutoMirrored.Rounded.ArrowBack,
+                stringResource(if (editing) R.string.experience_back_to_layout else R.string.experience_back_to_chat),
+                onBack,
+                modifier = Modifier.testTag("experience-panel-back"),
+            )
+        } else {
+            ActionIcon(Icons.Rounded.Tune, stringResource(R.string.experience_manage), onManage, modifier = Modifier.testTag("experience-manage"))
+        }
+        ActionIcon(Icons.Rounded.Close, stringResource(R.string.common_close), onDismiss, modifier = Modifier.testTag("experience-close"))
+    }
+}
+
+@Composable
+private fun AssistantTitle(
     manage: Boolean,
     editing: Boolean,
     selected: ExperienceComponent?,
-    onManage: () -> Unit,
-    onDismiss: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (manage) ActionIcon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(if (editing) R.string.experience_manage else R.string.experience_back_to_chat), onManage, modifier = Modifier.testTag("experience-panel-back"))
-        Column(Modifier.weight(1f).padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            val title =
-                when {
-                    editing -> R.string.experience_edit_layout
-                    manage -> R.string.experience_manage
-                    else -> R.string.experience_assistant
-                }
-            Text(stringResource(title), style = MaterialTheme.typography.titleLarge)
-            if (!manage) {
-                pageLabel(page)?.let {
-                    Text(stringResource(it), Modifier.testTag("experience-page"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                selected?.let {
-                    Text(
-                        stringResource(R.string.experience_selected_target, selectedComponentLabel(it)),
-                        Modifier.testTag("experience-selected-component"),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-            }
+    val title =
+        when {
+            editing -> R.string.experience_edit_layout
+            manage -> R.string.experience_manage
+            else -> R.string.experience_assistant
         }
-        if (!manage) ActionIcon(Icons.Rounded.Tune, stringResource(R.string.experience_manage), onManage, modifier = Modifier.testTag("experience-manage"))
-        ActionIcon(Icons.Rounded.Close, stringResource(R.string.common_close), onDismiss, modifier = Modifier.testTag("experience-close"))
-    }
+    val target = selected?.takeUnless { manage }?.let { stringResource(R.string.experience_selected_target, selectedComponentLabel(it)) }
+    Text(
+        stringResource(title),
+        Modifier.padding(start = 4.dp, top = 12.dp, bottom = 4.dp).semantics {
+            heading()
+            if (target != null) stateDescription = target
+        },
+        style = MaterialTheme.typography.titleLarge,
+    )
 }
 
 @Composable
@@ -255,7 +325,6 @@ private fun AssistantHistory(
 ) {
     val list = rememberLazyListState()
     LaunchedEffect(chat.messages.lastOrNull()) {
-        // The dialog can compose this list during measurement; scroll on its next layout.
         if (chat.messages.isNotEmpty()) list.requestScrollToItem(chat.messages.lastIndex)
     }
     LazyColumn(
@@ -264,13 +333,6 @@ private fun AssistantHistory(
         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (chat.messages.isEmpty()) {
-            item {
-                Text(stringResource(R.string.experience_intent), style = MaterialTheme.typography.headlineSmall)
-                Spacer(Modifier.height(8.dp))
-                Text(stringResource(R.string.experience_privacy), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
         itemsIndexed(chat.messages) { index, message ->
             AssistantMessage(message) { list.requestScrollToItem(index) }
         }
@@ -341,6 +403,7 @@ private fun AssistantDetail(
 private fun AssistantComposer(
     running: Boolean,
     hasKey: Boolean,
+    compact: Boolean,
     input: String,
     onInput: (String) -> Unit,
     onSend: () -> Unit,
@@ -348,29 +411,33 @@ private fun AssistantComposer(
     onKey: () -> Unit,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
+    val bottom = if (compact) 0.dp else 12.dp
     if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (hasKey) {
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = if (compact) 0.dp else 8.dp, bottom = bottom),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             OutlinedTextField(
                 input,
                 { if (it.length <= 1200) onInput(it) },
                 Modifier.weight(1f).testTag("experience-input"),
                 placeholder = { Text(stringResource(R.string.experience_prompt)) },
-                maxLines = 4,
+                maxLines = if (compact) 1 else 4,
                 shape = RoundedCornerShape(20.dp),
             )
             Spacer(Modifier.width(4.dp))
             if (running) {
-                ActionIcon(Icons.Rounded.Stop, stringResource(R.string.experience_stop), onCancel)
+                ActionIcon(Icons.Rounded.Stop, stringResource(R.string.experience_stop), onCancel, glass = false)
             } else {
                 ActionIcon(Icons.AutoMirrored.Rounded.Send, stringResource(R.string.experience_send), {
                     keyboard?.hide()
                     onSend()
-                }, enabled = input.isNotBlank())
+                }, enabled = input.isNotBlank(), glass = false)
             }
         }
     } else {
-        OutlinedButton(onKey, Modifier.fillMaxWidth().padding(bottom = 12.dp)) { Text(stringResource(R.string.experience_set_key)) }
+        OutlinedButton(onKey, Modifier.fillMaxWidth().padding(bottom = bottom)) { Text(stringResource(R.string.experience_set_key)) }
     }
 }
 
@@ -543,16 +610,6 @@ private fun ExperienceChoice(
         if (active) Icon(Icons.Rounded.Check, stringResource(R.string.experience_selected))
     }
 }
-
-private fun pageLabel(page: ExperiencePage) =
-    when (page) {
-        ExperiencePage.LIBRARY -> R.string.experience_page_library
-        ExperiencePage.FAVORITES -> R.string.experience_page_favorites
-        ExperiencePage.ALBUM -> R.string.experience_page_album
-        ExperiencePage.PLAYER -> R.string.experience_page_player
-        ExperiencePage.SETTINGS -> R.string.experience_page_settings
-        ExperiencePage.SHELL, ExperiencePage.OTHER -> null
-    }
 
 internal fun experienceStatus(code: String): Int =
     when (code) {

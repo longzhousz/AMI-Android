@@ -4,8 +4,6 @@
     <string name="experience_manage">我的体验</string>
     <string name="experience_back_to_chat">返回对话</string>
     <string name="experience_back_to_layout">返回我的体验</string>
-    <string name="experience_intent">想怎么听歌？</string>
-    <string name="experience_privacy">发送时，DeepSeek 会收到对话和完成请求所需的组件信息。</string>
     <string name="experience_prompt">输入消息</string>
     <string name="experience_send">发送</string>
     <string name="experience_stop">停止回复</string>
@@ -24,8 +22,6 @@
     <string name="experience_detail_collapsed">已收起</string>
     <string name="experience_selected">当前体验</string>
     <string name="experience_page_library">曲库</string>
-    <string name="experience_page_favorites">我喜欢</string>
-    <string name="experience_page_album">专辑详情</string>
     <string name="experience_page_player">正在播放</string>
     <string name="experience_page_settings">设置</string>
     <string name="experience_layout_changed">布局已更新</string>

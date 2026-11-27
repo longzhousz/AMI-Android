@@ -3,7 +3,6 @@ package com.longzhousz.ami.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -29,13 +28,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.CloudPlaylist
@@ -96,7 +94,6 @@ fun AmiApp(
     val darkTheme = resolveDarkTheme(theme)
     var playerOverStatusBar by remember { mutableStateOf(false) }
     var playerOverNavigationBar by remember { mutableStateOf(false) }
-    var playerSettled by remember { mutableStateOf(false) }
     AmiTheme(
         theme,
         statusBarImmersive = (immersiveFavorites && darkTheme) || (fullPlayer && playerOverStatusBar),
@@ -149,10 +146,14 @@ fun AmiApp(
         val hasLibraryLayout = layout.pages[ExperiencePage.LIBRARY] != null
         val atOriginalLibrary = page == 0 && originalLibrary && hasLibraryLayout
         val showCustomReturn = atOriginalLibrary && layout.hasControl("return_to_custom_library")
-        val floatingInset =
+        val assistant = layout.shell.first { it.type == EXPERIENCE_ASSISTANT }
+        var assistantSize by remember(assistant.properties["label"]) { mutableStateOf(IntSize.Zero) }
+        val clearance = assistantClearance(assistant, assistantSize)
+        val chromeInset =
             (if (tabs.isNotEmpty()) 88.dp else 0.dp) +
                 (if (showMiniPlayer) 68.dp else 0.dp) +
                 (if (showCustomReturn) 52.dp else 0.dp)
+        val floatingInset = maxOf(chromeInset, if (clearance.bottom > 0.dp) 12.dp else 0.dp) + clearance.bottom
         var localLibraryRefresh by rememberSaveable { mutableIntStateOf(0) }
         var localFavoritesRefresh by rememberSaveable { mutableIntStateOf(0) }
         var onlineLibraryRefresh by rememberSaveable { mutableIntStateOf(0) }
@@ -241,7 +242,8 @@ fun AmiApp(
             }
         }
         val snackbar = remember { SnackbarHostState() }
-        val contentBackdrop = rememberLayerBackdrop()
+        val contentBackdrop = rememberGlassLayer()
+        val playerBackdrop = if (experience.ready && fullPlayer && current != null) rememberGlassLayer(popupBackground = contentBackdrop) else null
         val floatingColors = if (immersiveFavorites && darkTheme) FavoritesColors else MaterialTheme.colorScheme
         LaunchedEffect(current?.id, selectedSong?.id, loading) {
             if (current == null && (!loading || selectedSong != null)) {
@@ -252,9 +254,6 @@ fun AmiApp(
         LaunchedEffect(experience.ready, queueAvailable, removalAvailable) {
             if (experience.ready && !queueAvailable) queueRequested = false
             if (!removalAvailable) removeRequest = null
-        }
-        LaunchedEffect(fullPlayer) {
-            if (!fullPlayer) playerSettled = false
         }
         LaunchedEffect(message) {
             message?.let {
@@ -335,37 +334,16 @@ fun AmiApp(
                 if (next != page) navigate(next)
             }
         }
-        val assistant = layout.shell.first { it.type == EXPERIENCE_ASSISTANT }
-        val position = assistant.properties["position"] ?: "top_end"
         val openAssistant = {
             model.experienceRuntime.clearSelection()
             focus.clearFocus()
             assistantOpen = true
         }
         val statsVisible = layout.hasControl("settings_content") && layout.hasControl("settings_listening")
-        val pageHostsAssistant =
-            when (page) {
-                0 -> (localVisible || neteaseVisible) && (customLibrary != null || (!loading && model.cloud.direct))
-                1 -> localFavoritesSelected || (model.cloud.direct && neteaseVisible && (cloudConfigured || !loading))
-                2 -> true
-                6 -> statsVisible
-                else -> false
-            }
         val activeDestination = AppDestination(page, if (localAlbumInline || !localVisible) null else albumKey)
-        val transition = updateTransition(activeDestination, label = "app-destination")
-        val pageSettled = transition.currentState == activeDestination && !transition.isRunning
-        val topEntry = position != "bottom_start" && position != "bottom_end"
-        val inToolbar = topEntry && experience.ready && if (fullPlayer) playerSettled && current != null else pageSettled && pageHostsAssistant
-        val reserveTopBar = topEntry && !inToolbar
-        val assistantInToolbar: (@Composable () -> Unit)? =
-            if (inToolbar && !queue && remove == null) {
-                { ExperienceEntry(openAssistant, component = assistant) }
-            } else {
-                null
-            }
-        CompositionLocalProvider(LocalGlassBackdrop provides contentBackdrop) {
+        CompositionLocalProvider(LocalGlassBackdrop provides contentBackdrop, LocalAssistantClearance provides clearance) {
             Box(Modifier.fillMaxSize()) {
-                GlassBackdropHost(Modifier.fillMaxSize().layerBackdrop(contentBackdrop), background = {
+                GlassBackdropHost(contentBackdrop.capture(Modifier.fillMaxSize()), background = {
                     MaterialTheme(colorScheme = floatingColors) { GlassCanvas() }
                 }) {
                     CompositionLocalProvider(LocalVisualsActive provides !fullPlayer) {
@@ -377,7 +355,14 @@ fun AmiApp(
                         ) { padding ->
                             Column(Modifier.fillMaxSize().padding(padding)) {
                                 AnimatedVisibility(importing.running && localVisible && layout.hasControl("library_import")) {
-                                    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 20.dp, vertical = 8.dp)) {
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                                            .padding(top = clearance.topInset)
+                                            .background(MaterialTheme.colorScheme.primaryContainer)
+                                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                                    ) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text("${importing.done}/${importing.total}  ${importing.message}", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                                             TextButton({ model.repository.cancelScan() }) { Text("取消") }
@@ -389,12 +374,11 @@ fun AmiApp(
                                         }
                                     }
                                 }
-                                transition.AnimatedContent(Modifier.weight(1f), transitionSpec = {
+                                AnimatedContent(activeDestination, Modifier.weight(1f), transitionSpec = {
                                     AmiMotion.page(if (targetState.page != initialState.page) targetState.page > initialState.page else targetState.albumKey != null)
-                                }) { destination ->
+                                }, label = "app-destination") { destination ->
                                     val album = albumsByKey[destination.albumKey].takeIf { localVisible }
-                                    val toolbarEntry = assistantInToolbar.takeIf { destination == activeDestination && !fullPlayer }
-                                    Box(Modifier.fillMaxSize().then(if ((model.cloud.direct && destination.page in 0..1 && album == null) || album != null) Modifier else Modifier.statusBarsPadding())) {
+                                    Box(Modifier.fillMaxSize().then(if ((model.cloud.direct && destination.page in 0..1 && album == null) || album != null) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)))) {
                                         when {
                                             !experience.ready -> {
                                                 Unit
@@ -420,9 +404,7 @@ fun AmiApp(
                                                         bottomInset = floatingInset,
                                                         modifier = if (active) Modifier else Modifier.clearAndSetSemantics {},
                                                         active = active,
-                                                        experienceEntrySpace = reserveTopBar,
                                                         layout = layout,
-                                                        assistant = toolbarEntry,
                                                     )
                                                 }
                                             }
@@ -441,9 +423,7 @@ fun AmiApp(
                                                                 onListening = { page = 6 },
                                                                 onInstallUpdate = onInstallUpdate,
                                                                 settingsVisible = page == 2 && !fullPlayer && !queue && selectedAlbum == null && remove == null && !assistantOpen,
-                                                                experienceEntrySpace = reserveTopBar,
                                                                 layout = layout,
-                                                                assistant = toolbarEntry,
                                                             )
                                                         }
                                                     }
@@ -459,8 +439,6 @@ fun AmiApp(
                                                         {
                                                             model.library.setListeningScale(it)
                                                         },
-                                                        assistant = toolbarEntry,
-                                                        assistantAtStart = layout.assistantAtTopStart,
                                                     )
                                                 }
                                             }
@@ -494,9 +472,7 @@ fun AmiApp(
                                                         favorites = true,
                                                         showSourceSwitch = sourceSwitchVisible && cloudConfigured,
                                                         active = destination.page == page,
-                                                        experienceEntrySpace = reserveTopBar,
                                                         layout = layout,
-                                                        assistant = toolbarEntry,
                                                     )
                                                 }
                                             }
@@ -508,12 +484,10 @@ fun AmiApp(
                                                         favorites = false,
                                                         bottomInset = floatingInset,
                                                         active = page == 0,
-                                                        experienceEntrySpace = reserveTopBar,
                                                         openedAlbum = onlineAlbum.album,
                                                         openedAlbumSession = onlineAlbum.session,
                                                         onCloseOpenedAlbum = { experienceAlbum = null },
                                                         layout = layout,
-                                                        assistant = toolbarEntry,
                                                     )
                                                 } else {
                                                     pageState.SaveableStateProvider("experience-library") {
@@ -530,7 +504,6 @@ fun AmiApp(
                                                             onDefaultLibrary = { originalLibrary = true },
                                                             onImport = onImport,
                                                             layout = layout,
-                                                            assistant = toolbarEntry,
                                                         )
                                                     }
                                                 }
@@ -569,10 +542,8 @@ fun AmiApp(
                                                         onReorder = model::reorder,
                                                         active = destination.page == page,
                                                         showSourceSwitch = sourceSwitchVisible,
-                                                        experienceEntrySpace = reserveTopBar,
                                                         onPresentation = { stockLocalAlbums = it },
                                                         layout = layout,
-                                                        assistant = toolbarEntry,
                                                     )
                                                 }
                                             }
@@ -620,9 +591,7 @@ fun AmiApp(
                                                         refreshRequest = if (destination.page == 1) onlineFavoritesRefresh else onlineLibraryRefresh,
                                                         active = destination.page == page,
                                                         onDetailChanged = { if (destination.page == 0) stockOnlineDetail = it },
-                                                        experienceEntrySpace = reserveTopBar,
                                                         layout = layout,
-                                                        assistant = toolbarEntry,
                                                         onOpenPlayer = {
                                                             if (page == 0) {
                                                                 focus.clearFocus()
@@ -650,7 +619,7 @@ fun AmiApp(
                         Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
-                            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp + clearance.bottom)
                             .then(if (fullPlayer) Modifier.clearAndSetSemantics {} else Modifier),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -680,7 +649,7 @@ fun AmiApp(
                         if (tabs.isNotEmpty()) AppNavigation(tabs, page, onNavigate = ::navigate, onRefresh = ::refreshTab)
                     }
                 }
-                if (experience.ready && fullPlayer && current != null) {
+                if (current != null && playerBackdrop != null) {
                     PlayerSheet(miniBounds.takeIf { showMiniPlayer }, { fullPlayer = false }, onSystemBars = { status, navigation ->
                         playerOverStatusBar = status
                         playerOverNavigationBar = navigation
@@ -699,8 +668,8 @@ fun AmiApp(
                                 )
                             }
                         }
-                    }, onSettled = { playerSettled = it }) { close, dragHandle ->
-                        Box(Modifier.fillMaxSize()) {
+                    }) { close, dragHandle ->
+                        Box(playerBackdrop.capture(Modifier.fillMaxSize())) {
                             CompositionLocalProvider(LocalVisualsActive provides !queue) {
                                 PlayerScreen(
                                     current,
@@ -713,12 +682,10 @@ fun AmiApp(
                                     experienceComponents = customPlayer,
                                     onExperienceAction = { pressExperienceButton(ExperiencePage.PLAYER, it) },
                                     onSelectComponent = { openExperienceForComponent(ExperiencePage.PLAYER, it) },
-                                    experienceEntrySpace = reserveTopBar,
                                     layout = layout,
-                                    assistant = assistantInToolbar,
                                 )
                             }
-                            GlassSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 64.dp))
+                            GlassSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 64.dp + clearance.bottom))
                         }
                     }
                 }
@@ -756,18 +723,14 @@ fun AmiApp(
                     )
                 }
                 if (!queue && remove == null) {
-                    MaterialTheme(colorScheme = if (fullPlayer) PlayerColors else floatingColors) {
-                        if (!inToolbar) {
-                            FloatingExperienceEntry(
-                                assistant,
-                                if (fullPlayer) 80.dp else floatingInset,
-                                onOpen = openAssistant,
-                            )
-                        }
-                        if (assistantOpen) {
-                            ExperienceAssistantPanel(model, experiencePage) {
-                                model.experienceRuntime.clearSelection()
-                                assistantOpen = false
+                    MaterialTheme(colorScheme = if (playerBackdrop != null) PlayerColors else floatingColors) {
+                        CompositionLocalProvider(LocalGlassBackdrop provides (playerBackdrop ?: contentBackdrop)) {
+                            FloatingExperienceEntry(assistant, onOpen = openAssistant, onSizeChanged = { assistantSize = it })
+                            if (assistantOpen) {
+                                ExperienceAssistantPanel(model) {
+                                    model.experienceRuntime.clearSelection()
+                                    assistantOpen = false
+                                }
                             }
                         }
                     }

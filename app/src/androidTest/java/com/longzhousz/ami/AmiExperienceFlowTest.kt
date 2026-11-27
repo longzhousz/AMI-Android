@@ -1,6 +1,7 @@
 package com.longzhousz.ami
 
 import android.net.Uri
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.ViewModelStore
@@ -37,6 +38,34 @@ class AmiExperienceFlowTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
+    fun assistantActionsAreAboveThePanelWithStandardSpacing() =
+        withModel(ExperienceChatClient { _, _, _ -> error("Empty assistant called the model") }, keyAvailable = false) { model, _ ->
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            openAssistant(model, ExperiencePage.LIBRARY)
+            val panel = compose.onNodeWithTag("experience-panel").getUnclippedBoundsInRoot()
+            val manage = compose.onNodeWithTag("experience-manage").getUnclippedBoundsInRoot()
+            val close = compose.onNodeWithTag("experience-close").getUnclippedBoundsInRoot()
+
+            for (button in listOf(manage, close)) {
+                assertEquals(48f, (button.right - button.left).value, .5f)
+                assertEquals(48f, (button.bottom - button.top).value, .5f)
+                assertEquals(8f, (panel.top - button.bottom).value, .5f)
+            }
+            assertEquals(8f, (close.left - manage.right).value, .5f)
+            assertEquals(16f, (panel.right - close.right).value, .5f)
+            compose.onNodeWithTag("experience-page").assertDoesNotExist()
+            compose.onNodeWithText("想怎么听歌？").assertDoesNotExist()
+            compose.onNodeWithText("发送时，DeepSeek 会收到", substring = true).assertDoesNotExist()
+
+            compose.onNodeWithTag("experience-manage").performClick()
+            compose.onNodeWithTag("experience-panel-back").performClick()
+            compose.onNodeWithTag("experience-manage").assertIsDisplayed().performClick()
+            compose.closeAssistant()
+            compose.onNodeWithTag("experience-panel").assertDoesNotExist()
+            compose.onNodeWithTag("experience-open").assertIsDisplayed()
+        }
+
+    @Test
     fun hidingLocalWhileBrowsingACustomShelfAlbumKeepsTheAssistantAvailable() =
         withModel(ExperienceChatClient { _, _, _ -> error("Offline editing called the model") }, keyAvailable = false) { model, songs ->
             val revision = model.experiences.state.value.revision
@@ -47,13 +76,13 @@ class AmiExperienceFlowTest {
                 model.repository.library.value.albums
                     .first { it.songs.any { song -> song.id == songs.first().id } }
             compose.onNodeWithTag("experience-component:shelf:album:${album.key}").performClick()
-            openEditor("专辑详情")
+            openEditor(model, ExperiencePage.ALBUM)
             changeLayout(model, "experience-source-local")
             compose.closeAssistant()
             compose.onNodeWithTag("local-album-tracks").assertDoesNotExist()
             compose.onNodeWithTag("experience-component:shelf:album:${album.key}").assertDoesNotExist()
             compose.onAllNodesWithTag("experience-open").assertCountEquals(1)
-            openAssistant("曲库")
+            openAssistant(model, ExperiencePage.LIBRARY)
             compose.closeAssistant()
         }
 
@@ -70,7 +99,7 @@ class AmiExperienceFlowTest {
                 model.play(songs, 0)
             }
             compose.waitUntil(10_000) { model.player.state.value.id == songs.first().id && model.player.state.value.playing }
-            openEditor("曲库")
+            openEditor(model, ExperiencePage.LIBRARY)
 
             changeLayout(model, "experience-source-local")
             assertFalse(
@@ -87,7 +116,7 @@ class AmiExperienceFlowTest {
             assertEquals(songs.first().id, model.player.state.value.id)
             assertTrue(model.player.state.value.playing)
 
-            openEditor("曲库")
+            openEditor(model, ExperiencePage.LIBRARY)
             changeLayout(model, "experience-source-netease")
             changeLayout(model, "experience-source-local")
             assertFalse(
@@ -100,9 +129,14 @@ class AmiExperienceFlowTest {
             )
             changeLayout(model, "experience-assistant-position-bottom_start")
             compose.closeAssistant()
+            val bottomAnchor = assistantBounds()
             compose.onNodeWithTag("local-album:${album.key}").assertIsDisplayed()
+            compose.onNodeWithTag("mini-player").performClick()
+            assertEquals(bottomAnchor, assistantBounds())
+            compose.onNodeWithContentDescription("收起播放页").performClick()
             compose.onNodeWithContentDescription("设置").performClick()
-            openEditor("设置")
+            assertEquals(bottomAnchor, assistantBounds())
+            openEditor(model, ExperiencePage.SETTINGS)
 
             changeLayout(model, "experience-assistant-position-toolbar")
             val beforeClear = model.experiences.state.value.revision
@@ -121,7 +155,7 @@ class AmiExperienceFlowTest {
             compose.onNodeWithContentDescription("设置").assertDoesNotExist()
             assertTrue(model.player.state.value.playing)
 
-            openAssistant("设置")
+            openAssistant(model, ExperiencePage.SETTINGS)
             compose.onNodeWithTag("experience-manage").performClick()
             compose.onNodeWithTag("experience-manage-save").performClick()
             compose.onNodeWithTag("experience-save-name").performTextReplacement("仅对话")
@@ -142,7 +176,7 @@ class AmiExperienceFlowTest {
             changeLayout(model, "experience-control-navigation_library")
             compose.closeAssistant()
             compose.onNodeWithContentDescription("曲库").assertIsDisplayed()
-            openAssistant("曲库")
+            openAssistant(model, ExperiencePage.LIBRARY)
             compose.onNodeWithTag("experience-manage").performClick()
             compose.onNodeWithTag("experience-default-choice").performClick()
             compose.waitUntil(10_000) { model.experiences.state.value.activeId == null }
@@ -155,7 +189,8 @@ class AmiExperienceFlowTest {
     fun sameConversationFromFourDestinationsDiscoversAndMovesNativeComponent() =
         withModel(ScriptedModel()) { model, songs ->
             compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
-            openAssistant("曲库")
+            val libraryAnchor = assistantBounds()
+            openAssistant(model, ExperiencePage.LIBRARY)
             send(model, "看看这个曲库")
             compose.closeAssistant()
 
@@ -163,7 +198,8 @@ class AmiExperienceFlowTest {
                 model.repository.library.value.albums
                     .first { it.songs.any { song -> song.id == songs.first().id } }
             compose.onNodeWithTag("local-album:${album.key}").performClick()
-            openAssistant("专辑详情")
+            assertEquals(libraryAnchor, assistantBounds())
+            openAssistant(model, ExperiencePage.ALBUM)
             compose.onNodeWithText("看看这个曲库").assertIsDisplayed()
             compose.closeAssistant()
 
@@ -171,12 +207,14 @@ class AmiExperienceFlowTest {
             compose.waitUntil(10_000) { model.player.state.value.id == songs.first().id }
             compose.runOnIdle { model.player.mode(PlayMode.One) }
             compose.onNodeWithTag("mini-player").performClick()
-            openAssistant("正在播放")
+            assertEquals(libraryAnchor, assistantBounds())
+            openAssistant(model, ExperiencePage.PLAYER)
             send(model, "给我放个复听的按钮，再把一首歌有多长搁在封面底下")
             send(model, "把刚才那个按钮挪到上面")
             compose.closeAssistant()
             compose.onNodeWithText("再听这句").performTouchInput { longClick() }
-            compose.onNodeWithTag("experience-selected-component").assertTextEquals("正在调整：再听这句")
+            compose.onNodeWithText("正在调整：再听这句").assertDoesNotExist()
+            assertEquals("again", compose.runOnIdle { model.experienceRuntime.context().selectedInstanceId })
             send(model, "把这个挪到时长下面")
             send(model, "把这份布局保存为练歌")
             val playerVisit = compose.runOnIdle { model.experienceRuntime.context() }
@@ -200,7 +238,8 @@ class AmiExperienceFlowTest {
 
             compose.onNodeWithContentDescription("收起播放页").performClick()
             compose.onNodeWithContentDescription("设置").performClick()
-            openAssistant("设置")
+            assertEquals(libraryAnchor, assistantBounds())
+            openAssistant(model, ExperiencePage.SETTINGS)
             compose.onNodeWithText("把这份布局保存为练歌").assertIsDisplayed()
             val stale =
                 runBlocking {
@@ -210,6 +249,11 @@ class AmiExperienceFlowTest {
                 }
             assertEquals("stale_page", stale.code)
             assertEquals(layout, model.experiences.state.value.layout.pages[ExperiencePage.PLAYER])
+            compose.closeAssistant()
+
+            compose.onNodeWithContentDescription("我喜欢").performClick()
+            assertEquals(libraryAnchor, assistantBounds())
+            openAssistant(model, ExperiencePage.FAVORITES)
             compose.closeAssistant()
         }
 
@@ -233,18 +277,18 @@ class AmiExperienceFlowTest {
             check(finishWrite.await(25, TimeUnit.SECONDS))
         }) { model, _ ->
             compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
-            openAssistant("曲库")
+            openAssistant(model, ExperiencePage.LIBRARY)
 
             send(model, "先预览唱片架")
             compose.closeAssistant()
             compose.onNodeWithText("打开普通曲库").performClick()
-            openAssistant("曲库")
+            openAssistant(model, ExperiencePage.LIBRARY)
             compose.onNodeWithTag("experience-cancel-preview").performClick()
             compose.waitUntil(10_000) { !model.experiences.state.value.hasUnsavedChanges }
             send(model, "再预览唱片架")
             compose.closeAssistant()
             compose.onNodeWithText("打开普通曲库").assertIsDisplayed()
-            openAssistant("曲库")
+            openAssistant(model, ExperiencePage.LIBRARY)
             compose.onNodeWithText("正在预览").assertIsDisplayed()
             val preview = model.experiences.state.value
             assertTrue(preview.previewing)
@@ -278,7 +322,7 @@ class AmiExperienceFlowTest {
                 compose.waitUntil(10_000) { writeStarted.count == 0L }
                 compose.onNodeWithText("取消").performClick()
                 compose.closeAssistant()
-                openAssistant("曲库")
+                openAssistant(model, ExperiencePage.LIBRARY)
                 compose.onNodeWithTag("experience-quick-save").assertIsNotEnabled()
             } finally {
                 finishWrite.countDown()
@@ -403,15 +447,39 @@ class AmiExperienceFlowTest {
             compose.waitUntil(10_000) { model.player.state.value.queue == listOf(songs[1].id) && model.player.state.value.shuffle }
         }
 
-    private fun openAssistant(page: String) {
+    private fun openAssistant(
+        model: AmiViewModel,
+        page: ExperiencePage,
+    ) {
         compose.onNodeWithTag("experience-open").performClick()
-        compose.onNodeWithTag("experience-page").assertTextEquals(page)
+        compose.onNodeWithTag("experience-panel").assertIsDisplayed()
+        assertEquals(
+            page.id,
+            compose.runOnIdle {
+                model.experienceRuntime
+                    .context()
+                    .info
+                    .getString("page")
+            },
+        )
     }
 
-    private fun openEditor(page: String) {
-        openAssistant(page)
+    private fun openEditor(
+        model: AmiViewModel,
+        page: ExperiencePage,
+    ) {
+        openAssistant(model, page)
         compose.onNodeWithTag("experience-manage").performClick()
         compose.onNodeWithTag("experience-edit-layout").performClick()
+    }
+
+    private fun assistantBounds(): Rect {
+        compose.onAllNodesWithTag("experience-open").assertCountEquals(1)
+        return compose
+            .onNodeWithTag("experience-open")
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
     }
 
     private fun changeLayout(

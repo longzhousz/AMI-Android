@@ -68,11 +68,9 @@ internal fun LocalLibraryScreen(
     favorites: Boolean = false,
     showSourceSwitch: Boolean = true,
     active: Boolean = true,
-    experienceEntrySpace: Boolean = false,
     onPresentation: (Boolean) -> Unit = {},
     sourceSelector: (@Composable () -> Unit)? = null,
     layout: ExperienceLayout = ExperienceLayout(),
-    assistant: (@Composable () -> Unit)? = null,
 ) {
     var visit by rememberSaveable { mutableIntStateOf(0) }
     val localVisible = layout.showsSource("local")
@@ -132,10 +130,8 @@ internal fun LocalLibraryScreen(
                         sourceSelector = selector.takeIf { sceneActive },
                         showContent = showContent,
                         searchAvailable = searchAvailable,
-                        experienceEntrySpace = experienceEntrySpace,
                         onPresentation = onPresentation,
                         layout = layout,
-                        assistant = assistant.takeIf { sceneActive },
                     )
                 }
             } else {
@@ -151,9 +147,7 @@ internal fun LocalLibraryScreen(
                     modifier = sceneModifier,
                     coverModifier = if (shareCover) libraryCoverTransition(album.key, visibility) else Modifier,
                     active = sceneActive,
-                    experienceEntrySpace = experienceEntrySpace,
                     layout = layout,
-                    assistant = assistant.takeIf { sceneActive },
                 )
             }
         }
@@ -198,14 +192,9 @@ internal fun LocalAlbumDetail(
     modifier: Modifier = Modifier,
     coverModifier: Modifier = Modifier,
     active: Boolean = true,
-    experienceEntrySpace: Boolean = false,
     layout: ExperienceLayout = ExperienceLayout(),
-    assistant: (@Composable () -> Unit)? = null,
 ) {
-    if (!layout.showsSource("local")) {
-        ExperienceToolbar(layout, Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp), assistant = assistant.takeIf { active })
-        return
-    }
+    if (!layout.showsSource("local")) return
     val showTracks = layout.hasControl("album_content")
     val canReorder = album.songs.size >= 3
     var reorder by remember(album.key, canReorder, showTracks, active) { mutableStateOf(false) }
@@ -222,7 +211,6 @@ internal fun LocalAlbumDetail(
         coverModifier = coverModifier,
         trackListModifier = Modifier.testTag("local-album-tracks"),
         active = active,
-        experienceEntrySpace = experienceEntrySpace,
         actions =
             if (canReorder && showTracks) {
                 {
@@ -235,7 +223,6 @@ internal fun LocalAlbumDetail(
                 null
             },
         layout = layout,
-        assistant = assistant,
     ) {
         itemsIndexed(album.songs, key = { _, song -> song.id }) { index, song ->
             SongRow(
@@ -283,10 +270,8 @@ private fun LocalLibraryHome(
     sourceSelector: (@Composable () -> Unit)?,
     showContent: Boolean,
     searchAvailable: Boolean,
-    experienceEntrySpace: Boolean,
     onPresentation: (Boolean) -> Unit,
     layout: ExperienceLayout,
-    assistant: (@Composable () -> Unit)?,
 ) {
     val showMode = !favorites && layout.showsLocalControl("library_mode")
     val showModeRow = showMode || (favorites && showContent)
@@ -327,18 +312,15 @@ private fun LocalLibraryHome(
         refreshing,
         refresh,
         toolbarVisibility,
-        hasToolbar = sourceSelector != null || searchAvailable || assistant != null || showModeRow,
-        hasAssistant = assistant != null,
+        hasToolbar = sourceSelector != null || searchAvailable || showModeRow,
         toolbar = { toolbarModifier ->
             LocalLibraryToolbar(
                 layout,
                 sourceSelector,
-                assistant,
                 toolbarVisibility,
                 searchVisibility,
                 searchAvailable,
                 active,
-                experienceEntrySpace,
                 query,
                 onQuery,
                 searchExpanded,
@@ -388,18 +370,20 @@ private fun LocalLibraryViewport(
     onRefresh: (() -> Unit)?,
     toolbarVisibility: Transition<Boolean>,
     hasToolbar: Boolean,
-    hasAssistant: Boolean,
     toolbar: @Composable (Modifier) -> Unit,
     content: @Composable (Dp) -> Unit,
 ) {
     val density = LocalDensity.current
     var headerHeight by rememberSaveable(density.density, density.fontScale) { mutableIntStateOf(0) }
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val contentTop = localLibraryContentInset(statusTop, hasToolbar, with(density) { headerHeight.toDp() })
+    val clearance = LocalAssistantClearance.current
+    val statusTop = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+    val contentTop =
+        localLibraryContentInset(statusTop, hasToolbar, with(density) { headerHeight.toDp() })
+            .coerceAtLeast(statusTop + clearance.topInset)
     val shelfBackdrop = rememberLayerBackdrop()
     val shelfModifier =
         Modifier.fillMaxSize().then(
-            if (toolbarVisibility.hasVisibleContent || hasAssistant) Modifier.layerBackdrop(shelfBackdrop) else Modifier,
+            if (hasToolbar && toolbarVisibility.hasVisibleContent) Modifier.layerBackdrop(shelfBackdrop) else Modifier,
         )
     Box(modifier.fillMaxSize().testTag("local-library")) {
         PullToRefreshBox(
@@ -471,12 +455,10 @@ private fun ResetLocalLibrarySearchScroll(
 private fun LocalLibraryToolbar(
     layout: ExperienceLayout,
     sourceSelector: (@Composable () -> Unit)?,
-    assistant: (@Composable () -> Unit)?,
     toolbarVisibility: Transition<Boolean>,
     searchVisibility: Transition<Boolean>,
     searchAvailable: Boolean,
     active: Boolean,
-    experienceEntrySpace: Boolean,
     query: String,
     onQuery: (String) -> Unit,
     searchExpanded: Boolean,
@@ -495,8 +477,7 @@ private fun LocalLibraryToolbar(
         if (active && searchExpanded && requestFocus) searchFocus.requestFocus()
         requestFocus = false
     }
-    val assistantAtStart = assistant != null && layout.toolbarAssistantPosition == "top_start"
-    val fallbackEntrySpace = if (experienceEntrySpace && assistant == null) LibraryExperienceEntryWidth else 0.dp
+    val clearance = LocalAssistantClearance.current
     val search: (@Composable () -> Unit)? =
         if (searchAvailable && active) {
             {
@@ -517,17 +498,23 @@ private fun LocalLibraryToolbar(
             null
         }
 
-    Column(modifier.fillMaxWidth().statusBarsPadding().padding(top = 12.dp, bottom = 12.dp)) {
+    val hasPrimaryRow = sourceSelector != null || search != null
+    Column(
+        modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .padding(top = 12.dp, bottom = 12.dp),
+    ) {
         ExperienceToolbar(
             layout,
-            Modifier.padding(start = if (assistantAtStart) 16.dp else 24.dp, end = 16.dp + fallbackEntrySpace).testTag("local-library-toolbar"),
+            Modifier.testTag("local-library-toolbar"),
             sourceSelector = sourceSelector,
             search = search,
-            assistant = assistant,
             visibility = toolbarVisibility,
             searchControl = librarySearchControl(favorites),
         )
-        LocalLibrarySecondaryToolbar(toolbarVisibility, showModeRow, sourceSelector != null || search != null || assistant != null, mode, favorites, onMode)
+        if (!hasPrimaryRow && showModeRow) Spacer(Modifier.height(clearance.libraryRowOffsetBelowEntry))
+        LocalLibrarySecondaryToolbar(toolbarVisibility, showModeRow, hasPrimaryRow, mode, favorites, onMode)
         if (search != null) {
             searchVisibility.LibrarySearchExpansion {
                 LibrarySearchField(query, onQuery, searchFocus, stringResource(R.string.local_library_search_hint), "library-search", Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp)) {

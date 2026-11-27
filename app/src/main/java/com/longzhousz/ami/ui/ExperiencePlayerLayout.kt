@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -33,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.durationLabel
-import com.longzhousz.ami.core.experience.EXPERIENCE_ASSISTANT
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import kotlinx.coroutines.launch
@@ -44,29 +42,6 @@ internal fun defaultPlayerExperienceComponents(lyricsVisible: Boolean): List<Exp
         if (lyricsVisible) add(ExperienceComponent(id = "lyrics", type = "lyrics"))
         add(ExperienceComponent(id = "controls", type = "play_controls"))
     }
-
-private val ExperienceLayout.assistantProperties: Map<String, String>
-    get() = shell.firstOrNull { it.type == EXPERIENCE_ASSISTANT }?.properties.orEmpty()
-
-internal val ExperienceLayout.assistantAtTopStart: Boolean
-    get() = assistantProperties["position"] == "top_start"
-
-internal val ExperienceLayout.assistantAtBottom: Boolean
-    get() = assistantProperties["position"] in setOf("bottom_start", "bottom_end")
-
-internal val ExperienceLayout.assistantEntryWidth: Dp
-    get() = if (assistantProperties["label"].isNullOrBlank()) 48.dp else 148.dp
-
-@Composable
-internal fun ExperienceLayout.assistantEntryClearance(): Dp {
-    if (assistantEntryWidth == 48.dp) return 60.dp
-    val fontSize =
-        with(LocalDensity.current) {
-            MaterialTheme.typography.labelLarge.fontSize
-                .toDp()
-        }
-    return maxOf(48.dp, fontSize * 2.8f + 16.dp) + 12.dp
-}
 
 @Composable
 internal fun ExperiencePlayerLayout(

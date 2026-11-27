@@ -38,39 +38,22 @@ internal enum class SettingsSection(
 internal fun SettingsMenu(
     section: SettingsSection,
     onBack: () -> Unit,
-    experienceEntrySpace: Boolean = false,
-    layout: ExperienceLayout = ExperienceLayout(),
-    assistant: (@Composable () -> Unit)? = null,
     content: LazyListScope.() -> Unit,
 ) {
-    val assistantOnStart = layout.assistantAtTopStart
-    val reserveOverlay = experienceEntrySpace && assistant == null
-    val entryWidth = layout.assistantEntryWidth + 16.dp
-    val topEntryClearance = if (reserveOverlay) layout.assistantEntryClearance() else 0.dp
-    val bottomEntryClearance = if (layout.assistantAtBottom) layout.assistantEntryClearance() else 0.dp
+    val clearance = LocalAssistantClearance.current
     Column(Modifier.fillMaxSize().testTag("settings-${section.name.lowercase(java.util.Locale.ROOT)}")) {
-        if (section == SettingsSection.HOME) {
-            if (assistant != null) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
-                    horizontalArrangement = if (assistantOnStart) Arrangement.Start else Arrangement.End,
-                ) { assistant() }
-            }
-        } else {
+        if (section != SettingsSection.HOME) {
             Row(
-                Modifier.fillMaxWidth().padding(
-                    start = if (reserveOverlay && assistantOnStart) entryWidth else 16.dp,
-                    end = if (reserveOverlay && !assistantOnStart) entryWidth else 16.dp,
-                    top = 12.dp,
-                    bottom = 12.dp,
-                ),
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = clearance.topInset)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                    .padding(start = 16.dp + clearance.start, end = 16.dp + clearance.end, top = 12.dp + clearance.rowOffset, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (assistantOnStart) assistant?.invoke()
                 ActionIcon(Icons.Rounded.ArrowBack, stringResource(R.string.settings_back), onBack)
                 Text(stringResource(section.title), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                if (!assistantOnStart) assistant?.invoke()
             }
         }
         LazyColumn(
@@ -79,8 +62,8 @@ internal fun SettingsMenu(
                 PaddingValues(
                     start = 24.dp,
                     end = 24.dp,
-                    top = if (section == SettingsSection.HOME) maxOf(12.dp, topEntryClearance + 4.dp) else 0.dp,
-                    bottom = 30.dp + bottomEntryClearance,
+                    top = if (section == SettingsSection.HOME) maxOf(12.dp, clearance.topInset) else 0.dp,
+                    bottom = 30.dp,
                 ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             content = content,

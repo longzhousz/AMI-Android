@@ -34,16 +34,14 @@ internal fun LibraryCollectionDetail(
     trackListModifier: Modifier = Modifier,
     active: Boolean = true,
     padStatusBar: Boolean = true,
-    experienceEntrySpace: Boolean = false,
     actions: (@Composable RowScope.() -> Unit)? = null,
     layout: ExperienceLayout = ExperienceLayout(),
-    assistant: (@Composable () -> Unit)? = null,
     tracks: LazyListScope.() -> Unit,
 ) {
     val showMetadata = layout.hasControl("album_metadata")
     val showCover = layout.hasControl("album_cover")
     Column(modifier.fillMaxSize()) {
-        LibraryCollectionToolbar(title, onBack, active, padStatusBar, experienceEntrySpace, layout, actions, assistant)
+        LibraryCollectionToolbar(title, onBack, active, padStatusBar, layout, actions)
         LazyColumn(
             state = listState,
             modifier = trackListModifier.weight(1f).fillMaxWidth(),
@@ -65,42 +63,24 @@ private fun LibraryCollectionToolbar(
     onBack: () -> Unit,
     active: Boolean,
     padStatusBar: Boolean,
-    experienceEntrySpace: Boolean,
     layout: ExperienceLayout,
     actions: (@Composable RowScope.() -> Unit)?,
-    assistant: (@Composable () -> Unit)?,
 ) {
     val showBack = layout.hasControl("album_back")
     val showMetadata = layout.hasControl("album_metadata")
-    val entry = assistant.takeIf { active }
-    val assistantAtStart = entry != null && layout.toolbarAssistantPosition == "top_start"
-    val fallbackEntrySpace = if (experienceEntrySpace && entry == null) LibraryExperienceEntryWidth else 0.dp
-    val insets = if (padStatusBar) Modifier.statusBarsPadding().padding(top = 12.dp) else Modifier
-    if (!showBack && !showMetadata && actions == null && entry == null) {
-        Spacer(insets)
+    if (!showBack && !showMetadata && actions == null) {
+        if (padStatusBar) {
+            Spacer(
+                Modifier
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                    .height(LocalAssistantClearance.current.topInset.coerceAtLeast(12.dp)),
+            )
+        }
         return
     }
     // Keep the toolbar inside the detail scene so it cannot move the shared transition's origin.
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .then(insets)
-            .padding(
-                start =
-                    if (assistantAtStart) {
-                        16.dp
-                    } else if (showBack) {
-                        8.dp
-                    } else {
-                        24.dp
-                    },
-                end = 16.dp + fallbackEntrySpace,
-                bottom = 12.dp,
-            ).testTag("collection-toolbar"),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (assistantAtStart) entry?.invoke()
+    val minContentWidth = (if (showBack) 56.dp else 0.dp) + (if (showMetadata) 96.dp else 0.dp) + (if (actions != null) 88.dp else 0.dp)
+    LibrarySceneToolbar(minContentWidth, padStatusBar) {
         if (showBack) ActionIcon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.experience_library_back), onBack, enabled = active)
         if (showMetadata) {
             ExpandableHeading(
@@ -115,7 +95,6 @@ private fun LibraryCollectionToolbar(
             Spacer(Modifier.weight(1f))
         }
         actions?.invoke(this)
-        if (!assistantAtStart) entry?.invoke()
     }
 }
 

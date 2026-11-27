@@ -86,11 +86,9 @@ import kotlinx.coroutines.withContext
     onDetailChanged: (String?) -> Unit = {},
     openedAlbum: CloudPlaylist? = null,
     onCloseOpenedAlbum: () -> Unit = {},
-    experienceEntrySpace: Boolean = false,
     openedAlbumSession: Long? = null,
     onOpenPlayer: () -> Unit = {},
     layout: ExperienceLayout = ExperienceLayout(),
-    assistant: (@Composable () -> Unit)? = null,
 ) {
     val configured by model.cloud.configured.collectAsStateWithLifecycle()
     val state by model.onlineLibrary.collectAsStateWithLifecycle()
@@ -130,10 +128,8 @@ import kotlinx.coroutines.withContext
         onDetailChanged = onDetailChanged,
         openedAlbum = openedAlbum,
         onCloseOpenedAlbum = onCloseOpenedAlbum,
-        experienceEntrySpace = experienceEntrySpace,
         openedAlbumSession = openedAlbumSession,
         layout = layout,
-        assistant = assistant,
     )
 }
 
@@ -162,10 +158,8 @@ internal fun OnlineLibraryContent(
     onDetailChanged: (String?) -> Unit = {},
     openedAlbum: CloudPlaylist? = null,
     onCloseOpenedAlbum: () -> Unit = {},
-    experienceEntrySpace: Boolean = false,
     openedAlbumSession: Long? = null,
     layout: ExperienceLayout = ExperienceLayout(),
-    assistant: (@Composable () -> Unit)? = null,
 ) {
     val accountConfigured by cloud.configured.collectAsStateWithLifecycle()
     val likes by cloud.likes.collectAsStateWithLifecycle()
@@ -191,7 +185,6 @@ internal fun OnlineLibraryContent(
         }
     val discoveryAvailable = discoverItems.isNotEmpty()
     val globalSearchAvailable = "discover_search" in discoverItems
-    val entry = assistant.takeIf { searchActive }
     val albumSession =
         remember(cloud, openedAlbum, openedAlbumSession) {
             // Callers without an explicit session can only open a card from the live snapshot.
@@ -210,7 +203,6 @@ internal fun OnlineLibraryContent(
                 onCloseOpenedAlbum()
             }
         }
-        ExperienceToolbar(layout, Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp), assistant = entry)
         return
     }
     val libraryState = if (state.session == null || state.session == session) state else CloudLibraryState()
@@ -478,7 +470,9 @@ internal fun OnlineLibraryContent(
         }) {
             val rootBackdrop = LocalGlassBackdrop.current
             val shelfBackdrop = rememberGlassLayer(popupBackground = rootBackdrop as? GlassLayer)
-            val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            val clearance = LocalAssistantClearance.current
+            val safeTop = WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
+            val statusTop = safeTop.asPaddingValues().calculateTopPadding()
             val floatingToolbar = !favorites && selected == null && !searching
             val personalVisibility = updateTransition(personalHome && !searching, label = "online-personal-search")
             val separatePersonalToolbar = personalSearchAvailable && personalVisibility.hasVisibleContent
@@ -501,25 +495,25 @@ internal fun OnlineLibraryContent(
                     ) { refreshing || discoveryMenu || sortMenu.value || discovering }
                 }
             val toolbarVisibility = updateTransition(searchActive && toolbarScroll.visible, label = "online-library-toolbar")
-            val captureShelf = browsing && (showContent || showFavoritesArtwork) && (toolbarVisibility.hasVisibleContent || entry != null)
+            val hasToolbar = visibleSelector != null || personalSearchAvailable || discoveryAvailable
+            val captureShelf = browsing && hasToolbar && (showContent || showFavoritesArtwork) && toolbarVisibility.hasVisibleContent
             val browseModifier = (if (captureShelf) shelfBackdrop.capture(Modifier) else Modifier).observeLibraryScroll(toolbarScroll)
-            val experiencePadding = if (experienceEntrySpace && entry == null) LibraryExperienceEntryWidth else 0.dp
-            val assistantAtStart = entry != null && layout.toolbarAssistantPosition == "top_start"
             val density = LocalDensity.current
-            var toolbarHeight by remember(density, visibleSelector != null, personalSearchAvailable, discoveryAvailable, entry != null) { mutableIntStateOf(0) }
-            val contentTop =
+            var toolbarHeight by remember(density, visibleSelector != null, personalSearchAvailable, discoveryAvailable) { mutableIntStateOf(0) }
+            val measuredTop =
                 when {
                     toolbarHeight > 0 -> with(density) { toolbarHeight.toDp() } + 4.dp
-                    visibleSelector != null || personalSearchAvailable || discoveryAvailable || entry != null -> statusTop + 76.dp
+                    hasToolbar -> statusTop + 76.dp + clearance.rowOffset
                     else -> statusTop + 12.dp
                 }
+            val contentTop = maxOf(measuredTop, statusTop + clearance.topInset)
             val toolbar: @Composable (Boolean) -> Unit = { personalToolbar ->
                 ExperienceToolbar(
                     layout,
                     Modifier
                         .onSizeChanged { if (!personalToolbar && toolbarVisibility.targetState) toolbarHeight = it.height }
-                        .statusBarsPadding()
-                        .padding(start = if (assistantAtStart) 16.dp else 24.dp, end = 16.dp + experiencePadding, top = 12.dp, bottom = 12.dp)
+                        .windowInsetsPadding(safeTop)
+                        .padding(top = 12.dp, bottom = 12.dp)
                         .testTag("collection-toolbar"),
                     sourceSelector = visibleSelector.takeIf { searchActive },
                     search =
@@ -562,7 +556,6 @@ internal fun OnlineLibraryContent(
                         } else {
                             null
                         },
-                    assistant = entry,
                     visibility = toolbarVisibility.takeUnless { personalToolbar },
                     searchControl = searchControl,
                 )
@@ -575,7 +568,7 @@ internal fun OnlineLibraryContent(
                         .padding(top = if (floatingToolbar && searchExpanded) contentTop else 0.dp),
                 ) {
                     if (!favorites && searching) {
-                        OnlineSearchResultsToolbar(searchActive, ::closeGlobalSearch, entry, assistantAtStart, experiencePadding)
+                        OnlineSearchResultsToolbar(searchActive, ::closeGlobalSearch)
                     }
                     if (!configured) {
                         if (showFavoritesArtwork) FavoritesHero(emptyList())
@@ -584,6 +577,7 @@ internal fun OnlineLibraryContent(
                             showContent && onlineVisible,
                             onLogin.takeIf { onlineVisible && layout.hasControl("netease_login") },
                             onImport.takeIf { !favorites && localVisible && layout.hasControl("library_import") },
+                            Modifier.padding(top = if (showFavoritesArtwork) 0.dp else contentTop, bottom = bottomInset),
                         )
                     } else {
                         if (globalSearchAvailable) {
@@ -638,16 +632,13 @@ internal fun OnlineLibraryContent(
                         if (!personalHome && failure != null) {
                             failureRow(
                                 Modifier
-                                    .then(if (favorites || (!searching && !searchExpanded)) Modifier.statusBarsPadding() else Modifier)
-                                    .padding(end = if (selected != null || favorites) experiencePadding else 0.dp)
+                                    .then(if (favorites || (!searching && !searchExpanded)) Modifier.windowInsetsPadding(safeTop) else Modifier)
                                     .padding(
                                         top =
-                                            if (floatingToolbar && !searchExpanded) {
-                                                contentTop - statusTop
-                                            } else if (!favorites && !searching && !searchExpanded) {
-                                                12.dp
-                                            } else {
-                                                0.dp
+                                            when {
+                                                favorites || (floatingToolbar && !searchExpanded) -> contentTop - statusTop
+                                                !searching && !searchExpanded -> maxOf(12.dp, clearance.topInset)
+                                                else -> 0.dp
                                             },
                                     ),
                             )
@@ -705,7 +696,7 @@ internal fun OnlineLibraryContent(
                                 PersonalLibrarySearchLayout(
                                     sceneModifier,
                                     showToolbar = destination == null && currentScene && separatePersonalToolbar,
-                                    estimatedHeight = statusTop + 148.dp,
+                                    estimatedHeight = statusTop + maxOf(148.dp + clearance.rowOffset, clearance.topInset + 80.dp),
                                     header = {
                                         toolbar(true)
                                         personalVisibility.LibrarySearchExpansion {
@@ -857,9 +848,7 @@ internal fun OnlineLibraryContent(
                                                 trackListModifier = tracksModifier,
                                                 active = active,
                                                 padStatusBar = failure == null,
-                                                experienceEntrySpace = experienceEntrySpace,
                                                 layout = layout,
-                                                assistant = entry.takeIf { active },
                                                 tracks = trackRows,
                                             )
                                         } else {
@@ -870,7 +859,7 @@ internal fun OnlineLibraryContent(
                                                     PaddingValues(
                                                         start = if (favorites) 0.dp else 24.dp,
                                                         end = if (favorites) 0.dp else 24.dp,
-                                                        top = searchTop,
+                                                        top = if (favorites && !showFavoritesArtwork && failure == null) maxOf(searchTop, contentTop) else searchTop,
                                                         bottom = bottomInset,
                                                     ),
                                                 content = trackRows,
@@ -925,23 +914,10 @@ private fun LibraryDiscoverMenu(
 private fun OnlineSearchResultsToolbar(
     active: Boolean,
     onBack: () -> Unit,
-    assistant: (@Composable () -> Unit)?,
-    assistantAtStart: Boolean,
-    fallbackEntrySpace: Dp,
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(start = if (assistantAtStart) 16.dp else 8.dp, end = 16.dp + fallbackEntrySpace, top = 12.dp, bottom = 12.dp)
-            .testTag("collection-toolbar"),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (assistantAtStart) assistant?.invoke()
+    LibrarySceneToolbar(minContentWidth = 152.dp) {
         ActionIcon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.experience_library_back), onBack, enabled = active)
         Text(stringResource(R.string.experience_library_search_results), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (!assistantAtStart) assistant?.invoke()
     }
 }
 
@@ -951,9 +927,10 @@ private fun OfflineLibraryContent(
     showMessage: Boolean,
     onLogin: (() -> Unit)?,
     onImport: (() -> Unit)?,
+    modifier: Modifier,
 ) {
     if (!showMessage && onLogin == null && onImport == null) return
-    Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+    Box(modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (showMessage) {
                 Icon(if (favorites) Icons.Rounded.FavoriteBorder else Icons.Rounded.LibraryMusic, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)

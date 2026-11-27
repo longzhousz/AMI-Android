@@ -13,8 +13,7 @@
     <string name="experience_entry_top_start">左上</string>
     <string name="experience_entry_bottom_end">右下</string>
     <string name="experience_entry_bottom_start">左下</string>
-    <string name="experience_entry_toolbar">工具栏</string>
-    <string name="experience_entry_toolbar_order">调整 AI 在工具栏中的顺序</string>
+    <string name="experience_entry_toolbar">顶部居中</string>
     <string name="experience_entry_spark">星光</string>
     <string name="experience_entry_chat">对话</string>
     <string name="experience_entry_music">音符</string>

@@ -44,8 +44,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.core.OnlineAlbumOrder
 
-internal val LibraryExperienceEntryWidth = 52.dp
-
 @Composable internal fun LibraryNavigationRefresh(
     request: Int,
     grid: LazyGridState,

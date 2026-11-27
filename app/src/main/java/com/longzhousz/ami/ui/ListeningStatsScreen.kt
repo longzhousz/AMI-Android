@@ -47,8 +47,6 @@ fun ListeningStatsScreen(
     onBack: () -> Unit,
     initialScale: ListeningScale = ListeningScale.MONTH,
     onScaleChanged: (ListeningScale) -> Unit = {},
-    assistant: (@Composable () -> Unit)? = null,
-    assistantAtStart: Boolean = false,
 ) {
     var scaleName by rememberSaveable { mutableStateOf(initialScale.name) }
     var anchor by rememberSaveable { mutableLongStateOf(LocalDate.now().toEpochDay()) }
@@ -93,7 +91,7 @@ fun ListeningStatsScreen(
     }
     CompositionLocalProvider(SeenCharts provides seen) {
         Column(Modifier.fillMaxSize().testTag("listening-screen")) {
-            ListeningToolbar(onBack, assistant, assistantAtStart) { dialog = it }
+            ListeningToolbar(onBack) { dialog = it }
             Row(
                 Modifier
                     .padding(horizontal = 24.dp)
@@ -246,17 +244,19 @@ private fun ListeningDatePicker(
 @Composable
 private fun ListeningToolbar(
     onBack: () -> Unit,
-    assistant: (@Composable () -> Unit)?,
-    assistantAtStart: Boolean,
     onDialog: (String) -> Unit,
 ) {
+    val clearance = LocalAssistantClearance.current
     var menu by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = clearance.topInset)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .padding(start = 16.dp + clearance.start, end = 16.dp + clearance.end, top = 12.dp + clearance.rowOffset, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (assistantAtStart) assistant?.invoke()
         ActionIcon(Icons.AutoMirrored.Rounded.ArrowBack, "返回设置", onBack)
         Text("我的聆听", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
         Box {
@@ -272,7 +272,6 @@ private fun ListeningToolbar(
                 })
             }
         }
-        if (!assistantAtStart) assistant?.invoke()
     }
 }
 

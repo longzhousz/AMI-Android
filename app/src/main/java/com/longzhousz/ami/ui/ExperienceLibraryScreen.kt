@@ -47,7 +47,6 @@ internal fun ExperienceLibraryScreen(
     onRefreshLocal: () -> Unit = { if (model.repository.roots().isNotEmpty()) model.repository.scan() },
     onSelectComponent: ((ExperienceComponent) -> Unit)? = null,
     layout: ExperienceLayout = ExperienceLayout(),
-    assistant: (@Composable () -> Unit)? = null,
 ) {
     val visibleComponents = rememberVisibleLibraryComponents(layout, components)
     val localShelf = visibleComponents.any { it.shelfSource == "local" }
@@ -119,7 +118,6 @@ internal fun ExperienceLibraryScreen(
         },
         onSelectComponent = onSelectComponent,
         layout = layout,
-        assistant = assistant,
     )
 }
 
@@ -151,7 +149,6 @@ internal fun ExperienceLibraryContent(
     onRefresh: () -> Unit,
     onSelectComponent: ((ExperienceComponent) -> Unit)? = null,
     layout: ExperienceLayout = ExperienceLayout(),
-    assistant: (@Composable () -> Unit)? = null,
 ) {
     val visibleComponents = rememberVisibleLibraryComponents(layout, components)
     val currentOnline = onlineState.takeIf { neteaseSupported && configured && it.session == session && visibleComponents.any { item -> item.shelfSource == "netease" } }
@@ -166,55 +163,53 @@ internal fun ExperienceLibraryContent(
     val showDefaultLibrary = layout.opensOrdinaryLibrary(neteaseSupported)
     val importMusic = onImport.takeIf { layout.hasControl("library_import") }
     val login = onLogin.takeIf { layout.hasControl("netease_login") }
+    val contentTop = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding() + maxOf(12.dp, LocalAssistantClearance.current.topInset)
     GlassBackdropHost(Modifier.fillMaxSize(), background = { GlassCanvas() }) {
-        Column {
-            ExperienceToolbar(layout, Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp), assistant = assistant.takeIf { active })
-            LibraryShelfGrid(
-                grid,
-                if (showDefaultLibrary) "ordinary-library" else visibleComponents.firstOrNull()?.let { "experience-component:${it.id}" },
-                if (assistant != null && active) 12.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 12.dp,
-                bottomInset,
-                modifier,
-                columns = GridCells.Adaptive(120.dp),
-            ) {
-                if (showDefaultLibrary) {
-                    item(key = "ordinary-library", span = { GridItemSpan(maxLineSpan) }) {
-                        Box {
-                            TextButton(onDefaultLibrary, enabled = active, modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text(stringResource(R.string.experience_library_default))
-                            }
+        LibraryShelfGrid(
+            grid,
+            if (showDefaultLibrary) "ordinary-library" else visibleComponents.firstOrNull()?.let { "experience-component:${it.id}" },
+            contentTop,
+            bottomInset,
+            modifier,
+            columns = GridCells.Adaptive(120.dp),
+        ) {
+            if (showDefaultLibrary) {
+                item(key = "ordinary-library", span = { GridItemSpan(maxLineSpan) }) {
+                    Box {
+                        TextButton(onDefaultLibrary, enabled = active, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(stringResource(R.string.experience_library_default))
                         }
                     }
                 }
-                visibleComponents.forEach { component ->
-                    val instance = "experience-component:${component.id}"
-                    val coverWidth = if (component.properties["cover"] == "large") largeCover else Dp.Unspecified
-                    val onSelect = onSelectComponent?.takeIf { active }?.let { select -> { select(component) } }
-                    when (component.shelfSource) {
-                        "local" -> {
-                            experienceShelfHeading(instance, R.string.experience_library_local_albums, onSelect)
-                            localExperienceShelf(instance, localAlbums, coverWidth, localLoading, active, onLocalAlbum, importMusic)
-                        }
+            }
+            visibleComponents.forEach { component ->
+                val instance = "experience-component:${component.id}"
+                val coverWidth = if (component.properties["cover"] == "large") largeCover else Dp.Unspecified
+                val onSelect = onSelectComponent?.takeIf { active }?.let { select -> { select(component) } }
+                when (component.shelfSource) {
+                    "local" -> {
+                        experienceShelfHeading(instance, R.string.experience_library_local_albums, onSelect)
+                        localExperienceShelf(instance, localAlbums, coverWidth, localLoading, active, onLocalAlbum, importMusic)
+                    }
 
-                        "netease" -> {
-                            experienceShelfHeading(instance, R.string.experience_library_netease_albums, onSelect)
-                            neteaseExperienceShelf(
-                                instance,
-                                onlineAlbums,
-                                coverWidth,
-                                neteaseSupported,
-                                configured,
-                                currentOnline,
-                                active,
-                                onNeteaseAlbum,
-                                login,
-                                onRetryAlbums,
-                            )
-                        }
+                    "netease" -> {
+                        experienceShelfHeading(instance, R.string.experience_library_netease_albums, onSelect)
+                        neteaseExperienceShelf(
+                            instance,
+                            onlineAlbums,
+                            coverWidth,
+                            neteaseSupported,
+                            configured,
+                            currentOnline,
+                            active,
+                            onNeteaseAlbum,
+                            login,
+                            onRetryAlbums,
+                        )
+                    }
 
-                        else -> {
-                            experienceLibraryItem(instance, component, active, onAction, onSelect)
-                        }
+                    else -> {
+                        experienceLibraryItem(instance, component, active, onAction, onSelect)
                     }
                 }
             }

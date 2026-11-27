@@ -64,7 +64,7 @@ internal val experienceAssistantProperties =
     mapOf(
         "position" to
             ExperienceCatalog.Property(
-                "助手位置。中文界面依次为右上、左上、右下、左下和工具栏。",
+                "助手在所有页面共用的位置。中文界面依次为右上、左上、右下、左下和顶部居中。",
                 "top_end",
                 listOf("top_end", "top_start", "bottom_end", "bottom_start", "toolbar"),
             ),

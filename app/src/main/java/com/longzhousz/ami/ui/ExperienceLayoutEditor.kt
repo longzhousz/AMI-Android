@@ -134,12 +134,7 @@ private fun LazyListScope.entrySettings(
     }
     item {
         val assistant = layout.shell.first { it.type == EXPERIENCE_ASSISTANT }
-        AssistantEntrySettings(
-            assistant,
-            layout.shell.filter { it.type in assistantToolbarOrder },
-            enabled,
-            onEdit,
-        )
+        AssistantEntrySettings(assistant, enabled, onEdit)
     }
     item {
         OutlinedButton(onClear, Modifier.heightIn(min = 48.dp).testTag("experience-editor-clear"), enabled = enabled && layout.shell.size > 1) {
@@ -151,7 +146,6 @@ private fun LazyListScope.entrySettings(
 @Composable
 private fun AssistantEntrySettings(
     assistant: ExperienceComponent,
-    toolbar: List<ExperienceComponent>,
     enabled: Boolean,
     onEdit: (JSONObject) -> Unit,
 ) {
@@ -164,12 +158,6 @@ private fun AssistantEntrySettings(
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         EditorHeading(R.string.experience_entry_position)
         EntryOptions(entryPositions, "position", position, enabled, onConfigure)
-        if (position == "toolbar" && toolbar.size > 1) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.experience_entry_toolbar_order), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                ReorderComponent(stringResource(R.string.experience_assistant), toolbar, toolbar.indexOf(assistant), enabled, onEdit)
-            }
-        }
         EditorHeading(R.string.experience_entry_icon)
         EntryOptions(entryIcons, "icon", assistant.properties["icon"] ?: "spark", enabled, onConfigure)
         OutlinedTextField(
@@ -222,8 +210,6 @@ private val entryIcons =
         "chat" to R.string.experience_entry_chat,
         "music" to R.string.experience_entry_music,
     )
-
-private val assistantToolbarOrder = setOf(EXPERIENCE_ASSISTANT, "library_search", "favorites_search", "discover", "discover_search")
 
 private fun LazyListScope.editorControls(
     layout: ExperienceLayout,

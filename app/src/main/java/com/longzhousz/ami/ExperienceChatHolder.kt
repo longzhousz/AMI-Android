@@ -418,7 +418,7 @@ internal class ExperienceChatHolder(
             The initial page data is captured at send time. For subsequent edits use the latest order, visit and revision from native tool results.
             If firstEditShowsCustom is true, the first effective page edit opens the custom layout with the edited instances.
             Manage native controls in area=shell. The AMI assistant is required. You can change its position, icon or label and use clear_optional to remove all optional controls at once.
-            For left-to-right layouts, top_start means top left, top_end top right, bottom_start bottom left, and bottom_end bottom right. In tools, use these IDs for the user's requested corners.
+            Change the assistant's fixed position on every page with configure and the position property. In left-to-right layouts, top_start is top left, top_end top right, bottom_start bottom left, bottom_end bottom right, and toolbar top center.
             Use sources to check visibility and hide_source or show_source in area=shell to change it across this experience. Configure a shelf's source when the user intends to change that shelf.
             To show albums in a custom layout, use an album_shelf from the intended source if the editable list lacks one and the user requests albums.
             Apply changes only for an explicit request in the current user turn. A plain-language request to add a button on the current page is enough.

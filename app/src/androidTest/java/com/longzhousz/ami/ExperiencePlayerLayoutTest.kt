@@ -18,6 +18,8 @@ import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.ui.AmiTheme
+import com.longzhousz.ami.ui.AssistantClearance
+import com.longzhousz.ami.ui.LocalAssistantClearance
 import com.longzhousz.ami.ui.PlayerActions
 import com.longzhousz.ami.ui.PlayerContent
 import com.longzhousz.ami.ui.defaultPlayerExperienceComponents
@@ -108,7 +110,10 @@ class ExperiencePlayerLayoutTest {
         var toggled = 0
         compose.setContent {
             val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, 1.5f)) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, 1.5f),
+                LocalAssistantClearance provides AssistantClearance(end = 56.dp, topInset = 68.dp),
+            ) {
                 AmiTheme("dark") {
                     Box(Modifier.width(280.dp).height(360.dp)) {
                         PlayerContent(
@@ -126,7 +131,6 @@ class ExperiencePlayerLayoutTest {
                             ),
                             lyricPosition = { position.longValue },
                             experienceComponents = components,
-                            experienceEntrySpace = true,
                             onSelectComponent = { selected += it },
                         )
                     }

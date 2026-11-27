@@ -12,20 +12,21 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.R
-import com.longzhousz.ami.core.experience.EXPERIENCE_ASSISTANT
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
 
-internal val ExperienceLayout.toolbarAssistantPosition: String?
-    get() = shell.firstOrNull { it.type == EXPERIENCE_ASSISTANT }?.properties?.get("position")
-
 internal fun librarySearchControl(favorites: Boolean): String = if (favorites) "favorites_search" else "library_search"
 
-@OptIn(ExperimentalLayoutApi::class)
+internal val AssistantClearance.libraryRowOffsetBelowEntry: Dp
+    get() = (topInset - 12.dp).coerceAtLeast(0.dp)
+
 @Composable
 internal fun ExperienceToolbar(
     layout: ExperienceLayout,
@@ -34,43 +35,112 @@ internal fun ExperienceToolbar(
     search: (@Composable () -> Unit)? = null,
     discover: (@Composable () -> Unit)? = null,
     globalSearch: (@Composable () -> Unit)? = null,
-    assistant: (@Composable () -> Unit)? = null,
     visibility: Transition<Boolean>? = null,
     searchControl: String = "library_search",
 ) {
-    val assistantAtStart = assistant != null && layout.toolbarAssistantPosition == "top_start"
-    val assistantInOrder = layout.toolbarAssistantPosition == "toolbar"
     val selector = sourceSelector.takeIf { layout.hasControl("source_switch") }
-    val slots = mapOf(searchControl to search, "discover" to discover, "discover_search" to globalSearch, EXPERIENCE_ASSISTANT to assistant.takeIf { assistantInOrder })
-    if (assistant == null && (visibility?.hasVisibleContent == false || (selector == null && slots.values.all { it == null }))) return
+    val slots = mapOf(searchControl to search, "discover" to discover, "discover_search" to globalSearch)
+    val actions = layout.shell.mapNotNull { component -> slots[component.type]?.let { component.id to it } }
+    if (visibility?.hasVisibleContent == false || (selector == null && actions.isEmpty())) return
 
-    FlowRow(
-        modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (assistantAtStart) assistant?.invoke()
-        if (selector != null) LibraryToolbarSlot(visibility, selector)
-        if (assistantAtStart || selector != null) Spacer(Modifier.weight(1f))
-        layout.shell.forEach { component ->
-            val content = slots[component.type]
-            if (content != null) {
-                key(component.id) {
-                    LibraryToolbarSlot(visibility.takeUnless { component.type == EXPERIENCE_ASSISTANT }, content)
-                }
-            }
+    val content: @Composable () -> Unit = {
+        LibraryToolbarActions(modifier, selector, actions.size) {
+            actions.forEach { (id, action) -> key(id) { action() } }
         }
-        if (!assistantAtStart && !assistantInOrder) assistant?.invoke()
+    }
+    if (visibility == null) content() else LibraryFloatingToolbar(visibility, content = content)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LibraryToolbarActions(
+    modifier: Modifier,
+    selector: (@Composable () -> Unit)?,
+    actionCount: Int,
+    actions: @Composable FlowRowScope.() -> Unit,
+) {
+    val clearance = LocalAssistantClearance.current
+    Layout(
+        content = {
+            if (selector != null) Box { selector() }
+            if (actionCount > 0) {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                    content = actions,
+                )
+            }
+        },
+        modifier = modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(horizontal = 16.dp),
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val source = measurables.firstOrNull()?.takeIf { selector != null }?.measure(loose)
+        val sourceWidth = source?.width ?: 0
+        val sourceHeight = source?.height ?: 0
+        val iconWidth = 48.dp.roundToPx()
+        val gap = 8.dp.roundToPx()
+        val insetStart = clearance.start.roundToPx()
+        val sideWidth = (loose.maxWidth - insetStart - clearance.end.roundToPx()).coerceAtLeast(0)
+        // Measure the switch at its natural width so its second tab cannot be squeezed to a remnant.
+        val belowEntry = sideWidth < maxOf(sourceWidth, iconWidth)
+        val start = if (belowEntry) 0 else insetStart
+        val rowWidth = if (belowEntry) loose.maxWidth else sideWidth
+        val top = (if (belowEntry) clearance.libraryRowOffsetBelowEntry else clearance.rowOffset).roundToPx()
+        val actionWidth = actionCount * (iconWidth + gap) - gap
+        val shareLine = source != null && sourceWidth + gap + actionWidth <= rowWidth
+        val actionsStart = if (shareLine) sourceWidth + gap else 0
+        val actionRow = measurables.lastOrNull()?.takeIf { actionCount > 0 }?.measure(loose.copy(maxWidth = rowWidth - actionsStart))
+        val actionsHeight = actionRow?.height ?: 0
+        val lineHeight = maxOf(sourceHeight, actionsHeight)
+        val actionsTop =
+            if (shareLine) {
+                (lineHeight - actionsHeight) / 2
+            } else if (source != null) {
+                sourceHeight + gap
+            } else {
+                0
+            }
+        val sourceTop = if (shareLine) (lineHeight - sourceHeight) / 2 else 0
+        val controlsBottom = top + maxOf(sourceTop + sourceHeight, actionsTop + actionsHeight)
+        val height = maxOf(controlsBottom, (clearance.libraryRowOffsetBelowEntry - 8.dp).roundToPx())
+        layout(constraints.maxWidth, height.coerceIn(constraints.minHeight, constraints.maxHeight)) {
+            source?.placeRelative(start, top + sourceTop)
+            actionRow?.placeRelative(start + actionsStart, top + actionsTop)
+        }
     }
 }
 
 @Composable
-private fun LibraryToolbarSlot(
-    visibility: Transition<Boolean>?,
-    content: @Composable () -> Unit,
+internal fun LibrarySceneToolbar(
+    minContentWidth: Dp,
+    padStatusBar: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
 ) {
-    if (visibility == null) content() else LibraryFloatingToolbar(visibility, content = content)
+    val clearance = LocalAssistantClearance.current.takeIf { padStatusBar } ?: AssistantClearance()
+    val safeEdges = if (padStatusBar) WindowInsetsSides.Top + WindowInsetsSides.Horizontal else WindowInsetsSides.Horizontal
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(safeEdges))
+            .padding(start = 16.dp, end = 16.dp, top = if (padStatusBar) 12.dp else 0.dp, bottom = 12.dp)
+            .testTag("collection-toolbar"),
+    ) {
+        val belowEntry = maxWidth - clearance.start - clearance.end < minContentWidth
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = if (belowEntry) 0.dp else clearance.start,
+                    end = if (belowEntry) 0.dp else clearance.end,
+                    top = if (belowEntry) clearance.libraryRowOffsetBelowEntry else clearance.rowOffset,
+                ).heightIn(min = maxOf(48.dp, clearance.libraryRowOffsetBelowEntry - 8.dp)),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+    }
 }
 
 @Composable

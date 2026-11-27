@@ -83,10 +83,8 @@ internal data class PlayerActions(
     lyricsPage: MutableState<Boolean> = rememberSaveable(song.id) { mutableStateOf(false) },
     experienceComponents: List<ExperienceComponent>? = null,
     onExperienceAction: (ExperienceComponent) -> Unit = {},
-    experienceEntrySpace: Boolean = false,
     onSelectComponent: ((ExperienceComponent) -> Unit)? = null,
     layout: ExperienceLayout = ExperienceLayout(),
-    assistant: (@Composable () -> Unit)? = null,
 ) {
     val playback by model.player.state.collectAsStateWithLifecycle()
     val lyrics by model.lyrics.collectAsStateWithLifecycle()
@@ -138,10 +136,8 @@ internal data class PlayerActions(
         lyricsPage = lyricsPage,
         experienceComponents = experienceComponents,
         onExperienceAction = onExperienceAction,
-        experienceEntrySpace = experienceEntrySpace,
         onSelectComponent = onSelectComponent,
         layout = layout,
-        assistant = assistant,
     )
 }
 
@@ -171,10 +167,8 @@ internal val PlayerColors =
     lyricsPage: MutableState<Boolean> = rememberSaveable(song.id) { mutableStateOf(false) },
     experienceComponents: List<ExperienceComponent>? = null,
     onExperienceAction: (ExperienceComponent) -> Unit = {},
-    experienceEntrySpace: Boolean = false,
     onSelectComponent: ((ExperienceComponent) -> Unit)? = null,
     layout: ExperienceLayout = ExperienceLayout(),
-    assistant: (@Composable () -> Unit)? = null,
 ) {
     var showTranslation by rememberSaveable { mutableStateOf(true) }
     var pendingSeek by remember(song.id) { mutableStateOf<SeekPreview?>(null) }
@@ -196,13 +190,14 @@ internal val PlayerColors =
     val lyricsVisible = layout.hasControl("player_lyrics")
     val translationVisible = layout.hasControl("player_translation")
     MaterialTheme(colorScheme = PlayerColors) {
-        val bottomEntrySpace = if (layout.assistantAtBottom) layout.assistantEntryClearance() else 0.dp
+        val bottomClearance = LocalAssistantClearance.current.bottom
+        val bottomEntrySpace = if (bottomClearance > 0.dp) 12.dp + bottomClearance else 0.dp
         GlassBackdropHost(
             Modifier.fillMaxSize().testTag("full-player"),
             background = { if (layout.hasControl("player_glow")) PlayerBackdrop(song.cover, dark = true) else GlassCanvas() },
         ) {
             val header: @Composable () -> Unit = {
-                PlayerHeader(song, actions, audioQuality, translationVisible && !translation.isNullOrEmpty(), translating, dragHandle, experienceEntrySpace, layout, assistant)
+                PlayerHeader(song, actions, audioQuality, translationVisible && !translation.isNullOrEmpty(), translating, dragHandle, layout)
             }
             val lyrics: @Composable () -> Unit = {
                 PlayerLyrics(
@@ -306,28 +301,27 @@ internal val PlayerColors =
     translated: Boolean,
     translating: Boolean,
     dragHandle: Modifier,
-    experienceEntrySpace: Boolean,
     layout: ExperienceLayout,
-    assistant: (@Composable () -> Unit)? = null,
 ) {
     val showQuality = layout.hasControl("player_quality")
     val showMore = actions.hasMoreMenu(song, showQuality, translated)
     val moreAvailable = showMore || actions.settings != null
     val types =
         layout.shell.map(ExperienceComponent::type).filter { it == "player_close" || (it == "player_more" && moreAvailable) }
-    val reserveOverlay = experienceEntrySpace && assistant == null
-    if (types.isEmpty() && assistant == null) {
-        if (reserveOverlay) Spacer(Modifier.height(layout.assistantEntryClearance()))
+    val clearance = LocalAssistantClearance.current
+    if (types.isEmpty()) {
+        Spacer(Modifier.height(clearance.topInset))
         return
     }
     val headerModifier =
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = clearance.topInset)
             .testTag("player-header")
             .then(dragHandle)
-            .playerHeaderPadding(layout, assistant != null, reserveOverlay)
-    PlayerHeaderRow(types, layout.assistantAtTopStart, headerModifier, assistant) { type ->
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .padding(start = 16.dp + clearance.start, end = 16.dp + clearance.end, top = 12.dp + clearance.rowOffset)
+    PlayerHeaderRow(types, headerModifier) { type ->
         if (type == "player_close") {
             ActionIcon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.player_collapse), actions.close)
         } else {
@@ -339,24 +333,11 @@ internal val PlayerColors =
     }
 }
 
-private fun Modifier.playerHeaderPadding(
-    layout: ExperienceLayout,
-    inline: Boolean,
-    reserveOverlay: Boolean,
-): Modifier {
-    val side = if (inline) 16.dp else 12.dp
-    val gutter = if (reserveOverlay) layout.assistantEntryWidth + 16.dp else side
-    val top = if (inline) 12.dp else 0.dp
-    return if (layout.assistantAtTopStart) padding(start = gutter, end = side, top = top) else padding(start = side, end = gutter, top = top)
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlayerHeaderRow(
     types: List<String>,
-    assistantAtStart: Boolean,
     modifier: Modifier,
-    assistant: (@Composable () -> Unit)?,
     action: @Composable (String) -> Unit,
 ) {
     val leading = types.firstOrNull()?.takeUnless { types.size == 1 && it == "player_more" }
@@ -367,11 +348,9 @@ private fun PlayerHeaderRow(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        if (assistantAtStart) assistant?.invoke()
         if (leading != null) key(leading) { action(leading) }
-        if (leading != null || (assistantAtStart && assistant != null)) Spacer(Modifier.weight(1f))
+        if (leading != null) Spacer(Modifier.weight(1f))
         if (trailing != null) key(trailing) { action(trailing) }
-        if (!assistantAtStart) assistant?.invoke()
     }
 }
 

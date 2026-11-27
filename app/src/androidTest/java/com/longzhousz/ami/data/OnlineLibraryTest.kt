@@ -6,6 +6,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
@@ -24,6 +26,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.exoplayer.ExoPlayer
@@ -38,11 +41,13 @@ import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.playback.RadioQueue
 import com.longzhousz.ami.playback.mediaItem
 import com.longzhousz.ami.ui.AmiTheme
-import com.longzhousz.ami.ui.ExperienceEntry
+import com.longzhousz.ami.ui.FloatingExperienceEntry
 import com.longzhousz.ami.ui.LibrarySourceSwitch
+import com.longzhousz.ami.ui.LocalAssistantClearance
 import com.longzhousz.ami.ui.OnlineLibraryContent
 import com.longzhousz.ami.ui.PlayerActions
 import com.longzhousz.ami.ui.PlayerContent
+import com.longzhousz.ami.ui.assistantClearance
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -252,6 +257,7 @@ class OnlineLibraryTest {
         val defaultLayout = ExperienceLayout()
         var layout by mutableStateOf(defaultLayout)
         var theme by mutableStateOf("light")
+        var compact by mutableStateOf(false)
         val requestCount = requests.size
 
         fun without(control: String) = defaultLayout.copy(pages = mapOf(ExperiencePage.SHELL to defaultLayout.shell.filterNot { it.type == control }))
@@ -259,23 +265,25 @@ class OnlineLibraryTest {
         compose.setContent {
             AmiTheme(theme) {
                 Surface {
-                    OnlineLibraryContent(
-                        cloud,
-                        state,
-                        false,
-                        null,
-                        {},
-                        { _, _ -> },
-                        {},
-                        sourceSelector = { LibrarySourceSwitch(false, {}, {}) },
-                        layout = layout,
-                        assistant =
-                            if (layout.showsSource("netease")) {
-                                { ExperienceEntry({}) }
-                            } else {
-                                null
-                            },
-                    )
+                    val entry = layout.shell.first { it.type == "ami_assistant" }
+                    var entrySize by remember { mutableStateOf(IntSize.Zero) }
+                    val frame = if (compact) Modifier.width(300.dp).fillMaxHeight() else Modifier.fillMaxSize()
+                    Box(frame.testTag("experience-toolbar-host")) {
+                        CompositionLocalProvider(LocalAssistantClearance provides assistantClearance(entry, entrySize)) {
+                            OnlineLibraryContent(
+                                cloud,
+                                state,
+                                false,
+                                null,
+                                {},
+                                { _, _ -> },
+                                {},
+                                sourceSelector = { LibrarySourceSwitch(false, {}, {}) },
+                                layout = layout,
+                            )
+                        }
+                        FloatingExperienceEntry(entry, onOpen = {}, onSizeChanged = { entrySize = it })
+                    }
                 }
             }
         }
@@ -306,6 +314,17 @@ class OnlineLibraryTest {
         compose.runOnIdle { theme = "dark" }
         verifyToolbarGeometry()
         screenshot("experience-toolbar-dark")
+        val defaultBounds = assistant.fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { compact = true }
+        val compactBounds = assistant.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val compactFrame = compose.onNodeWithTag("experience-toolbar-host").fetchSemanticsNode().boundsInRoot
+        val compactActions = listOf(search, compass).map { it.assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
+        assertEquals(defaultBounds.top, compactBounds.top, 1f)
+        assertEquals(edge, compactFrame.right - compactBounds.right, 1f)
+        assertTrue(compactActions.any { it.top >= compactBounds.bottom })
+        assertTrue(compactActions.none { it.overlaps(compactBounds) })
+        screenshot("experience-toolbar-compact")
+        compose.runOnIdle { compact = false }
 
         compose.runOnIdle {
             layout =
@@ -327,13 +346,13 @@ class OnlineLibraryTest {
         shelf.dragLibraryContentBy(90.dp)
         search.assertDoesNotExist()
         compass.assertDoesNotExist()
-        assistant.assertIsDisplayed()
+        assertEquals(defaultBounds, assistant.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
         compose.onAllNodesWithTag("experience-open").assertCountEquals(1)
         shelf.performScrollToIndex(0)
 
         search.performClick()
         compose.onNodeWithTag("personal-library-search").assertIsDisplayed()
-        assistant.assertIsDisplayed()
+        assertEquals(defaultBounds, assistant.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
         compose.onAllNodesWithTag("experience-open").assertCountEquals(1)
         compose.runOnIdle { layout = without("library_search") }
         compose.onNodeWithTag("personal-library-search").assertDoesNotExist()
@@ -357,6 +376,7 @@ class OnlineLibraryTest {
         compose.runOnIdle { layout = defaultLayout.copy(hiddenSources = setOf("netease")) }
         source.assertDoesNotExist()
         toolbar.assertDoesNotExist()
+        assertEquals(defaultBounds, assistant.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
         shelf.assertDoesNotExist()
         compose.onNodeWithText("登录网易云").assertDoesNotExist()
         compose.runOnIdle { layout = defaultLayout }
@@ -968,6 +988,12 @@ class OnlineLibraryTest {
             favorites = false
         }
         val first = state.library.collections.first()
+        val originalTop =
+            compose
+                .onNodeWithTag("collection-${first.key}")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot.top
         compose.runOnIdle { request++ }
         compose.waitUntil(5000) {
             state.library.collections
@@ -982,9 +1008,15 @@ class OnlineLibraryTest {
                     .key,
             )
         }
-        val firstBounds = compose.onNodeWithTag("collection-${state.library.collections.first().key}").fetchSemanticsNode().boundsInRoot
+        val firstBounds =
+            compose
+                .onNodeWithTag("collection-${state.library.collections.first().key}")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
         val toolbarBounds = compose.onNodeWithTag("collection-toolbar").fetchSemanticsNode().boundsInRoot
-        assertTrue("Refresh must return the first row under the floating controls", firstBounds.top <= toolbarBounds.bottom)
+        assertEquals("Refresh must return the first row to its initial position", originalTop, firstBounds.top, 1f)
+        assertTrue("The first row must be below the floating controls", firstBounds.top >= toolbarBounds.bottom - 1f)
     }
 
     @Test fun streamRequestsHighQualityWithoutWritingUrlsOrCredentialsToTheQueue() =

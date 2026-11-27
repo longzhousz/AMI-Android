@@ -18,11 +18,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
@@ -105,32 +110,92 @@ internal fun AppNavigation(
     }
 }
 
+internal data class AssistantClearance(
+    val start: Dp = 0.dp,
+    val end: Dp = 0.dp,
+    val rowOffset: Dp = 0.dp,
+    val topInset: Dp = 0.dp,
+    val bottom: Dp = 0.dp,
+)
+
+// Pages reserve space for the app's one entry, including while their own controls are in motion.
+internal val LocalAssistantClearance = compositionLocalOf { AssistantClearance() }
+
+private enum class AssistantAnchor(
+    val alignment: Alignment,
+    val edge: WindowInsetsSides,
+    val bottom: Boolean = false,
+) {
+    TOP_END(Alignment.TopEnd, WindowInsetsSides.End),
+    TOP_START(Alignment.TopStart, WindowInsetsSides.Start),
+    TOP_CENTER(Alignment.TopCenter, WindowInsetsSides.Horizontal),
+    BOTTOM_END(Alignment.BottomEnd, WindowInsetsSides.End, bottom = true),
+    BOTTOM_START(Alignment.BottomStart, WindowInsetsSides.Start, bottom = true),
+}
+
+private val ExperienceComponent.anchor: AssistantAnchor
+    get() =
+        when (properties["position"]) {
+            "top_start" -> AssistantAnchor.TOP_START
+            "bottom_start" -> AssistantAnchor.BOTTOM_START
+            "bottom_end" -> AssistantAnchor.BOTTOM_END
+            "toolbar" -> AssistantAnchor.TOP_CENTER
+            else -> AssistantAnchor.TOP_END
+        }
+
+@Composable
+internal fun assistantClearance(
+    assistant: ExperienceComponent,
+    measured: IntSize,
+): AssistantClearance {
+    val anchor = assistant.anchor
+    val density = LocalDensity.current
+    val insets = WindowInsets.safeDrawing
+    val layoutDirection = LocalLayoutDirection.current
+    val labeled = !assistant.properties["label"].isNullOrBlank()
+    val width =
+        with(density) {
+            if (measured.width > 0) {
+                measured.width.toDp()
+            } else if (labeled) {
+                148.dp
+            } else {
+                48.dp
+            }
+        }
+    val height = with(density) { if (measured.height > 0) measured.height.toDp() else 48.dp }
+    val windowWidth = LocalWindowInfo.current.containerSize.width
+    val safeWidth = with(density) { (windowWidth - insets.getLeft(density, layoutDirection) - insets.getRight(density, layoutDirection)).toDp() }
+    val spaceBelow = height + 8.dp
+    if (anchor.bottom) return AssistantClearance(bottom = spaceBelow)
+    val topInset = 12.dp + spaceBelow
+    // Once the remaining row cannot fit two standard targets, secondary controls use the next row.
+    if (anchor == AssistantAnchor.TOP_CENTER || safeWidth < 32.dp + width + 8.dp + 104.dp) {
+        return AssistantClearance(rowOffset = spaceBelow, topInset = topInset)
+    }
+    return if (anchor == AssistantAnchor.TOP_START) {
+        AssistantClearance(start = width + 8.dp, topInset = topInset)
+    } else {
+        AssistantClearance(end = width + 8.dp, topInset = topInset)
+    }
+}
+
 @Composable
 internal fun BoxScope.FloatingExperienceEntry(
     assistant: ExperienceComponent,
-    bottomObstruction: Dp,
     onOpen: () -> Unit,
+    onSizeChanged: (IntSize) -> Unit = {},
 ) {
-    val position = assistant.properties["position"]
-    val bottom = position == "bottom_start" || position == "bottom_end"
-    val start = position == "top_start" || position == "bottom_start"
-    val alignment =
-        when (position) {
-            "top_start" -> Alignment.TopStart
-            "bottom_start" -> Alignment.BottomStart
-            "bottom_end" -> Alignment.BottomEnd
-            else -> Alignment.TopEnd
-        }
-    val verticalInset = if (bottom) WindowInsetsSides.Bottom else WindowInsetsSides.Top
-    val horizontalInset = if (start) WindowInsetsSides.Start else WindowInsetsSides.End
-    ExperienceEntry(
-        onOpen,
-        Modifier.align(alignment).windowInsetsPadding(WindowInsets.safeDrawing.only(verticalInset + horizontalInset)).padding(
-            start = if (start) 16.dp else 0.dp,
-            end = if (!start) 16.dp else 0.dp,
-            top = if (bottom) 0.dp else 12.dp,
-            bottom = if (bottom) bottomObstruction + 12.dp else 0.dp,
+    val anchor = assistant.anchor
+    val vertical = if (anchor.bottom) WindowInsetsSides.Bottom else WindowInsetsSides.Top
+    Box(
+        Modifier.align(anchor.alignment).windowInsetsPadding(WindowInsets.safeDrawing.only(vertical + anchor.edge)).padding(
+            start = if (anchor.edge == WindowInsetsSides.Start) 16.dp else 0.dp,
+            end = if (anchor.edge == WindowInsetsSides.End) 16.dp else 0.dp,
+            top = if (anchor.bottom) 0.dp else 12.dp,
+            bottom = if (anchor.bottom) 12.dp else 0.dp,
         ),
-        assistant,
-    )
+    ) {
+        ExperienceEntry(onOpen, Modifier.onSizeChanged(onSizeChanged), assistant)
+    }
 }
