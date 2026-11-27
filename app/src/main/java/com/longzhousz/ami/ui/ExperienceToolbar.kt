@@ -44,24 +44,26 @@ internal fun ExperienceToolbar(
     val slots = mapOf(searchControl to search, "discover" to discover, "discover_search" to globalSearch, EXPERIENCE_ASSISTANT to assistant.takeIf { assistantInOrder })
     if (assistant == null && (visibility?.hasVisibleContent == false || (selector == null && slots.values.all { it == null }))) return
 
-    FlowRow(
-        modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
+    val assistantAtEnd = !assistantAtStart && !assistantInOrder && assistant != null
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         if (assistantAtStart) assistant?.invoke()
-        if (selector != null) LibraryToolbarSlot(visibility, selector)
-        if (assistantAtStart || selector != null) Spacer(Modifier.weight(1f))
-        layout.shell.forEach { component ->
-            val content = slots[component.type]
-            if (content != null) {
-                key(component.id) {
-                    LibraryToolbarSlot(visibility.takeUnless { component.type == EXPERIENCE_ASSISTANT }, content)
+        FlowRow(
+            Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (selector != null) LibraryToolbarSlot(visibility, selector)
+            layout.shell.forEach { component ->
+                val content = slots[component.type]
+                if (content != null) {
+                    key(component.id) {
+                        LibraryToolbarSlot(visibility.takeUnless { component.type == EXPERIENCE_ASSISTANT }, content)
+                    }
                 }
             }
         }
-        if (!assistantAtStart && !assistantInOrder) assistant?.invoke()
+        if (assistantAtEnd) assistant?.invoke()
     }
 }
 

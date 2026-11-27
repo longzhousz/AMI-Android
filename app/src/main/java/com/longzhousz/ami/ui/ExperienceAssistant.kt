@@ -141,33 +141,33 @@ internal fun ExperienceAssistantPanel(
                 val shape = RoundedCornerShape(28.dp)
                 val panelHeight = (this@BoxWithConstraints.maxHeight - 60.dp).coerceAtLeast(0.dp).coerceAtMost(570.dp)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(
-                        Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    ) {
-                        if (manage) {
+                    CompositionLocalProvider(LocalGlassBackdrop provides panelBackdrop) {
+                        Row(
+                            Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        ) {
+                            if (manage) {
+                                ActionIcon(
+                                    Icons.AutoMirrored.Rounded.ArrowBack,
+                                    stringResource(if (editing) R.string.experience_manage else R.string.experience_back_to_chat),
+                                    back,
+                                    modifier = Modifier.testTag("experience-panel-back"),
+                                )
+                            } else {
+                                ActionIcon(
+                                    Icons.Rounded.Tune,
+                                    stringResource(R.string.experience_manage),
+                                    { manage = true },
+                                    modifier = Modifier.testTag("experience-manage"),
+                                )
+                            }
                             ActionIcon(
-                                Icons.AutoMirrored.Rounded.ArrowBack,
-                                stringResource(if (editing) R.string.experience_manage else R.string.experience_back_to_chat),
+                                Icons.Rounded.Close,
+                                stringResource(R.string.common_close),
                                 back,
-                                modifier = Modifier.testTag("experience-panel-back"),
-                            )
-                        } else {
-                            ActionIcon(
-                                Icons.Rounded.Tune,
-                                stringResource(R.string.experience_manage),
-                                { manage = true },
-                                glass = false,
-                                modifier = Modifier.testTag("experience-manage"),
+                                modifier = Modifier.testTag("experience-close"),
                             )
                         }
-                        ActionIcon(
-                            Icons.Rounded.Close,
-                            stringResource(R.string.common_close),
-                            back,
-                            glass = false,
-                            modifier = Modifier.testTag("experience-close"),
-                        )
                     }
                     Spacer(Modifier.height(12.dp))
                     Column(

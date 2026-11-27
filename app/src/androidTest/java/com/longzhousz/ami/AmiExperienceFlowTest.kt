@@ -457,7 +457,15 @@ class AmiExperienceFlowTest {
         compose.waitUntil(10_000) { model.experiences.state.value.revision > previous && !model.experienceRuntime.management.value.running }
     }
 
-    private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.closeAssistant() = onNodeWithTag("experience-close").performClick()
+    private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.closeAssistant() {
+        repeat(4) {
+            when {
+                onAllNodesWithTag("experience-panel-back").fetchSemanticsNodes().isNotEmpty() -> onNodeWithTag("experience-panel-back").performClick()
+                onAllNodesWithTag("experience-close").fetchSemanticsNodes().isNotEmpty() -> onNodeWithTag("experience-close").performClick()
+                else -> return
+            }
+        }
+    }
 
     private fun send(
         model: AmiViewModel,

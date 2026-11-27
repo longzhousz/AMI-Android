@@ -49,6 +49,13 @@
 
 ## 助手弹层整理 · 2026-11-27
 
-- 助手「我的体验」和「关闭」按钮移出玻璃面板，置于面板上方；管理模式返回按钮同步外移。按钮为 48 × 48 dp、水平间距 8 dp，与面板共用安全区右边缘，中间隔 12 dp；按钮本身不再叠加液态玻璃采样。标题下原有页面名与“正在调整”两行小字移除，对应页面和选中目标仍保留在助手上下文中。
+- 助手「我的体验」和「关闭」按钮移出玻璃面板，置于面板上方；管理模式返回按钮同步外移。按钮为 48 × 48 dp、水平间距 8 dp，与面板共用安全区右边缘，中间隔 12 dp；按钮恢复标准液态玻璃，显式采样面板下方页面，避免采样面板自身。标题下原有页面名与“正在调整”两行小字移除，对应页面和选中目标仍保留在助手上下文中。
 - `spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`、`assembleDebugAndroidTest` 和 `assembleAssistantTest` 通过。本轮在专用 API 36 模拟器定向运行 `assistantActionsStayAboveThePanelWithToolbarSpacing`、`sameConversationFromFourDestinationsDiscoversAndMovesNativeComponent` 及打开助手后确认面板显示，均通过；渐层玻璃的真实设备观感未复验。证据为 `artifacts/ai-experience-qa/assistant-ui-polish-final-gates.log`、`assistant-ui-polish-assistant-test-build.log` 和 `assistant-test-0.5.2-dialog.png`。
 - 本机交付包 `artifacts/AMI-Android-0.5.2-test-60.apk`：包名 `com.longzhousz.ami.assistanttest`，安装名 **AMI Test**，版本 `0.5.2-test / 60`。APK SHA-256 为 `b8dea21ea8128cbfb37b26976cce86572885a59da54ef92765b40afede891a3c`，开发签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。已在 API 36 模拟器安装并启动，核对版本信息和整理后的助手界面；本轮未做真机覆盖安装验证。
+
+
+## 助手工具栏窄屏整理 · 2026-11-27
+
+- 默认右上角的 AI 入口固定在工具栏末端，不随窄屏换行；来源切换、搜索和指南针在剩余宽度中排列，空间不足时换行。面板上方按钮保持标准液态玻璃。
+- `spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`、`assembleDebugAndroidTest` 和 `assembleAssistantTest` 通过。专用 API 36 模拟器上 `AmiExperienceFlowTest` 6 项、`OnlineLibraryTest#experienceToolbarKeepsItsAssistantAndRestoresTheSameSourceSession` 1 项通过。证据为 `artifacts/final-gates.log`、`artifacts/final-flow-instrument.log` 和 `artifacts/final-toolbar-instrument.log`。
+- 本机交付包 `artifacts/AMI-Android-0.5.3-test-61.apk`：包名 `com.longzhousz.ami.assistanttest`，安装名 **AMI Test**，版本 `0.5.3-test / 61`。APK SHA-256 为 `03125c46ad7ed7c4f360a3173b7bf69529b92ccaf5551ceff512cef098eb3202`，开发签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。模拟器 720 × 1600 下截图确认 AI 仍在右上角，其他控件可下移；用户手机在验证时未连接，未做真机覆盖安装或听感验证。
