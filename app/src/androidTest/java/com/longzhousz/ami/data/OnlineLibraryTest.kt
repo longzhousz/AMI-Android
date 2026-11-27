@@ -292,13 +292,14 @@ class OnlineLibraryTest {
 
         fun verifyToolbarGeometry() {
             val assistantBounds = assistant.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            val icons = listOf(search, compass).map { it.assertIsDisplayed().fetchSemanticsNode().boundsInRoot }.sortedBy { it.left }
-            (icons + assistantBounds).forEach { bounds ->
+            val icons = listOf(search, compass, assistant).map { it.assertIsDisplayed().fetchSemanticsNode().boundsInRoot }.sortedBy { it.left }
+            icons.forEach { bounds ->
                 assertEquals(width, bounds.width, 1f)
                 assertEquals(width, bounds.height, 1f)
+                assertEquals(assistantBounds.center.y, bounds.center.y, 1f)
             }
             icons.zipWithNext { left, right -> assertEquals(gap, right.left - left.right, 1f) }
-            assertTrue("The assistant must stay on the first toolbar row", assistantBounds.top < icons.first().bottom)
+            assertEquals(edge, page.fetchSemanticsNode().boundsInRoot.right - assistantBounds.right, 1f)
         }
         verifyToolbarGeometry()
         screenshot("experience-toolbar-light")
@@ -319,7 +320,8 @@ class OnlineLibraryTest {
                 )
         }
         val startBounds = assistant.fetchSemanticsNode().boundsInRoot
-        assertTrue("The top-start assistant must stay on the first row", startBounds.top < source.fetchSemanticsNode().boundsInRoot.bottom)
+        assertEquals(edge, startBounds.left - page.fetchSemanticsNode().boundsInRoot.left, 1f)
+        assertTrue(startBounds.right < source.fetchSemanticsNode().boundsInRoot.left)
         compose.runOnIdle { layout = defaultLayout }
 
         shelf.dragLibraryContentBy(90.dp)
