@@ -46,3 +46,12 @@
 - 工具栏浅、深色截图见 `artifacts/ai-experience-qa/ui-modularity-toolbar-light.png` 和 `ui-modularity-toolbar-dark.png`。最终独立包在 320 dp、1.5 倍字号和深色主题下完成离线恢复默认。设备及持久化证据见 `artifacts/ai-experience-qa/ui-modularity-v5*`、`ui-modularity-final-*` 和 `ui-modularity-only-ai.png`。
 - 独立包 `artifacts/AMI-Android-0.5.1-test-59.apk` 的包名为 `com.longzhousz.ami.assistanttest`，安装名为 **AMI Test**。APK SHA-256 为 `7b5a34774922795d08e948553232e59774478e642be02c5c4f9e8884faac5771`，开发签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
 - 本版真机、真实网易云账号、TalkBack、横屏及 2 倍字号留待复验。第三来源用例覆盖目录、布局和存储契约。来源切换栏沿用默认排列，体验当前可独立控制各来源的显隐。
+
+## 助手面板与固定入口 · 2026-11-27
+
+- 默认入口以应用安全区为参照，距顶部 **12 dp**、距末端 **16 dp**。优化测试包用 UI 树逐页核对曲库、我喜欢、专辑详情、播放和设置的触控框坐标一致。使用 **300 dp** 登录夹具验证搜索和指南针换行时入口保持原位。
+- 应用外壳统一处理用户选择的位置。旧的 `toolbar` 位置表示顶部居中，底部锚点在切页后也保持相同的安全区偏移。原生手动编辑和对话工具可使用五种位置，切页继续使用同一会话。
+- 两个面板外按钮共用 `ActionIcon`，检查 **48 dp** 触控框、按钮间距和距面板各 **8 dp**，以及 **16 dp** 的右边距。面板里的页面说明与空态提示已移除，页面上下文和长按目标随请求保留。面板可从空白外侧或关闭键收起，可逐层返回。
+- 最终构建通过 `spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`、`assembleDebugAndroidTest` 和 `assembleAssistantTest`。JVM 通过 **192** 项。扩展 Android 回归在候选构建通过 **91/92** 项，余下一条旧断言把曲库首排与工具栏的留白计为失败。最终断言核对刷新前后首排的坐标，并验证首排位于工具栏下方。最终构建的助手、工具栏和刷新定向复验共 **9** 项，全部通过。对应日志为 `assistant-anchor-verified-gates.log`、`assistant-anchor-delivery-android.log` 和 `assistant-anchor-final-focused.log`。
+- 独立包为 `artifacts/AMI-Android-0.5.4-test-62.apk`（`com.longzhousz.ami.assistanttest`，**AMI Test**，最低 Android 13）。SHA-256 为 `95d85310796516c65c29e61b33e8c87830bdfd20921d6ef8aeb5a316efce335c`，证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。测试安装沿用版本代码 59 的初装时间，保留「唱片架」和「练歌」。原版 MusicPreview 的版本、初装和更新时间核对一致。
+- 同一独立包在约 **274 dp** 宽、**1.5 倍**字号和深色主题下打开并关闭助手。于 **320 dp** 宽、**2.0 倍**字号预览移动到顶部居中，曲库与设置的坐标一致。横屏在有待保存草稿时弹出实际键盘，截图确认输入文字完整可见，发送按钮可达。测试在 API 36 专用模拟器进行，真机玻璃观感和 TalkBack 待验。截图与 UI 树位于 `artifacts/ai-experience-qa/assistant-anchor-v62-*`。
