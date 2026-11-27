@@ -21,25 +21,33 @@ internal fun ExperienceCatalog.editLayout(
 ): ExperienceEdit {
     if (!page.editable) return ExperienceEdit.Rejected("page_read_only")
     if (operations.length() !in 1..ExperienceLimits.OPERATIONS) return ExperienceEdit.Rejected("invalid_operation")
-    val current = layout.pages[page] ?: baseline
-    val occupied =
-        layout.pages
-            .filterKeys { it != page }
-            .values
-            .flatten()
-            .mapTo(mutableSetOf(), ExperienceComponent::id)
-    if (current.size > ExperienceLimits.COMPONENTS_PER_PAGE) return ExperienceEdit.Rejected("layout_limit")
+    val current = if (page == ExperiencePage.SHELL) layout.shell else layout.pages[page] ?: baseline
+    val occupied = componentIdsOutside(layout, page)
+    if (current.size > page.componentLimit) return ExperienceEdit.Rejected("layout_limit")
     for (component in current) {
         if (!occupied.add(component.id)) return ExperienceEdit.Rejected("duplicate_instance")
         if (page !in layout.pages) validationError(page, component)?.let { return ExperienceEdit.Rejected(it) }
     }
-    val editor = ExperiencePageEditor(this, page, current, occupied)
+    val editor = ExperiencePageEditor(this, page, current, occupied, layout.hiddenSources)
     for (index in 0 until operations.length()) {
         val operation = operations.optJSONObject(index) ?: return ExperienceEdit.Rejected("invalid_operation")
         editor.apply(operation)?.let { return ExperienceEdit.Rejected(it) }
     }
-    val next = editor.components.toList()
-    return ExperienceEdit.Applied(if (next == current) layout else ExperienceLayout(layout.pages + (page to next)))
+    val pages = if (editor.components == current) layout.pages else layout.pages + (page to editor.components.toList())
+    return ExperienceEdit.Applied(layout.copy(pages = pages, hiddenSources = editor.hiddenSources))
+}
+
+private fun componentIdsOutside(
+    layout: ExperienceLayout,
+    page: ExperiencePage,
+): MutableSet<String> {
+    // Shell IDs are scoped to their own edit area so older content IDs can keep their identity.
+    if (page == ExperiencePage.SHELL) return mutableSetOf()
+    return layout.pages
+        .filterKeys { it != page && it != ExperiencePage.SHELL }
+        .values
+        .flatten()
+        .mapTo(mutableSetOf(), ExperienceComponent::id)
 }
 
 private class ExperiencePageEditor(
@@ -47,13 +55,32 @@ private class ExperiencePageEditor(
     private val page: ExperiencePage,
     initial: List<ExperienceComponent>,
     private val assignedIds: MutableSet<String>,
+    hiddenSources: Set<String>,
 ) {
     val components = initial.map { it.copy(properties = it.properties.toMap()) }.toMutableList()
+    var hiddenSources = hiddenSources
+        private set
 
     fun apply(operation: JSONObject): String? {
+        val verb = operation.opt("op") as? String ?: return "invalid_operation"
+        return if (page == ExperiencePage.SHELL) {
+            when (verb) {
+                "clear_optional" -> clearOptional(operation)
+                "hide_source", "show_source" -> changeSourceVisibility(operation, hide = verb == "hide_source")
+                else -> applyInstance(operation, verb)
+            }
+        } else {
+            applyInstance(operation, verb)
+        }
+    }
+
+    private fun applyInstance(
+        operation: JSONObject,
+        verb: String,
+    ): String? {
         val id = operation.opt("id") as? String ?: return "invalid_operation"
         if (!ExperienceLimits.acceptsId(id)) return "invalid_operation"
-        val verb = operation.opt("op") as? String ?: return "invalid_operation"
+        if (page == ExperiencePage.SHELL && id == EXPERIENCE_ASSISTANT && verb in assistantForbiddenOperations) return "assistant_required"
         if (verb == "add") return add(operation, id)
         if (verb !in instanceOperations) return "invalid_operation"
         val index = components.indexOfFirst { it.id == id }
@@ -68,14 +95,33 @@ private class ExperiencePageEditor(
         }
     }
 
+    private fun clearOptional(operation: JSONObject): String? {
+        if (!operation.hasOnlyExperienceFields("op")) return "invalid_operation"
+        components.removeAll { it.type != EXPERIENCE_ASSISTANT }
+        assignedIds.retainAll(setOf(EXPERIENCE_ASSISTANT))
+        return null
+    }
+
+    private fun changeSourceVisibility(
+        operation: JSONObject,
+        hide: Boolean,
+    ): String? {
+        if (!operation.hasOnlyExperienceFields("op", "id")) return "invalid_operation"
+        val id = operation.opt("id") as? String ?: return "invalid_operation"
+        if (!catalog.hasSource(id)) return "unknown_source"
+        hiddenSources = if (hide) hiddenSources + id else hiddenSources - id
+        return null
+    }
+
     private fun add(
         operation: JSONObject,
         id: String,
     ): String? {
         if (!operation.hasOnlyExperienceFields("op", "id", "type", "properties", "binding", "index", "beforeId", "afterId")) return "invalid_operation"
         if (id in assignedIds) return "duplicate_instance"
-        if (components.size == ExperienceLimits.COMPONENTS_PER_PAGE) return "layout_limit"
         val component = operation.newComponent(id) ?: return "invalid_operation"
+        if (page == ExperiencePage.SHELL && component.type == EXPERIENCE_ASSISTANT) return "duplicate_instance"
+        if (components.size == page.componentLimit) return "layout_limit"
         catalog.validationError(page, component)?.let { return it }
         place(operation, component)?.let { return it }
         assignedIds.add(id)
@@ -142,7 +188,8 @@ private class ExperiencePageEditor(
         index: Int,
     ): String? {
         if (!operation.hasOnlyExperienceFields("op", "id")) return "invalid_operation"
-        components.removeAt(index)
+        val removed = components.removeAt(index)
+        if (page == ExperiencePage.SHELL) assignedIds.remove(removed.id)
         return null
     }
 
@@ -182,5 +229,6 @@ private class ExperiencePageEditor(
 
     private companion object {
         val instanceOperations = setOf("move", "configure", "replace", "remove", "bind")
+        val assistantForbiddenOperations = setOf("replace", "remove", "bind")
     }
 }

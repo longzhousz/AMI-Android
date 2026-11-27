@@ -211,6 +211,93 @@ class ExperienceLayoutTest {
         assertFalse(catalog.isRenderable(ExperiencePage.PLAYER, ExperienceComponent("button", "action_button", mapOf("label" to "a".repeat(49)))))
     }
 
+    @Test fun shellUsesStableIdsAndCanClearAndRestoreControlsWithoutChangingPageLayouts() {
+        val layout = ExperienceLayout(mapOf(ExperiencePage.LIBRARY to baseline), setOf("local"))
+        assertEquals(experienceControlDefaults, layout.shell)
+        assertTrue(layout.shell.all { it.id == it.type })
+        assertTrue(layout.shell.size > ExperienceLimits.COMPONENTS_PER_PAGE)
+        val edits =
+            JSONArray(
+                """[{"op":"configure","id":"ami_assistant","properties":{"position":"bottom_start","icon":"music","label":"聊聊"}},""" +
+                    """{"op":"clear_optional"}]""",
+            )
+        val cleared = (catalog.shellEdit(layout, edits) as ExperienceEdit.Applied).layout
+        val assistant = ExperienceComponent("ami_assistant", "ami_assistant", mapOf("position" to "bottom_start", "icon" to "music", "label" to "聊聊"))
+        assertEquals(listOf(assistant), cleared.pages[ExperiencePage.SHELL])
+        assertEquals(listOf(assistant), cleared.shell)
+        assertEquals(baseline, cleared.pages[ExperiencePage.LIBRARY])
+        assertEquals(setOf("local"), cleared.hiddenSources)
+        assertFalse(cleared.hasControl("library_search"))
+
+        val restore =
+            JSONArray(
+                """[{"op":"add","id":"library_search","type":"library_search","properties":{}},""" +
+                    """{"op":"move","id":"library_search","beforeId":"ami_assistant"},""" +
+                    """{"op":"configure","id":"ami_assistant","properties":{"label":""}}]""",
+            )
+        val restored = (catalog.shellEdit(cleared, restore) as ExperienceEdit.Applied).layout
+        assertTrue(restored.hasControl("library_search"))
+        assertFalse(restored.showsPageContent(ExperiencePage.PLAYER))
+        assertEquals(listOf("library_search", "ami_assistant"), restored.shell.map { it.id })
+        assertEquals(assistant.properties + ("label" to ""), restored.shell.last().properties)
+    }
+
+    @Test fun invalidAssistantEditsRejectTheWholeShellBatch() {
+        val layout = ExperienceLayout()
+        val rejected =
+            mapOf(
+                """{"op":"remove","id":"ami_assistant"}""" to "assistant_required",
+                """{"op":"replace","id":"ami_assistant","type":"ami_assistant"}""" to "assistant_required",
+                """{"op":"bind","id":"ami_assistant","binding":null}""" to "assistant_required",
+                """{"op":"add","id":"assistant2","type":"ami_assistant"}""" to "duplicate_instance",
+                """{"op":"add","id":"ami_assistant","type":"ami_assistant"}""" to "duplicate_instance",
+                """{"op":"configure","id":"ami_assistant","properties":{"position":"center"}}""" to "invalid_properties",
+                """{"op":"configure","id":"ami_assistant","properties":{"icon":"heart"}}""" to "invalid_properties",
+                """{"op":"configure","id":"ami_assistant","properties":{"label":"   "}}""" to "invalid_properties",
+                """{"op":"clear_optional","id":"ami_assistant"}""" to "invalid_operation",
+                """{"op":"hide_source","id":"qq_fixture"}""" to "unknown_source",
+            )
+        for ((operation, reason) in rejected) {
+            val operations = JSONArray("""[{"op":"hide_source","id":"netease"},{"op":"remove","id":"library_search"},$operation]""")
+            assertEquals(operation, ExperienceEdit.Rejected(reason), catalog.shellEdit(layout, operations))
+            assertEquals(experienceControlDefaults, layout.shell)
+            assertTrue(layout.hiddenSources.isEmpty())
+        }
+    }
+
+    @Test fun registeredSourcesAreIndependentlyVisibleWithoutChangingTheEditableOrder() {
+        val fixtureId = "fixture_source"
+        val extended = ExperienceCatalog(additionalSources = mapOf(fixtureId to ExperienceCatalog.Source("夹具来源", "仅用于布局验证。")))
+        val neteaseShelf = ExperienceComponent("online-shelf", "album_shelf", mapOf("source" to "netease"))
+        val shuffle = ExperienceComponent("shuffle", "action_button", binding = "shuffle_local_favorites")
+        val components = baseline + listOf(neteaseShelf, shuffle)
+        val layout = ExperienceLayout(mapOf(ExperiencePage.LIBRARY to components))
+        val operations = JSONArray("""[{"op":"hide_source","id":"local"},{"op":"hide_source","id":"$fixtureId"}]""")
+        val edited = (extended.shellEdit(layout, operations) as ExperienceEdit.Applied).layout
+        assertEquals(setOf("local", fixtureId), edited.hiddenSources)
+        assertEquals(layout.pages, edited.pages)
+        assertEquals(layout.shell, edited.shell)
+        val projection = ExperiencePageProjection(extended, ExperiencePage.LIBRARY, edited, emptyList(), stockOnly = false)
+        assertEquals(listOf(neteaseShelf), projection.displayedInstances)
+        assertEquals(components, projection.editableInstances)
+        val info = projection.describe()
+        val sources = info.getJSONArray("sources").objects().associateBy { it.getString("id") }
+        assertEquals("夹具来源", sources.getValue(fixtureId).getString("name"))
+        assertFalse(sources.getValue(fixtureId).getBoolean("visible"))
+        assertTrue(sources.getValue("netease").getBoolean("visible"))
+        assertEquals(layout.shell.map { it.id }, info.getJSONArray("shell").objects().map { it.getString("id") })
+
+        val show = JSONArray("""[{"op":"show_source","id":"local"}]""")
+        val restored = (extended.shellEdit(edited, show) as ExperienceEdit.Applied).layout
+        assertEquals(setOf(fixtureId), restored.hiddenSources)
+        assertEquals(components, ExperiencePageProjection(extended, ExperiencePage.LIBRARY, restored, emptyList(), stockOnly = false).displayedInstances)
+    }
+
+    private fun ExperienceCatalog.shellEdit(
+        layout: ExperienceLayout,
+        operations: JSONArray,
+    ): ExperienceEdit = editLayout(layout, ExperiencePage.SHELL, emptyList(), operations)
+
     private fun JSONArray.objects(): List<JSONObject> = List(length(), ::getJSONObject)
 
     private fun JSONArray.strings(): Set<String> = (0 until length()).map(::getString).toSet()

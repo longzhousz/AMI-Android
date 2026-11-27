@@ -9,10 +9,12 @@ internal enum class ExperiencePage {
     PLAYER,
     SETTINGS,
     OTHER,
+    SHELL,
     ;
 
     val id: String get() = name.lowercase()
-    val editable: Boolean get() = this == LIBRARY || this == PLAYER
+    val editable: Boolean get() = this == LIBRARY || this == PLAYER || this == SHELL
+    val componentLimit: Int get() = if (this == SHELL) ExperienceLimits.SHELL_COMPONENTS else ExperienceLimits.COMPONENTS_PER_PAGE
 }
 
 internal data class ExperienceComponent(
@@ -21,6 +23,9 @@ internal data class ExperienceComponent(
     val properties: Map<String, String> = emptyMap(),
     val binding: String? = null,
 ) {
+    val contentSource: String?
+        get() = properties["source"] ?: "local".takeIf { type == "album_shelf" || binding == "shuffle_local_favorites" }
+
     fun toJson(): JSONObject =
         JSONObject()
             .put("id", id)
@@ -31,7 +36,25 @@ internal data class ExperienceComponent(
 
 internal data class ExperienceLayout(
     val pages: Map<ExperiencePage, List<ExperienceComponent>> = emptyMap(),
-)
+    val hiddenSources: Set<String> = emptySet(),
+) {
+    val shell: List<ExperienceComponent> = pages[ExperiencePage.SHELL]?.withRequiredAssistant() ?: experienceControlDefaults
+
+    private val controls = shell.mapTo(HashSet(), ExperienceComponent::type)
+
+    fun hasControl(type: String): Boolean = type in controls
+
+    fun showsSource(id: String): Boolean = id !in hiddenSources
+
+    fun showsPageContent(page: ExperiencePage): Boolean =
+        when (page) {
+            ExperiencePage.LIBRARY -> hasControl("library_content")
+            ExperiencePage.FAVORITES -> hasControl("favorites_content")
+            ExperiencePage.SETTINGS -> hasControl("settings_content")
+            ExperiencePage.PLAYER -> hasControl("player_content")
+            ExperiencePage.ALBUM, ExperiencePage.SHELL, ExperiencePage.OTHER -> true
+        }
+}
 
 internal data class NamedExperience(
     val id: String,
@@ -60,6 +83,7 @@ internal data class ExperienceOutcome(
 
 internal object ExperienceLimits {
     const val COMPONENTS_PER_PAGE = 12
+    const val SHELL_COMPONENTS = 64
     const val OPERATIONS = 24
     const val SAVED = 16
     const val TEXT = 48

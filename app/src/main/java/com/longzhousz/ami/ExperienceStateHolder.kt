@@ -121,9 +121,9 @@ internal class ExperienceStateHolder(
         preview: Boolean,
         guard: () -> Boolean,
     ): ExperienceOutcome {
-        if (next == current.layout) return success("unchanged")
         currentCoroutineContext().ensureActive()
         if (!guard()) return failure("stale_page")
+        if (next == current.layout) return success("unchanged")
 
         if (preview && previewBaseline == null) previewBaseline = current.layout
         if (previewBaseline == null) undoLayout = current.layout

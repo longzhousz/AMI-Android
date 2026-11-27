@@ -59,6 +59,23 @@ class ExperiencePageSessionTest {
     }
 
     @Test
+    fun hidingASelectedSourceClearsSelectionAndPreservesTheStoredEditTarget() {
+        val library = ExperiencePage.LIBRARY
+        val shelf = ExperienceComponent("shelf", "album_shelf", mapOf("source" to "local"))
+        val layout = ExperienceLayout(mapOf(library to listOf(shelf)))
+        val shown = initial.copy(layout = layout)
+        session.show(library, "local", emptyList(), stockOnly = false, revision = shown.revision)
+        assertTrue(session.selectComponent(library, shelf, shown))
+
+        val hidden = shown.copy(layout = layout.copy(hiddenSources = setOf("local")), revision = shown.revision + 1)
+        assertNull(session.reconcileSelection(hidden))
+        val projection = session.project(hidden)
+        assertTrue(projection.displayedInstances.isEmpty())
+        assertEquals(listOf(shelf), projection.editableInstances)
+        assertNull(session.selectedComponent.value)
+    }
+
+    @Test
     fun fixedComponentsAndUnavailablePlaceholdersCannotBeSelected() {
         val library = ExperiencePage.LIBRARY
         val native = ExperienceComponent("library", "native_library")

@@ -12,22 +12,23 @@ internal val experienceTools =
         ),
         ExperienceChatTool(
             "inspect_page",
-            "查看当前显示的 instances、固定控件 fixedControls、有序的 editableInstances、selectedInstanceId、revision、preview、dirty 和当前体验名称。" +
-                "曲库首次有效编辑进入自定义显示，打开普通曲库的固定入口会保留。native_browse 表示从该入口进入的只读浏览视图。",
+            "查看当前显示的 instances、有序的 editableInstances 和 shell、各来源的可见性 sources、当前选中实例、访问轮次和布局修订。" +
+                "曲库首次有效编辑进入自定义显示。native_browse 表示从普通曲库入口进入的只读内容视图。",
             objectSchema(),
         ),
         ExperienceChatTool(
             "edit_layout",
-            "在当前曲库或播放页成组修改布局。每组一次通过校验。使用最近的 visit 和 revision。" +
-                "现有目标和锚点取自 editableInstances。允许引用本组前面已添加的实例。新增时自选唯一的短 ID。" +
-                "add 省略位置会追加。相对放置用 beforeId 或 afterId 指向实例 ID。也可单独使用从 0 起的 index，move 的 index 是最终位置。" +
-                "configure 合并属性，replace 保留实例 ID。add 或 bind 可设点击动作，bind 的 null 清除绑定。" +
-                "明确要求新增按钮即可调用，预览请求用 preview=true。绑定留待用户点按。",
+            "按最新 visit/revision 成组编辑。省略 area 编辑当前曲库或播放页的 editableInstances，新增自选唯一短 ID。" +
+                "area=shell 编辑 inspect_page 的有序 shell。用相同 id/type add 恢复内置控件。clear_optional 无 id，只保留助手。" +
+                "hide_source/show_source 的 id 是已登记来源。ami_assistant 可移动或配置 position/icon/label，label 空字符串恢复纯图标。" +
+                "add 默认追加。move 和 add 可用 beforeId、afterId 或从 0 开始的最终位置 index。configure 合并属性。" +
+                "对页面内容，replace 保留 ID，add 和 bind 可设点击动作，bind 的 null 清除绑定。预览请求用 preview=true。",
             objectSchema(
                 mapOf(
                     "visit" to type("integer"),
                     "revision" to type("integer"),
                     "preview" to type("boolean"),
+                    "area" to choices("shell"),
                     "operations" to type("array").put("items", editOperationSchema()),
                 ),
                 "visit",
@@ -65,7 +66,7 @@ internal val experienceTools =
 private fun editOperationSchema() =
     objectSchema(
         mapOf(
-            "op" to choices("add", "move", "configure", "replace", "remove", "bind"),
+            "op" to choices("add", "move", "configure", "replace", "remove", "bind", "hide_source", "show_source", "clear_optional"),
             "id" to type("string"),
             "type" to type("string"),
             "index" to type("integer"),
@@ -75,7 +76,6 @@ private fun editOperationSchema() =
             "binding" to JSONObject().put("type", JSONArray(listOf("string", "null"))),
         ),
         "op",
-        "id",
     )
 
 private fun type(name: String) = JSONObject().put("type", name)

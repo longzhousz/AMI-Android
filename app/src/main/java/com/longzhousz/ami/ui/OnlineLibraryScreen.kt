@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
@@ -34,7 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -51,6 +52,7 @@ import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.NeteaseLoginActivity
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.*
+import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.data.CloudMusic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +89,8 @@ import kotlinx.coroutines.withContext
     experienceEntrySpace: Boolean = false,
     openedAlbumSession: Long? = null,
     onOpenPlayer: () -> Unit = {},
+    layout: ExperienceLayout = ExperienceLayout(),
+    assistant: (@Composable () -> Unit)? = null,
 ) {
     val configured by model.cloud.configured.collectAsStateWithLifecycle()
     val state by model.onlineLibrary.collectAsStateWithLifecycle()
@@ -94,15 +98,16 @@ import kotlinx.coroutines.withContext
     val signIn = rememberNeteaseLogin(model)
     val discovering by model.discovering.collectAsStateWithLifecycle()
     val likes by model.cloud.likes.collectAsStateWithLifecycle()
-    LaunchedEffect(active, configured, likes.session, openedAlbum) {
-        if (!active || openedAlbum != null) return@LaunchedEffect
+    val onlineVisible = layout.showsSource("netease")
+    LaunchedEffect(active, onlineVisible, configured, likes.session, openedAlbum) {
+        if (!active || !onlineVisible || openedAlbum != null) return@LaunchedEffect
         if (!configured) {
             model.resetOnlineLibrary()
         } else if (!state.loaded || state.session != likes.session) {
             model.refreshOnlineLibrary()
         }
     }
-    LaunchedEffect(active, configured, likes.session) { if (active && configured) model.refreshCloudLikes() }
+    LaunchedEffect(active, onlineVisible, configured, likes.session) { if (active && onlineVisible && configured) model.refreshCloudLikes() }
     OnlineLibraryContent(
         model.cloud,
         state,
@@ -127,6 +132,8 @@ import kotlinx.coroutines.withContext
         onCloseOpenedAlbum = onCloseOpenedAlbum,
         experienceEntrySpace = experienceEntrySpace,
         openedAlbumSession = openedAlbumSession,
+        layout = layout,
+        assistant = assistant,
     )
 }
 
@@ -157,11 +164,34 @@ internal fun OnlineLibraryContent(
     onCloseOpenedAlbum: () -> Unit = {},
     experienceEntrySpace: Boolean = false,
     openedAlbumSession: Long? = null,
+    layout: ExperienceLayout = ExperienceLayout(),
+    assistant: (@Composable () -> Unit)? = null,
 ) {
-    val configured by cloud.configured.collectAsStateWithLifecycle()
+    val accountConfigured by cloud.configured.collectAsStateWithLifecycle()
     val likes by cloud.likes.collectAsStateWithLifecycle()
     val likesRevision by cloud.likesRevision.collectAsStateWithLifecycle()
     val session = likes.session
+    val onlineVisible = layout.showsSource("netease")
+    val localVisible = layout.showsSource("local")
+    val configured = onlineVisible && accountConfigured
+    val showContent = layout.hasControl(if (favorites) "favorites_content" else "library_content")
+    val showFavoritesArtwork = onlineVisible && favorites && layout.hasControl("favorites_artwork")
+    val showAlbumTracks = layout.hasControl("album_content")
+    val showAlbumCover = layout.hasControl("album_cover")
+    val showAlbumMetadata = layout.hasControl("album_metadata")
+    val showMode = layout.hasControl("library_mode")
+    val visibleSelector = sourceSelector.takeIf { layout.hasControl("source_switch") && onlineVisible && localVisible }
+    val searchControl = librarySearchControl(favorites)
+    val personalSearchAvailable = configured && layout.hasControl(searchControl)
+    val discoverItems =
+        if (configured && !favorites && layout.hasControl("discover")) {
+            layout.shell.map { it.type }.filter { it in discoverActions }
+        } else {
+            emptyList()
+        }
+    val discoveryAvailable = discoverItems.isNotEmpty()
+    val globalSearchAvailable = "discover_search" in discoverItems
+    val entry = assistant.takeIf { searchActive }
     val albumSession =
         remember(cloud, openedAlbum, openedAlbumSession) {
             // Callers without an explicit session can only open a card from the live snapshot.
@@ -180,6 +210,7 @@ internal fun OnlineLibraryContent(
                 onCloseOpenedAlbum()
             }
         }
+        ExperienceToolbar(layout, Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp), assistant = entry)
         return
     }
     val libraryState = if (state.session == null || state.session == session) state else CloudLibraryState()
@@ -187,7 +218,8 @@ internal fun OnlineLibraryContent(
     // Scope the saved values to the login even if the tab was disposed during the switch.
     var query by key(cloud, session, openedAlbum != null) { rememberSaveable { mutableStateOf("") } }
     var submitted by key(cloud, session, openedAlbum != null) { rememberSaveable { mutableStateOf("") } }
-    var searchExpanded by key(cloud, session, openedAlbum != null) { rememberSaveable { mutableStateOf(false) } }
+    var savedSearchExpanded by key(cloud, session, openedAlbum != null) { rememberSaveable { mutableStateOf(false) } }
+    val searchExpanded = globalSearchAvailable && savedSearchExpanded
     var discoveryMenu by remember(session) { mutableStateOf(false) }
     val sortMenu = remember(session) { mutableStateOf(false) }
     var selectedKey by key(cloud, session) { rememberSaveable { mutableStateOf<String?>(null) } }
@@ -198,20 +230,13 @@ internal fun OnlineLibraryContent(
     }
     val collection = if (favorites) libraryState.library.liked else selected
     val personal = remember(cloud, session, favorites) { PersonalLibrarySearch() }
-    LaunchedEffect(searchActive, configured) {
-        if (!searchActive || !configured) {
-            personal.close()
-            discoveryMenu = false
-            sortMenu.value = false
-        }
-    }
-    val personalHome = configured && searchActive && personal.expanded && selected == null
-    val personalTerm = if (configured && searchActive && personal.expanded) personal.term else ""
+    val personalHome = personalSearchAvailable && searchActive && personal.expanded && selected == null
+    val personalTerm = if (personalSearchAvailable && searchActive && personal.expanded) personal.term else ""
     val personalResults = rememberPersonalLibraryMatches(cloud, libraryState.library, favorites, personalTerm, likes, likesRevision, personal.retry)
     val personalList = remember(session, personalTerm) { LazyListState() }
     val personalGrid = remember(session, personalTerm) { LazyGridState() }
     var personalPlaybackUnavailable by remember(session, personalTerm) { mutableStateOf(false) }
-    val searching = submitted.isNotBlank()
+    val searching = globalSearchAvailable && submitted.isNotBlank()
     val showingTracks = favorites || selected != null || searching
     val key = if (searching) "search:$submitted" else collection?.key
     val initialPage = remember(session) { key?.let { cloud.savedPage(favorites, it) } }
@@ -262,17 +287,21 @@ internal fun OnlineLibraryContent(
         }
     }
 
-    fun closeSearch() {
+    fun closeGlobalSearch() {
         submitted = ""
         query = ""
-        searchExpanded = false
-        personal.close()
+        savedSearchExpanded = false
         if (!favorites) {
             offset = 0
             reload = 0
             error = null
         }
         focus.clearFocus()
+    }
+
+    fun closeSearch() {
+        personal.close()
+        closeGlobalSearch()
     }
 
     fun select(card: CloudPlaylist) {
@@ -282,12 +311,12 @@ internal fun OnlineLibraryContent(
         offset = 0
         reload = 0
         error = null
-        searchExpanded = false
+        savedSearchExpanded = false
         focus.clearFocus()
     }
 
     fun refresh() {
-        if (!searchActive || loading || (!showingTracks && libraryState.refreshing)) return
+        if (!searchActive || !onlineVisible || loading || (!showingTracks && libraryState.refreshing)) return
         onRefreshLikes()
         if (showingTracks) {
             cloud.refreshCatalog()
@@ -296,7 +325,16 @@ internal fun OnlineLibraryContent(
         }
         if (!showingTracks || (favorites && collection == null)) onRefresh()
     }
-    LaunchedEffect(searchExpanded) { if (searchExpanded) searchFocus.requestFocus() }
+    LaunchedEffect(searchActive, personalSearchAvailable, globalSearchAvailable, discoveryAvailable, visibleSelector != null) {
+        if (!searchActive || !personalSearchAvailable) {
+            if (personal.expanded && selected == null) focus.clearFocus()
+            personal.close()
+        }
+        if (!globalSearchAvailable && (savedSearchExpanded || submitted.isNotBlank())) closeGlobalSearch()
+        if (!searchActive || !discoveryAvailable) discoveryMenu = false
+        if (!searchActive || visibleSelector == null) sortMenu.value = false
+    }
+    LaunchedEffect(searchActive, searchExpanded) { if (searchActive && searchExpanded) searchFocus.requestFocus() }
     LaunchedEffect(personalHome, personal.requestFocus) {
         if (personalHome && personal.requestFocus) {
             personalFocus.requestFocus()
@@ -315,11 +353,12 @@ internal fun OnlineLibraryContent(
             }
         }
     }
-    BackHandler(searchActive && (selected != null || searching || searchExpanded || personal.expanded)) {
+    BackHandler(searchActive && (selected != null || searching || searchExpanded || personalHome)) {
         if (selected != null) closeDetail() else closeSearch()
     }
     val detailActive = openedAlbum == null || searchActive
-    LaunchedEffect(configured, session, key, selectedVisit, offset, reload, detailActive, if (favorites) likesRevision else 0L) {
+    val needsTracks = searching || (favorites && (showContent || showFavoritesArtwork)) || (selected != null && (showAlbumTracks || showAlbumMetadata))
+    LaunchedEffect(configured, session, key, selectedVisit, offset, reload, detailActive, needsTracks, if (favorites) likesRevision else 0L) {
         if (!detailActive) return@LaunchedEffect
         if (!configured) {
             tracks = emptyList()
@@ -329,7 +368,7 @@ internal fun OnlineLibraryContent(
             loading = false
             return@LaunchedEffect
         }
-        if (key == null) {
+        if (key == null || !needsTracks) {
             loading = false
             return@LaunchedEffect
         }
@@ -361,6 +400,7 @@ internal fun OnlineLibraryContent(
             }
         }
         val pageOffset = offset
+        val submittedQuery = submitted
         val pageVisit = selectedVisit
         val pageRevision = likesRevision
         val previous = if (pageOffset == 0 || loadedKey != key) emptyList() else tracks
@@ -389,7 +429,7 @@ internal fun OnlineLibraryContent(
         }
         try {
             cloud.requireSearchSession(session)
-            val page = if (searching) cloud.search(submitted, pageOffset) else cloud.tracks(collection!!, pageOffset)
+            val page = if (searching) cloud.search(submittedQuery, pageOffset) else cloud.tracks(collection!!, pageOffset)
             val merged = withContext(Dispatchers.Default) { (previous + page.tracks).distinctBy { it.id }.take(20000) }
             if (!isCurrentPage()) return@LaunchedEffect
             tracks = merged
@@ -407,13 +447,14 @@ internal fun OnlineLibraryContent(
             if (currentCoroutineContext().isActive && isCurrentPage()) loading = false
         }
     }
-    LaunchedEffect(key, list, detailActive) {
-        if (!detailActive) return@LaunchedEffect
+    val paginates = searching || (favorites && showContent) || (selected != null && showAlbumTracks)
+    LaunchedEffect(key, list, detailActive, paginates, showAlbumCover, showAlbumMetadata, showFavoritesArtwork) {
+        if (!detailActive || !paginates) return@LaunchedEffect
         snapshotFlow {
             // Wait until layout represents this page; a stale header-only layout looks near its end.
             val expectedItems =
-                tracks.size + (if (selected != null) 1 else 0) +
-                    (if (favorites) 1 else 0) + (if (more && loadedKey == key) 1 else 0)
+                tracks.size + (if (selected != null && (showAlbumCover || showAlbumMetadata)) 1 else 0) +
+                    (if (showFavoritesArtwork) 1 else 0) + (if (more && loadedKey == key) 1 else 0)
             showingTracks && (!favorites || !personal.matching) && loadedKey == key && tracks.isNotEmpty() && more && !loading && next > offset &&
                 list.layoutInfo.totalItemsCount == expectedItems && list.layoutInfo.visibleItemsInfo.isNotEmpty() &&
                 (
@@ -427,7 +468,7 @@ internal fun OnlineLibraryContent(
     val favoritesColors = if (appColors.isDark) FavoritesColors else appColors
     MaterialTheme(colorScheme = if (favorites) favoritesColors else appColors) {
         GlassBackdropHost(Modifier.fillMaxSize(), background = {
-            if (selected != null) {
+            if (selected != null && showAlbumCover) {
                 PlayerBackdrop(selected.cover)
             } else if (favorites) {
                 androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) { drawRect(favoritesColors.background) }
@@ -440,7 +481,8 @@ internal fun OnlineLibraryContent(
             val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val floatingToolbar = !favorites && selected == null && !searching
             val personalVisibility = updateTransition(personalHome && !searching, label = "online-personal-search")
-            val normalToolbar = !personalVisibility.hasVisibleContent && (floatingToolbar || (favorites && (configured || sourceSelector != null)))
+            val separatePersonalToolbar = personalSearchAvailable && personalVisibility.hasVisibleContent
+            val normalToolbar = !separatePersonalToolbar && (floatingToolbar || favorites)
             val browsing = configured && normalToolbar && !searchExpanded
             val pullState = rememberPullToRefreshState()
             val personalMatching = personalHome && personal.matching
@@ -459,133 +501,124 @@ internal fun OnlineLibraryContent(
                     ) { refreshing || discoveryMenu || sortMenu.value || discovering }
                 }
             val toolbarVisibility = updateTransition(searchActive && toolbarScroll.visible, label = "online-library-toolbar")
-            val captureShelf = browsing && toolbarVisibility.hasVisibleContent
+            val captureShelf = browsing && (showContent || showFavoritesArtwork) && (toolbarVisibility.hasVisibleContent || entry != null)
             val browseModifier = (if (captureShelf) shelfBackdrop.capture(Modifier) else Modifier).observeLibraryScroll(toolbarScroll)
-            val experiencePadding = if (experienceEntrySpace) LibraryExperienceEntryWidth else 0.dp
-            val toolbar: @Composable (Boolean, Boolean) -> Unit = { toolbarSearching, personalToolbar ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(start = if (toolbarSearching) 8.dp else 24.dp, end = 16.dp + experiencePadding, top = 12.dp, bottom = 12.dp)
-                        .testTag("collection-toolbar"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (toolbarSearching) {
-                        ActionIcon(Icons.AutoMirrored.Rounded.ArrowBack, "返回曲库", ::closeSearch)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "搜索结果",
-                            Modifier.weight(1f),
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    } else if (experienceEntrySpace) {
-                        Box(Modifier.weight(1f)) { sourceSelector?.invoke() }
-                    } else {
-                        sourceSelector?.invoke()
-                        Spacer(Modifier.weight(1f))
-                    }
-                    if (!favorites && !toolbarSearching && !personalToolbar && !searchExpanded && configured) {
-                        Box {
-                            ActionIcon(
-                                Icons.Rounded.Explore,
-                                "发现音乐",
-                                { discoveryMenu = true },
-                                enabled = searchActive && !discovering,
-                                modifier = Modifier.liquidGlass(CircleShape, prominent = true),
-                            )
-                            GlassDropdownMenu(discoveryMenu && searchActive, { discoveryMenu = false }) {
-                                DropdownMenuItem({ Text(stringResource(R.string.online_global_search)) }, {
-                                    discoveryMenu = false
-                                    searchExpanded = true
-                                }, leadingIcon = { Icon(Icons.Rounded.Search, null) })
-                                DropdownMenuItem({ Text("私人 FM") }, {
-                                    discoveryMenu = false
-                                    onDiscover("fm")
-                                }, leadingIcon = { Icon(Icons.Rounded.Radio, null) })
-                                DropdownMenuItem({ Text("每日推荐") }, {
-                                    discoveryMenu = false
-                                    onDiscover("daily")
-                                }, leadingIcon = { Icon(Icons.Rounded.WbSunny, null) })
-                            }
-                        }
-                    }
-                    if (configured) {
-                        val closing = (personalToolbar && personal.expanded) || searchExpanded
-                        ActionIcon(
-                            if (closing) Icons.Rounded.Close else Icons.Rounded.Search,
-                            stringResource(
-                                when {
-                                    closing -> R.string.library_search_collapse
-                                    favorites -> R.string.online_favorites_search
-                                    else -> R.string.online_library_search
-                                },
-                            ),
-                            {
-                                if (closing) closeSearch() else personal.open()
-                            },
-                            enabled = searchActive,
-                        )
-                    }
+            val experiencePadding = if (experienceEntrySpace && entry == null) LibraryExperienceEntryWidth else 0.dp
+            val assistantAtStart = entry != null && layout.toolbarAssistantPosition == "top_start"
+            val density = LocalDensity.current
+            var toolbarHeight by remember(density, visibleSelector != null, personalSearchAvailable, discoveryAvailable, entry != null) { mutableIntStateOf(0) }
+            val contentTop =
+                when {
+                    toolbarHeight > 0 -> with(density) { toolbarHeight.toDp() } + 4.dp
+                    visibleSelector != null || personalSearchAvailable || discoveryAvailable || entry != null -> statusTop + 76.dp
+                    else -> statusTop + 12.dp
                 }
+            val toolbar: @Composable (Boolean) -> Unit = { personalToolbar ->
+                ExperienceToolbar(
+                    layout,
+                    Modifier
+                        .onSizeChanged { if (!personalToolbar && toolbarVisibility.targetState) toolbarHeight = it.height }
+                        .statusBarsPadding()
+                        .padding(start = if (assistantAtStart) 16.dp else 24.dp, end = 16.dp + experiencePadding, top = 12.dp, bottom = 12.dp)
+                        .testTag("collection-toolbar"),
+                    sourceSelector = visibleSelector.takeIf { searchActive },
+                    search =
+                        if (personalSearchAvailable && searchActive && !searchExpanded) {
+                            {
+                                val closing = personalToolbar && personal.expanded
+                                ActionIcon(
+                                    if (closing) Icons.Rounded.Close else Icons.Rounded.Search,
+                                    stringResource(
+                                        when {
+                                            closing -> R.string.library_search_collapse
+                                            favorites -> R.string.online_favorites_search
+                                            else -> R.string.online_library_search
+                                        },
+                                    ),
+                                    { if (closing) closeSearch() else personal.open() },
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                    discover =
+                        if (discoveryAvailable && searchActive && !personalToolbar && !searchExpanded) {
+                            {
+                                LibraryDiscoverMenu(discoverItems, discoveryMenu, discovering, { discoveryMenu = it }) { action ->
+                                    discoveryMenu = false
+                                    when (action) {
+                                        "discover_search" -> savedSearchExpanded = true
+                                        "discover_fm" -> onDiscover("fm")
+                                        "discover_daily" -> onDiscover("daily")
+                                    }
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                    globalSearch =
+                        if (searchExpanded && searchActive) {
+                            { ActionIcon(Icons.Rounded.Close, stringResource(R.string.library_search_collapse), ::closeGlobalSearch) }
+                        } else {
+                            null
+                        },
+                    assistant = entry,
+                    visibility = toolbarVisibility.takeUnless { personalToolbar },
+                    searchControl = searchControl,
+                )
             }
             val pageModifier = if (searchActive) Modifier else Modifier.clearAndSetSemantics {}
             Box(pageModifier.fillMaxSize().testTag(if (favorites) "online-favorites" else "online-library")) {
                 Column(
                     Modifier
                         .fillMaxSize()
-                        .padding(top = if (floatingToolbar && searchExpanded) statusTop + 76.dp else 0.dp),
+                        .padding(top = if (floatingToolbar && searchExpanded) contentTop else 0.dp),
                 ) {
-                    if (!favorites && searching) toolbar(true, false)
+                    if (!favorites && searching) {
+                        OnlineSearchResultsToolbar(searchActive, ::closeGlobalSearch, entry, assistantAtStart, experiencePadding)
+                    }
                     if (!configured) {
-                        if (favorites) FavoritesHero(emptyList())
-                        Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                Icon(if (favorites) Icons.Rounded.FavoriteBorder else Icons.Rounded.LibraryMusic, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
-                                Text(if (!favorites && onImport != null) "选择音乐来源" else "登录后，音乐就在这里", style = MaterialTheme.typography.titleMedium)
-                                if (!favorites && onImport != null) {
-                                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        GlassButton(onLogin, Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("登录网易云", textAlign = TextAlign.Center) }
-                                        GlassButton(onImport, Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("导入本地音乐", textAlign = TextAlign.Center) }
-                                    }
-                                } else {
-                                    GlassButton(onLogin) { Text("登录网易云") }
-                                }
-                            }
-                        }
+                        if (showFavoritesArtwork) FavoritesHero(emptyList())
+                        OfflineLibraryContent(
+                            favorites,
+                            showContent && onlineVisible,
+                            onLogin.takeIf { onlineVisible && layout.hasControl("netease_login") },
+                            onImport.takeIf { !favorites && localVisible && layout.hasControl("library_import") },
+                        )
                     } else {
-                        AnimatedVisibility(!favorites && selected == null && searchExpanded, enter = expandVertically(), exit = shrinkVertically()) {
-                            LibrarySearchField(
-                                query,
-                                {
-                                    query = it
-                                    if (it.isEmpty()) {
-                                        submitted = ""
-                                        offset = 0
-                                        error = null
-                                    }
-                                },
-                                searchFocus,
-                                stringResource(R.string.online_global_search_hint),
-                                "online-search",
-                                Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
-                            ) {
-                                focus.clearFocus()
-                                submitted = query.trim()
-                                selectedKey = null
-                                offset = 0
-                                reload++
+                        if (globalSearchAvailable) {
+                            AnimatedVisibility(!favorites && selected == null && searchExpanded, enter = expandVertically(), exit = shrinkVertically()) {
+                                LibrarySearchField(
+                                    query,
+                                    {
+                                        query = it
+                                        if (it.isEmpty()) {
+                                            submitted = ""
+                                            offset = 0
+                                            error = null
+                                        }
+                                    },
+                                    searchFocus,
+                                    stringResource(R.string.online_global_search_hint),
+                                    "online-search",
+                                    Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
+                                ) {
+                                    focus.clearFocus()
+                                    submitted = query.trim()
+                                    selectedKey = null
+                                    offset = 0
+                                    reload++
+                                }
                             }
                         }
                         val libraryFailure =
                             when {
                                 openedAlbum != null -> null
+                                !showContent && !personalHome -> null
                                 favorites -> libraryState.playlistsError
                                 else -> libraryState.playlistsError ?: libraryState.albumsError
                             }
-                        val failure = error ?: libraryFailure
+                        val failure = if (selected == null || showAlbumTracks) error ?: libraryFailure else null
                         val failureRow: @Composable (Modifier) -> Unit = { modifier ->
                             if (failure != null) {
                                 OnlineLibraryNotice(failure, modifier) {
@@ -610,7 +643,7 @@ internal fun OnlineLibraryContent(
                                     .padding(
                                         top =
                                             if (floatingToolbar && !searchExpanded) {
-                                                76.dp
+                                                contentTop - statusTop
                                             } else if (!favorites && !searching && !searchExpanded) {
                                                 12.dp
                                             } else {
@@ -624,12 +657,12 @@ internal fun OnlineLibraryContent(
                             onRefresh = { if (!personalMatching) refresh() },
                             state = pullState,
                             indicator = {
-                                if (!personalHome && (favorites || !showingTracks)) {
+                                if (showContent && !personalHome && (favorites || !showingTracks)) {
                                     PullToRefreshDefaults.Indicator(
                                         modifier =
                                             Modifier
                                                 .align(Alignment.TopCenter)
-                                                .then(if (!favorites && !searchExpanded && failure == null) Modifier.padding(top = statusTop + if (sourceSelector != null) 76.dp else 12.dp) else Modifier)
+                                                .then(if (!favorites && !searchExpanded && failure == null) Modifier.padding(top = contentTop) else Modifier)
                                                 .testTag("online-refresh-indicator"),
                                         isRefreshing = refreshing,
                                         state = pullState,
@@ -638,7 +671,7 @@ internal fun OnlineLibraryContent(
                             },
                             modifier =
                                 Modifier.weight(1f).semantics {
-                                    if (!personalMatching) {
+                                    if (showContent && !personalMatching) {
                                         customActions =
                                             listOf(
                                                 CustomAccessibilityAction(if (favorites) "刷新我喜欢" else "刷新曲库") {
@@ -652,7 +685,7 @@ internal fun OnlineLibraryContent(
                             LibraryCollectionTransition(selected, selected?.key, selectedVisit, accountSession = session) { destination, visit, currentScene, visibility ->
                                 val active = searchActive && currentScene
                                 val sceneModifier = if (active) Modifier else Modifier.clearAndSetSemantics {}
-                                val showPersonal = destination == null && searchActive && personal.expanded && !searching
+                                val showPersonal = destination == null && personalSearchAvailable && searchActive && personal.expanded && !searching
                                 val showMatches = showPersonal && personal.matching
                                 // Exiting details retain their own list, including during rapid reversal.
                                 val pageList = if (destination == null) list else remember(destination.key, visit, searching, submitted) { list }
@@ -671,10 +704,10 @@ internal fun OnlineLibraryContent(
                                 val waitingForLibrary = if (favorites) libraryState.playlistsLoading else libraryState.refreshing
                                 PersonalLibrarySearchLayout(
                                     sceneModifier,
-                                    showToolbar = destination == null && currentScene && personalVisibility.hasVisibleContent,
+                                    showToolbar = destination == null && currentScene && separatePersonalToolbar,
                                     estimatedHeight = statusTop + 148.dp,
                                     header = {
-                                        toolbar(false, true)
+                                        toolbar(true)
                                         personalVisibility.LibrarySearchExpansion {
                                             Column {
                                                 LibrarySearchField(
@@ -688,7 +721,7 @@ internal fun OnlineLibraryContent(
                                                     "personal-library-search",
                                                     Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 12.dp),
                                                 ) { focus.clearFocus() }
-                                                if (showMatches && !favorites) {
+                                                if (showMatches && !favorites && showMode) {
                                                     Box(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)) {
                                                         LibrarySegments(
                                                             listOf(stringResource(R.string.online_search_songs), stringResource(R.string.online_search_collections)),
@@ -714,7 +747,7 @@ internal fun OnlineLibraryContent(
                                             } else {
                                                 null
                                             }
-                                        if (!favorites && personal.mode == 1) {
+                                        if (!favorites && showMode && personal.mode == 1) {
                                             OnlineCollectionShelf(
                                                 personalResults.collections,
                                                 personalGrid,
@@ -725,7 +758,7 @@ internal fun OnlineLibraryContent(
                                                 modifier = Modifier.testTag("online-search-shelf"),
                                                 empty = empty,
                                             ) { card ->
-                                                if (card.key in visibleSearchCards) libraryCoverTransition(card.key, visibility) else Modifier
+                                                if (showAlbumCover && card.key in visibleSearchCards) libraryCoverTransition(card.key, visibility) else Modifier
                                             }
                                         } else {
                                             LazyColumn(
@@ -752,55 +785,59 @@ internal fun OnlineLibraryContent(
                                             }
                                         }
                                     } else if (!favorites && destination == null && !searching) {
-                                        val cards = libraryState.library.collections
-                                        OnlineCollectionShelf(
-                                            cards,
-                                            shelf,
-                                            contentTop =
-                                                when {
-                                                    searchTop > 0.dp || searchExpanded -> searchTop + 4.dp
+                                        if (showContent) {
+                                            OnlineCollectionShelf(
+                                                libraryState.library.collections,
+                                                shelf,
+                                                contentTop =
+                                                    when {
+                                                        searchTop > 0.dp || searchExpanded -> searchTop + 4.dp
 
-                                                    failure != null -> 8.dp
+                                                        failure != null -> 8.dp
 
-                                                    // The initial gap scrolls away with the covers.
-                                                    else -> statusTop + if (sourceSelector != null) 76.dp else 12.dp
-                                                },
-                                            bottomInset = bottomInset,
-                                            active = active,
-                                            onSelect = ::select,
-                                            modifier = (if (currentScene) browseModifier else Modifier).testTag("online-shelf"),
-                                            empty = "收藏的专辑和你创建的歌单，会出现在这里".takeIf { libraryState.loaded && failure == null },
-                                        ) { card ->
-                                            if (card.key in visibleCards) libraryCoverTransition(card.key, visibility) else Modifier
+                                                        // The initial gap scrolls away with the covers.
+                                                        else -> contentTop
+                                                    },
+                                                bottomInset = bottomInset,
+                                                active = active,
+                                                onSelect = ::select,
+                                                modifier = (if (currentScene) browseModifier else Modifier).testTag("online-shelf"),
+                                                empty = "收藏的专辑和你创建的歌单，会出现在这里".takeIf { libraryState.loaded && failure == null },
+                                            ) { card ->
+                                                if (showAlbumCover && card.key in visibleCards) libraryCoverTransition(card.key, visibility) else Modifier
+                                            }
                                         }
                                     } else {
+                                        val showRows = !favorites || showContent
                                         val trackRows: LazyListScope.() -> Unit = {
-                                            if (favorites) {
+                                            if (showFavoritesArtwork) {
                                                 item(key = "favorites-album-wall") {
                                                     FavoritesHero(pageTracks.take(30))
                                                 }
                                             }
-                                            onlineSongRows(
-                                                pageTracks,
-                                                currentId,
-                                                likes,
-                                                cloud.direct,
-                                                favorites,
-                                                active,
-                                                onPlay = { rows, index ->
-                                                    if (cloud.configured.value && cloud.likes.value.session == session) onPlay(rows, index)
-                                                },
-                                                onFavorite = { row ->
-                                                    if (cloud.configured.value && cloud.likes.value.session == session) onFavorite(row)
-                                                },
-                                                onUnavailable = { error = unavailableText },
-                                                insetFavorites = true,
-                                            )
-                                            if (more && loadedKey == key) {
-                                                item { Spacer(Modifier.fillMaxWidth().height(20.dp)) }
-                                            }
-                                            if (pageTracks.isEmpty() && !loading && !libraryState.refreshing && (libraryState.loaded || (openedAlbum != null && currentPage)) && failure == null) {
-                                                item { ShelfEmpty(if (favorites) "还没有红心歌曲" else "没有找到歌曲") }
+                                            if (showRows) {
+                                                onlineSongRows(
+                                                    pageTracks,
+                                                    currentId,
+                                                    likes,
+                                                    cloud.direct,
+                                                    favorites,
+                                                    active,
+                                                    onPlay = { rows, index ->
+                                                        if (cloud.configured.value && cloud.likes.value.session == session) onPlay(rows, index)
+                                                    },
+                                                    onFavorite = { row ->
+                                                        if (cloud.configured.value && cloud.likes.value.session == session) onFavorite(row)
+                                                    },
+                                                    onUnavailable = { error = unavailableText },
+                                                    insetFavorites = true,
+                                                )
+                                                if (more && loadedKey == key) {
+                                                    item { Spacer(Modifier.fillMaxWidth().height(20.dp)) }
+                                                }
+                                                if (pageTracks.isEmpty() && !loading && !libraryState.refreshing && (libraryState.loaded || (openedAlbum != null && currentPage)) && failure == null) {
+                                                    item { ShelfEmpty(if (favorites) "还没有红心歌曲" else "没有找到歌曲") }
+                                                }
                                             }
                                         }
                                         val tracksModifier = Modifier.testTag("online-tracks")
@@ -816,11 +853,13 @@ internal fun OnlineLibraryContent(
                                                 listState = pageList,
                                                 bottomInset,
                                                 onBack = ::closeDetail,
-                                                coverModifier = libraryCoverTransition(destination.key, visibility),
+                                                coverModifier = if (showAlbumCover) libraryCoverTransition(destination.key, visibility) else Modifier,
                                                 trackListModifier = tracksModifier,
                                                 active = active,
                                                 padStatusBar = failure == null,
                                                 experienceEntrySpace = experienceEntrySpace,
+                                                layout = layout,
+                                                assistant = entry.takeIf { active },
                                                 tracks = trackRows,
                                             )
                                         } else {
@@ -844,13 +883,91 @@ internal fun OnlineLibraryContent(
                     }
                 }
                 if (normalToolbar) {
-                    LibraryFloatingToolbar(toolbarVisibility, Modifier.align(Alignment.TopEnd)) {
+                    Box(Modifier.align(Alignment.TopEnd)) {
                         CompositionLocalProvider(
                             LocalGlassBackdrop provides if (captureShelf) shelfBackdrop else rootBackdrop,
                             LocalLibrarySortMenu provides sortMenu,
-                        ) { toolbar(false, false) }
+                        ) { toolbar(false) }
                     }
                 }
+            }
+        }
+    }
+}
+
+private val discoverActions = setOf("discover_search", "discover_fm", "discover_daily")
+
+@Composable
+private fun LibraryDiscoverMenu(
+    items: List<String>,
+    expanded: Boolean,
+    discovering: Boolean,
+    onExpanded: (Boolean) -> Unit,
+    onSelect: (String) -> Unit,
+) {
+    Box {
+        ActionIcon(Icons.Rounded.Explore, stringResource(R.string.experience_library_discover), { onExpanded(true) }, enabled = !discovering)
+        GlassDropdownMenu(expanded, { onExpanded(false) }) {
+            items.forEach { action ->
+                val (label, icon) =
+                    when (action) {
+                        "discover_search" -> R.string.online_global_search to Icons.Rounded.Search
+                        "discover_fm" -> R.string.experience_library_fm to Icons.Rounded.Radio
+                        else -> R.string.experience_library_daily to Icons.Rounded.WbSunny
+                    }
+                DropdownMenuItem({ Text(stringResource(label)) }, { onSelect(action) }, leadingIcon = { Icon(icon, null) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnlineSearchResultsToolbar(
+    active: Boolean,
+    onBack: () -> Unit,
+    assistant: (@Composable () -> Unit)?,
+    assistantAtStart: Boolean,
+    fallbackEntrySpace: Dp,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(start = if (assistantAtStart) 16.dp else 8.dp, end = 16.dp + fallbackEntrySpace, top = 12.dp, bottom = 12.dp)
+            .testTag("collection-toolbar"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (assistantAtStart) assistant?.invoke()
+        ActionIcon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.experience_library_back), onBack, enabled = active)
+        Text(stringResource(R.string.experience_library_search_results), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!assistantAtStart) assistant?.invoke()
+    }
+}
+
+@Composable
+private fun OfflineLibraryContent(
+    favorites: Boolean,
+    showMessage: Boolean,
+    onLogin: (() -> Unit)?,
+    onImport: (() -> Unit)?,
+) {
+    if (!showMessage && onLogin == null && onImport == null) return
+    Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (showMessage) {
+                Icon(if (favorites) Icons.Rounded.FavoriteBorder else Icons.Rounded.LibraryMusic, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
+                Text(stringResource(if (onImport != null) R.string.experience_library_choose_source else R.string.experience_library_signed_out), style = MaterialTheme.typography.titleMedium)
+            }
+            if (onLogin != null && onImport != null) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    GlassButton(onLogin, Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 8.dp)) { Text(stringResource(R.string.experience_library_netease_login), textAlign = TextAlign.Center) }
+                    GlassButton(onImport, Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 8.dp)) { Text(stringResource(R.string.experience_library_import), textAlign = TextAlign.Center) }
+                }
+            } else if (onLogin != null) {
+                GlassButton(onLogin) { Text(stringResource(R.string.experience_library_netease_login)) }
+            } else if (onImport != null) {
+                GlassButton(onImport) { Text(stringResource(R.string.experience_library_import)) }
             }
         }
     }

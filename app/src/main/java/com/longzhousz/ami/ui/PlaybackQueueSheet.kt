@@ -29,7 +29,9 @@ internal fun PlaybackQueueSheet(
     onPlay: (Int) -> Unit,
     onFavorite: (Song) -> Unit,
     favoriteEnabled: (Song) -> Boolean = { true },
+    visible: (String) -> Boolean = { true },
 ) {
+    val tracks = ids.withIndex().filter { visible(it.value) }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
@@ -65,10 +67,10 @@ internal fun PlaybackQueueSheet(
                             color = Color.White.copy(alpha = .3f),
                         )
                         Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("播放队列 · ${ids.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                            Text("播放队列 · ${tracks.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                             ActionIcon(Icons.Rounded.Close, "关闭播放队列", close)
                         }
-                        val list = rememberLazyListState((ids.indexOf(currentId) - 1).coerceAtLeast(0))
+                        val list = rememberLazyListState((tracks.indexOfFirst { it.value == currentId } - 1).coerceAtLeast(0))
                         LazyColumn(
                             Modifier.fillMaxWidth().weight(1f).testTag("queue-tracks"),
                             state = list,
@@ -80,7 +82,7 @@ internal fun PlaybackQueueSheet(
                                         24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
                                 ),
                         ) {
-                            itemsIndexed(ids, key = { index, id -> "$index:$id" }) { index, id ->
+                            itemsIndexed(tracks, key = { _, track -> "${track.index}:${track.value}" }) { position, (index, id) ->
                                 songFor(id)?.let { song ->
                                     SongRow(
                                         song,
@@ -92,7 +94,7 @@ internal fun PlaybackQueueSheet(
                                             }
                                         },
                                         { if (!closing) onFavorite(song) },
-                                        number = index + 1,
+                                        number = position + 1,
                                         modifier = Modifier.testTag("queue-track-$index"),
                                         favoriteEnabled = !closing && favoriteEnabled(song),
                                     )

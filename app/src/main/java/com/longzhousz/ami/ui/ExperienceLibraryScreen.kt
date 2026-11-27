@@ -20,7 +20,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -30,6 +29,7 @@ import com.longzhousz.ami.core.Album
 import com.longzhousz.ami.core.CloudLibraryState
 import com.longzhousz.ami.core.CloudPlaylist
 import com.longzhousz.ami.core.experience.ExperienceComponent
+import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.data.CloudMusic
 
 @Composable
@@ -46,10 +46,13 @@ internal fun ExperienceLibraryScreen(
     onImport: () -> Unit,
     onRefreshLocal: () -> Unit = { if (model.repository.roots().isNotEmpty()) model.repository.scan() },
     onSelectComponent: ((ExperienceComponent) -> Unit)? = null,
+    layout: ExperienceLayout = ExperienceLayout(),
+    assistant: (@Composable () -> Unit)? = null,
 ) {
-    val localShelf = components.any { it.shelfSource == "local" }
+    val visibleComponents = rememberVisibleLibraryComponents(layout, components)
+    val localShelf = visibleComponents.any { it.shelfSource == "local" }
     val cloud = model.cloud
-    val neteaseShelf = cloud.direct && components.any { it.shelfSource == "netease" }
+    val neteaseShelf = cloud.direct && visibleComponents.any { it.shelfSource == "netease" }
     val localAlbums =
         if (localShelf) {
             model.repository.library
@@ -58,9 +61,13 @@ internal fun ExperienceLibraryScreen(
         } else {
             emptyList()
         }
-    val localLoading by model.repository.loading.collectAsStateWithLifecycle()
+    val localLoading =
+        localShelf &&
+            model.repository.loading
+                .collectAsStateWithLifecycle()
+                .value
     val onlineState = if (neteaseShelf) model.onlineLibrary.collectAsStateWithLifecycle().value else CloudLibraryState()
-    val configured by cloud.configured.collectAsStateWithLifecycle()
+    val configured = neteaseShelf && cloud.configured.collectAsStateWithLifecycle().value
     val session =
         if (neteaseShelf) {
             cloud.likes
@@ -76,7 +83,7 @@ internal fun ExperienceLibraryScreen(
         if (active && localShelf) model.repository.load()
     }
     LaunchedEffect(model, active, configured, session) {
-        if (model.onlineLibrary.value.needsInitialAlbumLoad(session)) refreshAlbums()
+        if (configured && model.onlineLibrary.value.needsInitialAlbumLoad(session)) refreshAlbums()
     }
     ExperienceLibraryContent(
         components = components,
@@ -111,6 +118,8 @@ internal fun ExperienceLibraryScreen(
             refreshAlbums()
         },
         onSelectComponent = onSelectComponent,
+        layout = layout,
+        assistant = assistant,
     )
 }
 
@@ -141,60 +150,71 @@ internal fun ExperienceLibraryContent(
     onRetryAlbums: () -> Unit,
     onRefresh: () -> Unit,
     onSelectComponent: ((ExperienceComponent) -> Unit)? = null,
+    layout: ExperienceLayout = ExperienceLayout(),
+    assistant: (@Composable () -> Unit)? = null,
 ) {
-    val currentOnline = onlineState.takeIf { neteaseSupported && configured && session != null && it.session == session }
+    val visibleComponents = rememberVisibleLibraryComponents(layout, components)
+    val currentOnline = onlineState.takeIf { neteaseSupported && configured && it.session == session && visibleComponents.any { item -> item.shelfSource == "netease" } }
     val onlineAlbums =
         remember(currentOnline?.library?.collections, session) {
-            if (currentOnline != null && session != null) currentOnline.experienceNeteaseAlbums(session).toList() else emptyList()
+            currentOnline?.session?.let { currentOnline.experienceNeteaseAlbums(it).toList() }.orEmpty()
         }
     val largeCover = (LocalConfiguration.current.screenHeightDp * .65f).dp.coerceIn(144.dp, 320.dp)
     val grid = rememberLazyGridState()
     LibraryNavigationRefresh(refreshRequest, grid, active = active, onRefresh = onRefresh)
     val modifier = if (active) Modifier.testTag("experience-library-grid") else Modifier.clearAndSetSemantics {}
+    val showDefaultLibrary = layout.opensOrdinaryLibrary(neteaseSupported)
+    val importMusic = onImport.takeIf { layout.hasControl("library_import") }
+    val login = onLogin.takeIf { layout.hasControl("netease_login") }
     GlassBackdropHost(Modifier.fillMaxSize(), background = { GlassCanvas() }) {
-        LibraryShelfGrid(
-            grid,
-            "ordinary-library",
-            WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 12.dp,
-            bottomInset,
-            modifier,
-            columns = GridCells.Adaptive(120.dp),
-        ) {
-            item(key = "ordinary-library", span = { GridItemSpan(maxLineSpan) }) {
-                Box {
-                    TextButton(onDefaultLibrary, enabled = active, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(stringResource(R.string.experience_library_default))
+        Column {
+            ExperienceToolbar(layout, Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp), assistant = assistant.takeIf { active })
+            LibraryShelfGrid(
+                grid,
+                if (showDefaultLibrary) "ordinary-library" else visibleComponents.firstOrNull()?.let { "experience-component:${it.id}" },
+                if (assistant != null && active) 12.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 12.dp,
+                bottomInset,
+                modifier,
+                columns = GridCells.Adaptive(120.dp),
+            ) {
+                if (showDefaultLibrary) {
+                    item(key = "ordinary-library", span = { GridItemSpan(maxLineSpan) }) {
+                        Box {
+                            TextButton(onDefaultLibrary, enabled = active, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text(stringResource(R.string.experience_library_default))
+                            }
+                        }
                     }
                 }
-            }
-            components.forEach { component ->
-                val instance = "experience-component:${component.id}"
-                val coverWidth = if (component.properties["cover"] == "large") largeCover else Dp.Unspecified
-                val onSelect = onSelectComponent?.takeIf { active }?.let { select -> { select(component) } }
-                when (component.shelfSource) {
-                    "local" -> {
-                        experienceShelfHeading(instance, R.string.experience_library_local_albums, onSelect)
-                        localExperienceShelf(instance, localAlbums, coverWidth, localLoading, active, onLocalAlbum, onImport)
-                    }
+                visibleComponents.forEach { component ->
+                    val instance = "experience-component:${component.id}"
+                    val coverWidth = if (component.properties["cover"] == "large") largeCover else Dp.Unspecified
+                    val onSelect = onSelectComponent?.takeIf { active }?.let { select -> { select(component) } }
+                    when (component.shelfSource) {
+                        "local" -> {
+                            experienceShelfHeading(instance, R.string.experience_library_local_albums, onSelect)
+                            localExperienceShelf(instance, localAlbums, coverWidth, localLoading, active, onLocalAlbum, importMusic)
+                        }
 
-                    "netease" -> {
-                        experienceShelfHeading(instance, R.string.experience_library_netease_albums, onSelect)
-                        neteaseExperienceShelf(
-                            instance,
-                            onlineAlbums,
-                            coverWidth,
-                            neteaseSupported,
-                            configured,
-                            currentOnline,
-                            active,
-                            onNeteaseAlbum,
-                            onLogin,
-                            onRetryAlbums,
-                        )
-                    }
+                        "netease" -> {
+                            experienceShelfHeading(instance, R.string.experience_library_netease_albums, onSelect)
+                            neteaseExperienceShelf(
+                                instance,
+                                onlineAlbums,
+                                coverWidth,
+                                neteaseSupported,
+                                configured,
+                                currentOnline,
+                                active,
+                                onNeteaseAlbum,
+                                login,
+                                onRetryAlbums,
+                            )
+                        }
 
-                    else -> {
-                        experienceLibraryItem(instance, component, active, onAction, onSelect)
+                        else -> {
+                            experienceLibraryItem(instance, component, active, onAction, onSelect)
+                        }
                     }
                 }
             }
@@ -202,8 +222,22 @@ internal fun ExperienceLibraryContent(
     }
 }
 
+@Composable
+private fun rememberVisibleLibraryComponents(
+    layout: ExperienceLayout,
+    components: List<ExperienceComponent>,
+): List<ExperienceComponent> {
+    if (!layout.hasControl("library_content")) return emptyList()
+    return remember(components, layout.hiddenSources) { components.filter { it.librarySource?.let(layout::showsSource) != false } }
+}
+
+private fun ExperienceLayout.opensOrdinaryLibrary(neteaseSupported: Boolean): Boolean = hasControl("open_native_library") && (showsSource("local") || (neteaseSupported && showsSource("netease")))
+
 private val ExperienceComponent.shelfSource: String?
     get() = if (type == "album_shelf") properties["source"] ?: "local" else null
+
+private val ExperienceComponent.librarySource: String?
+    get() = shelfSource ?: properties["source"] ?: "local".takeIf { binding == "shuffle_local_favorites" }
 
 private fun LazyGridScope.localExperienceShelf(
     instance: String,
@@ -212,7 +246,7 @@ private fun LazyGridScope.localExperienceShelf(
     loading: Boolean,
     active: Boolean,
     onAlbum: (Album) -> Unit,
-    onImport: () -> Unit,
+    onImport: (() -> Unit)?,
 ) {
     if (albums.isEmpty()) {
         item(key = "$instance:status", span = { GridItemSpan(maxLineSpan) }) {
@@ -245,7 +279,7 @@ private fun LazyGridScope.neteaseExperienceShelf(
     onlineState: CloudLibraryState?,
     active: Boolean,
     onAlbum: (CloudPlaylist) -> Unit,
-    onLogin: () -> Unit,
+    onLogin: (() -> Unit)?,
     onRetry: () -> Unit,
 ) {
     if (albums.isEmpty() || onlineState?.albumsError != null) {
@@ -312,16 +346,12 @@ private fun LazyGridScope.experienceLibraryItem(
     item(key = instance, span = { GridItemSpan(maxLineSpan) }) {
         val target = Modifier.testTag(instance)
         if (component.type == "action_button") {
-            GlassButton(
+            ExperienceActionButton(
+                component,
                 { onAction(component) },
-                target.fillMaxWidth().heightIn(min = 48.dp).selectExperienceComponent(R.string.experience_library_select_component, onSelect),
+                target.fillMaxWidth().selectExperienceComponent(R.string.experience_library_select_component, onSelect),
                 enabled = active,
-            ) {
-                Text(
-                    component.properties["label"]?.takeIf { it.isNotBlank() } ?: stringResource(R.string.experience_library_action),
-                    textAlign = TextAlign.Center,
-                )
-            }
+            )
         } else {
             Text(
                 stringResource(if (component.type == "album_shelf") R.string.experience_library_source_unavailable else R.string.experience_library_component_unavailable),
@@ -337,11 +367,11 @@ private fun ExperienceShelfMessage(
     @StringRes message: Int,
     @StringRes action: Int? = null,
     enabled: Boolean = true,
-    onAction: () -> Unit = {},
+    onAction: (() -> Unit)? = null,
 ) {
     Column {
         Text(stringResource(message), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (action != null) {
+        if (action != null && onAction != null) {
             TextButton(onAction, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(action)) }
         }
     }

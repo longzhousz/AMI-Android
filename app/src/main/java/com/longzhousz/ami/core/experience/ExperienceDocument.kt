@@ -17,16 +17,17 @@ internal data class ExperienceDocument(
             .toString()
 
     companion object {
-        private const val VERSION = 1
+        private const val VERSION = 2
 
         fun decode(value: String): ExperienceDocument {
             val input = JSONTokener(value)
             val root = input.nextValue() as? JSONObject ?: throw IllegalArgumentException()
             require(input.nextClean() == '\u0000' && '\u0000' !in value)
-            require(root.opt("version") == VERSION && root.hasOnlyExperienceFields("version", "activeId", "saved"))
+            val version = root.opt("version") as? Int ?: throw IllegalArgumentException()
+            require(version in 1..VERSION && root.hasOnlyExperienceFields("version", "activeId", "saved"))
             val saved = root.getJSONArray("saved")
             require(saved.length() <= ExperienceLimits.SAVED)
-            val experiences = List(saved.length()) { decodeExperience(saved.getJSONObject(it)) }
+            val experiences = List(saved.length()) { decodeExperience(saved.getJSONObject(it), version) }
             require(experiences.distinctBy(NamedExperience::id).size == experiences.size)
             require(experiences.distinctBy { it.name.lowercase() }.size == experiences.size)
             val activeId = root.optionalString("activeId")
@@ -39,43 +40,67 @@ internal data class ExperienceDocument(
             experience.layout.pages.forEach { (page, components) ->
                 pages.put(page.id, JSONArray(components.map(ExperienceComponent::toJson)))
             }
-            return JSONObject().put("id", experience.id).put("name", experience.name).put("pages", pages)
+            return JSONObject()
+                .put("id", experience.id)
+                .put("name", experience.name)
+                .put("pages", pages)
+                .put("hiddenSources", JSONArray(experience.layout.hiddenSources.sorted()))
         }
 
-        private fun decodeExperience(value: JSONObject): NamedExperience {
-            require(value.hasOnlyExperienceFields("id", "name", "pages"))
+        private fun decodeExperience(
+            value: JSONObject,
+            version: Int,
+        ): NamedExperience {
+            require(value.hasOnlyExperienceFields("id", "name", "pages", "hiddenSources"))
+            require(version >= 2 || !value.has("hiddenSources"))
             val id = value.requiredId("id")
             val name = value.opt("name") as? String ?: throw IllegalArgumentException()
             require(ExperienceLimits.acceptsText(name) && name.trim() == name)
-            return NamedExperience(id, name, decodeLayout(value.getJSONObject("pages")))
+            val pages = decodePages(value.getJSONObject("pages"), version)
+            val hiddenSources = if (value.has("hiddenSources")) decodeHiddenSources(value.getJSONArray("hiddenSources")) else emptySet()
+            return NamedExperience(id, name, ExperienceLayout(pages, hiddenSources))
         }
 
-        private fun decodeLayout(value: JSONObject): ExperienceLayout {
+        private fun decodePages(
+            value: JSONObject,
+            version: Int,
+        ): Map<ExperiencePage, List<ExperienceComponent>> {
             val assignedIds = mutableSetOf<String>()
-            val pages =
-                buildMap {
-                    for (key in value.keys()) {
-                        val page = ExperiencePage.entries.firstOrNull { it.id == key && it.editable } ?: throw IllegalArgumentException()
-                        val components = value.getJSONArray(key)
-                        require(components.length() <= ExperienceLimits.COMPONENTS_PER_PAGE)
-                        put(
-                            page,
-                            List(components.length()) { index ->
-                                decodeComponent(components.getJSONObject(index)).also { require(assignedIds.add(it.id)) }
-                            },
-                        )
-                    }
+            return buildMap {
+                for (key in value.keys()) {
+                    val page = ExperiencePage.entries.firstOrNull { it.id == key && it.editable } ?: throw IllegalArgumentException()
+                    require(version >= 2 || page != ExperiencePage.SHELL)
+                    val ids = if (page == ExperiencePage.SHELL) mutableSetOf() else assignedIds
+                    val components = value.getJSONArray(key)
+                    require(components.length() <= page.componentLimit)
+                    put(page, List(components.length()) { decodeComponent(components.getJSONObject(it), page, ids) })
                 }
-            return ExperienceLayout(pages)
+            }
         }
 
-        private fun decodeComponent(value: JSONObject): ExperienceComponent {
+        private fun decodeHiddenSources(value: JSONArray): Set<String> =
+            buildSet {
+                repeat(value.length()) { index ->
+                    val id = value.opt(index) as? String ?: throw IllegalArgumentException()
+                    require(ExperienceLimits.acceptsId(id) && add(id))
+                }
+            }
+
+        private fun decodeComponent(
+            value: JSONObject,
+            page: ExperiencePage,
+            assignedIds: MutableSet<String>,
+        ): ExperienceComponent {
             require(value.hasOnlyExperienceFields("id", "type", "properties", "binding"))
             val binding = value.optionalString("binding")
             require(binding == null || ExperienceLimits.acceptsId(binding))
             val properties = value.getJSONObject("properties").readExperienceProperties() ?: throw IllegalArgumentException()
+            val id = value.requiredId("id")
+            val type = value.requiredId("type")
+            require(assignedIds.add(id))
+            require(page != ExperiencePage.SHELL || (id == type && binding == null))
             // Validate the envelope independently of the current component registry.
-            return ExperienceComponent(value.requiredId("id"), value.requiredId("type"), properties, binding)
+            return ExperienceComponent(id, type, properties, binding)
         }
 
         private fun JSONObject.requiredId(key: String): String {

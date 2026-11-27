@@ -28,6 +28,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.R
+import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.data.AgentProtocol
 import com.longzhousz.ami.data.LibraryRepository
@@ -41,7 +42,7 @@ import kotlinx.coroutines.withContext
 
 @Suppress("CyclomaticComplexMethod") // The existing settings screen owns its section and dialog navigation.
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
     model: AmiViewModel,
     onImport: () -> Unit,
     onNotifications: () -> Unit,
@@ -51,6 +52,8 @@ fun SettingsScreen(
     onInstallUpdate: () -> Unit = {},
     settingsVisible: Boolean = true,
     experienceEntrySpace: Boolean = false,
+    layout: ExperienceLayout = ExperienceLayout(),
+    assistant: (@Composable () -> Unit)? = null,
 ) {
     val repo = model.repository
     val songs by repo.songs.collectAsStateWithLifecycle()
@@ -81,14 +84,21 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val updates = (LocalContext.current.applicationContext as com.longzhousz.ami.AmiApplication).updates
     val manualUpdate by updates.manualCheck.collectAsStateWithLifecycle()
+    val showHome = layout.hasControl("settings_content")
+    val selectedSection = section.takeIf { it.visibleIn(layout) } ?: SettingsSection.HOME
+    val selectedDialog = dialog?.takeIf { showHome && it.availableIn(selectedSection, layout, model.cloud.direct) }
+    LaunchedEffect(section, selectedSection, dialog, selectedDialog) {
+        if (section != selectedSection) section = selectedSection
+        if (dialog != selectedDialog) dialog = selectedDialog
+    }
     UpdatePrompt(
         updates,
-        settingsVisible && section == SettingsSection.HOME && dialog == null,
+        settingsVisible && selectedSection == SettingsSection.HOME && selectedDialog == null && showHome && layout.hasControl("settings_more"),
         onMessage = model::showMessage,
         onInstall = onInstallUpdate,
     )
-    LaunchedEffect(section, importState.running) {
-        when (section) {
+    LaunchedEffect(selectedSection, importState.running) {
+        when (selectedSection) {
             SettingsSection.LOCAL -> {
                 roots = repo.roots()
             }
@@ -104,23 +114,27 @@ fun SettingsScreen(
         }
     }
     // Keep this callback active while a dialog closes, so a second back cannot escape Settings.
-    BackHandler(settingsVisible && section != SettingsSection.HOME) {
-        if (dialog != null) dialog = null else section = SettingsSection.HOME
+    BackHandler(settingsVisible && selectedSection != SettingsSection.HOME) {
+        if (selectedDialog != null) dialog = null else section = SettingsSection.HOME
     }
-    AnimatedContent(section, transitionSpec = { AmiMotion.page(targetState != SettingsSection.HOME) }, label = "settings-section") { current ->
-        SettingsMenu(current, { section = SettingsSection.HOME }, experienceEntrySpace) {
+    AnimatedContent(selectedSection, transitionSpec = { AmiMotion.page(targetState != SettingsSection.HOME) }, label = "settings-section") { current ->
+        if (current != SettingsSection.HOME && !current.visibleIn(layout)) return@AnimatedContent
+        SettingsMenu(current, { section = SettingsSection.HOME }, experienceEntrySpace, layout, assistant.takeIf { current == selectedSection }) {
             when (current) {
                 SettingsSection.HOME -> {
-                    item {
-                        SettingsHome(
-                            model.cloud.direct,
-                            { dialog = "account" },
-                            onListening,
-                            { dialog = "theme" },
-                            manualUpdate == ManualUpdateCheck.CHECKING,
-                            updates::checkManually,
-                            { section = it },
-                        )
+                    if (showHome) {
+                        item {
+                            SettingsHome(
+                                model.cloud.direct,
+                                { dialog = "account" },
+                                onListening,
+                                { dialog = "theme" },
+                                manualUpdate == ManualUpdateCheck.CHECKING,
+                                updates::checkManually,
+                                { section = it },
+                                layout,
+                            )
+                        }
                     }
                 }
 
@@ -194,7 +208,7 @@ fun SettingsScreen(
             }
         }
     }
-    when (dialog) {
+    when (selectedDialog) {
         "backup" -> {
             GlassAlertDialog(
                 { dialog = null },
@@ -407,6 +421,21 @@ fun SettingsScreen(
         }
     }
 }
+
+private fun String.availableIn(
+    section: SettingsSection,
+    layout: ExperienceLayout,
+    cloudDirect: Boolean,
+): Boolean =
+    when (this) {
+        "account" -> section == SettingsSection.HOME && cloudDirect && layout.hasControl("settings_account") && layout.showsSource("netease")
+        "theme" -> section == SettingsSection.HOME && layout.hasControl("settings_appearance")
+        "neteaseLyrics", "key", "model", "style" -> section == SettingsSection.LYRICS
+        "roots", "import" -> section == SettingsSection.LOCAL
+        "backup", "audioCacheLimit", "cache" -> section == SettingsSection.STORAGE
+        "logs", "agent", "privacy" -> section == SettingsSection.MORE
+        else -> false
+    }
 
 @Composable
 internal fun DeepSeekKeyDialog(

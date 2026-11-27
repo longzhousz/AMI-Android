@@ -37,6 +37,121 @@ class AmiExperienceFlowTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
+    fun hidingLocalWhileBrowsingACustomShelfAlbumKeepsTheAssistantAvailable() =
+        withModel(ExperienceChatClient { _, _, _ -> error("Offline editing called the model") }, keyAvailable = false) { model, songs ->
+            val revision = model.experiences.state.value.revision
+            val addShelf = JSONArray("""[{"op":"add","id":"shelf","type":"album_shelf","properties":{"source":"local"}}]""")
+            assertTrue(runBlocking { model.experiences.edit(ExperiencePage.LIBRARY, emptyList(), revision, addShelf, preview = false).ok })
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            val album =
+                model.repository.library.value.albums
+                    .first { it.songs.any { song -> song.id == songs.first().id } }
+            compose.onNodeWithTag("experience-component:shelf:album:${album.key}").performClick()
+            openEditor("专辑详情")
+            changeLayout(model, "experience-source-local")
+            compose.closeAssistant()
+            compose.onNodeWithTag("local-album-tracks").assertDoesNotExist()
+            compose.onNodeWithTag("experience-component:shelf:album:${album.key}").assertDoesNotExist()
+            compose.onAllNodesWithTag("experience-open").assertCountEquals(1)
+            openAssistant("曲库")
+            compose.closeAssistant()
+        }
+
+    @Test
+    fun offlineLayoutEditorHidesSourcesAndRecoversAnEmptyExperience() =
+        withModel(ExperienceChatClient { _, _, _ -> error("Offline editing called the model") }, keyAvailable = false) { model, songs ->
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            val album =
+                model.repository.library.value.albums
+                    .first { it.songs.any { song -> song.id == songs.first().id } }
+            compose.onNodeWithTag("local-album:${album.key}").assertIsDisplayed()
+            compose.runOnIdle {
+                model.player.mode(PlayMode.One)
+                model.play(songs, 0)
+            }
+            compose.waitUntil(10_000) { model.player.state.value.id == songs.first().id && model.player.state.value.playing }
+            openEditor("曲库")
+
+            changeLayout(model, "experience-source-local")
+            assertFalse(
+                model.experiences.state.value.layout
+                    .showsSource("local"),
+            )
+            assertTrue(
+                model.experiences.state.value.layout
+                    .showsSource("netease"),
+            )
+            compose.closeAssistant()
+            compose.onNodeWithTag("local-album:${album.key}").assertDoesNotExist()
+            compose.onNodeWithTag("mini-player").assertDoesNotExist()
+            assertEquals(songs.first().id, model.player.state.value.id)
+            assertTrue(model.player.state.value.playing)
+
+            openEditor("曲库")
+            changeLayout(model, "experience-source-netease")
+            changeLayout(model, "experience-source-local")
+            assertFalse(
+                model.experiences.state.value.layout
+                    .showsSource("netease"),
+            )
+            assertTrue(
+                model.experiences.state.value.layout
+                    .showsSource("local"),
+            )
+            changeLayout(model, "experience-assistant-position-bottom_start")
+            compose.closeAssistant()
+            compose.onNodeWithTag("local-album:${album.key}").assertIsDisplayed()
+            compose.onNodeWithContentDescription("设置").performClick()
+            openEditor("设置")
+
+            changeLayout(model, "experience-assistant-position-toolbar")
+            val beforeClear = model.experiences.state.value.revision
+            compose.onNodeWithTag("experience-editor-list").performScrollToNode(hasTestTag("experience-editor-clear"))
+            compose.onNodeWithTag("experience-editor-clear").performClick()
+            compose.onNodeWithTag("experience-editor-confirm-clear").performClick()
+            compose.waitUntil(10_000) { model.experiences.state.value.revision > beforeClear }
+            assertEquals(
+                listOf("ami_assistant"),
+                model.experiences.state.value.layout.shell
+                    .map { it.type },
+            )
+            compose.closeAssistant()
+            compose.onAllNodesWithTag("experience-open").assertCountEquals(1)
+            compose.onNodeWithContentDescription("曲库").assertDoesNotExist()
+            compose.onNodeWithContentDescription("设置").assertDoesNotExist()
+            assertTrue(model.player.state.value.playing)
+
+            openAssistant("设置")
+            compose.onNodeWithTag("experience-manage").performClick()
+            compose.onNodeWithTag("experience-manage-save").performClick()
+            compose.onNodeWithTag("experience-save-name").performTextReplacement("仅对话")
+            compose.onNodeWithTag("experience-save-confirm").performClick()
+            compose.waitUntil(10_000) {
+                model.experiences.state.value.saved
+                    .any { it.name == "仅对话" }
+            }
+            val saved =
+                model.experiences.state.value.saved
+                    .single()
+            assertEquals(listOf("ami_assistant"), saved.layout.shell.map { it.type })
+            assertFalse(saved.layout.showsSource("netease"))
+
+            compose.onNodeWithTag("experience-edit-layout").performClick()
+            compose.onNodeWithTag("experience-editor-navigation").performClick()
+            changeLayout(model, "experience-control-bottom_navigation")
+            changeLayout(model, "experience-control-navigation_library")
+            compose.closeAssistant()
+            compose.onNodeWithContentDescription("曲库").assertIsDisplayed()
+            openAssistant("曲库")
+            compose.onNodeWithTag("experience-manage").performClick()
+            compose.onNodeWithTag("experience-default-choice").performClick()
+            compose.waitUntil(10_000) { model.experiences.state.value.activeId == null }
+            compose.closeAssistant()
+            compose.onNodeWithContentDescription("曲库").assertIsDisplayed()
+            compose.onNodeWithContentDescription("设置").assertIsDisplayed()
+        }
+
+    @Test
     fun sameConversationFromFourDestinationsDiscoversAndMovesNativeComponent() =
         withModel(ScriptedModel()) { model, songs ->
             compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
@@ -293,6 +408,22 @@ class AmiExperienceFlowTest {
         compose.onNodeWithTag("experience-page").assertTextEquals(page)
     }
 
+    private fun openEditor(page: String) {
+        openAssistant(page)
+        compose.onNodeWithTag("experience-manage").performClick()
+        compose.onNodeWithTag("experience-edit-layout").performClick()
+    }
+
+    private fun changeLayout(
+        model: AmiViewModel,
+        tag: String,
+    ) {
+        val previous = model.experiences.state.value.revision
+        compose.onNodeWithTag("experience-editor-list").performScrollToNode(hasTestTag(tag))
+        compose.onNodeWithTag(tag).performClick()
+        compose.waitUntil(10_000) { model.experiences.state.value.revision > previous && !model.experienceRuntime.management.value.running }
+    }
+
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.closeAssistant() = onNodeWithTag("experience-close").performClick()
 
     private fun send(
@@ -310,6 +441,7 @@ class AmiExperienceFlowTest {
     private fun withModel(
         client: ExperienceChatClient,
         beforeExperienceWrite: () -> Unit = {},
+        keyAvailable: Boolean = true,
         test: (AmiViewModel, List<Song>) -> Unit,
     ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -322,7 +454,7 @@ class AmiExperienceFlowTest {
             listOf("[00:00.200]First\n[00:01.000]Second", "[00:00.400]First\n[00:00.900]Second", "Untimed").mapIndexed { index, lyrics ->
                 Song("experience-test-$index", Uri.fromFile(audio).toString(), folder = "experience-test", title = "Agent fixture $index", album = "Agent fixture album", duration = 6_000, lyrics = lyrics)
             }
-        val addedKey = !repo.secrets.configured()
+        val addedKey = keyAvailable && !repo.secrets.configured()
         val owner = ViewModelStore()
         var raw: ByteArray? = null
         var activeModel: AmiViewModel? = null
@@ -337,7 +469,7 @@ class AmiExperienceFlowTest {
                         app,
                         { repo, catalog -> TranslationClient(repo, catalog) },
                         experienceChatClient = client,
-                        readExperienceKey = { "fixture-key" },
+                        readExperienceKey = { if (keyAvailable) "fixture-key" else null },
                         experienceStore =
                             ExperienceStore({ raw }, {
                                 beforeExperienceWrite()

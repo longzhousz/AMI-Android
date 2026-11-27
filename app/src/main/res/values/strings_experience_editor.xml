@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="experience_entry_open">打开 AMI 对话</string>
+    <string name="experience_edit_layout">编辑布局</string>
+    <string name="experience_editor_entry">AI 与来源</string>
+    <string name="experience_editor_sources">音乐来源</string>
+    <string name="experience_editor_navigation">导航与迷你播放器</string>
+    <string name="experience_entry_position">AI 入口位置</string>
+    <string name="experience_entry_icon">AI 入口图标</string>
+    <string name="experience_entry_label">AI 入口文案（可留空）</string>
+    <string name="experience_entry_apply_label">应用文案</string>
+    <string name="experience_entry_top_end">右上</string>
+    <string name="experience_entry_top_start">左上</string>
+    <string name="experience_entry_bottom_end">右下</string>
+    <string name="experience_entry_bottom_start">左下</string>
+    <string name="experience_entry_toolbar">工具栏</string>
+    <string name="experience_entry_toolbar_order">调整 AI 在工具栏中的顺序</string>
+    <string name="experience_entry_spark">星光</string>
+    <string name="experience_entry_chat">对话</string>
+    <string name="experience_entry_music">音符</string>
+    <string name="experience_clear_optional">只保留 AI 入口</string>
+    <string name="experience_clear_explanation">清空当前布局中的可选入口和显示区。音乐继续播放，你可以撤销这次修改或重新添加组件。</string>
+    <string name="experience_editor_confirm">清空布局</string>
+    <string name="experience_editor_remove">移除</string>
+    <string name="experience_editor_custom_components">此页自定义组件</string>
+    <string name="experience_editor_move_up">上移%1$s</string>
+    <string name="experience_editor_move_down">下移%1$s</string>
+    <string name="experience_entry_required">布局需要保留一个 AMI 对话入口</string>
+    <string name="experience_source_unknown">当前安装没有这个音乐来源</string>
+</resources>

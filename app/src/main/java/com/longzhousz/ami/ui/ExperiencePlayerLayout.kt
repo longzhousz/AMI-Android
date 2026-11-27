@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -29,11 +28,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.durationLabel
+import com.longzhousz.ami.core.experience.EXPERIENCE_ASSISTANT
 import com.longzhousz.ami.core.experience.ExperienceComponent
+import com.longzhousz.ami.core.experience.ExperienceLayout
 import kotlinx.coroutines.launch
 
 internal fun defaultPlayerExperienceComponents(lyricsVisible: Boolean): List<ExperienceComponent> =
@@ -42,6 +44,29 @@ internal fun defaultPlayerExperienceComponents(lyricsVisible: Boolean): List<Exp
         if (lyricsVisible) add(ExperienceComponent(id = "lyrics", type = "lyrics"))
         add(ExperienceComponent(id = "controls", type = "play_controls"))
     }
+
+private val ExperienceLayout.assistantProperties: Map<String, String>
+    get() = shell.firstOrNull { it.type == EXPERIENCE_ASSISTANT }?.properties.orEmpty()
+
+internal val ExperienceLayout.assistantAtTopStart: Boolean
+    get() = assistantProperties["position"] == "top_start"
+
+internal val ExperienceLayout.assistantAtBottom: Boolean
+    get() = assistantProperties["position"] in setOf("bottom_start", "bottom_end")
+
+internal val ExperienceLayout.assistantEntryWidth: Dp
+    get() = if (assistantProperties["label"].isNullOrBlank()) 48.dp else 148.dp
+
+@Composable
+internal fun ExperienceLayout.assistantEntryClearance(): Dp {
+    if (assistantEntryWidth == 48.dp) return 60.dp
+    val fontSize =
+        with(LocalDensity.current) {
+            MaterialTheme.typography.labelLarge.fontSize
+                .toDp()
+        }
+    return maxOf(48.dp, fontSize * 2.8f + 16.dp) + 12.dp
+}
 
 @Composable
 internal fun ExperiencePlayerLayout(
@@ -53,10 +78,23 @@ internal fun ExperiencePlayerLayout(
     lyrics: @Composable () -> Unit,
     onSelectComponent: ((ExperienceComponent) -> Unit)? = null,
     controls: @Composable (showLyrics: (() -> Unit)?, playButtonModifier: Modifier) -> Unit,
+    layout: ExperienceLayout = ExperienceLayout(),
 ) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val lyricsIndex = components.indexOfFirst { it.type == "lyrics" }
+    val sourceComponents = components.filter { it.contentSource?.let(layout::showsSource) != false }
+    val showLyricsComponent = layout.hasControl("player_lyrics") && sourceComponents.any { it.type == "lyrics" }
+    val showControls = layout.hasPlayerControls(lyricsToggleAvailable = showLyricsComponent)
+    val visibleComponents =
+        sourceComponents.filter { component ->
+            when (component.type) {
+                "cover" -> layout.hasControl("player_cover")
+                "lyrics" -> showLyricsComponent
+                "play_controls" -> showControls
+                else -> true
+            }
+        }
+    val lyricsIndex = visibleComponents.indexOfFirst { it.type == "lyrics" }
     val showLyrics: (() -> Unit)? =
         lyricsIndex.takeIf { it >= 0 }?.let { index ->
             { scope.launch { list.animateScrollToItem(index) } }
@@ -64,6 +102,7 @@ internal fun ExperiencePlayerLayout(
 
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         header()
+        if (visibleComponents.isEmpty()) return@Column
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val contentWidth = maxWidth.coerceAtMost(600.dp)
             val coverLimit = minOf(contentWidth - 32.dp, maxHeight.coerceAtLeast(180.dp), 360.dp).coerceAtLeast(0.dp)
@@ -76,7 +115,7 @@ internal fun ExperiencePlayerLayout(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                items(components, key = { it.id }, contentType = { it.type }) { component ->
+                items(visibleComponents, key = { it.id }, contentType = { it.type }) { component ->
                     val onSelect = onSelectComponent?.let { select -> { select(component) } }
                     val selection = Modifier.selectExperienceComponent(R.string.experience_player_select_component, onSelect)
                     Box(Modifier.widthIn(max = contentWidth).testTag("experience-player-${component.id}"), contentAlignment = Alignment.Center) {
@@ -117,17 +156,11 @@ internal fun ExperiencePlayerLayout(
                             }
 
                             "action_button" -> {
-                                FilledTonalButton(
+                                ExperienceActionButton(
+                                    component,
                                     onClick = { onAction(component) },
-                                    modifier = Modifier.padding(horizontal = 16.dp).heightIn(min = 48.dp).then(selection),
-                                    colors =
-                                        ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        ),
-                                ) {
-                                    Text(component.properties["label"].orEmpty().ifBlank { stringResource(R.string.experience_player_action) })
-                                }
+                                    modifier = Modifier.padding(horizontal = 16.dp).then(selection),
+                                )
                             }
 
                             "track_duration" -> {

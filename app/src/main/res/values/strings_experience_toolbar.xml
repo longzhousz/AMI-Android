@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="experience_local_search">搜索本地音乐</string>
+    <string name="experience_library_back">返回曲库</string>
+    <string name="experience_library_discover">发现音乐</string>
+    <string name="experience_library_fm">私人 FM</string>
+    <string name="experience_library_daily">每日推荐</string>
+    <string name="experience_library_search_results">搜索结果</string>
+    <string name="experience_library_choose_source">选择音乐来源</string>
+    <string name="experience_library_signed_out">登录后，音乐就在这里</string>
+</resources>

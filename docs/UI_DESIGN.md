@@ -1,6 +1,6 @@
 # AMI 界面设计规范
 
-本规范定义 AMI 的原生界面与可编辑体验。页面以音乐内容为主，沿用液态玻璃、连续封面转场和 Android 的系统交互。组件规则面向后续实现，当前测试包的差异见[现状核对](#现状核对)。
+本规范定义 AMI 的原生界面与可编辑体验。页面以音乐内容为主，沿用液态玻璃、连续封面转场和 Android 的系统交互。共享组件和布局的实现入口见[代码位置](#代码位置)。
 
 ## 页面结构
 
@@ -90,16 +90,13 @@
 - 共享封面转场衔接点按对象，可被返回或后续手势打断。内容移出视口、页面被覆盖或组件移除后停止相关玻璃采样、时钟和动效。沿用现有封面和图层缓存。歌词跟随、播放状态、统计及媒体通知的生命周期由对应业务持有者管理。[播放流程](PLAYBACK_FLOW.md)
 - 图标用语义名称，长按有动作说明，读屏能读出当前项、禁用原因和编辑结果。控件退出后把焦点移到相邻控件或 AI 入口。大字号、横屏、键盘覆盖与手势导航分别验证各区域的控件和用户移动后的 AI 入口仍可到达。[Android 无障碍指南](https://developer.android.com/develop/ui/compose/accessibility/api-defaults)
 
-## 现状核对
+## 代码位置
 
-以下来自 `0.5.0-test / 58` 分支源码，用于定位改造入口。
-
-| 当前差异 | 应由哪里收口 |
+| 职责 | 实现 |
 | --- | --- |
-| 助手在 `AmiApp` 顶层以右边距 `12.dp` 单独悬浮。曲库工具栏用 `52.dp` 占位并各自设置尾部边距。 | 工具栏宿主统一定位、间距和安全区，按当前体验的位置放置助手。[AmiApp](../app/src/main/java/com/longzhousz/ami/ui/AmiApp.kt) · [LibraryShelf](../app/src/main/java/com/longzhousz/ami/ui/LibraryShelf.kt) · [在线曲库](../app/src/main/java/com/longzhousz/ami/ui/OnlineLibraryScreen.kt) |
-| 搜索使用 `ActionIcon` 的默认玻璃，助手使用单层 `prominent`。指南针外层再加 `prominent`，同时继承 `ActionIcon` 默认玻璃。 | 三个入口都采用一层标准图标玻璃，共用采样层。[ActionIcon](../app/src/main/java/com/longzhousz/ami/ui/Components.kt) · [助手入口](../app/src/main/java/com/longzhousz/ami/ui/ExperienceAssistant.kt) · [指南针](../app/src/main/java/com/longzhousz/ami/ui/OnlineLibraryScreen.kt) |
-| 曲库的 `action_button` 用 `GlassButton`，播放页同类型用 `FilledTonalButton` 并各自传入边距。 | 两页复用同一快捷按钮渲染器与状态定义，区域统一安排位置和占宽。[自定义曲库](../app/src/main/java/com/longzhousz/ami/ui/ExperienceLibraryScreen.kt) · [自定义播放页](../app/src/main/java/com/longzhousz/ami/ui/ExperiencePlayerLayout.kt) |
-| 来源切换、搜索、指南针及底栏由原有页面直接拼装，布局投影仍有普通曲库、返回自定义曲库和播放页头等固定项。 | 把原有控件登记成默认体验里的可选组件，屏幕与助手使用同一目录。[布局投影](../app/src/main/java/com/longzhousz/ami/core/experience/ExperiencePageProjection.kt) · [组件目录](../app/src/main/java/com/longzhousz/ami/core/experience/ExperienceCatalog.kt) |
+| 工具栏与快捷按钮 | `ExperienceToolbar` 安排已启用的按钮，助手、搜索和指南针使用 `ActionIcon` 的标准玻璃。曲库与播放页共用 `ExperienceActionButton`。[工具栏与快捷按钮](../app/src/main/java/com/longzhousz/ami/ui/ExperienceToolbar.kt) · [图标](../app/src/main/java/com/longzhousz/ami/ui/Components.kt) |
+| 助手可达与导航 | `AmiApp` 在当前页面的工具栏放置 AI，对无适用栏位或用户选定的底部位置使用安全区定位。应用外壳读取体验顺序生成底部导航。[应用](../app/src/main/java/com/longzhousz/ami/ui/AmiApp.kt) · [导航与安全位置](../app/src/main/java/com/longzhousz/ami/ui/ExperienceAppChrome.kt) |
+| 布局和来源 | 组件目录提供稳定控件标识。手动编辑器与对话工具共用原生布局校验、修订和存储。[组件目录](../app/src/main/java/com/longzhousz/ami/core/experience/ExperienceCatalog.kt) · [编辑契约](../.trellis/spec/backend/ami-experiences.md) |
 
 ## 验收标准
 

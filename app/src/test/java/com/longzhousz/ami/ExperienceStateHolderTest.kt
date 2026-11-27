@@ -2,6 +2,7 @@ package com.longzhousz.ami
 
 import com.longzhousz.ami.core.experience.ExperienceCatalog
 import com.longzhousz.ami.core.experience.ExperienceComponent
+import com.longzhousz.ami.core.experience.ExperienceDocument
 import com.longzhousz.ami.core.experience.ExperienceOutcome
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.data.ExperienceStore
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -257,7 +259,7 @@ class ExperienceStateHolderTest {
         runBlocking {
             val invalidRecords =
                 listOf(
-                    """{"version":2,"saved":[],"activeId":null}""".toByteArray(),
+                    """{"version":3,"saved":[],"activeId":null}""".toByteArray(),
                     """{"version":1,"saved":[""".toByteArray(),
                     """{"version":1,"saved":[],"activeId":null} trailing""".toByteArray(),
                     byteArrayOf(0xc3.toByte()),
@@ -315,6 +317,102 @@ class ExperienceStateHolderTest {
             assertEquals(listOf(ExperienceComponent("cover", "cover"), duration), reloaded)
             assertTrue(debugCatalog.isRenderable(player, reloaded.last()))
         }
+
+    @Test(timeout = 10000)
+    fun aVersionOneExperienceKeepsItsContentAndSelectionWhenShellChangesAreSaved() =
+        runBlocking {
+            val old =
+                """
+                {"version":1,"activeId":"old","saved":[{"id":"old","name":"唱片架","pages":{"library":[
+                  {"id":"library_search","type":"action_button","properties":{"label":"本地红心"},"binding":"shuffle_local_favorites"},
+                  {"id":"shelf","type":"album_shelf","properties":{"source":"netease","cover":"large"},"binding":null}
+                ],"player":[]}}]}
+                """.trimIndent().toByteArray()
+            val disk = Disk(old)
+            val holder = open(disk)
+            val initial = holder.state.value
+            val original = initial.layout
+            assertFalse(initial.readOnly)
+            assertEquals("old", initial.activeId)
+            assertTrue(original.hasControl("library_search"))
+            assertTrue(original.pages.getValue(player).isEmpty())
+            assertArrayEquals(old, disk.bytes)
+
+            val operations = JSONArray("""[{"op":"remove","id":"library_search"},{"op":"hide_source","id":"netease"}]""")
+            val shell = ExperiencePage.SHELL
+            assertEquals(ExperienceOutcome("layout_updated", true), holder.edit(shell, emptyList(), initial.revision, operations, preview = false))
+            assertFalse(
+                holder.state.value.layout
+                    .hasControl("library_search"),
+            )
+            assertEquals(original.pages.getValue(library), holder.state.value.layout.pages[library])
+            assertEquals(ExperienceOutcome("experience_saved", true), holder.save(null, holder.revision()))
+            assertEquals(2, JSONObject(requireNotNull(disk.bytes).decodeToString()).getInt("version"))
+
+            val restarted = open(disk).state.value
+            assertEquals("old", restarted.activeId)
+            assertEquals("唱片架", restarted.saved.single().name)
+            assertEquals(holder.state.value.layout, restarted.layout)
+            assertFalse(restarted.layout.showsSource("netease"))
+            assertEquals(
+                "netease",
+                restarted.layout.pages
+                    .getValue(library)
+                    .last()
+                    .properties["source"],
+            )
+        }
+
+    @Test(timeout = 10000)
+    fun shellSourcePreviewUndoAndClearUseOneRevisionAndPersistTheExplicitShell() =
+        runBlocking {
+            val disk = Disk()
+            val holder = open(disk)
+            val shell = ExperiencePage.SHELL
+            val initial = holder.state.value
+            val hide = JSONArray("""[{"op":"hide_source","id":"local"}]""")
+            val clear = JSONArray("""[{"op":"clear_optional"},{"op":"hide_source","id":"netease"}]""")
+            assertEquals(ExperienceOutcome("layout_updated", true), holder.edit(shell, emptyList(), initial.revision, hide, preview = false))
+            val draft = holder.state.value
+            var guardChecks = 0
+            assertEquals(
+                ExperienceOutcome("stale_page", false),
+                holder.edit(shell, emptyList(), draft.revision, clear, preview = true) { ++guardChecks == 1 },
+            )
+            assertEquals(draft, holder.state.value)
+            assertEquals(ExperienceOutcome("stale_revision", false), holder.edit(shell, emptyList(), initial.revision, clear, preview = false))
+            assertEquals(ExperienceOutcome("preview_applied", true), holder.edit(shell, emptyList(), draft.revision, clear, preview = true))
+            assertEquals(draft.revision + 1, holder.revision())
+            assertEquals(
+                listOf("ami_assistant"),
+                holder.state.value.layout.shell
+                    .map { it.type },
+            )
+            assertEquals(setOf("local", "netease"), holder.state.value.layout.hiddenSources)
+            assertTrue(holder.cancelPreview(holder.revision()).ok)
+            assertEquals(draft.layout, holder.state.value.layout)
+            assertTrue(holder.undo(holder.revision()).ok)
+            assertEquals(initial.layout, holder.state.value.layout)
+            assertEquals(0, disk.attempts.get())
+
+            assertTrue(holder.edit(shell, emptyList(), holder.revision(), clear, preview = false).ok)
+            assertTrue(holder.save("只留助手", holder.revision()).ok)
+            val saved = open(disk).state.value.layout
+            assertEquals(listOf("ami_assistant"), saved.pages.getValue(shell).map { it.type })
+            assertEquals(setOf("netease"), saved.hiddenSources)
+        }
+
+    @Test
+    fun explicitlyEmptyShellStillHasTheRequiredAssistantAndDoesNotRepopulateOptionalControls() {
+        val value = """{"version":2,"activeId":"empty","saved":[{"id":"empty","name":"空白","pages":{"shell":[]},"hiddenSources":["fixture_source"]}]}"""
+        val saved = ExperienceDocument.decode(value)
+        val roundTrip = ExperienceDocument.decode(saved.encode())
+        assertEquals(saved, roundTrip)
+        val layout = roundTrip.saved.single().layout
+        assertTrue(layout.pages.getValue(ExperiencePage.SHELL).isEmpty())
+        assertEquals(listOf("ami_assistant"), layout.shell.map { it.type })
+        assertFalse(layout.showsSource("fixture_source"))
+    }
 
     private suspend fun CoroutineScope.open(
         disk: Disk,

@@ -81,11 +81,13 @@ internal fun PlayerSheet(
     onDismiss: () -> Unit,
     collapsedContent: @Composable () -> Unit = {},
     onSystemBars: (statusCovered: Boolean, navigationCovered: Boolean) -> Unit = { _, _ -> },
+    onSettled: (Boolean) -> Unit = {},
     content: @Composable (close: () -> Unit, dragHandle: Modifier) -> Unit,
 ) {
     val density = LocalDensity.current
     val dismissed by rememberUpdatedState(onDismiss)
     val updateBars by rememberUpdatedState(onSystemBars)
+    val updateSettled by rememberUpdatedState(onSettled)
     val finishDismiss =
         remember {
             var finished = false
@@ -125,8 +127,15 @@ internal fun PlayerSheet(
             snapshotFlow {
                 val top = state.requireOffset()
                 val bottom = top + (origin?.height ?: heightPx) * (1f - progress.value) + heightPx * progress.value
-                (top <= statusCenter && bottom >= statusCenter) to (top <= navigationCenter && bottom >= navigationCenter)
-            }.collect { (status, navigation) -> updateBars(status, navigation) }
+                Triple(
+                    top <= statusCenter && bottom >= statusCenter,
+                    top <= navigationCenter && bottom >= navigationCenter,
+                    state.targetValue == SheetAnchor.Expanded && top <= .5f,
+                )
+            }.collect { (status, navigation, settled) ->
+                updateBars(status, navigation)
+                updateSettled(settled)
+            }
         }
         val close: () -> Unit =
             remember(state, scope) {

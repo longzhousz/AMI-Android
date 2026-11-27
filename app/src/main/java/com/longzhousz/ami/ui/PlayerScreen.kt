@@ -15,9 +15,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -42,6 +40,8 @@ import com.longzhousz.ami.core.Lyrics
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.durationLabel
 import com.longzhousz.ami.core.experience.ExperienceComponent
+import com.longzhousz.ami.core.experience.ExperienceLayout
+import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.playback.PlayMode
 import com.longzhousz.ami.playback.PlaybackState
@@ -85,6 +85,8 @@ internal data class PlayerActions(
     onExperienceAction: (ExperienceComponent) -> Unit = {},
     experienceEntrySpace: Boolean = false,
     onSelectComponent: ((ExperienceComponent) -> Unit)? = null,
+    layout: ExperienceLayout = ExperienceLayout(),
+    assistant: (@Composable () -> Unit)? = null,
 ) {
     val playback by model.player.state.collectAsStateWithLifecycle()
     val lyrics by model.lyrics.collectAsStateWithLifecycle()
@@ -101,7 +103,9 @@ internal data class PlayerActions(
         )
     val translation = lyrics.translation.takeIf { matched }
     val translating = matched && lyrics.translating
-    val clock = rememberPlaybackClock(model.player, playback)
+    val lyricsVisible = layout.hasControl("player_lyrics") && experienceComponents?.none { it.type == "lyrics" } != true
+    val timelineVisible = layout.hasControl("player_timeline") && experienceComponents?.none { it.type == "play_controls" } != true
+    val clock = rememberPlaybackClock(model.player, playback, enabled = lyricsVisible || timelineVisible)
     val context = androidx.compose.ui.platform.LocalContext.current
     val diagnostics = model.cloud.playbackDiagnostics(song.id)
     PlayerContent(
@@ -136,6 +140,8 @@ internal data class PlayerActions(
         onExperienceAction = onExperienceAction,
         experienceEntrySpace = experienceEntrySpace,
         onSelectComponent = onSelectComponent,
+        layout = layout,
+        assistant = assistant,
     )
 }
 
@@ -167,6 +173,8 @@ internal val PlayerColors =
     onExperienceAction: (ExperienceComponent) -> Unit = {},
     experienceEntrySpace: Boolean = false,
     onSelectComponent: ((ExperienceComponent) -> Unit)? = null,
+    layout: ExperienceLayout = ExperienceLayout(),
+    assistant: (@Composable () -> Unit)? = null,
 ) {
     var showTranslation by rememberSaveable { mutableStateOf(true) }
     var pendingSeek by remember(song.id) { mutableStateOf<SeekPreview?>(null) }
@@ -184,14 +192,21 @@ internal val PlayerColors =
         actions.seek(target)
     }
     val duration = playback.duration.takeIf { it > 0 } ?: song.duration
+    val coverVisible = layout.hasControl("player_cover")
+    val lyricsVisible = layout.hasControl("player_lyrics")
+    val translationVisible = layout.hasControl("player_translation")
     MaterialTheme(colorScheme = PlayerColors) {
-        GlassBackdropHost(Modifier.fillMaxSize().testTag("full-player"), background = { PlayerBackdrop(song.cover, dark = true) }) {
+        val bottomEntrySpace = if (layout.assistantAtBottom) layout.assistantEntryClearance() else 0.dp
+        GlassBackdropHost(
+            Modifier.fillMaxSize().testTag("full-player"),
+            background = { if (layout.hasControl("player_glow")) PlayerBackdrop(song.cover, dark = true) else GlassCanvas() },
+        ) {
             val header: @Composable () -> Unit = {
-                PlayerHeader(song, actions, audioQuality, !translation.isNullOrEmpty(), translating, dragHandle, experienceEntrySpace)
+                PlayerHeader(song, actions, audioQuality, translationVisible && !translation.isNullOrEmpty(), translating, dragHandle, experienceEntrySpace, layout, assistant)
             }
             val lyrics: @Composable () -> Unit = {
                 PlayerLyrics(
-                    PlayerStage(song, translation.takeIf { showTranslation }, preparedLines, lyricsReady),
+                    PlayerStage(song, translation.takeIf { translationVisible && showTranslation }, preparedLines, lyricsReady),
                     displayedPosition,
                     seek,
                     actions.canSeek,
@@ -220,18 +235,67 @@ internal val PlayerColors =
                     position = displayedPosition,
                     modifier = Modifier.fillMaxWidth(),
                     playButtonModifier = playButtonModifier,
+                    layout = layout,
                 )
             }
-            if (experienceComponents == null) {
-                PlayerArtworkScene(song, lyricsPage, header, lyrics) { lyricsMode, progress, thumbnail, toggle ->
-                    controls(lyricsMode, progress, thumbnail, toggle, Modifier)
-                }
-            } else {
-                ExperiencePlayerLayout(experienceComponents, song, duration, onExperienceAction, header, lyrics, onSelectComponent) { showLyrics, playButtonModifier ->
-                    controls(false, null, null, showLyrics, playButtonModifier)
+            Box(Modifier.fillMaxSize().padding(bottom = bottomEntrySpace)) {
+                when {
+                    !layout.showsPageContent(ExperiencePage.PLAYER) -> {
+                        Box(Modifier.fillMaxWidth().systemBarsPadding()) { header() }
+                    }
+
+                    experienceComponents != null -> {
+                        ExperiencePlayerLayout(
+                            experienceComponents,
+                            song,
+                            duration,
+                            onExperienceAction,
+                            header,
+                            lyrics,
+                            onSelectComponent,
+                            controls = { showLyrics, playButtonModifier -> controls(false, null, null, showLyrics, playButtonModifier) },
+                            layout = layout,
+                        )
+                    }
+
+                    coverVisible && lyricsVisible -> {
+                        PlayerArtworkScene(song, lyricsPage, header, lyrics) { lyricsMode, progress, thumbnail, toggle ->
+                            controls(lyricsMode, progress, thumbnail, toggle, Modifier)
+                        }
+                    }
+
+                    else -> {
+                        PlayerSingleStage(song, coverVisible, lyricsVisible, header, lyrics) {
+                            controls(lyricsVisible, null, null, null, Modifier)
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable private fun PlayerSingleStage(
+    song: Song,
+    coverVisible: Boolean,
+    lyricsVisible: Boolean,
+    header: @Composable () -> Unit,
+    lyrics: @Composable () -> Unit,
+    controls: @Composable () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().systemBarsPadding()) {
+        header()
+        if (coverVisible || lyricsVisible) {
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                if (coverVisible) {
+                    val side = minOf(maxWidth - 48.dp, maxHeight - 24.dp).coerceAtLeast(0.dp)
+                    Cover(song.cover, song.album, Modifier.size(side).testTag("player-cover"), animateChanges = true)
+                } else {
+                    lyrics()
+                }
+            }
+        }
+        controls()
     }
 }
 
@@ -243,23 +307,93 @@ internal val PlayerColors =
     translating: Boolean,
     dragHandle: Modifier,
     experienceEntrySpace: Boolean,
+    layout: ExperienceLayout,
+    assistant: (@Composable () -> Unit)? = null,
 ) {
-    var lyricMenu by remember(song.id) { mutableStateOf(false) }
-    Row(
+    val showQuality = layout.hasControl("player_quality")
+    val showMore = actions.hasMoreMenu(song, showQuality, translated)
+    val moreAvailable = showMore || actions.settings != null
+    val types =
+        layout.shell.map(ExperienceComponent::type).filter { it == "player_close" || (it == "player_more" && moreAvailable) }
+    val reserveOverlay = experienceEntrySpace && assistant == null
+    if (types.isEmpty() && assistant == null) {
+        if (reserveOverlay) Spacer(Modifier.height(layout.assistantEntryClearance()))
+        return
+    }
+    val headerModifier =
         Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .testTag("player-header")
             .then(dragHandle)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .playerHeaderPadding(layout, assistant != null, reserveOverlay)
+    PlayerHeaderRow(types, layout.assistantAtTopStart, headerModifier, assistant) { type ->
+        if (type == "player_close") {
+            ActionIcon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.player_collapse), actions.close)
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                actions.settings?.let { ActionIcon(Icons.Rounded.Tune, stringResource(R.string.common_settings), it, tint = Color.White.copy(alpha = .7f)) }
+                if (showMore) PlayerMoreMenu(song, actions, audioQuality, translated, translating, showQuality)
+            }
+        }
+    }
+}
+
+private fun Modifier.playerHeaderPadding(
+    layout: ExperienceLayout,
+    inline: Boolean,
+    reserveOverlay: Boolean,
+): Modifier {
+    val side = if (inline) 16.dp else 12.dp
+    val gutter = if (reserveOverlay) layout.assistantEntryWidth + 16.dp else side
+    val top = if (inline) 12.dp else 0.dp
+    return if (layout.assistantAtTopStart) padding(start = gutter, end = side, top = top) else padding(start = side, end = gutter, top = top)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlayerHeaderRow(
+    types: List<String>,
+    assistantAtStart: Boolean,
+    modifier: Modifier,
+    assistant: (@Composable () -> Unit)?,
+    action: @Composable (String) -> Unit,
+) {
+    val leading = types.firstOrNull()?.takeUnless { types.size == 1 && it == "player_more" }
+    val trailing = types.lastOrNull()?.takeUnless { it == leading }
+    FlowRow(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        ActionIcon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.player_collapse), actions.close)
-        Spacer(Modifier.weight(1f))
-        actions.settings?.let { ActionIcon(Icons.Rounded.Tune, stringResource(R.string.common_settings), it, tint = Color.White.copy(alpha = .7f)) }
-        Box {
-            ActionIcon(Icons.Rounded.MoreHoriz, stringResource(R.string.player_lyrics_options), { lyricMenu = true }, tint = Color.White.copy(alpha = .7f))
-            GlassDropdownMenu(lyricMenu, { lyricMenu = false }) {
+        if (assistantAtStart) assistant?.invoke()
+        if (leading != null) key(leading) { action(leading) }
+        if (leading != null || (assistantAtStart && assistant != null)) Spacer(Modifier.weight(1f))
+        if (trailing != null) key(trailing) { action(trailing) }
+        if (!assistantAtStart) assistant?.invoke()
+    }
+}
+
+private fun PlayerActions.hasMoreMenu(
+    song: Song,
+    showQuality: Boolean,
+    translated: Boolean,
+): Boolean = showQuality || diagnose != null || translated || (!external && (!song.isCloudSong() || song.manualLyrics))
+
+@Composable private fun PlayerMoreMenu(
+    song: Song,
+    actions: PlayerActions,
+    audioQuality: String,
+    translated: Boolean,
+    translating: Boolean,
+    showQuality: Boolean,
+) {
+    var lyricMenu by remember(song.id) { mutableStateOf(false) }
+    Box {
+        ActionIcon(Icons.Rounded.MoreHoriz, stringResource(R.string.player_lyrics_options), { lyricMenu = true }, tint = Color.White.copy(alpha = .7f))
+        GlassDropdownMenu(lyricMenu, { lyricMenu = false }) {
+            if (showQuality) {
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.player_quality, audioQuality)) },
                     onClick = {},
@@ -271,37 +405,36 @@ internal val PlayerColors =
                             disabledLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         ),
                 )
-                actions.diagnose?.let { copy ->
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.player_diagnostics_copy)) },
-                        onClick = {
-                            lyricMenu = false
-                            copy()
-                        },
-                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
-                    )
-                }
-                if (!song.isCloudSong() && !actions.external) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.player_import_lyrics)) }, onClick = {
+            }
+            actions.diagnose?.let { copy ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.player_diagnostics_copy)) },
+                    onClick = {
                         lyricMenu = false
-                        actions.lyricFile()
-                    })
-                }
-                if (song.manualLyrics && !actions.external) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.player_automatic_lyrics)) }, onClick = {
-                        lyricMenu = false
-                        actions.restoreLyrics()
-                    })
-                }
-                if (translated) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.player_retranslate)) }, onClick = {
-                        lyricMenu = false
-                        actions.retranslate()
-                    }, enabled = !translating)
-                }
+                        copy()
+                    },
+                    leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                )
+            }
+            if (!song.isCloudSong() && !actions.external) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.player_import_lyrics)) }, onClick = {
+                    lyricMenu = false
+                    actions.lyricFile()
+                })
+            }
+            if (song.manualLyrics && !actions.external) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.player_automatic_lyrics)) }, onClick = {
+                    lyricMenu = false
+                    actions.restoreLyrics()
+                })
+            }
+            if (translated) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.player_retranslate)) }, onClick = {
+                    lyricMenu = false
+                    actions.retranslate()
+                }, enabled = !translating)
             }
         }
-        if (experienceEntrySpace) Spacer(Modifier.width(52.dp))
     }
 }
 
@@ -378,7 +511,23 @@ private data class PlayerStage(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val PlayerTransportTypes = setOf("player_mode", "player_previous", "player_play", "player_next", "player_queue")
+private val PlayerTrackTypes = setOf("player_title", "player_favorite")
+private val PlayerToolTypes = setOf("player_lyrics_toggle", "player_translation")
+
+private fun ExperienceLayout.playerTransportTypes(): List<String> =
+    if (hasControl("player_transport")) {
+        shell.mapNotNull { component -> component.type.takeIf { it in PlayerTransportTypes } }
+    } else {
+        emptyList()
+    }
+
+internal fun ExperienceLayout.hasPlayerControls(lyricsToggleAvailable: Boolean): Boolean =
+    hasControl("player_title") || hasControl("player_favorite") || hasControl("player_timeline") || hasControl("player_translation") ||
+        (hasControl("player_lyrics_toggle") && lyricsToggleAvailable) || playerTransportTypes().isNotEmpty()
+
+private enum class PlayerControlSection { Track, Timeline, Transport, Tools }
+
 @Composable
 private fun PlayerControls(
     song: Song,
@@ -397,60 +546,168 @@ private fun PlayerControls(
     position: () -> Long,
     modifier: Modifier,
     playButtonModifier: Modifier,
+    layout: ExperienceLayout,
 ) {
+    val types =
+        layout.shell.mapNotNull { component ->
+            when {
+                component.type == "player_favorite" && actions.external -> null
+                component.type == "player_lyrics_toggle" && onLyrics == null -> null
+                else -> component.type
+            }
+        }
+    val track = types.filter { it in PlayerTrackTypes }
+    val transport = layout.playerTransportTypes()
+    val tools = types.filter { it in PlayerToolTypes }
+    val sections =
+        buildList {
+            if (thumbnail != null && track.isEmpty()) add(PlayerControlSection.Track)
+            for (type in types) {
+                val section =
+                    when (type) {
+                        in PlayerTrackTypes -> PlayerControlSection.Track
+                        "player_timeline" -> PlayerControlSection.Timeline
+                        "player_transport" -> PlayerControlSection.Transport.takeIf { transport.isNotEmpty() }
+                        in PlayerToolTypes -> PlayerControlSection.Tools
+                        else -> null
+                    }
+                if (section != null && section !in this) add(section)
+            }
+        }
+    if (sections.isEmpty()) return
+
     BoxWithConstraints(modifier) {
         val horizontal = if (maxWidth < 360.dp) 16.dp else 28.dp
         val contentWidth = maxWidth - horizontal * 2
         Column(Modifier.fillMaxWidth().padding(horizontal = horizontal).padding(bottom = 6.dp)) {
-            Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (thumbnail != null) {
-                    Box(thumbnail)
-                    Spacer(Modifier.width(12.dp))
-                }
-                AnimatedContent(
-                    song.title to song.artist,
-                    Modifier.weight(1f).graphicsLayer {
-                        translationX = -60.dp.toPx() * (1f - (artworkProgress?.value ?: 1f))
-                    },
-                    transitionSpec = { AmiMotion.track() },
-                    label = "player-track",
-                ) { track ->
-                    ExpandableTrackHeading(song.id, track.first, track.second)
-                }
-                if (!actions.external) {
-                    ActionIcon(
-                        if (song.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        if (song.favorite) stringResource(R.string.player_unlike) else stringResource(R.string.player_like),
-                        actions.favorite,
-                        tint = if (song.favorite) FavoriteRed else Color.White.copy(alpha = .55f),
-                        enabled = actions.canFavorite,
-                        glass = false,
-                    )
+            sections.forEach { section ->
+                key(section) {
+                    when (section) {
+                        PlayerControlSection.Track -> {
+                            PlayerTrackHeader(song, actions, artworkProgress, thumbnail, track)
+                        }
+
+                        PlayerControlSection.Timeline -> {
+                            PlayerTimeline(song.id, duration, playback.buffering, position, actions.seek, actions.canSeek)
+                        }
+
+                        PlayerControlSection.Transport -> {
+                            PlayerTransport(playback, actions, contentWidth, playButtonModifier, transport)
+                        }
+
+                        PlayerControlSection.Tools -> {
+                            PlayerTools(
+                                tools,
+                                song,
+                                showLyrics,
+                                artworkProgress != null,
+                                translating,
+                                translated,
+                                showTranslation,
+                                onTranslation,
+                                onChooseTranslation,
+                                onLyrics,
+                            )
+                        }
+                    }
                 }
             }
-            PlayerTimeline(song.id, duration, playback.buffering, position, actions.seek, actions.canSeek)
-            PlayerTransport(playback, actions, compact = contentWidth < 300.dp, wrap = artworkProgress == null && contentWidth < 264.dp, playButtonModifier = playButtonModifier)
-            Row(
-                Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (onLyrics != null) {
-                    val label =
-                        when {
-                            artworkProgress == null -> R.string.experience_player_show_lyrics
-                            showLyrics -> R.string.player_switch_cover
-                            else -> R.string.player_switch_lyrics
+        }
+    }
+}
+
+@Composable
+private fun PlayerTrackHeader(
+    song: Song,
+    actions: PlayerActions,
+    artworkProgress: State<Float>?,
+    thumbnail: Modifier?,
+    types: List<String>,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 5.dp),
+        horizontalArrangement = if (thumbnail == null) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (thumbnail != null) {
+            Box(thumbnail)
+            if ("player_title" in types) Spacer(Modifier.width(12.dp)) else Spacer(Modifier.weight(1f))
+        }
+        types.forEach { type ->
+            key(type) {
+                when (type) {
+                    "player_title" -> {
+                        AnimatedContent(
+                            song.title to song.artist,
+                            Modifier.weight(1f).graphicsLayer {
+                                translationX = -60.dp.toPx() * (1f - (artworkProgress?.value ?: 1f))
+                            },
+                            transitionSpec = { AmiMotion.track() },
+                            label = "player-track",
+                        ) { track ->
+                            ExpandableTrackHeading(song.id, track.first, track.second)
                         }
-                    ActionIcon(
-                        if (showLyrics) Icons.Rounded.Album else Icons.Rounded.Lyrics,
-                        stringResource(label),
-                        onLyrics,
-                        tint = Color.White.copy(alpha = .65f),
-                        glass = false,
-                    )
+                    }
+
+                    "player_favorite" -> {
+                        ActionIcon(
+                            if (song.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            if (song.favorite) stringResource(R.string.player_unlike) else stringResource(R.string.player_like),
+                            actions.favorite,
+                            tint = if (song.favorite) FavoriteRed else Color.White.copy(alpha = .55f),
+                            enabled = actions.canFavorite,
+                            glass = false,
+                        )
+                    }
                 }
-                TranslationControl(song, translating, translated, showTranslation, onTranslation, onChooseTranslation)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerTools(
+    types: List<String>,
+    song: Song,
+    showLyrics: Boolean,
+    artworkScene: Boolean,
+    translating: Boolean,
+    translated: Boolean,
+    showTranslation: Boolean,
+    onTranslation: () -> Unit,
+    onChooseTranslation: (Boolean) -> Unit,
+    onLyrics: (() -> Unit)?,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        types.forEach { type ->
+            key(type) {
+                when (type) {
+                    "player_lyrics_toggle" -> {
+                        if (onLyrics != null) {
+                            val label =
+                                when {
+                                    !artworkScene -> R.string.experience_player_show_lyrics
+                                    showLyrics -> R.string.player_switch_cover
+                                    else -> R.string.player_switch_lyrics
+                                }
+                            ActionIcon(
+                                if (showLyrics) Icons.Rounded.Album else Icons.Rounded.Lyrics,
+                                stringResource(label),
+                                onLyrics,
+                                tint = Color.White.copy(alpha = .65f),
+                                glass = false,
+                            )
+                        }
+                    }
+
+                    "player_translation" -> {
+                        TranslationControl(song, translating, translated, showTranslation, onTranslation, onChooseTranslation)
+                    }
+                }
             }
         }
     }
@@ -461,47 +718,81 @@ private fun PlayerControls(
 private fun PlayerTransport(
     playback: PlaybackState,
     actions: PlayerActions,
-    compact: Boolean,
-    wrap: Boolean,
+    width: Dp,
     playButtonModifier: Modifier,
+    types: List<String>,
 ) {
+    val compact = width < 300.dp
+    val skipSize = if (compact) 48.dp else 56.dp
+    val playSize = if (compact) 72.dp else 80.dp
+    val buttonWidth =
+        types.fold(0.dp) { total, type ->
+            total +
+                when (type) {
+                    "player_previous", "player_next" -> skipSize
+                    "player_play" -> playSize
+                    else -> 48.dp
+                }
+        }
+    val fullRow = types.size == PlayerTransportTypes.size
     val buttons: @Composable () -> Unit = {
-        PlayerModeControl(actions.external, PlayMode.from(playback.shuffle, playback.repeat), actions.mode)
-        TransportButton(
-            Icons.Rounded.SkipPrevious,
-            stringResource(R.string.player_previous),
-            actions.previous,
-            enabled = actions.canPrevious,
-            size = if (compact) 48.dp else 56.dp,
-            iconSize = 34.dp,
-        )
-        TransportButton(
-            if (playback.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-            if (playback.playing) stringResource(R.string.player_pause) else stringResource(R.string.player_play),
-            actions.toggle,
-            modifier = playButtonModifier,
-            enabled = actions.canToggle,
-            primary = true,
-            size = if (compact) 72.dp else 80.dp,
-            iconSize = 40.dp,
-        )
-        TransportButton(
-            Icons.Rounded.SkipNext,
-            stringResource(R.string.player_next),
-            actions.next,
-            enabled = actions.canNext,
-            size = if (compact) 48.dp else 56.dp,
-            iconSize = 34.dp,
-        )
-        TransportButton(
-            if (actions.external) Icons.Rounded.OpenInNew else Icons.Rounded.QueueMusic,
-            if (actions.external) stringResource(R.string.player_open_netease) else stringResource(R.string.player_queue),
-            actions.queue,
-            tint = Color.White.copy(alpha = .65f),
-        )
+        types.forEach { type ->
+            key(type) {
+                when (type) {
+                    "player_mode" -> {
+                        PlayerModeControl(actions.external, PlayMode.from(playback.shuffle, playback.repeat), actions.mode)
+                    }
+
+                    "player_previous" -> {
+                        TransportButton(
+                            Icons.Rounded.SkipPrevious,
+                            stringResource(R.string.player_previous),
+                            actions.previous,
+                            enabled = actions.canPrevious,
+                            size = skipSize,
+                            iconSize = 34.dp,
+                        )
+                    }
+
+                    "player_play" -> {
+                        TransportButton(
+                            if (playback.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            if (playback.playing) stringResource(R.string.player_pause) else stringResource(R.string.player_play),
+                            actions.toggle,
+                            modifier = playButtonModifier,
+                            enabled = actions.canToggle,
+                            primary = true,
+                            size = playSize,
+                            iconSize = 40.dp,
+                        )
+                    }
+
+                    "player_next" -> {
+                        TransportButton(
+                            Icons.Rounded.SkipNext,
+                            stringResource(R.string.player_next),
+                            actions.next,
+                            enabled = actions.canNext,
+                            size = skipSize,
+                            iconSize = 34.dp,
+                        )
+                    }
+
+                    "player_queue" -> {
+                        TransportButton(
+                            if (actions.external) Icons.Rounded.OpenInNew else Icons.Rounded.QueueMusic,
+                            if (actions.external) stringResource(R.string.player_open_netease) else stringResource(R.string.player_queue),
+                            actions.queue,
+                            tint = Color.White.copy(alpha = .65f),
+                        )
+                    }
+                }
+            }
+        }
     }
     val modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp).testTag("player-transport")
-    if (wrap) {
+    val gap = if (fullRow) 0.dp else 12.dp
+    if (width < buttonWidth + gap * (types.size - 1)) {
         FlowRow(
             modifier,
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -509,7 +800,8 @@ private fun PlayerTransport(
             itemVerticalAlignment = Alignment.CenterVertically,
         ) { buttons() }
     } else {
-        Row(modifier, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { buttons() }
+        val arrangement = if (fullRow) Arrangement.SpaceBetween else Arrangement.spacedBy(gap, Alignment.CenterHorizontally)
+        Row(modifier, horizontalArrangement = arrangement, verticalAlignment = Alignment.CenterVertically) { buttons() }
     }
 }
 

@@ -31,11 +31,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import coil.imageLoader
 import com.longzhousz.ami.core.*
+import com.longzhousz.ami.core.experience.ExperienceLayout
+import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.dragLibraryContentBy
 import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.playback.RadioQueue
 import com.longzhousz.ami.playback.mediaItem
 import com.longzhousz.ami.ui.AmiTheme
+import com.longzhousz.ami.ui.ExperienceEntry
 import com.longzhousz.ami.ui.LibrarySourceSwitch
 import com.longzhousz.ami.ui.OnlineLibraryContent
 import com.longzhousz.ami.ui.PlayerActions
@@ -240,6 +243,131 @@ class OnlineLibraryTest {
         search.assertDoesNotExist()
         shelf.performScrollToIndex(0)
         search.assertIsDisplayed()
+    }
+
+    @Test fun experienceToolbarKeepsItsAssistantAndRestoresTheSameSourceSession() {
+        val albums = (1..44).map { CloudPlaylist((1000 + it).toString(), "唱片 $it", null, 35, "album", "AMI QA") }
+        val session = cloud.likes.value.session
+        val state = CloudLibraryState(CloudLibrary(albums), loaded = true, session = session)
+        val defaultLayout = ExperienceLayout()
+        var layout by mutableStateOf(defaultLayout)
+        var theme by mutableStateOf("light")
+        val requestCount = requests.size
+
+        fun without(control: String) = defaultLayout.copy(pages = mapOf(ExperiencePage.SHELL to defaultLayout.shell.filterNot { it.type == control }))
+
+        compose.setContent {
+            AmiTheme(theme) {
+                Surface {
+                    OnlineLibraryContent(
+                        cloud,
+                        state,
+                        false,
+                        null,
+                        {},
+                        { _, _ -> },
+                        {},
+                        sourceSelector = { LibrarySourceSwitch(false, {}, {}) },
+                        layout = layout,
+                        assistant =
+                            if (layout.showsSource("netease")) {
+                                { ExperienceEntry({}) }
+                            } else {
+                                null
+                            },
+                    )
+                }
+            }
+        }
+        val toolbar = compose.onNodeWithTag("collection-toolbar")
+        val assistant = compose.onNodeWithTag("experience-open")
+        val search = compose.onNodeWithContentDescription("搜索曲库")
+        val compass = compose.onNodeWithContentDescription("发现音乐")
+        val source = compose.onNodeWithTag("library-source-cloud")
+        val shelf = compose.onNodeWithTag("online-shelf")
+        val page = compose.onNodeWithTag("online-library")
+        val width = with(compose.density) { 48.dp.toPx() }
+        val gap = with(compose.density) { 8.dp.toPx() }
+        val edge = with(compose.density) { 16.dp.toPx() }
+
+        fun verifyToolbarGeometry() {
+            val assistantBounds = assistant.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val icons = listOf(search, compass, assistant).map { it.assertIsDisplayed().fetchSemanticsNode().boundsInRoot }.sortedBy { it.left }
+            icons.forEach { bounds ->
+                assertEquals(width, bounds.width, 1f)
+                assertEquals(width, bounds.height, 1f)
+                assertEquals(assistantBounds.center.y, bounds.center.y, 1f)
+            }
+            icons.zipWithNext { left, right -> assertEquals(gap, right.left - left.right, 1f) }
+            assertEquals(edge, page.fetchSemanticsNode().boundsInRoot.right - assistantBounds.right, 1f)
+        }
+        verifyToolbarGeometry()
+        screenshot("experience-toolbar-light")
+        compose.runOnIdle { theme = "dark" }
+        verifyToolbarGeometry()
+        screenshot("experience-toolbar-dark")
+
+        compose.runOnIdle {
+            layout =
+                defaultLayout.copy(
+                    pages =
+                        mapOf(
+                            ExperiencePage.SHELL to
+                                defaultLayout.shell.map { component ->
+                                    if (component.type == "ami_assistant") component.copy(properties = component.properties + ("position" to "top_start")) else component
+                                },
+                        ),
+                )
+        }
+        val startBounds = assistant.fetchSemanticsNode().boundsInRoot
+        assertEquals(edge, startBounds.left - page.fetchSemanticsNode().boundsInRoot.left, 1f)
+        assertTrue(startBounds.right < source.fetchSemanticsNode().boundsInRoot.left)
+        compose.runOnIdle { layout = defaultLayout }
+
+        shelf.dragLibraryContentBy(90.dp)
+        search.assertDoesNotExist()
+        compass.assertDoesNotExist()
+        assistant.assertIsDisplayed()
+        compose.onAllNodesWithTag("experience-open").assertCountEquals(1)
+        shelf.performScrollToIndex(0)
+
+        search.performClick()
+        compose.onNodeWithTag("personal-library-search").assertIsDisplayed()
+        assistant.assertIsDisplayed()
+        compose.onAllNodesWithTag("experience-open").assertCountEquals(1)
+        compose.runOnIdle { layout = without("library_search") }
+        compose.onNodeWithTag("personal-library-search").assertDoesNotExist()
+        search.assertDoesNotExist()
+        compass.assertIsDisplayed()
+
+        compass.performClick()
+        compose.onNodeWithText("网络搜索").performClick()
+        compose.onNodeWithTag("online-search").assertIsDisplayed()
+        assistant.assertIsDisplayed()
+        compose.runOnIdle { layout = without("discover_search") }
+        compose.onNodeWithTag("online-search").assertDoesNotExist()
+        compass.performClick()
+        compose.onNodeWithText("网络搜索").assertDoesNotExist()
+        compose.onNodeWithText("私人 FM").assertIsDisplayed()
+        compose.runOnIdle { layout = without("discover") }
+        compose.onNodeWithText("私人 FM").assertDoesNotExist()
+        compass.assertDoesNotExist()
+        search.assertIsDisplayed()
+
+        compose.runOnIdle { layout = defaultLayout.copy(hiddenSources = setOf("netease")) }
+        source.assertDoesNotExist()
+        toolbar.assertDoesNotExist()
+        shelf.assertDoesNotExist()
+        compose.onNodeWithText("登录网易云").assertDoesNotExist()
+        compose.runOnIdle { layout = defaultLayout }
+        source.assertIsSelected()
+        shelf.assertIsDisplayed()
+        verifyToolbarGeometry()
+        compose.runOnIdle {
+            assertTrue(cloud.configured.value)
+            assertEquals(session, cloud.likes.value.session)
+            assertEquals(requestCount, requests.size)
+        }
     }
 
     @Test fun onlineFavoritesOnlyCollapseTheirToolbarOutsideSearch() {

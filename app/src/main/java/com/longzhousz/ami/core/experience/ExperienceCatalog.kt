@@ -6,7 +6,16 @@ import org.json.JSONObject
 internal class ExperienceCatalog(
     includeTrackDuration: Boolean = false,
     additionalComponents: List<ComponentType> = emptyList(),
+    additionalSources: Map<String, Source> = emptyMap(),
 ) {
+    private val sources = defaultSources + additionalSources
+    val sourceIds: List<String> = sources.keys.toList()
+    val sourceNames: Map<String, String> = sources.mapValues { (_, source) -> source.name }
+
+    init {
+        require(additionalSources.keys.none(defaultSources::containsKey) && additionalSources.keys.all(ExperienceLimits::acceptsId))
+    }
+
     private val types =
         buildList {
             add(
@@ -54,6 +63,11 @@ internal class ExperienceCatalog(
             add(ComponentType("native_album", "原生专辑详情。", setOf(ExperiencePage.ALBUM), editable = false))
             add(ComponentType("native_settings", "原生设置与系统授权入口。", setOf(ExperiencePage.SETTINGS), editable = false))
 
+            for ((id, name) in experienceControlNames) {
+                val properties = if (id == EXPERIENCE_ASSISTANT) experienceAssistantProperties else emptyMap()
+                add(ComponentType(id, name, setOf(ExperiencePage.SHELL), properties = properties))
+            }
+
             val registered = if (includeTrackDuration) additionalComponents + trackDuration else additionalComponents
             for (component in registered) {
                 require(none { it.id == component.id })
@@ -72,6 +86,10 @@ internal class ExperienceCatalog(
             .put("capabilities", JSONArray(capabilities.map { (id, capability) -> capability.describe(id) }))
             .put("actions", JSONArray(actions.map { (id, action) -> action.describe(id).put("event", "click") }))
 
+    fun hasSource(id: String): Boolean = id in sources
+
+    fun describeSourceVisibility(layout: ExperienceLayout): JSONArray = JSONArray(sourceIds.map { id -> JSONObject().put("id", id).put("name", sourceNames.getValue(id)).put("visible", layout.showsSource(id)) })
+
     /** A saved instance can outlive the native component or a property option it uses. */
     fun isRenderable(
         page: ExperiencePage,
@@ -86,6 +104,7 @@ internal class ExperienceCatalog(
         return when {
             !type.editable || page !in type.pages -> "invalid_placement"
             !ExperienceLimits.acceptsId(component.id) -> "invalid_operation"
+            page == ExperiencePage.SHELL && component.id != component.type -> "invalid_operation"
             component.properties.any { (key, value) -> type.properties[key]?.accepts(value) != true } -> "invalid_properties"
             component.binding != null && component.binding !in type.clickActions -> "invalid_binding"
             else -> null
@@ -101,6 +120,7 @@ internal class ExperienceCatalog(
     private fun validateRegistration(component: ComponentType) {
         require(ExperienceLimits.acceptsId(component.id))
         require(component.editable && component.pages.isNotEmpty() && component.pages.all(ExperiencePage::editable))
+        require(ExperiencePage.SHELL !in component.pages)
         require(component.properties.all { (key, property) -> ExperienceLimits.acceptsId(key) && property.accepts(property.default) })
         require(component.reads.all(capabilities::containsKey) && component.clickActions.all(actions::containsKey))
     }
@@ -124,14 +144,21 @@ internal class ExperienceCatalog(
                 .put("properties", JSONObject(properties.mapValues { (_, property) -> property.describe() }))
                 .put("reads", JSONArray(reads))
                 .put("events", if (clickActions.isEmpty()) JSONObject() else JSONObject().put("click", JSONArray(clickActions)))
+                .apply { if (id == EXPERIENCE_ASSISTANT) put("required", true) }
     }
 
     data class Property(
         val description: String,
         val default: String,
         val options: List<String> = emptyList(),
+        val allowEmpty: Boolean = false,
     ) {
-        fun accepts(value: String) = if (options.isEmpty()) ExperienceLimits.acceptsText(value) else value in options
+        fun accepts(value: String): Boolean =
+            if (options.isEmpty()) {
+                (allowEmpty && value.isEmpty()) || ExperienceLimits.acceptsText(value)
+            } else {
+                value in options
+            }
 
         fun describe(): JSONObject =
             JSONObject()
@@ -155,21 +182,22 @@ internal class ExperienceCatalog(
         fun describe(id: String): JSONObject = JSONObject().put("id", id).put("description", description).put("requires", JSONArray(requires))
     }
 
-    private data class Source(
+    data class Source(
+        val name: String,
         val description: String,
-        val reads: List<String>,
+        val reads: List<String> = emptyList(),
         val requires: List<String> = emptyList(),
     ) {
-        fun describe(id: String): JSONObject = Capability(description, requires).describe(id)
+        fun describe(id: String): JSONObject = Capability(description, requires).describe(id).put("name", name)
     }
 
     private companion object {
         val trackDuration = ComponentType("track_duration", "显示当前曲目的总时长。", setOf(ExperiencePage.PLAYER), reads = listOf("current_track"))
 
-        val sources =
+        val defaultSources =
             mapOf(
-                "local" to Source("已导入的本地曲库。", listOf("local_albums", "local_favorites")),
-                "netease" to Source("当前登录的网易云个人曲库。", listOf("netease_favorite_albums", "netease_favorites"), listOf("netease_sign_in")),
+                "local" to Source("本地", "已导入的本地曲库。", listOf("local_albums", "local_favorites")),
+                "netease" to Source("网易云", "当前登录的网易云个人曲库。", listOf("netease_favorite_albums", "netease_favorites"), listOf("netease_sign_in")),
             )
         val capabilities =
             mapOf(
