@@ -46,9 +46,3 @@
 - 工具栏浅、深色截图见 `artifacts/ai-experience-qa/ui-modularity-toolbar-light.png` 和 `ui-modularity-toolbar-dark.png`。最终独立包在 320 dp、1.5 倍字号和深色主题下完成离线恢复默认。设备及持久化证据见 `artifacts/ai-experience-qa/ui-modularity-v5*`、`ui-modularity-final-*` 和 `ui-modularity-only-ai.png`。
 - 独立包 `artifacts/AMI-Android-0.5.1-test-59.apk` 的包名为 `com.longzhousz.ami.assistanttest`，安装名为 **AMI Test**。APK SHA-256 为 `7b5a34774922795d08e948553232e59774478e642be02c5c4f9e8884faac5771`，开发签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
 - 本版真机、真实网易云账号、TalkBack、横屏及 2 倍字号留待复验。第三来源用例覆盖目录、布局和存储契约。来源切换栏沿用默认排列，体验当前可独立控制各来源的显隐。
-
-## 助手弹层整理 · 2026-11-27
-
-- 助手「我的体验」和「关闭」按钮移出玻璃面板，置于面板上方；管理模式返回按钮同步外移。按钮为 48 × 48 dp、水平间距 8 dp，与面板共用安全区右边缘，中间隔 12 dp；按钮本身不再叠加液态玻璃采样。标题下原有页面名与“正在调整”两行小字移除，对应页面和选中目标仍保留在助手上下文中。
-- `spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`、`assembleDebugAndroidTest` 和 `assembleAssistantTest` 通过。本轮在专用 API 36 模拟器定向运行 `assistantActionsStayAboveThePanelWithToolbarSpacing`、`sameConversationFromFourDestinationsDiscoversAndMovesNativeComponent` 及打开助手后确认面板显示，均通过；渐层玻璃的真实设备观感未复验。证据为 `artifacts/ai-experience-qa/assistant-ui-polish-final-gates.log`、`assistant-ui-polish-assistant-test-build.log` 和 `assistant-test-0.5.2-dialog.png`。
-- 本机交付包 `artifacts/AMI-Android-0.5.2-test-60.apk`：包名 `com.longzhousz.ami.assistanttest`，安装名 **AMI Test**，版本 `0.5.2-test / 60`。APK SHA-256 为 `b8dea21ea8128cbfb37b26976cce86572885a59da54ef92765b40afede891a3c`，开发签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。已在 API 36 模拟器安装并启动，核对版本信息和整理后的助手界面；本轮未做真机覆盖安装验证。

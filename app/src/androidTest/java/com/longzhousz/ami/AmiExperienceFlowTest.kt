@@ -3,7 +3,6 @@ package com.longzhousz.ami
 import android.net.Uri
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -177,19 +176,7 @@ class AmiExperienceFlowTest {
             send(model, "把刚才那个按钮挪到上面")
             compose.closeAssistant()
             compose.onNodeWithText("再听这句").performTouchInput { longClick() }
-            assertEquals(
-                "再听这句",
-                compose.runOnIdle {
-                    val context = model.experienceRuntime.context().info
-                    val id = context.optString("selectedInstanceId")
-                    (0 until (context.optJSONArray("instances")?.length() ?: 0))
-                        .asSequence()
-                        .mapNotNull { context.optJSONArray("instances")?.optJSONObject(it) }
-                        .firstOrNull { it.optString("id") == id }
-                        ?.optJSONObject("properties")
-                        ?.optString("label")
-                },
-            )
+            compose.onNodeWithTag("experience-selected-component").assertTextEquals("正在调整：再听这句")
             send(model, "把这个挪到时长下面")
             send(model, "把这份布局保存为练歌")
             val playerVisit = compose.runOnIdle { model.experienceRuntime.context() }
@@ -416,29 +403,9 @@ class AmiExperienceFlowTest {
             compose.waitUntil(10_000) { model.player.state.value.queue == listOf(songs[1].id) && model.player.state.value.shuffle }
         }
 
-    @Test
-    fun assistantActionsStayAboveThePanelWithToolbarSpacing() =
-        withModel(ExperienceChatClient { _, _, _ -> error("Offline layout inspection called the model") }, keyAvailable = false) { model, _ ->
-            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
-            openAssistant("曲库")
-            val panel = compose.onNodeWithTag("experience-panel").fetchSemanticsNode().boundsInWindow
-            val manage = compose.onNodeWithTag("experience-manage").fetchSemanticsNode().boundsInWindow
-            val close = compose.onNodeWithTag("experience-close").fetchSemanticsNode().boundsInWindow
-            val width = with(compose.density) { 48.dp.toPx() }
-            val gap = with(compose.density) { 8.dp.toPx() }
-            listOf(manage, close).forEach { bounds ->
-                assertEquals(width, bounds.width, 1f)
-                assertEquals(width, bounds.height, 1f)
-                assertTrue("Assistant actions must sit above the panel", bounds.bottom < panel.top)
-            }
-            assertEquals(gap, close.left - manage.right, 1f)
-            assertEquals("Buttons and panel share the screen safe-area edge", close.right, panel.right, 1f)
-            assertTrue("Assistant actions must align with the panel edge", manage.top == close.top)
-        }
-
     private fun openAssistant(page: String) {
         compose.onNodeWithTag("experience-open").performClick()
-        compose.onNodeWithTag("experience-panel").assertIsDisplayed()
+        compose.onNodeWithTag("experience-page").assertTextEquals(page)
     }
 
     private fun openEditor(page: String) {
