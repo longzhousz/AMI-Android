@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "应用边界与验证入口"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "状态、构建与质量门禁"}
+{"file": ".trellis/spec/backend/ami-experiences.md", "reason": "助手工具、会话和回执契约"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "取消、原生失败及 Bridge 权限边界"}
+{"file": "docs/UI_DESIGN.md", "reason": "原生助手气泡和可达性样式"}
