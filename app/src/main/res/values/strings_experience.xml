@@ -86,11 +86,13 @@
     <string name="experience_search_unknown_artist">未知歌手</string>
     <string name="experience_search_unknown_album">未知专辑</string>
     <string name="experience_search_unavailable">暂不可播</string>
-    <string name="experience_search_empty">网易云未找到匹配的歌曲</string>
+    <string name="experience_search_empty">未找到匹配的歌曲</string>
+    <string name="experience_search_source_unavailable">这个音乐来源当前不可用</string>
+    <string name="experience_search_source_cannot_play">这个音乐来源暂不支持播放</string>
     <string name="experience_search_account_changed">网易云账号已变化，请重新搜索</string>
     <string name="experience_search_stale">这批搜索结果已失效，请重新搜索</string>
     <string name="experience_search_number_invalid">该序号不在这批结果中</string>
-    <string name="experience_search_track_unavailable">当前账号暂时无法播放所选版本</string>
+    <string name="experience_search_track_unavailable">所选版本暂不可播</string>
     <string name="experience_search_play_submitted">已提交播放请求</string>
     <string name="experience_search_play_already_decided">本轮选歌已处理，请发送新的指令</string>
     <string name="experience_search_play_intent_required">请明确要播放的序号，例如「放刚才第二首」</string>

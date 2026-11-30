@@ -25,6 +25,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 
+private val experienceTools by lazy { layoutExperienceTools + musicSearchTool() + musicPlayTool() }
+
 class ExperienceChatHolderTest {
     @Test
     fun searchPresentsNativeOrderAndOnlyALaterTurnMaySubmitOneSelection() =
@@ -58,7 +60,7 @@ class ExperienceChatHolderTest {
                 ScriptedClient(
                     calls(
                         call("early", ONLINE_PLAY, """{"batchId":"earlier-batch","number":1}"""),
-                        call("search", ONLINE_SEARCH, """{"query":"晴天 现场","limit":3}"""),
+                        call("search", ONLINE_SEARCH, """{"query":"晴天 现场","limit":3,"finishAfterResult":true}"""),
                     ),
                     ExperienceChatReply("我已经开始播放了。"),
                     calls(
@@ -118,6 +120,69 @@ class ExperienceChatHolderTest {
         }
 
     @Test
+    fun successfulStandaloneNativeResultsFinishWithoutAnotherModelRequest() =
+        runBlocking {
+            val results =
+                ExperienceTrackResults(
+                    "batch-one",
+                    listOf("现场甲", "现场乙").map { ExperienceTrackRow("同名歌曲", "测试歌手", it, true) },
+                )
+            val host =
+                object : TestHost({ name, arguments, from ->
+                    assertFalse(arguments.has(FINISH_AFTER_RESULT))
+                    when (name) {
+                        LOAD_SKILL -> {
+                            ExperienceChatReceipt("skill_loaded")
+                        }
+
+                        ONLINE_SEARCH -> {
+                            ExperienceChatReceipt("online_search_results", results.toToolJson(), results)
+                        }
+
+                        ONLINE_PLAY -> {
+                            assertEquals(results.id, from.searchBatchId)
+                            assertEquals(2, arguments.getInt("number"))
+                            ExperienceChatReceipt("online_play_submitted")
+                        }
+
+                        else -> {
+                            error("Unexpected native operation")
+                        }
+                    }
+                }) {
+                    override val tools = experienceTools
+                }
+            val client =
+                ScriptedClient(
+                    calls(call("skill", LOAD_SKILL, """{"name":"find-and-play-music"}""")),
+                    calls(call("search", ONLINE_SEARCH, """{"query":"测试曲","finishAfterResult":true}""")),
+                    calls(call("pick", ONLINE_PLAY, """{"batchId":"batch-one","number":2,"finishAfterResult":true}""")),
+                )
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+
+            holder.send("搜测试曲")
+            holder.awaitIdle()
+            assertEquals(2, client.requests.size)
+            assertEquals(
+                results,
+                holder.state.value.messages
+                    .last()
+                    .searchResults,
+            )
+
+            host.origin = host.origin.copy(searchBatchId = results.id, info = JSONObject().put("musicSearch", results.toToolJson()))
+            holder.send("第二首")
+            holder.awaitIdle()
+            assertEquals(
+                "online_play_submitted",
+                holder.state.value.messages
+                    .last()
+                    .code,
+            )
+            assertEquals(3, client.requests.size)
+        }
+
+    @Test
     fun emptySearchNoticeAppearsOncePerUserTurnEvenWhenTheModelRetries() =
         runBlocking {
             val emptyCode = "online_search_empty"
@@ -132,7 +197,7 @@ class ExperienceChatHolderTest {
                 }
             val model =
                 ScriptedClient(
-                    calls(call("search", ONLINE_SEARCH, """{"query":"合成乐队 现场"}""")),
+                    calls(call("search", ONLINE_SEARCH, """{"query":"合成乐队 现场","finishAfterResult":true}""")),
                     calls(call("retry", ONLINE_SEARCH, """{"query":"合成乐队"}""")),
                     ExperienceChatReply("没有找到。"),
                     calls(call("later", ONLINE_SEARCH, """{"query":"另一个合成乐队"}""")),

@@ -45,6 +45,7 @@ class AgentBridge(
     )
 
     internal class RequestDescriptor(
+        val requestId: String,
         val action: String,
         val startedAt: Long,
         val bytes: Long,
@@ -317,7 +318,7 @@ class AgentBridge(
         payload: JSONObject,
     ): Boolean = withContext(Dispatchers.IO) { permissionsGranted(action, payload) }
 
-    private fun permissionsGranted(
+    internal fun permissionsGranted(
         action: String,
         payload: JSONObject,
     ): Boolean {
@@ -351,7 +352,7 @@ class AgentBridge(
     ): ActionResult {
         if (!isActiveRequest(requestId)) reserve(requestId)
         val bytes = requestSize[requestId] ?: payload.toString().length.toLong()
-        val descriptor = RequestDescriptor(action, System.currentTimeMillis(), bytes)
+        val descriptor = RequestDescriptor(requestId, action, System.currentTimeMillis(), bytes)
         synchronized(inFlight) { inFlight[requestId] = descriptor }
         try {
             return coroutineScope {
@@ -360,7 +361,7 @@ class AgentBridge(
                         descriptor.register(currentCoroutineContext()[Job]!!)
                         val result =
                             try {
-                                if (action == "online.play") {
+                                if (action == "online.play" || action == "online.search") {
                                     withContext(descriptor) { execute(action, payload) }
                                 } else {
                                     execute(action, payload)

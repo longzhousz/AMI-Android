@@ -11,6 +11,8 @@ import com.longzhousz.ami.core.experience.ExperienceOutcome
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.experience.ExperiencePageProjection
 import com.longzhousz.ami.core.experience.hasOnlyExperienceFields
+import com.longzhousz.ami.core.harness.HarnessCapability
+import com.longzhousz.ami.core.harness.MusicOperations
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,7 +40,7 @@ internal class ExperienceRuntime(
 ) : ExperienceChatHost {
     private val store get() = model.experiences
     private val music = ExperienceMusic(model)
-    private val onlineMusic = ExperienceOnlineMusic(model.cloud, model.online::submitCloud)
+    private val harness = ExperienceMusicHarness(model.harness, ::isAccountCurrent)
     private val pageSession = ExperiencePageSession(catalog)
     private val _management = MutableStateFlow(ExperienceManagementState())
     val management = _management.asStateFlow()
@@ -92,11 +94,12 @@ internal class ExperienceRuntime(
         selectedInstanceId: String? = null,
     ): ExperienceChatContext {
         val session = model.cloud.likes.value.session
-        val search = onlineMusic.currentBatch(session)
+        val capabilities = harness.catalog(session)
+        val search = harness.currentBatch(session, capabilities)
         return ExperienceChatContext(
             pageSession.visit,
             session,
-            info.put("musicSearch", search?.toToolJson() ?: JSONObject.NULL),
+            info.put("musicSearch", search?.toToolJson() ?: JSONObject.NULL).put("musicSources", capabilities.musicSources()),
             playbackRevision = model.player.mediaRevision,
             lyricLineStart = music.lineAtRequest(),
             selectedInstanceId = selectedInstanceId,
@@ -104,14 +107,26 @@ internal class ExperienceRuntime(
         )
     }
 
-    override val tools = experienceTools
+    override val tools: List<ExperienceChatTool>
+        get() {
+            val session = model.cloud.likes.value.session
+            val capabilities = harness.catalog(session)
+            val sources = capabilities.filter { it.key == MusicOperations.Search }.map(HarnessCapability::providerId)
+            return buildList {
+                addAll(layoutExperienceTools)
+                if (sources.isNotEmpty()) add(musicSearchTool(sources))
+                // The selection tool can report a stale or read-only reference even when playback is unavailable.
+                add(musicPlayTool())
+                addAll(capabilities.mapNotNull(HarnessCapability::nativeTool))
+            }
+        }
 
     override suspend fun execute(
         name: String,
         arguments: JSONObject,
         origin: ExperienceChatContext,
     ): ExperienceChatReceipt {
-        if (name == ONLINE_SEARCH) return onlineMusic.search(arguments, origin.accountSession)
+        if (name == ONLINE_SEARCH) return harness.search(arguments, origin.accountSession)
         if (name == LOAD_SKILL) return loadSkill(arguments)
         if (!current(origin)) return ExperienceChatReceipt("stale_page")
         return when (name) {
@@ -120,7 +135,7 @@ internal class ExperienceRuntime(
             "edit_layout" -> edit(arguments, origin)
             "manage_experience" -> manage(arguments, origin)
             "playback_action" -> playback(arguments, origin)
-            else -> ExperienceChatReceipt("unknown_tool")
+            else -> harness.executeRead(name, arguments, origin.accountSession)
         }
     }
 
@@ -129,7 +144,7 @@ internal class ExperienceRuntime(
         arguments: JSONObject,
         origin: ExperienceChatContext,
     ): suspend () -> ExperienceChatReceipt {
-        if (name == ONLINE_PLAY) return onlineMusic.preparePlay(arguments, origin.accountSession, origin.searchBatchId)
+        if (name == ONLINE_PLAY) return harness.preparePlay(arguments, origin.accountSession, origin.searchBatchId)
         if (name != "playback_action" || arguments.length() != 1 || arguments.opt("action") != SHUFFLE_LOCAL_FAVORITES) {
             return super.prepareMutation(name, arguments, origin)
         }
@@ -318,7 +333,8 @@ internal class ExperienceRuntime(
                 .put("neteaseLikesReady", online.direct && online.configured.value && online.likes.value.ready)
                 .put("currentTrack", model.player.state.value.id != null)
                 .put("currentLyricLine", music.lineAtRequest() != null)
-        return ExperienceChatReceipt("catalog", catalog.describe().put("availability", available))
+        val musicSources = harness.catalog(online.likes.value.session).musicSources()
+        return ExperienceChatReceipt("catalog", catalog.describe().put("availability", available).put("musicSources", musicSources))
     }
 
     private suspend fun edit(
@@ -538,6 +554,16 @@ internal class ExperiencePageSession(
 private val musicActions = setOf(REPLAY_CURRENT_LINE, SHUFFLE_LOCAL_FAVORITES)
 
 private fun invalidArguments() = ExperienceChatReceipt("invalid_arguments")
+
+private fun List<HarnessCapability>.musicSources(): JSONArray =
+    JSONArray(
+        filter { it.key == MusicOperations.Search }.map { source ->
+            JSONObject()
+                .put("id", source.providerId)
+                .put("label", source.providerLabel)
+                .put("canPlay", any { it.providerId == source.providerId && it.key == MusicOperations.PreparePlay })
+        },
+    )
 
 private fun JSONObject.integer(name: String): Long? =
     when (val value = opt(name)) {

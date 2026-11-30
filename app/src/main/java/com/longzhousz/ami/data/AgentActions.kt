@@ -4,11 +4,21 @@ import com.longzhousz.ami.LibraryStateHolder
 import com.longzhousz.ami.PlaybackStateHolder
 import com.longzhousz.ami.core.CloudPlaylist
 import com.longzhousz.ami.core.CloudTrack
+import com.longzhousz.ami.core.CloudTracks
 import com.longzhousz.ami.core.ListeningPeriod
 import com.longzhousz.ami.core.ListeningScale
+import com.longzhousz.ami.core.harness.HarnessCaller
+import com.longzhousz.ami.core.harness.HarnessContext
+import com.longzhousz.ami.core.harness.HarnessFailure
+import com.longzhousz.ami.core.harness.HarnessKernel
+import com.longzhousz.ami.core.harness.HarnessResult
+import com.longzhousz.ami.core.harness.MusicOperations
+import com.longzhousz.ami.core.harness.MusicSearch
+import com.longzhousz.ami.core.harness.MusicSelection
 import com.longzhousz.ami.core.neteaseId
 import com.longzhousz.ami.playback.PlayMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,8 +29,8 @@ import java.time.LocalDate
 internal class AgentActions(
     private val library: LibraryStateHolder,
     private val playback: PlaybackStateHolder,
+    private val harness: HarnessKernel,
     private val agentCloud: CloudMusic = library.repository.cloud,
-    private val submitOnline: (List<CloudTrack>, Int, Long) -> Boolean = library::playBridgeCloud,
 ) {
     private val repository get() = library.repository
     private val player get() = playback.player
@@ -260,17 +270,38 @@ internal class AgentActions(
         val query = payload.getString("query")
         val offset = payload.optInt("offset", 0).coerceIn(0, 10_000)
         val key = "search:${query.trim()}:$offset"
-        if (!agentCloud.direct) {
-            val page = agentCloud.search(query, offset)
+        val context = musicContext("online.search", payload, MusicOperations.Search.name)
+        val execution = harness.execute(NETEASE_HARNESS_SOURCE, MusicOperations.Search, context, MusicSearch(query, offset = offset))
+        val page = (execution as? HarnessResult.Complete)?.value?.native as? CloudTracks ?: return execution.bridgeReceipt()
+        return if (!agentCloud.direct) {
             agentCloud.savePage(false, key, page)
-            return result(tracksJson(page))
-        }
-        val session = agentCloud.likes.value.session
-        val page = agentCloud.searchForAgent(query, offset, session)
-        return agentCloud.withAgentAccount(session) {
-            agentCloud.savePage(false, key, page, session)
             result(tracksJson(page))
+        } else {
+            agentCloud.withAgentAccount(context.account) {
+                agentCloud.savePage(false, key, page, context.account)
+                result(tracksJson(page))
+            }
         }
+    }
+
+    private suspend fun musicContext(
+        bridgeAction: String,
+        payload: JSONObject,
+        musicAction: String,
+    ): HarnessContext {
+        val request = currentCoroutineContext()[AgentBridge.RequestDescriptor]
+        val account = agentCloud.likes.value.session
+        return HarnessContext(
+            HarnessCaller.Bridge,
+            sessionId = "bridge",
+            account = account,
+            isCurrent = { agentCloud.likes.value.session == account },
+            allows = { provider, action ->
+                provider == NETEASE_HARNESS_SOURCE && action == musicAction &&
+                    (request == null || (request.action == bridgeAction && library.bridge.permissionsGranted(bridgeAction, payload)))
+            },
+            requestId = request?.requestId,
+        )
     }
 
     private suspend fun onlineDiscover(payload: JSONObject): AgentBridge.ActionResult {
@@ -315,8 +346,8 @@ internal class AgentActions(
             .put("more", page.more)
 
     internal suspend fun onlinePlay(payload: JSONObject): AgentBridge.ActionResult {
-        val session = agentCloud.likes.value.session
-        agentCloud.requireAgentAccount(session)
+        val context = musicContext("online.play", payload, MusicOperations.PreparePlay.name)
+        agentCloud.requireAgentAccount(context.account)
         val rows = payload.getJSONArray("tracks")
         require(rows.length() in 1..1000)
         val tracks =
@@ -341,12 +372,24 @@ internal class AgentActions(
             }
         val index = payload.getInt("index")
         require(index in tracks.indices)
-        if (!agentCloud.verifyAgentTrack(tracks[index], session)) return AgentBridge.ActionResult(AgentProtocol.STATUS_FAILED)
+        val execution =
+            harness.prepareMusic(
+                NETEASE_HARNESS_SOURCE,
+                context,
+                MusicSelection(tracks.map { it.harnessCandidate(context.account) }, index),
+            )
+        val prepared = (execution as? HarnessResult.Complete)?.value ?: return execution.bridgeReceipt()
         return library.bridge.commitOnlinePlay(payload) {
-            val status = if (submitOnline(tracks, index, session)) AgentProtocol.STATUS_SUCCESS else AgentProtocol.STATUS_FAILED
-            AgentBridge.ActionResult(status)
+            harness.commitMusic(NETEASE_HARNESS_SOURCE, context, prepared).bridgeReceipt()
         }
     }
+
+    private fun HarnessResult<*>.bridgeReceipt(): AgentBridge.ActionResult =
+        when {
+            this is HarnessResult.Submitted -> AgentBridge.ActionResult(AgentProtocol.STATUS_SUCCESS)
+            this is HarnessResult.Failed && code == HarnessFailure.FORBIDDEN -> AgentBridge.ActionResult(AgentProtocol.STATUS_BLOCKED)
+            else -> AgentBridge.ActionResult(AgentProtocol.STATUS_FAILED)
+        }
 
     private suspend fun translateCurrent(payload: JSONObject): AgentBridge.ActionResult {
         val song = playback.findSong(player.state.value.id) ?: error("No song")

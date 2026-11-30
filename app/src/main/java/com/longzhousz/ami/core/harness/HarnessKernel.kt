@@ -1,0 +1,304 @@
+package com.longzhousz.ami.core.harness
+
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal enum class HarnessCaller { Assistant, Bridge }
+
+internal data class HarnessContext(
+    val caller: HarnessCaller,
+    val sessionId: String,
+    val account: Long,
+    val isCurrent: () -> Boolean,
+    val allows: (providerId: String, action: String) -> Boolean = { _, _ -> true },
+    val requestId: String? = null,
+) {
+    internal val scope get() = HarnessScope(caller, sessionId, account)
+}
+
+internal data class HarnessScope(
+    val caller: HarnessCaller,
+    val sessionId: String,
+    val account: Long,
+)
+
+internal data class HarnessObject(
+    val providerId: String,
+    val type: String,
+    val id: String,
+    val account: Long,
+)
+
+internal enum class HarnessEffect { Read, Playback, Write }
+
+internal data class HarnessModelTool(
+    val name: String,
+    val description: String,
+    val parameters: JSONObject,
+)
+
+internal class HarnessModelBinding<P : Any, R>(
+    val decode: (JSONObject) -> P?,
+    val encode: (R) -> JSONObject,
+)
+
+internal class HarnessKey<P : Any, R>(
+    val name: String,
+    val effect: HarnessEffect,
+    val modelTool: HarnessModelTool? = null,
+    val modelBinding: HarnessModelBinding<P, R>? = null,
+    val requiresConfirmation: Boolean = false,
+    internal val acceptsResult: (String, HarnessContext, R) -> Boolean = { _, _, _ -> true },
+    internal val accepts: (String, HarnessContext, P) -> Boolean = { _, _, _ -> true },
+) {
+    init {
+        require(name.isNotBlank())
+        require(modelBinding == null || modelTool != null)
+        require(!requiresConfirmation || effect == HarnessEffect.Write)
+    }
+}
+
+internal class HarnessOperation<P : Any, R>(
+    val key: HarnessKey<P, R>,
+    internal val available: (HarnessContext) -> Boolean = { true },
+    internal val write: HarnessWritePolicy<P, R>? = null,
+    internal val handler: suspend (HarnessContext, P) -> HarnessResult<R>,
+) {
+    init {
+        require((key.effect == HarnessEffect.Write) == (write != null))
+    }
+}
+
+internal data class HarnessProvider(
+    val id: String,
+    val label: String,
+    val operations: List<HarnessOperation<*, *>>,
+    internal val canReference: (HarnessContext, List<HarnessObject>) -> Boolean = { _, _ -> true },
+)
+
+internal data class HarnessCapability(
+    val providerId: String,
+    val providerLabel: String,
+    val key: HarnessKey<*, *>,
+)
+
+internal sealed interface HarnessResult<out R> {
+    data class Complete<R>(
+        val value: R,
+    ) : HarnessResult<R>
+
+    data class Submitted<R>(
+        val value: R,
+    ) : HarnessResult<R>
+
+    data class Pending(
+        val confirmation: String,
+    ) : HarnessResult<Nothing>
+
+    data class Failed(
+        val code: String,
+    ) : HarnessResult<Nothing>
+}
+
+internal object HarnessFailure {
+    const val STALE_CONTEXT = "stale_context"
+    const val FORBIDDEN = "permission_required"
+    const val UNAVAILABLE = "capability_unavailable"
+    const val UNKNOWN_CAPABILITY = "unknown_capability"
+    const val INVALID_ARGUMENTS = "invalid_arguments"
+    const val STALE_REFERENCE = "stale_reference"
+    const val INVALID_NUMBER = "invalid_number"
+    const val UNAVAILABLE_OBJECT = "unavailable_object"
+    const val CANCELLED = "cancelled"
+    const val INVALID_CONFIRMATION = "invalid_confirmation"
+    const val REQUEST_CONFLICT = "request_conflict"
+    const val REQUEST_LIMIT = "request_limit"
+    const val UNKNOWN_OUTCOME = "unknown_outcome"
+    const val NOT_APPLIED = "not_applied"
+    const val IN_FLIGHT = "in_flight"
+    const val ALREADY_COMMITTED = "already_committed"
+}
+
+internal class HarnessKernel(
+    providers: List<HarnessProvider>,
+    private val writes: HarnessWrites = HarnessWrites(),
+) {
+    internal class PreparedMusic(
+        private val kernel: HarnessKernel,
+        private val providerId: String,
+        private val context: HarnessContext,
+        private val operation: MusicCommit,
+    ) {
+        private val used = AtomicBoolean()
+
+        internal fun submit(
+            kernel: HarnessKernel,
+            providerId: String,
+            context: HarnessContext,
+        ): HarnessResult<Unit> {
+            if (this.kernel !== kernel || this.providerId != providerId || this.context !== context) {
+                return HarnessResult.Failed(HarnessFailure.STALE_CONTEXT)
+            }
+            if (!used.compareAndSet(false, true)) return HarnessResult.Failed(HarnessFailure.ALREADY_COMMITTED)
+            return operation.commit()
+        }
+    }
+
+    private val providers = providers.map { it.copy(operations = it.operations.toList()) }.associateBy { it.id }
+
+    init {
+        require(this.providers.size == providers.size)
+        for (provider in this.providers.values) {
+            require(provider.id.isNotBlank() && provider.label.isNotBlank())
+            require(provider.operations.distinctBy { it.key.name }.size == provider.operations.size)
+            val modelNames = provider.operations.mapNotNull { it.key.modelTool?.name }
+            require(modelNames.distinct().size == modelNames.size)
+        }
+    }
+
+    fun catalog(context: HarnessContext): List<HarnessCapability> =
+        providers.values.flatMap { provider ->
+            provider.operations.mapNotNull { operation ->
+                if (access(context, provider.id, operation) == null) {
+                    HarnessCapability(provider.id, provider.label, operation.key)
+                } else {
+                    null
+                }
+            }
+        }
+
+    suspend fun <P : Any, R> execute(
+        providerId: String,
+        key: HarnessKey<P, R>,
+        context: HarnessContext,
+        args: P,
+        confirmation: String? = null,
+    ): HarnessResult<R> {
+        currentCoroutineContext().ensureActive()
+        val operation = resolve(providerId, key) ?: return HarnessResult.Failed(HarnessFailure.UNKNOWN_CAPABILITY)
+        return dispatch(providerId, operation, context, args, confirmation)
+    }
+
+    suspend fun executeModel(
+        providerId: String,
+        toolName: String,
+        context: HarnessContext,
+        args: JSONObject,
+    ): HarnessResult<JSONObject> {
+        currentCoroutineContext().ensureActive()
+        val operation =
+            providers[providerId]?.operations?.singleOrNull { it.key.modelTool?.name == toolName }
+                ?: return HarnessResult.Failed(HarnessFailure.UNKNOWN_CAPABILITY)
+        return dispatchModel(providerId, operation, context, args)
+    }
+
+    fun cancelWrite(context: HarnessContext): HarnessResult<Unit> = if (context.isCurrent()) writes.cancel(context) else HarnessResult.Failed(HarnessFailure.STALE_CONTEXT)
+
+    fun canReferenceMusic(
+        context: HarnessContext,
+        candidates: List<MusicCandidate>,
+    ): Boolean {
+        val providerId = candidates.firstOrNull()?.target?.providerId ?: return false
+        val operation = resolve(providerId, MusicOperations.Search) ?: return false
+        if (access(context, providerId, operation) != null) return false
+        val targets = candidates.map(MusicCandidate::target)
+        return targets.all { it.providerId == providerId && it.account == context.account && it.type == MusicOperations.TRACK_TYPE } &&
+            providers.getValue(providerId).canReference(context, targets)
+    }
+
+    suspend fun prepareMusic(
+        providerId: String,
+        context: HarnessContext,
+        selection: MusicSelection,
+    ): HarnessResult<PreparedMusic> =
+        when (val result = execute(providerId, MusicOperations.PreparePlay, context, selection)) {
+            is HarnessResult.Complete -> HarnessResult.Complete(PreparedMusic(this, providerId, context, result.value))
+            is HarnessResult.Failed -> result
+            else -> HarnessResult.Failed(HarnessFailure.INVALID_ARGUMENTS)
+        }
+
+    fun commitMusic(
+        providerId: String,
+        context: HarnessContext,
+        prepared: PreparedMusic,
+    ): HarnessResult<Unit> {
+        val operation = resolve(providerId, MusicOperations.PreparePlay) ?: return HarnessResult.Failed(HarnessFailure.UNKNOWN_CAPABILITY)
+        access(context, providerId, operation)?.let { return it }
+        return prepared.submit(this, providerId, context)
+    }
+
+    private suspend fun <P : Any, R> dispatch(
+        providerId: String,
+        operation: HarnessOperation<P, R>,
+        context: HarnessContext,
+        args: P,
+        confirmation: String?,
+    ): HarnessResult<R> {
+        access(context, providerId, operation)?.let { return it }
+        if (!operation.key.accepts(providerId, context, args)) return HarnessResult.Failed(HarnessFailure.INVALID_ARGUMENTS)
+        if (operation.write != null) {
+            return writes.execute(providerId, operation, context, args, confirmation) {
+                access(context, providerId, operation)
+            }
+        }
+        val result = operation.handler(context, args)
+        currentCoroutineContext().ensureActive()
+        authorize(context, providerId, operation)?.let { return it }
+        if (result is HarnessResult.Failed) return result
+        if (!operation.available(context)) return HarnessResult.Failed(HarnessFailure.UNAVAILABLE)
+        if (result is HarnessResult.Complete && !operation.key.acceptsResult(providerId, context, result.value)) {
+            return HarnessResult.Failed(HarnessFailure.INVALID_ARGUMENTS)
+        }
+        return result
+    }
+
+    private suspend fun <P : Any, R> dispatchModel(
+        providerId: String,
+        operation: HarnessOperation<P, R>,
+        context: HarnessContext,
+        args: JSONObject,
+    ): HarnessResult<JSONObject> {
+        access(context, providerId, operation)?.let { return it }
+        val binding = operation.key.modelBinding ?: return HarnessResult.Failed(HarnessFailure.UNKNOWN_CAPABILITY)
+        val decoded = binding.decode(args) ?: return HarnessResult.Failed(HarnessFailure.INVALID_ARGUMENTS)
+        return when (val result = dispatch(providerId, operation, context, decoded, confirmation = null)) {
+            is HarnessResult.Complete -> HarnessResult.Complete(binding.encode(result.value))
+            is HarnessResult.Submitted -> HarnessResult.Submitted(binding.encode(result.value))
+            is HarnessResult.Pending -> result
+            is HarnessResult.Failed -> result
+        }
+    }
+
+    private fun <P : Any, R> resolve(
+        providerId: String,
+        key: HarnessKey<P, R>,
+    ): HarnessOperation<P, R>? {
+        val operation = providers[providerId]?.operations?.firstOrNull { it.key === key } ?: return null
+
+        // Key instance identity binds a registration to its input and output type.
+        @Suppress("UNCHECKED_CAST")
+        return operation as HarnessOperation<P, R>
+    }
+
+    private fun access(
+        context: HarnessContext,
+        providerId: String,
+        operation: HarnessOperation<*, *>,
+    ): HarnessResult.Failed? {
+        authorize(context, providerId, operation)?.let { return it }
+        return if (operation.available(context)) null else HarnessResult.Failed(HarnessFailure.UNAVAILABLE)
+    }
+
+    private fun authorize(
+        context: HarnessContext,
+        providerId: String,
+        operation: HarnessOperation<*, *>,
+    ): HarnessResult.Failed? =
+        when {
+            !context.isCurrent() -> HarnessResult.Failed(HarnessFailure.STALE_CONTEXT)
+            !context.allows(providerId, operation.key.name) -> HarnessResult.Failed(HarnessFailure.FORBIDDEN)
+            else -> null
+        }
+}

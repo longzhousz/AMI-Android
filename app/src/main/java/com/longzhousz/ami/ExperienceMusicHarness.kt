@@ -1,0 +1,297 @@
+package com.longzhousz.ami
+
+import com.longzhousz.ami.core.experience.hasOnlyExperienceFields
+import com.longzhousz.ami.core.harness.HarnessBatch
+import com.longzhousz.ami.core.harness.HarnessCaller
+import com.longzhousz.ami.core.harness.HarnessCapability
+import com.longzhousz.ami.core.harness.HarnessContext
+import com.longzhousz.ami.core.harness.HarnessFailure
+import com.longzhousz.ami.core.harness.HarnessKernel
+import com.longzhousz.ami.core.harness.HarnessReferences
+import com.longzhousz.ami.core.harness.HarnessResult
+import com.longzhousz.ami.core.harness.MusicCandidate
+import com.longzhousz.ami.core.harness.MusicOperations
+import com.longzhousz.ami.core.harness.MusicSearch
+import com.longzhousz.ami.core.harness.MusicSelection
+import com.longzhousz.ami.data.ExperienceChatCode
+import com.longzhousz.ami.data.NETEASE_HARNESS_SOURCE
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+internal const val MUSIC_SOURCE_CANNOT_PLAY = "music_source_cannot_play"
+
+internal data class ExperienceTrackRow(
+    val title: String,
+    val artist: String,
+    val album: String,
+    val available: Boolean,
+)
+
+internal data class ExperienceTrackResults(
+    val id: String,
+    val tracks: List<ExperienceTrackRow>,
+    val sourceLabel: String? = null,
+) {
+    fun toToolJson(): JSONObject =
+        JSONObject()
+            .put("batchId", id)
+            .put(
+                "tracks",
+                JSONArray(
+                    tracks.mapIndexed { index, row ->
+                        JSONObject()
+                            .put("number", index + 1)
+                            .put("title", row.title)
+                            .put("artist", row.artist)
+                            .put("album", row.album)
+                            .put("available", row.available)
+                    },
+                ),
+            ).apply { sourceLabel?.let { put("sourceLabel", it) } }
+}
+
+/** Adapts the assistant's visible ordinals to the typed music operations shared with Bridge. */
+internal class ExperienceMusicHarness(
+    private val kernel: HarnessKernel,
+    private val accountCurrent: (Long) -> Boolean,
+) {
+    private val sessionId = UUID.randomUUID().toString()
+    private val references = HarnessReferences(MusicCandidate::target)
+
+    fun catalog(session: Long): List<HarnessCapability> = kernel.catalog(caller(session))
+
+    fun currentBatch(
+        session: Long,
+        catalog: List<HarnessCapability> = catalog(session),
+    ): ExperienceTrackResults? {
+        val context = caller(session)
+        val batch = references.current(context) ?: return null
+        return batch.takeIf { kernel.canReferenceMusic(context, it.items) }?.results(catalog)
+    }
+
+    suspend fun search(
+        arguments: JSONObject,
+        session: Long,
+    ): ExperienceChatReceipt {
+        if (!arguments.hasOnlyExperienceFields("query", "limit", "source")) return ExperienceChatReceipt("invalid_arguments")
+        val query = (arguments.opt("query") as? String)?.trim()?.takeIf { it.length in 1..100 } ?: return ExperienceChatReceipt("invalid_arguments")
+        val limit = if (arguments.has("limit")) arguments.wholeNumber("limit", 1..10) else 3
+        if (limit == null) return ExperienceChatReceipt("invalid_arguments")
+        val context = caller(session)
+        val ticket = references.begin(context) ?: return ExperienceChatReceipt(ONLINE_STALE_ACCOUNT)
+        val catalog = kernel.catalog(context)
+        val source = searchSource(arguments, catalog) ?: return ExperienceChatReceipt("invalid_arguments")
+        return when (val queryResult = kernel.execute(source, MusicOperations.Search, context, MusicSearch(query, limit))) {
+            is HarnessResult.Complete -> {
+                currentCoroutineContext().ensureActive()
+                val tracks =
+                    queryResult.value.tracks
+                        .distinctBy(MusicCandidate::target)
+                        .take(limit)
+                if (tracks.isNotEmpty() && !kernel.canReferenceMusic(context, tracks)) {
+                    return ExperienceChatReceipt(if (context.isCurrent()) "music_source_unavailable" else ONLINE_STALE_ACCOUNT)
+                }
+                publish(context, ticket, tracks, catalog)
+            }
+
+            is HarnessResult.Failed -> {
+                val unavailable = if (source == NETEASE_HARNESS_SOURCE) "online_login_required" else "music_source_unavailable"
+                ExperienceChatReceipt(assistantFailure(queryResult.code, unavailable))
+            }
+
+            else -> {
+                ExperienceChatReceipt(ExperienceChatCode.TOOL_FAILED)
+            }
+        }
+    }
+
+    private fun searchSource(
+        arguments: JSONObject,
+        catalog: List<HarnessCapability>,
+    ): String? {
+        if (arguments.has("source")) return (arguments.opt("source") as? String)?.takeIf(String::isNotBlank)
+        val sources = catalog.filter { it.key == MusicOperations.Search }
+        return sources.firstOrNull { it.providerId == NETEASE_HARNESS_SOURCE }?.providerId
+            ?: sources.firstOrNull()?.providerId
+            ?: NETEASE_HARNESS_SOURCE
+    }
+
+    @Synchronized private fun publish(
+        context: HarnessContext,
+        ticket: Long,
+        tracks: List<MusicCandidate>,
+        catalog: List<HarnessCapability>,
+    ): ExperienceChatReceipt =
+        when (val published = references.publish(context, ticket, tracks)) {
+            is HarnessResult.Complete -> {
+                val results = published.value?.results(catalog)
+                if (results == null) {
+                    ExperienceChatReceipt("online_search_empty")
+                } else {
+                    ExperienceChatReceipt("online_search_results", results.toToolJson(), results)
+                }
+            }
+
+            is HarnessResult.Failed -> {
+                ExperienceChatReceipt(assistantFailure(published.code))
+            }
+
+            else -> {
+                ExperienceChatReceipt(ExperienceChatCode.TOOL_FAILED)
+            }
+        }
+
+    suspend fun preparePlay(
+        arguments: JSONObject,
+        session: Long,
+        visibleBatchId: String?,
+    ): suspend () -> ExperienceChatReceipt {
+        val batchId = arguments.opt("batchId") as? String
+        if (!arguments.hasOnlyExperienceFields("batchId", "number") || batchId.isNullOrBlank()) return receipt("invalid_arguments")
+        val context = caller(session)
+        if (!context.isCurrent()) return receipt(ONLINE_STALE_ACCOUNT)
+        if (visibleBatchId != batchId) return receipt(ONLINE_STALE_RESULTS)
+        val number = arguments.wholeNumber("number", 1..Int.MAX_VALUE) ?: return receipt("online_invalid_number")
+        val selection =
+            when (val resolved = references.resolve(context, batchId, number)) {
+                is HarnessResult.Complete -> resolved.value
+                is HarnessResult.Failed -> return receipt(assistantFailure(resolved.code))
+                else -> return receipt(ExperienceChatCode.TOOL_FAILED)
+            }
+        val tracks = selection.batch.items
+        if (!kernel.canReferenceMusic(context, tracks)) return receipt(ONLINE_STALE_RESULTS)
+        val selected = tracks[selection.index]
+        val providerId = selected.target.providerId
+        if (!selected.available) return receipt("online_track_unavailable")
+        val prepared = kernel.prepareMusic(providerId, context, MusicSelection(tracks, selection.index))
+        currentCoroutineContext().ensureActive()
+        return when (prepared) {
+            is HarnessResult.Complete -> {
+                { withVisibleSelection(context, batchId, number) { commitPlay(context, providerId, prepared.value) } }
+            }
+
+            is HarnessResult.Failed -> {
+                if (prepared.code == HarnessFailure.UNKNOWN_CAPABILITY) {
+                    { withVisibleSelection(context, batchId, number) { readOnlySelection(selected, number) } }
+                } else {
+                    receipt(assistantFailure(prepared.code))
+                }
+            }
+
+            else -> {
+                receipt(ExperienceChatCode.TOOL_FAILED)
+            }
+        }
+    }
+
+    @Synchronized private fun withVisibleSelection(
+        context: HarnessContext,
+        batchId: String,
+        number: Int,
+        useSelection: () -> ExperienceChatReceipt,
+    ): ExperienceChatReceipt =
+        when (val current = references.resolve(context, batchId, number)) {
+            is HarnessResult.Complete -> {
+                if (kernel.canReferenceMusic(context, current.value.batch.items)) useSelection() else ExperienceChatReceipt(ONLINE_STALE_RESULTS)
+            }
+
+            is HarnessResult.Failed -> {
+                ExperienceChatReceipt(assistantFailure(current.code))
+            }
+
+            else -> {
+                ExperienceChatReceipt(ExperienceChatCode.TOOL_FAILED)
+            }
+        }
+
+    private fun readOnlySelection(
+        selected: MusicCandidate,
+        number: Int,
+    ): ExperienceChatReceipt =
+        ExperienceChatReceipt(
+            MUSIC_SOURCE_CANNOT_PLAY,
+            JSONObject()
+                .put("number", number)
+                .put("title", selected.title.presentationText())
+                .put("artist", selected.artist.presentationText())
+                .put("album", selected.album.presentationText()),
+        )
+
+    private fun commitPlay(
+        context: HarnessContext,
+        providerId: String,
+        prepared: HarnessKernel.PreparedMusic,
+    ): ExperienceChatReceipt =
+        when (val result = kernel.commitMusic(providerId, context, prepared)) {
+            is HarnessResult.Submitted -> ExperienceChatReceipt("online_play_submitted")
+            is HarnessResult.Failed -> ExperienceChatReceipt(assistantFailure(result.code))
+            else -> ExperienceChatReceipt(ExperienceChatCode.TOOL_FAILED)
+        }
+
+    suspend fun executeRead(
+        name: String,
+        arguments: JSONObject,
+        session: Long,
+    ): ExperienceChatReceipt {
+        val context = caller(session)
+        val found = kernel.catalog(context).firstOrNull { it.nativeToolName() == name } ?: return ExperienceChatReceipt("unknown_tool")
+        val result = kernel.executeModel(found.providerId, checkNotNull(found.key.modelTool).name, context, arguments)
+        return when (result) {
+            is HarnessResult.Complete -> ExperienceChatReceipt("native_result", result.value)
+            is HarnessResult.Failed -> ExperienceChatReceipt(assistantFailure(result.code))
+            else -> ExperienceChatReceipt(ExperienceChatCode.TOOL_FAILED)
+        }
+    }
+
+    private fun HarnessBatch<MusicCandidate>.results(catalog: List<HarnessCapability>): ExperienceTrackResults {
+        val source = items.first().target.providerId
+        val label = catalog.firstOrNull { it.providerId == source }?.providerLabel?.presentationText()
+        val canPlay = catalog.any { it.providerId == source && it.key == MusicOperations.PreparePlay }
+        return ExperienceTrackResults(
+            id,
+            items.map { ExperienceTrackRow(it.title.presentationText(), it.artist.presentationText(), it.album.presentationText(), canPlay && it.available) },
+            label,
+        )
+    }
+
+    private fun caller(session: Long) = HarnessContext(HarnessCaller.Assistant, sessionId, session, isCurrent = { accountCurrent(session) })
+
+    private fun assistantFailure(
+        code: String,
+        unavailable: String = "music_source_unavailable",
+    ): String =
+        when (code) {
+            HarnessFailure.STALE_CONTEXT -> ONLINE_STALE_ACCOUNT
+            HarnessFailure.STALE_REFERENCE -> ONLINE_STALE_RESULTS
+            HarnessFailure.INVALID_NUMBER -> "online_invalid_number"
+            HarnessFailure.UNAVAILABLE_OBJECT -> "online_track_unavailable"
+            HarnessFailure.UNKNOWN_CAPABILITY, HarnessFailure.UNAVAILABLE, HarnessFailure.FORBIDDEN -> unavailable
+            else -> code
+        }
+
+    private fun JSONObject.wholeNumber(
+        key: String,
+        bounds: IntRange,
+    ): Int? {
+        val value = opt(key)
+        val integer =
+            when (value) {
+                is Int -> value.toLong()
+                is Long -> value
+                else -> return null
+            }
+        return integer.takeIf { it in bounds.first.toLong()..bounds.last.toLong() }?.toInt()
+    }
+
+    private fun receipt(code: String): suspend () -> ExperienceChatReceipt = { ExperienceChatReceipt(code) }
+}
+
+private fun String.presentationText(): String =
+    buildString(length) {
+        for (character in this@presentationText) {
+            append(if (character.isISOControl() || character == '\u2028' || character == '\u2029') ' ' else character)
+        }
+    }.trim().take(160).trimEnd().dropLastWhile(Char::isHighSurrogate)

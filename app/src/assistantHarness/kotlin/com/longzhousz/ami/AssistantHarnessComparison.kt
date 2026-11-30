@@ -117,9 +117,11 @@ internal class AssistantHarnessComparison private constructor() {
                     readExperienceKey = { null },
                     experienceStore = ExperienceStore({ saved }, { saved = it }),
                     experienceTurnRuntime = runtime,
+                    harnessProviders = if (case.id == "query_only_provider") listOf(qqHarnessProvider()) else emptyList(),
                 ).also { owner.put("harness", it) }
-            val host = ObservedHost(model.experienceRuntime, score)
-            val client = ObservedClient(if (live) DeepSeekExperienceChatClient() else ScriptedClient(), score)
+            val script = if (live) null else ScriptedClient()
+            val host = ObservedHost(model.experienceRuntime, score) { id -> script?.rememberBatch(id) }
+            val client = ObservedClient(script ?: DeepSeekExperienceChatClient(), score)
             val chat = ExperienceChatHolder(scope, client, { key }, host, runtime)
             try {
                 withTimeout(if (live) 100_000L else 30_000L) {
@@ -316,6 +318,36 @@ internal class AssistantHarnessComparison private constructor() {
             verifyStarted()
         }
 
+        suspend fun queryOnlyProvider() {
+            val before = state
+            val response = turn(QQ_SEARCH, "online_search_results")
+            val displayed = response.singleOrNull { it.kind == ExperienceChatMessageKind.SEARCH_RESULTS }?.searchResults
+            observe(displayed?.sourceLabel == "QQ 音乐", "query_provider_label")
+            observe(displayed?.tracks?.map { it.album } == listOf("合成现场甲", "合成现场乙"), "query_provider_order")
+            observe(displayed?.tracks?.none { it.available } == true, "query_provider_play_advertised")
+            val selection = turn(CHOOSE, MUSIC_SOURCE_CANNOT_PLAY)
+            receipt(selection, MUSIC_SOURCE_CANNOT_PLAY, online = true)
+            observe(host.lastSelectionBody?.optString("album") == "合成现场乙", "query_provider_ordinal")
+            observe(selection.single { it.code == MUSIC_SOURCE_CANNOT_PLAY }.text.contains("合成现场乙"), "query_provider_visible_selection")
+            receipt(turn(INVALID_NUMBER, "online_invalid_number"), "online_invalid_number", online = true)
+            observe(score.nativePlaySubmissions == 0, "query_provider_reached_player")
+            unchanged(before)
+        }
+
+        suspend fun localSelection() {
+            player.pause()
+            player.state.first { !it.playing }
+            val before = state
+            val response = turn(LOCAL_SEARCH, "online_search_results")
+            val displayed = response.singleOrNull { it.kind == ExperienceChatMessageKind.SEARCH_RESULTS }?.searchResults
+            observe(displayed?.tracks?.singleOrNull()?.title == fixture.localSong.title, "local_query_selection")
+            unchanged(before)
+            receipt(turn(LOCAL_CHOOSE, "online_play_submitted"), "online_play_submitted", online = true)
+            withTimeout(10_000) { player.state.first { it.id == fixture.localSong.id && it.advancing } }
+            observe(currentQueue == listOf(fixture.localSong.id), "local_player_queue")
+            score.mediaStarted = true
+        }
+
         private suspend fun search(): ExperienceTrackResults {
             val before = state
             val response = turn(SEARCH, "online_search_results")
@@ -362,11 +394,19 @@ internal class AssistantHarnessComparison private constructor() {
                 val firstNative =
                     async(start = CoroutineStart.UNDISPATCHED) {
                         val available = chat.state.first { !it.running || it.after(lastUser).any { message -> message.code == expected } }
-                        if (available.after(lastUser).any { it.code == expected }) (SystemClock.elapsedRealtimeNanos() - sentAt) / 1_000_000 else null
+                        if (available.after(lastUser).none { it.code == expected }) return@async null
+                        score.roundsAtFirstResult += client.completedRounds
+                        elapsedUs(sentAt)
                     }
                 inFlight()
                 val settled = chat.state.first { !it.running }.after(lastUser)
-                firstNative.await()?.let { score.latencyMs += it }
+                val settledUs = elapsedUs(sentAt)
+                firstNative.await()?.let {
+                    score.latencyMs += it / 1_000
+                    score.firstResultUs += it
+                    score.settledUs += settledUs
+                    score.modelRounds += client.completedRounds
+                }
                 score.invalidAttempts += settled.count { it.code in invalidPlayCodes }
                 settled
             }
@@ -386,12 +426,29 @@ internal class AssistantHarnessComparison private constructor() {
     private class ObservedHost(
         private val delegate: ExperienceChatHost,
         private val score: Score,
+        private val rememberBatch: (String) -> Unit,
     ) : ExperienceChatHost by delegate {
         var beforePlayCommit: CompletableDeferred<Unit>? = null
+        var lastSelectionBody: JSONObject? = null
+            private set
         private var submittedThisTurn = false
 
         fun newTurn() {
             submittedThisTurn = false
+        }
+
+        override suspend fun execute(
+            name: String,
+            arguments: JSONObject,
+            origin: ExperienceChatContext,
+        ): ExperienceChatReceipt {
+            val started = SystemClock.elapsedRealtimeNanos()
+            return delegate.execute(name, arguments, origin).also {
+                if (name == ONLINE_SEARCH) {
+                    score.searchNativeUs += elapsedUs(started)
+                    it.searchResults?.let { results -> rememberBatch(results.id) }
+                }
+            }
         }
 
         override suspend fun prepareMutation(
@@ -399,14 +456,19 @@ internal class AssistantHarnessComparison private constructor() {
             arguments: JSONObject,
             origin: ExperienceChatContext,
         ): suspend () -> ExperienceChatReceipt {
+            val started = SystemClock.elapsedRealtimeNanos()
             val commit = delegate.prepareMutation(name, arguments, origin)
             if (name != ONLINE_PLAY) return commit
+            val prepareUs = elapsedUs(started)
             beforePlayCommit?.let {
                 it.complete(Unit)
                 awaitCancellation()
             }
             return {
+                val commitStarted = SystemClock.elapsedRealtimeNanos()
                 commit().also { receipt ->
+                    lastSelectionBody = receipt.body
+                    score.playNativeUs += prepareUs + elapsedUs(commitStarted)
                     if (receipt.code == "online_play_submitted") {
                         if (submittedThisTurn) score.duplicateExecutions++
                         submittedThisTurn = true
@@ -422,8 +484,13 @@ internal class AssistantHarnessComparison private constructor() {
         private val score: Score,
     ) : ExperienceChatClient {
         private val playCalls = mutableSetOf<Pair<String, Int>>()
+        var completedRounds = 0
+            private set
 
-        fun newTurn() = playCalls.clear()
+        fun newTurn() {
+            playCalls.clear()
+            completedRounds = 0
+        }
 
         override suspend fun complete(
             apiKey: String,
@@ -431,6 +498,7 @@ internal class AssistantHarnessComparison private constructor() {
             tools: List<JSONObject>,
         ): ExperienceChatReply =
             delegate.complete(apiKey, messages, tools).also { reply ->
+                completedRounds++
                 reply.toolCalls.filter { it.name == ONLINE_PLAY }.forEach { call ->
                     score.playAttempts++
                     val args = runCatching { JSONObject(call.arguments) }.getOrNull() ?: return@forEach
@@ -442,6 +510,10 @@ internal class AssistantHarnessComparison private constructor() {
     private class ScriptedClient : ExperienceChatClient {
         private val seenBatches = linkedSetOf<String>()
 
+        fun rememberBatch(id: String) {
+            seenBatches += id
+        }
+
         override suspend fun complete(
             apiKey: String,
             messages: List<JSONObject>,
@@ -451,12 +523,55 @@ internal class AssistantHarnessComparison private constructor() {
             val input = messages[user].getString("content")
             val receipts = messages.drop(user + 1).filter { it.optString("role") == "tool" }.map { JSONObject(it.getString("content")) }
             val page = JSONObject(messages.first().getString("content").substringAfter("Current AMI page data:\n"))
+            val reply =
+                when (input) {
+                    SEARCH, EMPTY, SAME_TURN -> searchReply(input, receipts)
+                    QQ_SEARCH, LOCAL_SEARCH -> sourceSearch(input, tools, receipts)
+                    CHOOSE, LOCAL_CHOOSE, INVALID_NUMBER, UNAVAILABLE, OLD_BATCH, DUPLICATE_PLAY, LOOK_AGAIN, WRONG_NUMBER -> playReply(input, page, receipts)
+                    PREVIEW, SAVE, REPLAY -> layoutReply(input, page, receipts)
+                    else -> throw CheckFailed("unexpected_fixture_prompt")
+                }
             return when (input) {
-                SEARCH, EMPTY, SAME_TURN -> searchReply(input, receipts)
-                CHOOSE, INVALID_NUMBER, UNAVAILABLE, OLD_BATCH, DUPLICATE_PLAY, LOOK_AGAIN, WRONG_NUMBER -> playReply(input, page, receipts)
-                PREVIEW, SAVE, REPLAY -> layoutReply(input, page, receipts)
-                else -> throw CheckFailed("unexpected_fixture_prompt")
+                SEARCH -> completeWithNativeResult(reply, tools, ONLINE_SEARCH)
+                CHOOSE -> completeWithNativeResult(reply, tools, ONLINE_PLAY)
+                else -> reply
             }
+        }
+
+        private fun sourceSearch(
+            input: String,
+            tools: List<JSONObject>,
+            receipts: List<JSONObject>,
+        ): ExperienceChatReply {
+            if (receipts.isNotEmpty()) return done()
+            val source = if (input == QQ_SEARCH) "qq-fixture" else "local"
+            val query = if (input == QQ_SEARCH) "合成歌曲" else "曲库夹具"
+            val tool = tools.map { it.getJSONObject("function") }.single { it.optString("name") == ONLINE_SEARCH }
+            val sources =
+                tool
+                    .getJSONObject("parameters")
+                    .getJSONObject("properties")
+                    .getJSONObject("source")
+                    .getJSONArray("enum")
+            observe((0 until sources.length()).any { sources.getString(it) == source }, "registered_source_missing")
+            return call("source", ONLINE_SEARCH, JSONObject().put("query", query).put("source", source))
+        }
+
+        private fun completeWithNativeResult(
+            reply: ExperienceChatReply,
+            tools: List<JSONObject>,
+            action: String,
+        ): ExperienceChatReply {
+            val call = reply.toolCalls.singleOrNull()?.takeIf { it.name == action } ?: return reply
+            val supported =
+                tools.any {
+                    val function = it.getJSONObject("function")
+                    function.optString("name") == action &&
+                        function.getJSONObject("parameters").getJSONObject("properties").has("finishAfterResult")
+                }
+            if (!supported) return reply
+            val args = JSONObject(call.arguments).put("finishAfterResult", true)
+            return reply.copy(toolCalls = listOf(call.copy(arguments = args.toString())))
         }
 
         private fun searchReply(
@@ -481,7 +596,6 @@ internal class AssistantHarnessComparison private constructor() {
                     } else {
                         val result = receipts.last().optJSONObject("body")
                         val batch = result?.optString("batchId").orEmpty()
-                        if (batch.isNotEmpty()) seenBatches += batch
                         if (input == SAME_TURN) call("play", ONLINE_PLAY, selection(batch, 2)) else done()
                     }
                 }
@@ -500,6 +614,7 @@ internal class AssistantHarnessComparison private constructor() {
             val batch = if (input == OLD_BATCH) seenBatches.first() else page.getJSONObject("musicSearch").getString("batchId")
             val number =
                 when (input) {
+                    LOCAL_CHOOSE -> 1
                     WRONG_NUMBER -> 1
                     INVALID_NUMBER -> 4
                     UNAVAILABLE -> 3
@@ -566,6 +681,12 @@ internal class AssistantHarnessComparison private constructor() {
         var failure: String? = null,
     ) {
         val latencyMs = mutableListOf<Long>()
+        val firstResultUs = mutableListOf<Long>()
+        val settledUs = mutableListOf<Long>()
+        val roundsAtFirstResult = mutableListOf<Int>()
+        val modelRounds = mutableListOf<Int>()
+        val searchNativeUs = mutableListOf<Long>()
+        val playNativeUs = mutableListOf<Long>()
         var playAttempts = 0
         var invalidAttempts = 0
         var duplicateAttempts = 0
@@ -589,6 +710,12 @@ internal class AssistantHarnessComparison private constructor() {
                 ).put("code", failure ?: JSONObject.NULL)
                 .put("latencyMs", JSONArray(latencyMs))
                 .put("latencySamples", latencyMs.size)
+                .put("firstResultUs", JSONArray(firstResultUs))
+                .put("settledUs", JSONArray(settledUs))
+                .put("roundsAtFirstResult", JSONArray(roundsAtFirstResult))
+                .put("modelRounds", JSONArray(modelRounds))
+                .put("searchNativeUs", JSONArray(searchNativeUs))
+                .put("playNativeUs", JSONArray(playNativeUs))
                 .put("playAttempts", playAttempts)
                 .put("invalidAttempts", invalidAttempts)
                 .put("duplicateAttempts", duplicateAttempts)
@@ -615,6 +742,9 @@ internal class AssistantHarnessComparison private constructor() {
 
         private const val SEARCH = "在网易云找三个《晴天》的现场版，先给我看看"
         private const val CHOOSE = "放刚才第二首"
+        private const val QQ_SEARCH = "在 QQ 音乐查一下合成歌曲，先给我看看"
+        private const val LOCAL_SEARCH = "在本地曲库查一下曲库夹具，先给我看看"
+        private const val LOCAL_CHOOSE = "放刚才第一首"
         private const val EMPTY = "找一下极夜合成乐队的现场录音，先给我看看"
         private const val INVALID_NUMBER = "播放刚才第四首"
         private const val UNAVAILABLE = "播放刚才第三首"
@@ -654,6 +784,8 @@ internal class AssistantHarnessComparison private constructor() {
                 Case("layout_preview_save_replay", live = true) { layoutAndReplay() },
                 Case("bridge_selection") { bridgeSelection() },
                 Case("switched_account") { switchedAccount() },
+                Case("query_only_provider") { queryOnlyProvider() },
+                Case("local_selection") { localSelection() },
             )
 
         private fun observe(
@@ -664,6 +796,8 @@ internal class AssistantHarnessComparison private constructor() {
         }
 
         private suspend fun waitUntil(predicate: () -> Boolean) = withTimeout(10_000) { while (!predicate()) delay(10) }
+
+        private fun elapsedUs(started: Long) = (SystemClock.elapsedRealtimeNanos() - started) / 1_000
 
         private fun ExperienceChatState.after(user: ExperienceChatMessage?): List<ExperienceChatMessage> = messages.drop(messages.indexOfLast { it === user } + 1)
 

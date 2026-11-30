@@ -18,6 +18,8 @@ class LibrarySnapshot private constructor(
     val albums: PersistentList<Album> get() = data.albums
     val songsById: PersistentMap<String, Song> get() = data.songsById
     val albumsByKey: PersistentMap<String, Album> get() = data.albumsByKey
+    internal val localGrantRoots: Set<String> get() = data.index.localGrantRoots
+    internal val hasFileBackedLocalTracks: Boolean get() = data.index.hasFileBackedLocalTracks
     private val recentSongs by lazy {
         data.index.recentSongIds
             .map(songsById::getValue)
@@ -100,6 +102,16 @@ class LibrarySnapshot private constructor(
             }
         return LibrarySearchResult(tracks, matchedAlbums)
     }
+
+    /** Read just enough of the existing song index to fill a bounded track result. */
+    internal fun matchingSongs(query: String): Sequence<Song> {
+        val term = query.trim().lowercase(Locale.ROOT)
+        return songs.asSequence().filter {
+            data.index.songTerms
+                .getValue(it.id)
+                .contains(term)
+        }
+    }
 }
 
 @Immutable
@@ -134,6 +146,14 @@ private class LibraryIndex(
             }
         }
     val songTerms = songs.associate { it.id to "${it.title} ${it.album} ${it.artist}".lowercase(Locale.ROOT) }
+    val localGrantRoots =
+        songs
+            .asSequence()
+            .map(Song::sourceUri)
+            .filter { it.startsWith("content://") }
+            .map { if ("/tree/" in it) it.substringBefore("/document/") else it }
+            .toSet()
+    val hasFileBackedLocalTracks = songs.any { it.sourceUri.startsWith("file://") }
     val albumTerms = albums.associate { it.key to "${it.title} ${it.artist} ${it.songs.joinToString { song -> song.title }}".lowercase(Locale.ROOT) }
     val recentSongIds by lazy { songs.sortedByDescending { it.importedAt }.map { it.id } }
     val recentAlbumKeys by lazy { albums.sortedByDescending { album -> album.songs.maxOf { it.importedAt } }.map { it.key } }

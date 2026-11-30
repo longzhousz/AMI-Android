@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.longzhousz.ami.core.CloudTrack
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.ExperienceCatalog
+import com.longzhousz.ami.core.harness.HarnessKernel
+import com.longzhousz.ami.core.harness.HarnessProvider
 import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.data.DeepSeekExperienceChatClient
 import com.longzhousz.ami.data.ExperienceChatClient
@@ -14,6 +16,8 @@ import com.longzhousz.ami.data.ExperienceStore
 import com.longzhousz.ami.data.LibraryRepository
 import com.longzhousz.ami.data.TranslationClient
 import com.longzhousz.ami.data.TranslationModelCatalog
+import com.longzhousz.ami.data.localHarnessProvider
+import com.longzhousz.ami.data.neteaseHarnessProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -25,10 +29,11 @@ class AmiViewModel internal constructor(
     readExperienceKey: (suspend () -> String?)? = null,
     experienceStore: ExperienceStore? = null,
     experienceTurnRuntime: ExperienceTurnRuntime = builtInExperienceTurnRuntime(),
+    harnessProviders: List<HarnessProvider> = emptyList(),
+    val repository: LibraryRepository = (app as AmiApplication).repository,
 ) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, { repository, models -> TranslationClient(repository, models) })
 
-    val repository = (app as AmiApplication).repository
     val cloud = repository.cloud
     private val _message = MutableStateFlow<String?>(null)
     val message = _message.asStateFlow()
@@ -36,7 +41,8 @@ class AmiViewModel internal constructor(
     val theme = _theme.asStateFlow()
     val playback = PlaybackStateHolder(app, repository, viewModelScope, ::showMessage, clientFactory, catalogFactory)
     val online = OnlineStateHolder(repository, viewModelScope, playback, ::showMessage)
-    val library = LibraryStateHolder(app, repository, viewModelScope, playback, online, ::showMessage, ::restoreSettings)
+    internal val harness = HarnessKernel(listOf(neteaseHarnessProvider(cloud, online::submitCloud), localHarnessProvider(repository, ::submitLocalHarness)) + harnessProviders)
+    val library = LibraryStateHolder(app, repository, viewModelScope, playback, online, harness, ::showMessage, ::restoreSettings)
     private val experienceCatalog = ExperienceCatalog(includeTrackDuration = BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "assistantTest")
     internal val experiences = ExperienceStateHolder(viewModelScope, experienceCatalog, experienceStore ?: ExperienceStore(app))
     internal val experienceRuntime = ExperienceRuntime(this, experienceCatalog, viewModelScope)
@@ -139,6 +145,20 @@ class AmiViewModel internal constructor(
         prepareLocalPlayback()
         playback.act("player.play") { player.play(songs, index) }
     }
+
+    private fun submitLocalHarness(
+        songs: List<Song>,
+        index: Int,
+    ): Boolean =
+        playback.tryAction("player.play") {
+            if (!player.canStartPlayback()) {
+                false
+            } else {
+                prepareLocalPlayback()
+                player.play(songs, index)
+                true
+            }
+        }
 
     internal fun shuffleLocalFavorites(
         songs: List<Song>,

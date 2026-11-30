@@ -1,17 +1,35 @@
 package com.longzhousz.ami.data
 
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.database.DatabaseErrorHandler
+import android.database.sqlite.SQLiteDatabase
+import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.AmiApplication
 import com.longzhousz.ami.AmiViewModel
-import com.longzhousz.ami.ExperienceOnlineMusic
+import com.longzhousz.ami.BridgeFixtureDocumentsProvider
+import com.longzhousz.ami.ExperienceMusicHarness
 import com.longzhousz.ami.OnlinePlaySubmission
+import com.longzhousz.ami.core.CloudTrack
+import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.harness.HarnessCaller
+import com.longzhousz.ami.core.harness.HarnessContext
+import com.longzhousz.ami.core.harness.HarnessKernel
+import com.longzhousz.ami.core.harness.HarnessResult
+import com.longzhousz.ami.core.harness.MusicOperations
+import com.longzhousz.ami.core.harness.MusicSearch
+import com.longzhousz.ami.core.harness.MusicSelection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -25,11 +43,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createTempDirectory
 
 @RunWith(AndroidJUnit4::class)
@@ -42,18 +64,15 @@ class ExperienceOnlineMusicNativeTest {
                 try {
                     fixture.signIn(42)
                     val cloud = fixture.cloud
-                    val assistantSelections = mutableListOf<String>()
-                    val bridgeSelections = mutableListOf<String>()
-                    val assistant =
-                        ExperienceOnlineMusic(cloud) { tracks, index, _ ->
-                            assistantSelections += tracks[index].id
+                    val submittedIds = mutableListOf<String>()
+                    val provider =
+                        neteaseHarnessProvider(cloud) { tracks, index, _ ->
+                            submittedIds += tracks[index].id
                             OnlinePlaySubmission.Submitted
                         }
-                    val bridge =
-                        AgentActions(model.library, model.playback, agentCloud = cloud) { tracks, index, _ ->
-                            bridgeSelections += tracks[index].id
-                            true
-                        }
+                    val kernel = HarnessKernel(listOf(provider))
+                    val assistant = ExperienceMusicHarness(kernel) { cloud.likes.value.session == it }
+                    val bridge = AgentActions(model.library, model.playback, agentCloud = cloud, harness = kernel)
                     val session = cloud.likes.value.session
                     val search = args("晴天")
                     val result = assistant.search(search, session)
@@ -73,9 +92,9 @@ class ExperienceOnlineMusicNativeTest {
                     val prepared = assistant.preparePlay(play, session, batch.id)
                     assertFalse(fixture.queueExists())
                     assertEquals("online_play_submitted", prepared().code)
+                    assertEquals(listOf("102"), submittedIds)
                     assertEquals(AgentProtocol.STATUS_SUCCESS, bridge.execute("online.play", bridgeQueue).status)
-                    assertEquals(listOf("102"), assistantSelections)
-                    assertEquals(assistantSelections, bridgeSelections)
+                    assertEquals(listOf("102", "102"), submittedIds)
                     assertEquals(listOf("102", "102"), fixture.audioReads.toList())
 
                     val priorTrack = cloud.searchForAgent("晴天", session = session).tracks.first()
@@ -111,8 +130,7 @@ class ExperienceOnlineMusicNativeTest {
                     assertEquals("online_stale_results", assistant.preparePlay(play, session, null).invoke().code)
                     assertEquals(List(12) { "102" }, fixture.privilegeReads.toList())
                     assertEquals(setOf("102"), fixture.audioReads.toSet())
-                    assertEquals(listOf("102"), assistantSelections)
-                    assertEquals(assistantSelections, bridgeSelections)
+                    assertEquals(listOf("102", "102"), submittedIds)
                 } finally {
                     withContext(Dispatchers.Main) { owner.clear() }
                 }
@@ -123,7 +141,7 @@ class ExperienceOnlineMusicNativeTest {
         runBlocking {
             Fixture().use { fixture ->
                 fixture.signIn(42)
-                val online = ExperienceOnlineMusic(fixture.cloud) { _, _, _ -> error("No playback was requested") }
+                val online = musicHarness(fixture.cloud) { _, _, _ -> error("No playback was requested") }
                 val session = fixture.cloud.likes.value.session
                 val gate = Gate().also { fixture.slowSearch = it }
                 val first = async { online.search(args("慢"), session) }
@@ -164,7 +182,7 @@ class ExperienceOnlineMusicNativeTest {
             Fixture().use { fixture ->
                 fixture.signIn(42)
                 val cloud = fixture.cloud
-                val online = ExperienceOnlineMusic(cloud) { _, _, _ -> error("Stale account submitted playback") }
+                val online = musicHarness(cloud) { _, _, _ -> error("Stale account submitted playback") }
                 val originalSession = cloud.likes.value.session
                 val batch = checkNotNull(online.search(args("晴天"), originalSession).searchResults)
                 val play = selection(batch.id, 2)
@@ -204,7 +222,7 @@ class ExperienceOnlineMusicNativeTest {
                 val session = fixture.cloud.likes.value.session
                 val selectedIds = mutableListOf<String>()
                 val online =
-                    ExperienceOnlineMusic(fixture.cloud) { tracks, index, _ ->
+                    musicHarness(fixture.cloud) { tracks, index, _ ->
                         selectedIds += tracks[index].id
                         OnlinePlaySubmission.Submitted
                     }
@@ -232,7 +250,7 @@ class ExperienceOnlineMusicNativeTest {
             Fixture().use { fixture ->
                 fixture.signIn(42)
                 val session = fixture.cloud.likes.value.session
-                val online = ExperienceOnlineMusic(fixture.cloud) { _, _, _ -> error("Cancelled action submitted playback") }
+                val online = musicHarness(fixture.cloud) { _, _, _ -> error("Cancelled action submitted playback") }
                 val batch = checkNotNull(online.search(args("晴天"), session).searchResults)
                 val gate = Gate().also { fixture.slowAudio = it }
                 val action = async { online.preparePlay(selection(batch.id, 2), session, batch.id).invoke() }
@@ -255,7 +273,7 @@ class ExperienceOnlineMusicNativeTest {
                 fixture.audio = Audio.Trial
                 val cloud = fixture.cloud
                 val session = cloud.likes.value.session
-                val online = ExperienceOnlineMusic(cloud) { _, _, _ -> error("Stale audio check submitted playback") }
+                val online = musicHarness(cloud) { _, _, _ -> error("Stale audio check submitted playback") }
                 val batch = checkNotNull(online.search(args("晴天"), session).searchResults)
                 val gate = Gate().also { fixture.slowAudio = it }
                 val action = async { online.preparePlay(selection(batch.id, 2), session, batch.id).invoke() }
@@ -272,7 +290,165 @@ class ExperienceOnlineMusicNativeTest {
             }
         }
 
+    @Test fun authenticatedSafRequestsUseTheSameSearchAndNativePlayOperations() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.signIn(42)
+                val owner = ViewModelStore()
+                val model =
+                    withContext(Dispatchers.Main) {
+                        AmiViewModel(
+                            fixture.app,
+                            clientFactory = { repository, models -> TranslationClient(repository, models) },
+                            repository = fixture.repository,
+                        ).also { owner.put("saf-online-actions", it) }
+                    }
+                val folder = File(BridgeFixtureDocumentsProvider.directory(fixture.app), "fixture-${System.nanoTime()}")
+                check(folder.mkdirs())
+                try {
+                    withTimeout(5_000) { model.player.state.first { it.connected } }
+                    val tree = DocumentsContract.buildTreeDocumentUri(BridgeFixtureDocumentsProvider.AUTHORITY, folder.name)
+                    withContext(Dispatchers.Main) {
+                        model.library.setBridgeFolder(tree)
+                        model.setBridgeEnabled(true)
+                    }
+                    val token = withContext(Dispatchers.IO) { model.bridge.newToken() }
+                    val search = args("晴天")
+                    val unauthorized = safRequest(model, folder, "unauthorized", "online.search", "wrong-token", search)
+                    assertEquals(AgentProtocol.STATUS_UNAUTHORIZED, unauthorized.getString("status"))
+                    assertEquals(AgentProtocol.ERROR_INVALID_TOKEN, unauthorized.getString("error"))
+                    val blocked = safRequest(model, folder, "blocked", "online.search", token, search)
+                    assertEquals(AgentProtocol.STATUS_BLOCKED, blocked.getString("status"))
+                    assertEquals(0, fixture.searchReads.get())
+
+                    withContext(Dispatchers.Main) { model.setBridgePermission("agentOnline", true) }
+                    val result = safRequest(model, folder, "search", "online.search", token, search)
+                    assertEquals(AgentProtocol.STATUS_SUCCESS, result.getString("status"))
+                    assertEquals(setOf("request_id", "action", "status", "ok", "created_at", "data"), result.keys().asSequence().toSet())
+                    val rows = result.getJSONObject("data").getJSONArray("tracks")
+                    assertEquals("102", rows.getJSONObject(1).getString("id"))
+                    assertFalse(result.toString().contains(token))
+                    assertEquals(1, fixture.searchReads.get())
+
+                    val queue = JSONObject().put("tracks", rows).put("index", 1)
+                    withContext(Dispatchers.Main) { model.setBridgePermission("agentPlayback", false) }
+                    val forbiddenPlay = safRequest(model, folder, "no-play", "online.play", token, queue)
+                    assertEquals(AgentProtocol.STATUS_BLOCKED, forbiddenPlay.getString("status"))
+                    assertTrue(fixture.audioReads.isEmpty())
+                    withContext(Dispatchers.Main) { model.setBridgePermission("agentPlayback", true) }
+                    val play = safRequest(model, folder, "play", "online.play", token, queue)
+                    assertEquals(AgentProtocol.STATUS_SUCCESS, play.getString("status"))
+                    withTimeout(5_000) { model.player.state.first { it.id == "netease:102" } }
+                    assertEquals(listOf("102"), fixture.audioReads.toList())
+
+                    val duplicate = safRequest(model, folder, "play", "online.play", token, queue)
+                    assertEquals(AgentProtocol.STATUS_DUPLICATE, duplicate.getString("status"))
+                    assertEquals(listOf("102"), fixture.audioReads.toList())
+                } finally {
+                    withContext(Dispatchers.Main) {
+                        model.online.cancelCloudPreparation()
+                        model.player.clear()
+                        owner.clear()
+                    }
+                    folder.deleteRecursively()
+                }
+            }
+        }
+
+    @Test fun revokingOneLocalRootInvalidatesTheMixedBatchAndFiltersTheNextSearch() =
+        runBlocking {
+            val rootA = DocumentsContract.buildTreeDocumentUri("com.longzhousz.ami.test.local-grants", "root-a")
+            val rootB = DocumentsContract.buildTreeDocumentUri("com.longzhousz.ami.test.local-grants", "root-b")
+            val grants = ConcurrentHashMap.newKeySet<Uri>().apply { addAll(listOf(rootA, rootB)) }
+            val revokeOnRootBRead = AtomicBoolean()
+            val trackA = localGrantSong(rootA, "a")
+            val trackB = localGrantSong(rootB, "b")
+            Fixture { uri ->
+                val granted = uri in grants
+                if (uri == rootB && revokeOnRootBRead.compareAndSet(true, false)) grants.remove(rootB)
+                granted
+            }.use { fixture ->
+                val repository = fixture.repository
+                // Root B's persisted grant survives removing its folder from future scans.
+                repository.prefs
+                    .edit()
+                    .putStringSet("roots", setOf(rootA.toString()))
+                    .commit()
+                repository.db.upsert(trackA)
+                repository.db.upsert(trackB)
+                val kernel = HarnessKernel(listOf(localHarnessProvider(repository) { _, _ -> error("Revoked track reached the player") }))
+                val caller = HarnessContext(HarnessCaller.Assistant, "local-grants", 0, isCurrent = { true })
+                val assistant = ExperienceMusicHarness(kernel) { it == caller.account }
+                val arguments = args("本地授权样本").put("source", "local")
+
+                suspend fun search() = (kernel.execute("local", MusicOperations.Search, caller, MusicSearch("本地授权样本")) as HarnessResult.Complete).value.tracks
+
+                val mixed = search()
+                assertEquals(setOf(trackA.id, trackB.id), mixed.map { it.target.id }.toSet())
+                assertTrue(kernel.canReferenceMusic(caller, mixed))
+                val initial = checkNotNull(assistant.search(arguments, caller.account).searchResults)
+                assertEquals(setOf(trackA.title, trackB.title), initial.tracks.map { it.title }.toSet())
+                grants.remove(rootB)
+                assertFalse(kernel.canReferenceMusic(caller, mixed))
+                assertNull(assistant.currentBatch(caller.account))
+                val selection = MusicSelection(mixed, mixed.indexOfFirst { it.target.id == trackB.id })
+                assertTrue(kernel.prepareMusic("local", caller, selection) is HarnessResult.Failed)
+                assertEquals(listOf(trackA.id), search().map { it.target.id })
+
+                grants.add(rootB)
+                revokeOnRootBRead.set(true)
+                val published = assistant.search(arguments, caller.account)
+                assertFalse(revokeOnRootBRead.get())
+                assertEquals(listOf(trackA.title), checkNotNull(published.searchResults).tracks.map { it.title })
+            }
+        }
+
+    private fun localGrantSong(
+        root: Uri,
+        id: String,
+    ) = Song(
+        id = "local-grant-$id",
+        uri = DocumentsContract.buildDocumentUriUsingTree(root, "$id.flac").toString(),
+        folder = "授权夹具",
+        title = "本地授权样本 $id",
+    )
+
+    @Suppress("LongParameterList")
+    private suspend fun safRequest(
+        model: AmiViewModel,
+        folder: File,
+        id: String,
+        action: String,
+        token: String,
+        payload: JSONObject,
+    ): JSONObject =
+        withContext(Dispatchers.IO) {
+            val request = File(folder, "$id.request.json")
+            val result = File(folder, "$id.result.json")
+            result.delete()
+            request.writeText(
+                JSONObject()
+                    .put("request_id", id)
+                    .put("action", action)
+                    .put("token", token)
+                    .put("payload", payload)
+                    .toString(),
+            )
+            withTimeout(5_000) {
+                while (request.exists() || result.length() == 0L) {
+                    model.processBridge()
+                    delay(20)
+                }
+            }
+            JSONObject(result.readText())
+        }
+
     private fun args(query: String) = JSONObject().put("query", query)
+
+    private fun musicHarness(
+        cloud: CloudMusic,
+        submit: (List<CloudTrack>, Int, Long) -> OnlinePlaySubmission,
+    ) = ExperienceMusicHarness(HarnessKernel(listOf(neteaseHarnessProvider(cloud, submit)))) { cloud.likes.value.session == it }
 
     private fun selection(
         batchId: String,
@@ -293,7 +469,9 @@ class ExperienceOnlineMusicNativeTest {
 
     private enum class Audio { Full, Trial, Short, Forbidden }
 
-    private class Fixture : AutoCloseable {
+    private class Fixture(
+        private val checkReadGrant: ((Uri) -> Boolean)? = null,
+    ) : AutoCloseable {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AmiApplication
         private val root = createTempDirectory(app.cacheDir.toPath(), "qa-native-online-").toFile()
         private val context =
@@ -301,10 +479,41 @@ class ExperienceOnlineMusicNativeTest {
                 override fun getNoBackupFilesDir() = root
 
                 override fun getCacheDir() = root
+
+                override fun getFilesDir() = root
+
+                override fun getDatabasePath(name: String) = File(root, name)
+
+                override fun openOrCreateDatabase(
+                    name: String,
+                    mode: Int,
+                    factory: SQLiteDatabase.CursorFactory?,
+                    errorHandler: DatabaseErrorHandler?,
+                ) = app.openOrCreateDatabase(getDatabasePath(name).path, mode, factory, errorHandler)
+
+                override fun getSharedPreferences(
+                    name: String,
+                    mode: Int,
+                ) = app.getSharedPreferences("${root.name}-$name", mode)
+
+                override fun checkUriPermission(
+                    uri: Uri,
+                    pid: Int,
+                    uid: Int,
+                    modeFlags: Int,
+                ): Int =
+                    when (checkReadGrant?.invoke(uri)) {
+                        true -> PackageManager.PERMISSION_GRANTED
+                        false -> PackageManager.PERMISSION_DENIED
+                        null -> super.checkUriPermission(uri, pid, uid, modeFlags)
+                    }
             }
         private val cache = OnlineAudioCache(context)
         private val web = NeteaseTransport(webForm = { it }, open = { FixtureConnection(it) })
         val cloud = CloudMusic(context, direct = true, web, cache)
+        private val repositoryHolder = lazy { LibraryRepository(context) { cloud } }
+        val repository by repositoryHolder
+        val searchReads = AtomicInteger()
         val privilegeReads = CopyOnWriteArrayList<String>()
         val audioReads = CopyOnWriteArrayList<String>()
 
@@ -327,6 +536,11 @@ class ExperienceOnlineMusicNativeTest {
         fun savedQueue() = context.noBackupFilesDir.resolve("netease-queue.json").readText()
 
         override fun close() {
+            if (repositoryHolder.isInitialized()) {
+                repository.scope.cancel()
+                repository.db.close()
+                app.deleteSharedPreferences("${root.name}-ami")
+            }
             cache.close()
             root.deleteRecursively()
         }
@@ -343,6 +557,7 @@ class ExperienceOnlineMusicNativeTest {
             .put("privilege", JSONObject().put("st", if (id == 103) -200 else 0))
 
         private fun search(query: String): JSONObject {
+            searchReads.incrementAndGet()
             if (query == "慢") slowSearch?.waitForRelease()
             val tracks =
                 when (query) {

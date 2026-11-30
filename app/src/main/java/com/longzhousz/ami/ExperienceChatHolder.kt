@@ -84,6 +84,7 @@ internal data class ExperienceChatTool(
     val description: String,
     val parameters: JSONObject,
     val mutation: Boolean = false,
+    val terminalReceipt: String? = null,
 )
 
 internal data class ExperienceChatReceipt(
@@ -238,6 +239,8 @@ internal class ExperienceChatHolder(
                 return result
             }
 
+            override fun canFinishAfterTools(): Boolean = turn.finishAfterTools
+
             override fun finish(content: String?) {
                 finishTurn(turn, content)
             }
@@ -271,7 +274,10 @@ internal class ExperienceChatHolder(
         if (request == MAX_MODEL_REQUESTS || reply.toolCalls.size > MAX_TOOL_CALLS - turn.callCount) limitReached()
         if ((reply.content?.length ?: 0) > MAX_REPLY_CHARS) limitReached()
         if (reply.toolCalls.any { it.name == ONLINE_SEARCH }) turn.searchedOnline = true
+        turn.standaloneTool = !turn.hadNonSkillTool && reply.toolCalls.size == 1
+        turn.hadNonSkillTool = turn.hadNonSkillTool || reply.toolCalls.any { it.name != LOAD_SKILL }
         turn.callCount += reply.toolCalls.size
+        turn.finishAfterTools = false
         turn.messages += reply.asAssistantMessage()
     }
 
@@ -280,7 +286,10 @@ internal class ExperienceChatHolder(
         call: ExperienceChatCall,
     ): String {
         val tool = turn.tools[call.name]
-        val arguments = tool?.let { parseArguments(call.arguments) }
+        val terminalReceipt = tool?.terminalReceipt
+        val parsed = tool?.let { parseArguments(call.arguments) }
+        val finishAfterResult = if (terminalReceipt != null) parsed?.remove(FINISH_AFTER_RESULT) else null
+        val arguments = parsed?.takeIf { finishAfterResult == null || finishAfterResult is Boolean }
         val signature = CallSignature(call.name, arguments?.structuralValue() ?: call.arguments)
         turn.callsById[call.id]?.let { previous ->
             if (previous.signature == signature) return previous.result
@@ -294,6 +303,8 @@ internal class ExperienceChatHolder(
                 tool.mutation -> turn.mutations.getOrPut(signature) { runMutation(turn, tool.name, arguments).payload() }
                 else -> runRead(turn, tool.name, arguments).payload()
             }
+        turn.finishAfterTools =
+            finishAfterResult == true && turn.standaloneTool && turn.receipts.singleOrNull()?.optString("code") == terminalReceipt
         turn.callsById[call.id] = CallResult(signature, result)
         return result
     }
@@ -363,7 +374,15 @@ internal class ExperienceChatHolder(
             }
         } else {
             if (name == ONLINE_PLAY) turn.onlineReceipt = true
-            append(ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", receipt.code))
+            val detail = if (receipt.code == MUSIC_SOURCE_CANNOT_PLAY) receipt.selectionLabel() else ""
+            append(
+                ExperienceChatMessage(
+                    ExperienceChatMessageKind.RECEIPT,
+                    detail,
+                    receipt.code,
+                    accountSession = turn.origin.accountSession.takeIf { detail.isNotEmpty() },
+                ),
+            )
         }
     }
 
@@ -450,6 +469,9 @@ internal class ExperienceChatHolder(
         val receipts = mutableListOf<JSONObject>()
         var onlineReceipt = false
         var searchedOnline = false
+        var standaloneTool = false
+        var hadNonSkillTool = false
+        var finishAfterTools = false
         private var attemptedOnlinePlay = false
         private val requestedTrack = explicitOnlineTrackNumber(input)
         private val readOnlyPreview = requestsReadOnlyPreview(input)
@@ -538,13 +560,15 @@ internal class ExperienceChatHolder(
             Use the user's wording or the catalog default for its label. Append when no position is requested, or use beforeId or afterId from the current editable order.
             Use edit_layout for adding, moving, or binding a button. Leave the bound action for the user's future tap. Ask only if a missing decision affects the requested result.
             Use playback_action only when the user explicitly wants playback to change now. Use preview=true for requests to preview a layout.
-            For NetEase search and candidate playback, use online_search and online_play. Search and preview leave the playlist and player untouched.
+            For music search and candidate playback, use the available online_search and online_play tools. Search and preview leave the playlist and player untouched.
+            The musicSources data lists available sources by id and label. Use source when the user names one. If that source is unavailable, explain or ask before using another source.
             Use online_play only on a later turn when the user explicitly asks to play a previously shown result. Read musicSearch in the current page data and use its batchId and the exact displayed, one-based number.
-            AMI verifies the explicit ordinal in the user's request. If they ask by song name or the selection is unclear, ask which displayed number to play.
+            AMI verifies the explicit ordinal in the user's request. A reply such as "第二首" selects that displayed item. If they ask by song name or the selection is unclear, ask which displayed number to play.
             If they ask to play a previously shown number and musicSearch is null, call online_play with the number and omit batchId to show the native reason.
             A request to see results first never authorizes playback. If a candidate is stale, unavailable or out of range, do not attempt another action or pick a substitute. Do not retry a play request in the same turn.
             online_play_submitted means AMI accepted the request. Do not claim the track started. AMI renders native search results and online receipts directly.
-            Detailed workflows can be read on demand with load_skill. find-and-play-music covers NetEase searches and selecting a displayed track. edit-layout covers layout edits, actions, preview and saving.
+            Set finishAfterResult=true only when this single music operation fully satisfies the current request and native results suffice. Omit it when the user asks for additional actions or an answer that requires the tool result.
+            Detailed workflows can be read on demand with load_skill. find-and-play-music covers searches and selecting a displayed track. edit-layout covers layout edits, actions, preview and saving.
             When preview or dirty is true, a confirmation like "let's keep it like this" or "use this layout from now on" is a request to save the current layout.
             Save or switch using manage_experience and the latest revision. For save, use a name supplied by the user, or omit name if activeExperienceName is set.
             If activeExperienceName is null and the user has not supplied a name, ask what to call it and point to the "保存布局" button. Never invent a name.
@@ -585,6 +609,12 @@ internal class ExperienceChatHolder(
                     body.optJSONArray(key)?.let { put(key, instanceReferences(it)) }
                 }
             }
+
+        fun ExperienceChatReceipt.selectionLabel(): String {
+            val number = body.optInt("number").takeIf { it > 0 } ?: return ""
+            val details = listOf("title", "artist", "album").mapNotNull { (body.opt(it) as? String)?.takeIf(String::isNotBlank) }
+            return "$number. ${details.joinToString(" · ")}"
+        }
 
         fun instanceReferences(instances: JSONArray): JSONArray =
             JSONArray().apply {

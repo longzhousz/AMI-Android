@@ -118,11 +118,16 @@ class PlayerConnection(
         radio: Boolean = false,
     ) = playQueue(songs, index, radio, null)
 
-    internal fun canStartShuffle(): Boolean =
+    internal fun canStartPlayback(): Boolean =
         controller?.let {
             it.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) &&
                 it.isCommandAvailable(Player.COMMAND_PREPARE) &&
-                it.isCommandAvailable(Player.COMMAND_PLAY_PAUSE) &&
+                it.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)
+        } == true
+
+    internal fun canStartShuffle(): Boolean =
+        controller?.let {
+            canStartPlayback() &&
                 it.isCommandAvailable(Player.COMMAND_SET_SHUFFLE_MODE) &&
                 it.isCommandAvailable(Player.COMMAND_SET_REPEAT_MODE)
         } == true

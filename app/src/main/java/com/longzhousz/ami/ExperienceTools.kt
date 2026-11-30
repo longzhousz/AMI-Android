@@ -1,5 +1,9 @@
 package com.longzhousz.ami
 
+import com.longzhousz.ami.core.harness.HarnessCapability
+import com.longzhousz.ami.core.harness.HarnessEffect
+import com.longzhousz.ami.core.harness.HarnessKey
+import com.longzhousz.ami.core.harness.MusicOperations
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -10,10 +14,11 @@ internal const val ONLINE_STALE_RESULTS = "online_stale_results"
 internal const val ONLINE_PLAY_ALREADY_DECIDED = "online_play_already_decided"
 internal const val ONLINE_PLAY_INTENT_REQUIRED = "online_play_intent_required"
 internal const val ONLINE_PLAY_NUMBER_MISMATCH = "online_play_number_mismatch"
+internal const val FINISH_AFTER_RESULT = "finishAfterResult"
 internal const val LOAD_SKILL = "load_skill"
 internal val experienceSkillIds = listOf("find-and-play-music", "edit-layout")
 
-internal val experienceTools =
+internal val layoutExperienceTools =
     listOf(
         ExperienceChatTool(
             "get_capabilities",
@@ -25,18 +30,6 @@ internal val experienceTools =
             "查看当前显示的 instances、有序的 editableInstances 和 shell、各来源的可见性 sources、当前选中实例、访问轮次和布局修订。" +
                 "曲库首次有效编辑进入自定义显示。native_browse 表示从普通曲库入口进入的只读内容视图。",
             objectSchema(),
-        ),
-        ExperienceChatTool(
-            ONLINE_SEARCH,
-            "在当前网易云账号全站查歌并原样展示原生候选。query 为关键词，limit 为 1 到 10，省略时显示 3 项。查询保持当前播放。",
-            objectSchema(mapOf("query" to type("string"), "limit" to type("integer")), "query"),
-        ),
-        ExperienceChatTool(
-            ONLINE_PLAY,
-            "仅在当前用户轮明确要求按序号播放已展示的曲目时调用。用 musicSearch 的 batchId 和用户指定的 1 开始序号 number。" +
-                "没有当前批次时可省略 batchId 查看原因。无法播放指定项时停止。",
-            objectSchema(mapOf("batchId" to type("string"), "number" to type("integer")), "number"),
-            mutation = true,
         ),
         ExperienceChatTool(
             LOAD_SKILL,
@@ -89,6 +82,54 @@ internal val experienceTools =
             mutation = true,
         ),
     )
+
+internal fun musicSearchTool(sources: List<String> = emptyList()) = MusicOperations.Search.musicTool("online_search_results", sources)
+
+internal fun musicPlayTool() = MusicOperations.PreparePlay.musicTool("online_play_submitted")
+
+internal fun HarnessCapability.nativeToolName(): String? {
+    val model = key.modelTool ?: return null
+    // Generic read actions are cancellable; playback and writes have explicit native commit boundaries.
+    if (key.effect != HarnessEffect.Read || key.modelBinding == null) return null
+    return "native_${providerId.length}_${providerId}_${model.name}".takeIf { it.length <= 64 && TOOL_NAME.matches(it) }
+}
+
+internal fun HarnessCapability.nativeTool(): ExperienceChatTool? {
+    val name = nativeToolName() ?: return null
+    val model = checkNotNull(key.modelTool)
+    return ExperienceChatTool(name, "$providerLabel. ${model.description}", model.parameters)
+}
+
+private val TOOL_NAME = Regex("[a-zA-Z0-9_-]+")
+
+private fun HarnessKey<*, *>.musicTool(
+    receipt: String,
+    sources: List<String> = emptyList(),
+): ExperienceChatTool {
+    val model = checkNotNull(modelTool)
+    val parameters =
+        JSONObject(
+            model.parameters,
+            model.parameters
+                .keys()
+                .asSequence()
+                .toList()
+                .toTypedArray(),
+        )
+    val originalProperties = parameters.getJSONObject("properties")
+    val properties =
+        JSONObject(
+            originalProperties,
+            originalProperties
+                .keys()
+                .asSequence()
+                .toList()
+                .toTypedArray(),
+        )
+    properties.put(FINISH_AFTER_RESULT, type("boolean"))
+    if (sources.isNotEmpty()) properties.put("source", choices(*sources.toTypedArray()))
+    return ExperienceChatTool(model.name, model.description, parameters.put("properties", properties), effect != HarnessEffect.Read, receipt)
+}
 
 private fun editOperationSchema() =
     objectSchema(

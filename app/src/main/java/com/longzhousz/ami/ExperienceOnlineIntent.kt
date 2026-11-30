@@ -6,6 +6,7 @@ private val chineseTrackRequest =
             """(?:(?:刚才|刚刚|上次|最新|最早|前面)\s*)?(?:(?:这|那|上一)?(?:一)?批(?:结果)?(?:里|中)?(?:的)?|结果|的)?\s*""" +
             """第\s*([0-9]{1,4}|[一二两三四五六七八九十]{1,3})\s*(?:首|项|个|条)(?:[，,]?\s*只播一次)?[。.!！?？\s吧吗]*$""",
     )
+private val chineseTrackSelection = Regex("""^第\s*([0-9]{1,4}|[一二两三四五六七八九十]{1,3})\s*(?:首|项|个|条)[。.!！\s]*$""")
 private val englishTrackRequest =
     Regex(
         """^(?:please\s+)?play\s+(?:the\s+)?([0-9]{1,4}|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)""" +
@@ -18,7 +19,7 @@ private val readOnlyPhrases = listOf("先看看", "先给我看", "先让我看"
 
 internal fun explicitOnlineTrackNumber(input: String): Int? {
     if (input.length > 128) return null
-    chineseTrackRequest.matchEntire(input)?.groupValues?.get(1)?.let { number ->
+    (chineseTrackRequest.matchEntire(input) ?: chineseTrackSelection.matchEntire(input))?.groupValues?.get(1)?.let { number ->
         return number.toIntOrNull() ?: chineseTrackNumber(number.replace('两', '二'))
     }
     val ordinal =

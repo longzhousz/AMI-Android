@@ -11,6 +11,8 @@ internal interface ExperienceTurnExchange {
 
     suspend fun execute(call: ExperienceChatCall): String
 
+    fun canFinishAfterTools(): Boolean = false
+
     fun finish(content: String?)
 }
 
@@ -27,6 +29,10 @@ internal object KotlinExperienceTurnRuntime : ExperienceTurnRuntime {
                 return
             }
             for (call in reply.toolCalls) exchange.execute(call)
+            if (exchange.canFinishAfterTools()) {
+                exchange.finish(null)
+                return
+            }
         }
     }
 }

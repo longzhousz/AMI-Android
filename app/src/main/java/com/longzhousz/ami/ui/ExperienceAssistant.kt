@@ -381,7 +381,8 @@ private fun AssistantMessage(
         }
 
         ExperienceChatMessageKind.RECEIPT, ExperienceChatMessageKind.STATUS -> {
-            Text(text, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val receipt = message.text.takeIf { code != null && it.isNotBlank() }?.let { "$text\n$it" } ?: text
+            Text(receipt, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -392,6 +393,7 @@ private fun AssistantSearchResults(results: ExperienceTrackResults) {
         Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("experience-search-results"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        results.sourceLabel?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         results.tracks.forEachIndexed { index, track ->
             Column(
                 Modifier.fillMaxWidth().testTag("experience-search-result-${index + 1}").semantics(mergeDescendants = true) {},
@@ -705,6 +707,8 @@ internal fun experienceStatus(code: String): Int =
         "netease_sign_in" -> R.string.experience_netease_sign_in
         "netease_unsupported" -> R.string.experience_netease_unsupported
         "online_search_empty" -> R.string.experience_search_empty
+        "music_source_unavailable" -> R.string.experience_search_source_unavailable
+        "music_source_cannot_play" -> R.string.experience_search_source_cannot_play
         "online_login_required" -> R.string.experience_netease_sign_in
         ONLINE_STALE_ACCOUNT -> R.string.experience_search_account_changed
         ONLINE_STALE_RESULTS -> R.string.experience_search_stale

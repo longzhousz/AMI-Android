@@ -2,10 +2,9 @@ package com.longzhousz.ami
 
 import android.app.Application
 import android.net.Uri
-import androidx.annotation.MainThread
-import com.longzhousz.ami.core.CloudTrack
 import com.longzhousz.ami.core.ErrorCode
 import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.harness.HarnessKernel
 import com.longzhousz.ami.data.AgentActions
 import com.longzhousz.ami.data.AgentBridge
 import com.longzhousz.ami.data.AgentProtocol
@@ -34,6 +33,7 @@ class LibraryStateHolder internal constructor(
     private val scope: CoroutineScope,
     private val playback: PlaybackStateHolder,
     private val online: OnlineStateHolder,
+    private val harness: HarnessKernel,
     private val message: (String?) -> Unit,
     private val restoreSettings: (Map<String, String>) -> Unit,
 ) {
@@ -165,7 +165,7 @@ class LibraryStateHolder internal constructor(
         persistAction("library.remove") { repository.remove(song) }
     }
 
-    internal val agentActions by lazy { AgentActions(this, playback) }
+    internal val agentActions by lazy { AgentActions(this, playback, harness = harness) }
 
     suspend fun processBridge() = bridge.process { action, payload -> agentActions.execute(action, payload) }
 
@@ -256,13 +256,6 @@ class LibraryStateHolder internal constructor(
     internal fun cancelBridgeTranslation() = playback.cancelTranslation()
 
     internal fun bridgeRequests() = bridge.requestInfo()
-
-    @MainThread
-    internal fun playBridgeCloud(
-        tracks: List<CloudTrack>,
-        index: Int,
-        session: Long,
-    ): Boolean = online.submitCloud(tracks, index, session) == OnlinePlaySubmission.Submitted
 
     internal suspend fun clearBridgePending(): AgentBridge.ActionResult {
         withContext(Dispatchers.IO) { repository.listeningStats.clear() }
