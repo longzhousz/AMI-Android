@@ -81,3 +81,35 @@
 ### Next Steps
 
 - 按审计结论决定是否补齐 workspace 索引和 docs 入口。
+
+
+## Session 4: AMI 助手跨轮选歌与 0.5.5-test
+<!-- trellis-session: v=2 fp=42e6fe11d10fbb0f -->
+
+**Date**: 2026-11-30
+**Task**: AMI 助手跨轮选歌与 0.5.5-test
+**Branch**: `codex/ai-native-library-modularity`
+
+### Summary
+
+完成网易云原生候选和跨轮序号播放。两套运行时共用原生工具及回归夹具，交付版保留 Kotlin。
+
+### Main Changes
+
+- 签名独立包 0.5.5-test / 63 已在专用模拟器覆盖更新测试版，原版安装信息一致。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `530a0a9` | Add native music selection and assistant runtime comparison |
+| `18ceffd` | Keep visible music candidates after a cancelled search |
+| `a392760` | Record AssistantTest 0.5.5 harness verification |
+
+### Testing
+
+- [OK] 196 项 JVM、23 项 Android 定向回归通过。Kotlin 与 ADK 各通过 14 项离线和 6 项 DeepSeek 场景。
+
+### Status
+
+[OK] **Completed**
