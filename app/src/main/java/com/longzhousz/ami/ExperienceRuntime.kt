@@ -1,5 +1,6 @@
 package com.longzhousz.ami
 
+import android.app.Application
 import androidx.annotation.MainThread
 import com.longzhousz.ami.core.experience.ExperienceCatalog
 import com.longzhousz.ami.core.experience.ExperienceComponent
@@ -11,10 +12,14 @@ import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.experience.ExperiencePageProjection
 import com.longzhousz.ami.core.experience.hasOnlyExperienceFields
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -33,6 +38,7 @@ internal class ExperienceRuntime(
 ) : ExperienceChatHost {
     private val store get() = model.experiences
     private val music = ExperienceMusic(model)
+    private val onlineMusic = ExperienceOnlineMusic(model.cloud, model.online::submitCloud)
     private val pageSession = ExperiencePageSession(catalog)
     private val _management = MutableStateFlow(ExperienceManagementState())
     val management = _management.asStateFlow()
@@ -74,18 +80,29 @@ internal class ExperienceRuntime(
 
     override fun hasUnsavedChanges(): Boolean = store.state.value.hasUnsavedChanges
 
+    override val accountSessions =
+        model.cloud.likes
+            .map { it.session }
+            .distinctUntilChanged()
+
+    override fun isAccountCurrent(session: Long): Boolean = model.cloud.likes.value.session == session
+
     private fun origin(
         info: JSONObject,
         selectedInstanceId: String? = null,
-    ): ExperienceChatContext =
-        ExperienceChatContext(
+    ): ExperienceChatContext {
+        val session = model.cloud.likes.value.session
+        val search = onlineMusic.currentBatch(session)
+        return ExperienceChatContext(
             pageSession.visit,
-            model.cloud.likes.value.session,
-            info,
+            session,
+            info.put("musicSearch", search?.toToolJson() ?: JSONObject.NULL),
             playbackRevision = model.player.mediaRevision,
             lyricLineStart = music.lineAtRequest(),
             selectedInstanceId = selectedInstanceId,
+            searchBatchId = search?.id,
         )
+    }
 
     override val tools = experienceTools
 
@@ -94,6 +111,8 @@ internal class ExperienceRuntime(
         arguments: JSONObject,
         origin: ExperienceChatContext,
     ): ExperienceChatReceipt {
+        if (name == ONLINE_SEARCH) return onlineMusic.search(arguments, origin.accountSession)
+        if (name == LOAD_SKILL) return loadSkill(arguments)
         if (!current(origin)) return ExperienceChatReceipt("stale_page")
         return when (name) {
             "get_capabilities" -> capabilities(arguments)
@@ -110,12 +129,28 @@ internal class ExperienceRuntime(
         arguments: JSONObject,
         origin: ExperienceChatContext,
     ): suspend () -> ExperienceChatReceipt {
+        if (name == ONLINE_PLAY) return onlineMusic.preparePlay(arguments, origin.accountSession, origin.searchBatchId)
         if (name != "playback_action" || arguments.length() != 1 || arguments.opt("action") != SHUFFLE_LOCAL_FAVORITES) {
             return super.prepareMutation(name, arguments, origin)
         }
         if (!current(origin)) return { ExperienceChatReceipt("stale_page") }
         val commit = music.prepareShuffle { current(origin) }
         return { if (current(origin)) commit() else ExperienceChatReceipt("stale_page") }
+    }
+
+    private suspend fun loadSkill(arguments: JSONObject): ExperienceChatReceipt {
+        val name = arguments.opt("name") as? String ?: return invalidArguments()
+        if (!arguments.hasOnlyExperienceFields("name") || name !in experienceSkillIds) return invalidArguments()
+        val contents =
+            withContext(Dispatchers.IO) {
+                model
+                    .getApplication<Application>()
+                    .assets
+                    .open("assistant-skills/$name/SKILL.md")
+                    .bufferedReader()
+                    .use { it.readText() }
+            }
+        return ExperienceChatReceipt("skill_loaded", JSONObject().put("name", name).put("instructions", contents))
     }
 
     fun onButton(

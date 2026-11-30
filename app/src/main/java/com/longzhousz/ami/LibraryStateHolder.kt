@@ -2,6 +2,8 @@ package com.longzhousz.ami
 
 import android.app.Application
 import android.net.Uri
+import androidx.annotation.MainThread
+import com.longzhousz.ami.core.CloudTrack
 import com.longzhousz.ami.core.ErrorCode
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.data.AgentActions
@@ -249,16 +251,18 @@ class LibraryStateHolder internal constructor(
 
     internal fun refreshBridgeCloudLikes() = online.refreshCloudLikes(true)
 
-    internal fun cancelBridgeCloudPreparation() = online.cancelCloudPreparation()
+    internal suspend fun cancelBridgeCloudPreparation() = withContext(Dispatchers.Main.immediate) { online.cancelCloudPreparation() }
 
     internal fun cancelBridgeTranslation() = playback.cancelTranslation()
 
     internal fun bridgeRequests() = bridge.requestInfo()
 
+    @MainThread
     internal fun playBridgeCloud(
-        tracks: List<com.longzhousz.ami.core.CloudTrack>,
+        tracks: List<CloudTrack>,
         index: Int,
-    ) = online.playCloud(tracks, index)
+        session: Long,
+    ): Boolean = online.submitCloud(tracks, index, session) == OnlinePlaySubmission.Submitted
 
     internal suspend fun clearBridgePending(): AgentBridge.ActionResult {
         withContext(Dispatchers.IO) { repository.listeningStats.clear() }

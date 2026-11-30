@@ -24,11 +24,14 @@ data class ImportState(
     val errors: List<String> = emptyList(),
 )
 
-class LibraryRepository(
+class LibraryRepository internal constructor(
     val context: Context,
+    cloudFactory: (Context) -> CloudMusic,
 ) {
+    constructor(context: Context) : this(context, { CloudMusic(it) })
+
     internal val onlineCache by lazy { OnlineAudioCache(context, budget = { audioCacheLimit.value }) }
-    private val cloudHolder = lazy { CloudMusic(context) }
+    private val cloudHolder = lazy { cloudFactory(context) }
     val cloud by cloudHolder
 
     fun trimCloud() {

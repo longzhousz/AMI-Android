@@ -66,10 +66,7 @@ import kotlinx.coroutines.withContext
     val login =
         rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == Activity.RESULT_OK) {
-                model.cancelCloudPreparation()
-                if (model.findSong(model.player.state.value.id)?.isCloudSong() == true) model.player.pause()
-                model.resetOnlineLibrary()
-                model.refreshOnlineLibrary()
+                model.online.onNeteaseLogin()
             }
         }
     return { login.launch(Intent(context, NeteaseLoginActivity::class.java)) }

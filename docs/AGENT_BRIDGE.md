@@ -68,6 +68,8 @@ AMI 是 agent-music-interface。Agent 通过用户显式授权的 SAF 交换文�
 
 `online.search` 使用 `query` 和可选 `offset`；`online.discover` 使用 `kind`（`fm` 或 `daily`）。两者返回可播放状态与元数据，调用 `online.play` 时传回 `tracks` 和 `index`。`online.library.refresh`、`online.likes.refresh` 和 `online.prepare.cancel` 分别刷新在线曲库、刷新红心和取消正在准备的在线队列。
 
+应用内助手与 Bridge 共用网易云查询和原生队列提交路径。Bridge 继续在交换目录核对令牌和动作权限。应用内助手根据本机账号验证候选批次与序号。两种调用均以播放器状态确认实际起播。
+
 `online.library.read` 返回当前账号的收藏专辑与自建歌单 `collections`，以及「我喜欢的音乐」`liked`；每项含 `id`、`title`、`kind` 和 `count`，专辑另含 `artist`，不返回封面或音源 URL。`online.tracks.read` 使用 `id`、`kind`（`album`、`created`、`liked`，也可用 `playlist`）和可选 `offset`，按每页 30 首返回与搜索、发现相同的 `tracks`、`nextOffset` 和 `more`；取得后可直接传给 `online.play`。`online.likes.read` 仍返回红心歌曲 ID 与同步状态；需要歌曲资料时读取 `liked.id` 对应的歌单。
 
 ### 歌词、曲库、缓存与统计

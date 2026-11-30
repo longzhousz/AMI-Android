@@ -9,7 +9,11 @@ import com.longzhousz.ami.data.ExperienceChatCode
 import com.longzhousz.ami.data.ExperienceChatReply
 import com.longzhousz.ami.data.ExperienceStore
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -22,6 +26,189 @@ import org.junit.Test
 import java.io.IOException
 
 class ExperienceChatHolderTest {
+    @Test
+    fun searchPresentsNativeOrderAndOnlyALaterTurnMaySubmitOneSelection() =
+        runBlocking {
+            val rows = listOf("合成现场甲", "合成现场乙", "合成现场丙").map { ExperienceTrackRow("晴天", it, "测试专辑", true) }
+            val results = ExperienceTrackResults("batch-two", rows)
+            val writes = mutableListOf<Int>()
+            val host =
+                object : TestHost({ name, arguments, from ->
+                    when (name) {
+                        ONLINE_SEARCH -> {
+                            ExperienceChatReceipt("online_search_results", results.toToolJson(), results)
+                        }
+
+                        ONLINE_PLAY -> {
+                            assertEquals(results.id, from.searchBatchId)
+                            writes += arguments.getInt("number")
+                            ExperienceChatReceipt("online_play_submitted")
+                        }
+
+                        else -> {
+                            error("Unexpected native operation")
+                        }
+                    }
+                }) {
+                    override val tools = experienceTools
+                }
+            host.origin = host.origin.copy(searchBatchId = "earlier-batch")
+            val pick = """{"batchId":"batch-two","number":2}"""
+            val model =
+                ScriptedClient(
+                    calls(
+                        call("early", ONLINE_PLAY, """{"batchId":"earlier-batch","number":1}"""),
+                        call("search", ONLINE_SEARCH, """{"query":"晴天 现场","limit":3}"""),
+                    ),
+                    ExperienceChatReply("我已经开始播放了。"),
+                    calls(
+                        call("preview-legacy", "playback_action", """{"action":"shuffle_local_favorites"}"""),
+                        call("preview-online", ONLINE_PLAY, pick),
+                    ),
+                    ExperienceChatReply("已播放。"),
+                    calls(call("wrong-number", ONLINE_PLAY, """{"batchId":"batch-two","number":1}""")),
+                    ExperienceChatReply("已播放。"),
+                    calls(
+                        call("pick", ONLINE_PLAY, pick),
+                        call("duplicate", ONLINE_PLAY, pick),
+                        call("other", ONLINE_PLAY, """{"batchId":"batch-two","number":1}"""),
+                        call("fallback", "playback_action", """{"action":"shuffle_local_favorites"}"""),
+                    ),
+                    ExperienceChatReply("第二首已开始播放。"),
+                )
+            val holder = ExperienceChatHolder(this, model, { "fixture-key" }, host)
+            holder.send("在网易云找三个《晴天》的现场版，先给我看看")
+            holder.awaitIdle()
+            assertTrue(writes.isEmpty())
+            assertEquals(
+                results,
+                holder.state.value.messages
+                    .last()
+                    .searchResults,
+            )
+            assertFalse(
+                holder.state.value.messages
+                    .any { it.code == ExperienceChatCode.NO_OPERATION },
+            )
+
+            host.origin = host.origin.copy(searchBatchId = results.id, info = JSONObject().put("musicSearch", results.toToolJson()))
+            holder.send("先给我看看")
+            holder.awaitIdle()
+            assertTrue(writes.isEmpty())
+            assertEquals(2, holder.receiptCodes().count { it == ONLINE_PLAY_INTENT_REQUIRED })
+            holder.send("放刚才第二首")
+            holder.awaitIdle()
+            assertTrue(writes.isEmpty())
+            assertEquals(ONLINE_PLAY_NUMBER_MISMATCH, holder.receiptCodes().last())
+
+            holder.send("放刚才第二首")
+            holder.awaitIdle()
+            assertEquals(listOf(2), writes)
+            assertEquals(1, holder.receiptCodes().count { it == "online_play_submitted" })
+            assertFalse(
+                holder.state.value.messages
+                    .any { it.text.contains("已开始播放") },
+            )
+            assertTrue(
+                model.requests[6]
+                    .first()
+                    .getString("content")
+                    .contains("合成现场乙"),
+            )
+        }
+
+    @Test
+    fun emptySearchNoticeAppearsOncePerUserTurnEvenWhenTheModelRetries() =
+        runBlocking {
+            val emptyCode = "online_search_empty"
+            val queries = mutableListOf<String>()
+            val host =
+                object : TestHost({ name, arguments, _ ->
+                    assertEquals(ONLINE_SEARCH, name)
+                    queries += arguments.getString("query")
+                    ExperienceChatReceipt(emptyCode)
+                }) {
+                    override val tools = experienceTools
+                }
+            val model =
+                ScriptedClient(
+                    calls(call("search", ONLINE_SEARCH, """{"query":"合成乐队 现场"}""")),
+                    calls(call("retry", ONLINE_SEARCH, """{"query":"合成乐队"}""")),
+                    ExperienceChatReply("没有找到。"),
+                    calls(call("later", ONLINE_SEARCH, """{"query":"另一个合成乐队"}""")),
+                    ExperienceChatReply("没有找到。"),
+                )
+            val holder = ExperienceChatHolder(this, model, { "fixture-key" }, host)
+            holder.send("先找合成乐队的现场，再试只搜乐队名")
+            holder.awaitIdle()
+            assertEquals(listOf(emptyCode), holder.receiptCodes())
+
+            holder.send("再找另一个合成乐队")
+            holder.awaitIdle()
+            assertEquals(listOf(emptyCode, emptyCode), holder.receiptCodes())
+            assertEquals(listOf("合成乐队 现场", "合成乐队", "另一个合成乐队"), queries)
+        }
+
+    @Test
+    fun accountChangesRemoveResultsAndDiscardLateCandidateResponses() =
+        runBlocking {
+            val sessions = MutableStateFlow(81L)
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val results = ExperienceTrackResults("session-batch", listOf(ExperienceTrackRow("合成曲", "合成歌手", "合成专辑", true)))
+            var searches = 0
+            val host =
+                object : TestHost({ name, _, _ ->
+                    assertEquals(ONLINE_SEARCH, name)
+                    if (++searches == 2) {
+                        entered.complete(Unit)
+                        release.await()
+                    }
+                    ExperienceChatReceipt("online_search_results", results.toToolJson(), results)
+                }) {
+                    override val accountSessions = sessions
+                    override val tools = experienceTools
+
+                    override fun isAccountCurrent(session: Long) = sessions.value == session
+                }
+            val model =
+                ScriptedClient(
+                    calls(call("initial", ONLINE_SEARCH, """{"query":"合成曲"}""")),
+                    ExperienceChatReply("找到了。"),
+                    calls(call("late", ONLINE_SEARCH, """{"query":"新合成曲"}""")),
+                )
+            val scope = CoroutineScope(coroutineContext + Job(coroutineContext[Job]))
+            try {
+                val holder = ExperienceChatHolder(scope, model, { "fixture-key" }, host)
+                holder.send("搜一下合成曲")
+                holder.awaitIdle()
+                assertEquals(
+                    results,
+                    holder.state.value.messages
+                        .last()
+                        .searchResults,
+                )
+                holder.send("再搜一组")
+                withTimeout(5_000) { entered.await() }
+                sessions.value = 82L
+                withTimeout(5_000) { holder.state.first { state -> state.messages.none { it.searchResults != null } } }
+                release.complete(Unit)
+                holder.awaitIdle()
+                assertEquals(
+                    ONLINE_STALE_ACCOUNT,
+                    holder.state.value.messages
+                        .last()
+                        .code,
+                )
+                assertFalse(
+                    holder.state.value.messages
+                        .any { it.searchResults != null },
+                )
+            } finally {
+                scope.cancel()
+            }
+        }
+
     @Test
     fun readsEditsAndBuildsTheNextTurnFromNativeReferences() =
         runBlocking {

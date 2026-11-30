@@ -1,0 +1,19 @@
+description: AMI AssistantTest on-device harness comparison
+prompts:
+  - assistant-harness
+providers:
+  - 'exec: python3 ./instrument.py'
+tests:
+  - description: Native scores for the selected runtime and mode
+    assert:
+      - type: javascript
+        value: |
+          const report = JSON.parse(output);
+          return report.total > 0 && report.passed === report.total &&
+            report.failed === 0 && report.skipped === 0 &&
+            report.duplicateExecutions === 0 && report.latencySamples > 0;
+evaluateOptions:
+  cache: false
+  maxConcurrency: 1
+  timeoutMs: 620000
+writeLatestResults: false

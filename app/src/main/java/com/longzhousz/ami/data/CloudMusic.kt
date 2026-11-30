@@ -1,6 +1,7 @@
 package com.longzhousz.ami.data
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import android.os.SystemClock
 import android.util.AtomicFile
 import android.util.LruCache
@@ -25,6 +26,8 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+internal class StaleOnlineAccount : IllegalStateException()
+
 /** Direct phone login by default; cloudPreview retains the older paired-PC experiment. */
 class CloudMusic internal constructor(
     private val context: Context,
@@ -39,6 +42,9 @@ class CloudMusic internal constructor(
     private val account = NeteaseAccount(context, web)
     private val audioCache by lazy { cache ?: (context.applicationContext as com.longzhousz.ami.AmiApplication).repository.onlineCache }
     private val authLock = Any()
+    private val accountChanges = Mutex()
+    private val agentAccountLock = Any()
+    private var changingAccount = false
 
     @Volatile private var bypassCacheId: String? = null
 
@@ -228,16 +234,42 @@ class CloudMusic internal constructor(
             result.optString("nickname", "网易云音乐")
         }
 
-    suspend fun login(cookies: String): String {
-        check(direct)
-        stopRadio()
-        val nickname = account.login(cookies)
-        clearQueue()
-        withContext(Dispatchers.IO) { runCatching { cacheAccount() } }
-        clearPages()
-        configured.value = true
-        return nickname
-    }
+    suspend fun login(cookies: String): String =
+        changeAccount {
+            check(direct)
+            stopRadio()
+            val nickname = account.login(cookies)
+            clearQueue()
+            runCatching { cacheAccount() }
+            clearPages()
+            configured.value = true
+            nickname
+        }
+
+    private suspend fun <T> changeAccount(change: suspend () -> T): T =
+        accountChanges.withLock {
+            synchronized(agentAccountLock) { changingAccount = true }
+            try {
+                withContext(Dispatchers.IO) { change() }
+            } finally {
+                synchronized(agentAccountLock) { changingAccount = false }
+            }
+        }
+
+    internal fun isAgentAccountCurrent(session: Long): Boolean = synchronized(agentAccountLock) { !changingAccount && likes.value.session == session && direct && configured.value }
+
+    internal fun requireAgentAccount(session: Long) = withAgentAccount(session) { Unit }
+
+    /** Serialize short result and player commits with the start of account transitions. */
+    internal fun <T> withAgentAccount(
+        session: Long,
+        commit: () -> T,
+    ): T =
+        synchronized(agentAccountLock) {
+            if (changingAccount || likes.value.session != session) throw StaleOnlineAccount()
+            if (!direct || !configured.value) throw NeteaseLoginExpired()
+            commit()
+        }
 
     fun refreshCatalog() {
         if (direct) account.invalidate()
@@ -247,7 +279,7 @@ class CloudMusic internal constructor(
     internal suspend fun clearQueueForRelogin() = clearQueue()
 
     suspend fun disconnect() =
-        withContext(Dispatchers.IO) {
+        changeAccount {
             stopRadio()
             clearQueue()
             if (direct) {
@@ -390,7 +422,64 @@ class CloudMusic internal constructor(
     suspend fun search(
         query: String,
         offset: Int = 0,
-    ) = page(request("search", JSONObject().put("query", query.take(100)).put("offset", offset)))
+    ) = page(request("search", searchParameters(query, offset)))
+
+    internal suspend fun searchForAgent(
+        query: String,
+        offset: Int = 0,
+        session: Long,
+    ): CloudTracks =
+        readForAgent(session) {
+            page(account.search(query.take(100), offset, session), cacheArtwork = false)
+        }
+
+    private fun searchParameters(
+        query: String,
+        offset: Int,
+    ) = JSONObject().put("query", query.take(100)).put("offset", offset)
+
+    /** Prove the selected song has full audio before handing a queue to the player. */
+    internal suspend fun verifyAgentTrack(
+        track: CloudTrack,
+        session: Long,
+    ): Boolean =
+        readForAgent(session) {
+            if (!track.available) return@readForAgent false
+            val access = account.trackAccess(track.originalId, session) ?: return@readForAgent false
+            if (access.canUseCachedAudio && bypassCacheId != "netease:${track.id}") {
+                val owner = account.accountKey(session)
+                val cached =
+                    try {
+                        audioCache.get(owner, track.id, System.currentTimeMillis())
+                    } catch (_: SQLiteException) {
+                        null
+                    }
+                if (cached != null) return@readForAgent true
+            }
+            try {
+                account.prepareAgentStream(track.originalId, access.duration, session) { requireAgentAccount(session) }
+                true
+            } catch (_: NeteaseAudioUnavailable) {
+                false
+            } catch (rejected: NeteaseRequestRejected) {
+                if (rejected.code !in setOf(403, 404)) throw rejected
+                false
+            }
+        }
+
+    private suspend fun <T> readForAgent(
+        session: Long,
+        read: suspend () -> T,
+    ): T =
+        withContext(Dispatchers.IO) {
+            requireAgentAccount(session)
+            try {
+                read()
+            } finally {
+                ensureActive()
+                requireAgentAccount(session)
+            }
+        }
 
     suspend fun discovery(kind: String): List<CloudTrack> {
         require(direct && kind in setOf("fm", "daily"))
@@ -449,11 +538,27 @@ class CloudMusic internal constructor(
     suspend fun rememberQueue(
         tracks: List<CloudTrack>,
         radioToken: String? = null,
+    ) = storeQueue(tracks, radioToken, requireAccount = false)
+
+    internal suspend fun rememberAgentQueue(
+        tracks: List<CloudTrack>,
+        session: Long,
+    ) = accountChanges.withLock {
+        requireAgentAccount(session)
+        storeQueue(tracks, radioToken = null, requireAccount = true)
+    }
+
+    private suspend fun storeQueue(
+        tracks: List<CloudTrack>,
+        radioToken: String?,
+        requireAccount: Boolean,
     ) = withContext(Dispatchers.IO) {
         require(tracks.size in 1..1000)
         queueLock.withLock {
+            val accountKey = currentAccountKey()
+            if (requireAccount && accountKey == null) throw NeteaseLoginExpired()
             ensureActive()
-            writeQueue(tracks, radioToken)
+            writeQueue(tracks, radioToken, accountKey)
         }
     }
 
@@ -461,6 +566,7 @@ class CloudMusic internal constructor(
     private fun writeQueue(
         tracks: List<CloudTrack>,
         radioToken: String?,
+        accountKey: String? = currentAccountKey(),
     ) {
         val rows =
             JSONArray().apply {
@@ -481,7 +587,6 @@ class CloudMusic internal constructor(
                     )
                 }
             }
-        val accountKey = currentAccountKey()
         val saved =
             JSONObject()
                 .put("tracks", rows)

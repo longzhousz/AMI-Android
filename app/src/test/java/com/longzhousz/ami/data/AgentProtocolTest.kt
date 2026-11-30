@@ -40,6 +40,13 @@ class AgentProtocolTest {
         )
     }
 
+    @Test fun onlineSearchUsesOnlinePermissionAndQueueSubmissionAlsoRequiresPlayback() {
+        assertEquals(setOf("agentOnline"), AgentProtocol.permissionsFor("online.search"))
+        assertEquals(setOf("agentOnline", "agentPlayback"), AgentProtocol.permissionsFor("online.play"))
+        assertFalse(AgentProtocol.requiresUi("online.search"))
+        assertFalse(AgentProtocol.requiresUi("online.play"))
+    }
+
     @Test fun uiOnlyAndConfirmationActionsAreDistinct() {
         AgentProtocol.uiOnlyActions.forEach { action ->
             assertFalse("UI-only action must not be executable", action in AgentProtocol.permissions)

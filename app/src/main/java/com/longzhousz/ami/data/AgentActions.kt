@@ -19,6 +19,8 @@ import java.time.LocalDate
 internal class AgentActions(
     private val library: LibraryStateHolder,
     private val playback: PlaybackStateHolder,
+    private val agentCloud: CloudMusic = library.repository.cloud,
+    private val submitOnline: (List<CloudTrack>, Int, Long) -> Boolean = library::playBridgeCloud,
 ) {
     private val repository get() = library.repository
     private val player get() = playback.player
@@ -257,9 +259,18 @@ internal class AgentActions(
     private suspend fun onlineSearch(payload: JSONObject): AgentBridge.ActionResult {
         val query = payload.getString("query")
         val offset = payload.optInt("offset", 0).coerceIn(0, 10_000)
-        val page = repository.cloud.search(query, offset)
-        repository.cloud.savePage(false, "search:${query.trim()}:$offset", page)
-        return result(tracksJson(page))
+        val key = "search:${query.trim()}:$offset"
+        if (!agentCloud.direct) {
+            val page = agentCloud.search(query, offset)
+            agentCloud.savePage(false, key, page)
+            return result(tracksJson(page))
+        }
+        val session = agentCloud.likes.value.session
+        val page = agentCloud.searchForAgent(query, offset, session)
+        return agentCloud.withAgentAccount(session) {
+            agentCloud.savePage(false, key, page, session)
+            result(tracksJson(page))
+        }
     }
 
     private suspend fun onlineDiscover(payload: JSONObject): AgentBridge.ActionResult {
@@ -303,14 +314,17 @@ internal class AgentActions(
             ).put("nextOffset", page.nextOffset)
             .put("more", page.more)
 
-    internal fun onlinePlay(payload: JSONObject): AgentBridge.ActionResult {
-        check(repository.cloud.direct && repository.cloud.configured.value) { "请先登录网易云音乐" }
+    internal suspend fun onlinePlay(payload: JSONObject): AgentBridge.ActionResult {
+        val session = agentCloud.likes.value.session
+        agentCloud.requireAgentAccount(session)
         val rows = payload.getJSONArray("tracks")
+        require(rows.length() in 1..1000)
         val tracks =
             (0 until rows.length()).map { index ->
                 val row = rows.getJSONObject(index)
                 val id = neteaseId(row.getString("id"))
                 val originalId = neteaseId(row.getString("originalId"))
+                require(id == originalId)
                 CloudTrack(
                     id = id,
                     originalId = originalId,
@@ -325,11 +339,13 @@ internal class AgentActions(
                     albumId = row.optString("albumId").takeIf { it.isNotBlank() }?.let(::neteaseId),
                 )
             }
-        require(tracks.isNotEmpty() && tracks.size <= 1000)
         val index = payload.getInt("index")
         require(index in tracks.indices)
-        library.playBridgeCloud(tracks, index)
-        return AgentBridge.ActionResult()
+        if (!agentCloud.verifyAgentTrack(tracks[index], session)) return AgentBridge.ActionResult(AgentProtocol.STATUS_FAILED)
+        return library.bridge.commitOnlinePlay(payload) {
+            val status = if (submitOnline(tracks, index, session)) AgentProtocol.STATUS_SUCCESS else AgentProtocol.STATUS_FAILED
+            AgentBridge.ActionResult(status)
+        }
     }
 
     private suspend fun translateCurrent(payload: JSONObject): AgentBridge.ActionResult {

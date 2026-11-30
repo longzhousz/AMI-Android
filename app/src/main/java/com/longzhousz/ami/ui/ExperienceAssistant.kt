@@ -60,6 +60,12 @@ import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.ExperienceChatMessage
 import com.longzhousz.ami.ExperienceChatMessageKind
 import com.longzhousz.ami.ExperienceChatState
+import com.longzhousz.ami.ExperienceTrackResults
+import com.longzhousz.ami.ONLINE_PLAY_ALREADY_DECIDED
+import com.longzhousz.ami.ONLINE_PLAY_INTENT_REQUIRED
+import com.longzhousz.ami.ONLINE_PLAY_NUMBER_MISMATCH
+import com.longzhousz.ami.ONLINE_STALE_ACCOUNT
+import com.longzhousz.ami.ONLINE_STALE_RESULTS
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayoutState
@@ -319,7 +325,7 @@ internal fun selectedComponentLabel(component: ExperienceComponent): String =
     }
 
 @Composable
-private fun AssistantHistory(
+internal fun AssistantHistory(
     chat: ExperienceChatState,
     modifier: Modifier,
 ) {
@@ -370,8 +376,43 @@ private fun AssistantMessage(
             AssistantDetail(message, text, onExpandDetail)
         }
 
+        ExperienceChatMessageKind.SEARCH_RESULTS -> {
+            message.searchResults?.let { AssistantSearchResults(it) }
+        }
+
         ExperienceChatMessageKind.RECEIPT, ExperienceChatMessageKind.STATUS -> {
             Text(text, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun AssistantSearchResults(results: ExperienceTrackResults) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("experience-search-results"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        results.tracks.forEachIndexed { index, track ->
+            Column(
+                Modifier.fillMaxWidth().testTag("experience-search-result-${index + 1}").semantics(mergeDescendants = true) {},
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(stringResource(R.string.experience_search_track, index + 1, track.title), style = MaterialTheme.typography.titleSmall)
+                val artist = track.artist.ifBlank { stringResource(R.string.experience_search_unknown_artist) }
+                val album = track.album.ifBlank { stringResource(R.string.experience_search_unknown_album) }
+                Text(
+                    stringResource(R.string.experience_search_metadata, artist, album),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (!track.available) {
+                    Text(
+                        stringResource(R.string.experience_search_unavailable),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }
@@ -663,5 +704,15 @@ internal fun experienceStatus(code: String): Int =
         "playback_unavailable" -> R.string.experience_play_unavailable
         "netease_sign_in" -> R.string.experience_netease_sign_in
         "netease_unsupported" -> R.string.experience_netease_unsupported
+        "online_search_empty" -> R.string.experience_search_empty
+        "online_login_required" -> R.string.experience_netease_sign_in
+        ONLINE_STALE_ACCOUNT -> R.string.experience_search_account_changed
+        ONLINE_STALE_RESULTS -> R.string.experience_search_stale
+        "online_invalid_number" -> R.string.experience_search_number_invalid
+        "online_track_unavailable" -> R.string.experience_search_track_unavailable
+        "online_play_submitted" -> R.string.experience_search_play_submitted
+        ONLINE_PLAY_ALREADY_DECIDED -> R.string.experience_search_play_already_decided
+        ONLINE_PLAY_INTENT_REQUIRED -> R.string.experience_search_play_intent_required
+        ONLINE_PLAY_NUMBER_MISMATCH -> R.string.experience_search_play_number_mismatch
         else -> R.string.experience_failed
     }

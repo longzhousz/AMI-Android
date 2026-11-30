@@ -14,9 +14,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -36,14 +38,20 @@ internal data class ExperienceChatMessage(
     val kind: ExperienceChatMessageKind,
     val text: String,
     val code: String? = null,
+    val searchResults: ExperienceTrackResults? = null,
+    val accountSession: Long? = null,
 )
 
-internal enum class ExperienceChatMessageKind { USER, ASSISTANT, ASSISTANT_DETAIL, RECEIPT, STATUS }
+internal enum class ExperienceChatMessageKind { USER, ASSISTANT, ASSISTANT_DETAIL, SEARCH_RESULTS, RECEIPT, STATUS }
 
 internal interface ExperienceChatHost {
     fun context(): ExperienceChatContext
 
     fun hasUnsavedChanges(): Boolean = false
+
+    val accountSessions: Flow<Long> get() = emptyFlow()
+
+    fun isAccountCurrent(session: Long): Boolean = true
 
     val tools: List<ExperienceChatTool>
 
@@ -68,6 +76,7 @@ internal data class ExperienceChatContext(
     val playbackRevision: Long = 0L,
     val lyricLineStart: Long? = null,
     val selectedInstanceId: String? = null,
+    val searchBatchId: String? = null,
 )
 
 internal data class ExperienceChatTool(
@@ -80,6 +89,7 @@ internal data class ExperienceChatTool(
 internal data class ExperienceChatReceipt(
     val code: String,
     val body: JSONObject = JSONObject(),
+    val searchResults: ExperienceTrackResults? = null,
 )
 
 /** In-memory conversation for one ViewModel. The host owns all native validation and writes. */
@@ -88,6 +98,7 @@ internal class ExperienceChatHolder(
     private val client: ExperienceChatClient,
     private val readKey: suspend () -> String?,
     private val host: ExperienceChatHost,
+    private val runtime: ExperienceTurnRuntime = KotlinExperienceTurnRuntime,
 ) {
     private val _state = MutableStateFlow(ExperienceChatState())
     val state: StateFlow<ExperienceChatState> = _state.asStateFlow()
@@ -95,6 +106,21 @@ internal class ExperienceChatHolder(
     private var job: Job? = null
     private var historyAccount: Long? = null
     private val history = ArrayDeque<List<JSONObject>>()
+
+    init {
+        scope.launch {
+            host.accountSessions.collect { session ->
+                _state.update { current ->
+                    val visible = current.messages.filter { it.accountSession == null || it.accountSession == session }
+                    when {
+                        visible.size == current.messages.size -> current
+                        current.running -> current.copy(messages = visible)
+                        else -> current.copy(messages = visible + ExperienceChatMessage(ExperienceChatMessageKind.STATUS, "", ONLINE_STALE_ACCOUNT))
+                    }
+                }
+            }
+        }
+    }
 
     @MainThread
     fun send(text: String) {
@@ -136,7 +162,7 @@ internal class ExperienceChatHolder(
     @Suppress("TooGenericExceptionCaught")
     private fun captureTurn(input: String): Turn? =
         try {
-            val origin = host.context()
+            val origin = visibleContext(host.context())
             Turn(input, origin, origin.info.toString(), host.tools.associateBy { it.name })
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -144,11 +170,17 @@ internal class ExperienceChatHolder(
             null
         }
 
+    private fun visibleContext(origin: ExperienceChatContext): ExperienceChatContext {
+        val batch = origin.searchBatchId ?: return origin
+        val visible = _state.value.messages.any { it.accountSession == origin.accountSession && it.searchResults?.id == batch }
+        return if (visible) origin else origin.copy(info = JSONObject(origin.info.toString()).put("musicSearch", JSONObject.NULL), searchBatchId = null)
+    }
+
     // Keep receipts already published by the host when the model or a local dependency fails.
     @Suppress("TooGenericExceptionCaught")
     private suspend fun runTurn(turn: Turn) {
         try {
-            converse(turn, loadKey())
+            runtime.run(exchange(turn, loadKey()))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: ExperienceChatFailure) {
@@ -180,24 +212,40 @@ internal class ExperienceChatHolder(
         return key?.takeUnless(String::isBlank) ?: throw ExperienceChatFailure(ExperienceChatCode.MISSING_KEY)
     }
 
-    private suspend fun converse(
+    private fun exchange(
         turn: Turn,
         apiKey: String,
-    ) {
-        val tools = turn.tools.values.map { it.definition() }
-        val toolChars = tools.wireSize()
-        repeat(MAX_MODEL_REQUESTS) { request ->
-            currentCoroutineContext().ensureActive()
-            val reply = client.complete(apiKey, requestMessages(turn, toolChars), tools)
-            currentCoroutineContext().ensureActive()
-            if (reply.toolCalls.isEmpty()) {
-                finish(turn, reply.content)
-                return
+    ): ExperienceTurnExchange =
+        object : ExperienceTurnExchange {
+            override val tools = turn.tools.values.toList()
+            private val definitions = tools.map { it.definition() }
+            private val toolChars = definitions.wireSize()
+            private var requests = 0
+
+            override suspend fun next(): ExperienceChatReply {
+                checkTurn(turn)
+                if (++requests > MAX_MODEL_REQUESTS) limitReached()
+                val reply = client.complete(apiKey, requestMessages(turn, toolChars), definitions)
+                checkTurn(turn)
+                if (reply.toolCalls.isNotEmpty()) recordCalls(turn, reply, requests)
+                return reply
             }
-            if (request == MAX_MODEL_REQUESTS - 1 || reply.toolCalls.size > MAX_TOOL_CALLS - turn.callCount) limitReached()
-            if ((reply.content?.length ?: 0) > MAX_REPLY_CHARS) limitReached()
-            runCalls(turn, reply)
+
+            override suspend fun execute(call: ExperienceChatCall): String {
+                checkTurn(turn)
+                val result = runCall(turn, call)
+                turn.messages += message("tool", result).put("tool_call_id", call.id)
+                return result
+            }
+
+            override fun finish(content: String?) {
+                finishTurn(turn, content)
+            }
         }
+
+    private suspend fun checkTurn(turn: Turn) {
+        currentCoroutineContext().ensureActive()
+        if (!host.isAccountCurrent(turn.origin.accountSession)) throw ExperienceChatFailure(ONLINE_STALE_ACCOUNT)
     }
 
     private fun requestMessages(
@@ -215,17 +263,16 @@ internal class ExperienceChatHolder(
         return listOf(system) + previous.asReversed().flatten() + turn.messages
     }
 
-    private suspend fun runCalls(
+    private fun recordCalls(
         turn: Turn,
         reply: ExperienceChatReply,
+        request: Int,
     ) {
+        if (request == MAX_MODEL_REQUESTS || reply.toolCalls.size > MAX_TOOL_CALLS - turn.callCount) limitReached()
+        if ((reply.content?.length ?: 0) > MAX_REPLY_CHARS) limitReached()
+        if (reply.toolCalls.any { it.name == ONLINE_SEARCH }) turn.searchedOnline = true
         turn.callCount += reply.toolCalls.size
         turn.messages += reply.asAssistantMessage()
-        for (call in reply.toolCalls) {
-            currentCoroutineContext().ensureActive()
-            val result = runCall(turn, call)
-            turn.messages += message("tool", result).put("tool_call_id", call.id)
-        }
     }
 
     private suspend fun runCall(
@@ -238,18 +285,35 @@ internal class ExperienceChatHolder(
         turn.callsById[call.id]?.let { previous ->
             if (previous.signature == signature) return previous.result
             val conflict = ExperienceChatReceipt(ExperienceChatCode.CALL_CONFLICT)
-            if (tool?.mutation == true) publishMutationReceipt(turn, tool.name, conflict)
+            if (tool?.mutation == true) publishReceipt(turn, tool.name, conflict)
             return conflict.payload()
         }
         val result =
             when {
                 tool == null -> ExperienceChatReceipt(ExperienceChatCode.UNKNOWN_TOOL).payload()
                 tool.mutation -> turn.mutations.getOrPut(signature) { runMutation(turn, tool.name, arguments).payload() }
-                arguments == null -> ExperienceChatReceipt(ExperienceChatCode.INVALID_ARGUMENTS).payload()
-                else -> nativeResult { host.execute(tool.name, arguments, turn.origin) }.payload()
+                else -> runRead(turn, tool.name, arguments).payload()
             }
         turn.callsById[call.id] = CallResult(signature, result)
         return result
+    }
+
+    private suspend fun runRead(
+        turn: Turn,
+        name: String,
+        arguments: JSONObject?,
+    ): ExperienceChatReceipt {
+        val receipt =
+            if (arguments == null) {
+                ExperienceChatReceipt(ExperienceChatCode.INVALID_ARGUMENTS)
+            } else {
+                nativeResult { host.execute(name, arguments, turn.origin) }
+            }
+        if (name == ONLINE_SEARCH) {
+            checkTurn(turn)
+            publishReceipt(turn, name, receipt)
+        }
+        return receipt
     }
 
     private suspend fun runMutation(
@@ -257,29 +321,50 @@ internal class ExperienceChatHolder(
         name: String,
         arguments: JSONObject?,
     ): ExperienceChatReceipt {
+        val refusal = turn.playbackRefusal(name, arguments)
         val commit =
-            if (arguments == null) {
-                { ExperienceChatReceipt(ExperienceChatCode.INVALID_ARGUMENTS) }
-            } else {
-                prepareMutation(name, arguments, turn.origin)
+            when {
+                refusal != null -> ({ ExperienceChatReceipt(refusal) })
+                arguments == null -> ({ ExperienceChatReceipt(ExperienceChatCode.INVALID_ARGUMENTS) })
+                else -> prepareMutation(name, arguments, turn.origin)
             }
         val caller = currentCoroutineContext()
         return withContext(NonCancellable) {
             caller.ensureActive()
             // Mutation tools are short native commands. Once one starts, its receipt survives cancellation.
             val receipt = nativeResult { commit() }
-            publishMutationReceipt(turn, name, receipt)
+            publishReceipt(turn, name, receipt)
             receipt
         }
     }
 
-    private fun publishMutationReceipt(
+    private fun publishReceipt(
         turn: Turn,
         name: String,
         receipt: ExperienceChatReceipt,
     ) {
-        append(ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", receipt.code))
+        val results = receipt.searchResults
+        val repeatedSearchNotice =
+            name == ONLINE_SEARCH && results == null &&
+                turn.receipts.any { it.optString("tool") == name && it.optString("code") == receipt.code }
         turn.receipts += receipt.summary(name)
+        if (name == ONLINE_SEARCH) {
+            turn.onlineReceipt = true
+            val message =
+                if (results == null) {
+                    ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", receipt.code)
+                } else {
+                    ExperienceChatMessage(ExperienceChatMessageKind.SEARCH_RESULTS, "", receipt.code, results, turn.origin.accountSession)
+                }
+            _state.update { current ->
+                val messages =
+                    if (receipt.code == ExperienceChatCode.INVALID_ARGUMENTS) current.messages else current.messages.filterNot { it.kind == ExperienceChatMessageKind.SEARCH_RESULTS }
+                current.copy(messages = if (repeatedSearchNotice) messages else messages + message)
+            }
+        } else {
+            if (name == ONLINE_PLAY) turn.onlineReceipt = true
+            append(ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", receipt.code))
+        }
     }
 
     // A failure during native data preparation still has a fixed receipt for the attempted command.
@@ -311,10 +396,12 @@ internal class ExperienceChatHolder(
             ExperienceChatReceipt(ExperienceChatCode.TOOL_FAILED)
         }
 
-    private fun finish(
+    private fun finishTurn(
         turn: Turn,
         content: String?,
     ) {
+        // Search rows and playback submission are authoritative. Do not render the model's paraphrase.
+        if (turn.onlineReceipt) return
         val answer = content?.trim()?.takeIf(String::isNotEmpty) ?: throw ExperienceChatFailure(ExperienceChatCode.INVALID_RESPONSE)
         if (answer.length > MAX_REPLY_CHARS) limitReached()
         val receiptCodes = turn.receipts.map { it.getString("code") }
@@ -361,8 +448,33 @@ internal class ExperienceChatHolder(
         val callsById = mutableMapOf<String, CallResult>()
         val mutations = mutableMapOf<CallSignature, String>()
         val receipts = mutableListOf<JSONObject>()
+        var onlineReceipt = false
+        var searchedOnline = false
+        private var attemptedOnlinePlay = false
+        private val requestedTrack = explicitOnlineTrackNumber(input)
+        private val readOnlyPreview = requestsReadOnlyPreview(input)
         var answer: String? = null
         var callCount = 0
+
+        fun playbackRefusal(
+            name: String,
+            arguments: JSONObject?,
+        ): String? =
+            when (name) {
+                ONLINE_PLAY -> onlinePlayRefusal(arguments)
+                "playback_action" -> ONLINE_PLAY_INTENT_REQUIRED.takeIf { attemptedOnlinePlay || searchedOnline || readOnlyPreview }
+                else -> null
+            }
+
+        private fun onlinePlayRefusal(arguments: JSONObject?): String? {
+            if (attemptedOnlinePlay) return ONLINE_PLAY_ALREADY_DECIDED
+            attemptedOnlinePlay = true
+            if (searchedOnline) return ONLINE_STALE_RESULTS
+            if (requestedTrack == null || readOnlyPreview) return ONLINE_PLAY_INTENT_REQUIRED
+            if (origin.searchBatchId == null) return ONLINE_STALE_RESULTS
+            val modelNumber = arguments?.opt("number") as? Number ?: return null
+            return ONLINE_PLAY_NUMBER_MISMATCH.takeIf { modelNumber.toDouble() != requestedTrack.toDouble() }
+        }
 
         fun summaryMessages(): List<JSONObject> =
             buildList {
@@ -426,6 +538,13 @@ internal class ExperienceChatHolder(
             Use the user's wording or the catalog default for its label. Append when no position is requested, or use beforeId or afterId from the current editable order.
             Use edit_layout for adding, moving, or binding a button. Leave the bound action for the user's future tap. Ask only if a missing decision affects the requested result.
             Use playback_action only when the user explicitly wants playback to change now. Use preview=true for requests to preview a layout.
+            For NetEase search and candidate playback, use online_search and online_play. Search and preview leave the playlist and player untouched.
+            Use online_play only on a later turn when the user explicitly asks to play a previously shown result. Read musicSearch in the current page data and use its batchId and the exact displayed, one-based number.
+            AMI verifies the explicit ordinal in the user's request. If they ask by song name or the selection is unclear, ask which displayed number to play.
+            If they ask to play a previously shown number and musicSearch is null, call online_play with the number and omit batchId to show the native reason.
+            A request to see results first never authorizes playback. If a candidate is stale, unavailable or out of range, do not attempt another action or pick a substitute. Do not retry a play request in the same turn.
+            online_play_submitted means AMI accepted the request. Do not claim the track started. AMI renders native search results and online receipts directly.
+            Detailed workflows can be read on demand with load_skill. find-and-play-music covers NetEase searches and selecting a displayed track. edit-layout covers layout edits, actions, preview and saving.
             When preview or dirty is true, a confirmation like "let's keep it like this" or "use this layout from now on" is a request to save the current layout.
             Save or switch using manage_experience and the latest revision. For save, use a name supplied by the user, or omit name if activeExperienceName is set.
             If activeExperienceName is null and the user has not supplied a name, ask what to call it and point to the "保存布局" button. Never invent a name.

@@ -1,5 +1,6 @@
 package com.longzhousz.ami
 
+import androidx.annotation.MainThread
 import com.longzhousz.ami.core.CloudLibraryState
 import com.longzhousz.ami.core.CloudTrack
 import com.longzhousz.ami.core.ErrorCode
@@ -9,7 +10,10 @@ import com.longzhousz.ami.core.withAlbumOrder
 import com.longzhousz.ami.core.withAlbums
 import com.longzhousz.ami.core.withPlaylists
 import com.longzhousz.ami.data.AppDiagnostics
+import com.longzhousz.ami.data.ExperienceChatCode
 import com.longzhousz.ami.data.LibraryRepository
+import com.longzhousz.ami.data.NeteaseLoginExpired
+import com.longzhousz.ami.data.StaleOnlineAccount
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -23,6 +27,17 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+
+internal enum class OnlinePlaySubmission(
+    val code: String,
+) {
+    Submitted("online_play_submitted"),
+    LoginRequired("online_login_required"),
+    StaleAccount(ONLINE_STALE_ACCOUNT),
+    InvalidNumber("online_invalid_number"),
+    TrackUnavailable("online_track_unavailable"),
+    PlayerUnavailable(ExperienceChatCode.TOOL_FAILED),
+}
 
 class OnlineStateHolder internal constructor(
     private val repository: LibraryRepository,
@@ -62,6 +77,14 @@ class OnlineStateHolder internal constructor(
         refreshCloudLikes(force = true)
         refreshOnlinePlaylists()
         refreshOnlineAlbums()
+    }
+
+    @MainThread
+    internal fun onNeteaseLogin() {
+        cancelCloudPreparation()
+        player.removeCloudSongs()
+        resetOnlineLibrary()
+        refreshOnlineLibrary()
     }
 
     /** The liked playlist arrives with this page, so a failed album request must not block it. */
@@ -193,6 +216,48 @@ class OnlineStateHolder internal constructor(
             message("当前账号暂时无法播放这首歌，请检查歌曲权限")
             return
         }
+        launchCloudPlayback(tracks, index)
+    }
+
+    /** Accept an authorized selection for queue preparation on the application's playback entry point. */
+    @MainThread
+    internal fun submitCloud(
+        tracks: List<CloudTrack>,
+        index: Int,
+        session: Long,
+    ): OnlinePlaySubmission =
+        try {
+            cloud.withAgentAccount(session) {
+                when {
+                    index !in tracks.indices -> {
+                        OnlinePlaySubmission.InvalidNumber
+                    }
+
+                    !tracks[index].available -> {
+                        OnlinePlaySubmission.TrackUnavailable
+                    }
+
+                    !player.state.value.connected || !scope.isActive -> {
+                        OnlinePlaySubmission.PlayerUnavailable
+                    }
+
+                    else -> {
+                        launchCloudPlayback(tracks.toList(), index, session)
+                        OnlinePlaySubmission.Submitted
+                    }
+                }
+            }
+        } catch (_: StaleOnlineAccount) {
+            OnlinePlaySubmission.StaleAccount
+        } catch (_: NeteaseLoginExpired) {
+            OnlinePlaySubmission.LoginRequired
+        }
+
+    private fun launchCloudPlayback(
+        tracks: List<CloudTrack>,
+        index: Int,
+        session: Long? = null,
+    ) {
         repository.prefs
             .edit()
             .putBoolean("phoneFollowing", false)
@@ -201,11 +266,13 @@ class OnlineStateHolder internal constructor(
         cloudPlayJob =
             scope.launch {
                 try {
-                    startCloudQueue(tracks, index)
+                    startCloudQueue(tracks, index, session = session)
                 } catch (
                     cancelled: CancellationException,
                 ) {
                     throw cancelled
+                } catch (_: StaleOnlineAccount) {
+                    // The account transition invalidated this queue before it reached the player.
                 } catch (failure: Exception) {
                     AppDiagnostics.errors.record(ErrorCode.ONLINE_QUEUE, failure)
                     message("在线队列暂时无法保存，请稍后重试")
@@ -264,15 +331,20 @@ class OnlineStateHolder internal constructor(
         tracks: List<CloudTrack>,
         index: Int,
         radioToken: String? = null,
+        session: Long? = null,
     ): String {
-        val chosen = tracks[index].id
+        val chosen = tracks[index]
+        check(chosen.available)
+        val selectedIndex = tracks.subList(0, index).count { it.available }
         val available = tracks.filter { it.available }
-        val start = (available.indexOfFirst { it.id == chosen } - 500).coerceIn(0, (available.size - 1000).coerceAtLeast(0))
+        val start = (selectedIndex - 500).coerceIn(0, (available.size - 1000).coerceAtLeast(0))
         val queue = available.drop(start).take(1000)
-        cloud.rememberQueue(queue, radioToken)
+        if (session == null) cloud.rememberQueue(queue, radioToken) else cloud.rememberAgentQueue(queue, session)
         currentCoroutineContext().ensureActive()
-        playback.act("player.play") { player.play(queue.map { it.song() }, queue.indexOfFirst { it.id == chosen }, radioToken != null) }
-        return "netease:$chosen"
+        val songs = queue.map { it.song() }
+        val play = { playback.act("player.play") { player.play(songs, selectedIndex - start, radioToken != null) } }
+        if (session == null) play() else cloud.withAgentAccount(session, play)
+        return "netease:${chosen.id}"
     }
 
     fun refreshCloudLikes(force: Boolean = false) {

@@ -3,6 +3,16 @@ package com.longzhousz.ami
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal const val ONLINE_SEARCH = "online_search"
+internal const val ONLINE_PLAY = "online_play"
+internal const val ONLINE_STALE_ACCOUNT = "online_stale_account"
+internal const val ONLINE_STALE_RESULTS = "online_stale_results"
+internal const val ONLINE_PLAY_ALREADY_DECIDED = "online_play_already_decided"
+internal const val ONLINE_PLAY_INTENT_REQUIRED = "online_play_intent_required"
+internal const val ONLINE_PLAY_NUMBER_MISMATCH = "online_play_number_mismatch"
+internal const val LOAD_SKILL = "load_skill"
+internal val experienceSkillIds = listOf("find-and-play-music", "edit-layout")
+
 internal val experienceTools =
     listOf(
         ExperienceChatTool(
@@ -15,6 +25,23 @@ internal val experienceTools =
             "查看当前显示的 instances、有序的 editableInstances 和 shell、各来源的可见性 sources、当前选中实例、访问轮次和布局修订。" +
                 "曲库首次有效编辑进入自定义显示。native_browse 表示从普通曲库入口进入的只读内容视图。",
             objectSchema(),
+        ),
+        ExperienceChatTool(
+            ONLINE_SEARCH,
+            "在当前网易云账号全站查歌并原样展示原生候选。query 为关键词，limit 为 1 到 10，省略时显示 3 项。查询保持当前播放。",
+            objectSchema(mapOf("query" to type("string"), "limit" to type("integer")), "query"),
+        ),
+        ExperienceChatTool(
+            ONLINE_PLAY,
+            "仅在当前用户轮明确要求按序号播放已展示的曲目时调用。用 musicSearch 的 batchId 和用户指定的 1 开始序号 number。" +
+                "没有当前批次时可省略 batchId 查看原因。无法播放指定项时停止。",
+            objectSchema(mapOf("batchId" to type("string"), "number" to type("integer")), "number"),
+            mutation = true,
+        ),
+        ExperienceChatTool(
+            LOAD_SKILL,
+            "按需查看原生工作流。find-and-play-music 用于找歌和选歌，edit-layout 用于编辑或保存布局。",
+            objectSchema(mapOf("name" to choices(*experienceSkillIds.toTypedArray())), "name"),
         ),
         ExperienceChatTool(
             "edit_layout",

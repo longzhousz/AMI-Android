@@ -1,6 +1,9 @@
 package com.longzhousz.ami
 
 import android.net.Uri
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -18,6 +21,8 @@ import com.longzhousz.ami.data.ExperienceStore
 import com.longzhousz.ami.data.TranslationClient
 import com.longzhousz.ami.playback.PlayMode
 import com.longzhousz.ami.ui.AmiApp
+import com.longzhousz.ami.ui.AmiTheme
+import com.longzhousz.ami.ui.AssistantHistory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -36,6 +41,37 @@ import java.util.concurrent.atomic.AtomicBoolean
 @RunWith(AndroidJUnit4::class)
 class AmiExperienceFlowTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun assistantShowsSearchCandidatesInNativeOrderWithVersionMetadata() {
+        val results =
+            ExperienceTrackResults(
+                "fixture-batch",
+                listOf(
+                    ExperienceTrackRow("晴天", "合成艺人甲", "现场专辑甲", true),
+                    ExperienceTrackRow("晴天", "合成艺人乙", "现场专辑乙", false),
+                    ExperienceTrackRow("晴天", "合成艺人丙", "现场专辑丙", true),
+                ),
+            )
+        val chat = ExperienceChatState(listOf(ExperienceChatMessage(ExperienceChatMessageKind.SEARCH_RESULTS, "", searchResults = results)))
+        compose.setContent {
+            AmiTheme("light") {
+                Surface { AssistantHistory(chat, Modifier.fillMaxSize()) }
+            }
+        }
+        val positions =
+            results.tracks.mapIndexed { index, track ->
+                compose
+                    .onNodeWithTag("experience-search-result-${index + 1}")
+                    .assertIsDisplayed()
+                    .assertTextContains("${index + 1}. ${track.title}")
+                    .assertTextContains("${track.artist} · ${track.album}")
+                    .getUnclippedBoundsInRoot()
+                    .top
+            }
+        assertTrue(positions.zipWithNext().all { (above, below) -> above < below })
+        compose.onNodeWithTag("experience-search-result-2").assertTextContains("暂不可播")
+    }
 
     @Test
     fun assistantActionsAreAboveThePanelWithStandardSpacing() =
@@ -169,6 +205,9 @@ class AmiExperienceFlowTest {
                     .single()
             assertEquals(listOf("ami_assistant"), saved.layout.shell.map { it.type })
             assertFalse(saved.layout.showsSource("netease"))
+            compose.waitUntil(10_000) {
+                !model.experienceRuntime.management.value.running && compose.onAllNodesWithTag("experience-save-confirm").fetchSemanticsNodes().isEmpty()
+            }
 
             compose.onNodeWithTag("experience-edit-layout").performClick()
             compose.onNodeWithTag("experience-editor-navigation").performClick()

@@ -24,6 +24,9 @@
 | `edit_layout` | `visit`、`revision`、`preview`、`operations`。省略 `area` 编辑现有自定义曲库或播放页，`area: "shell"` 编辑布局外壳。`add` 默认追加，`beforeId`、`afterId` 或从零开始的最终 `index` 最多使用一种。每组先完整校验，再一次发布。自定义页最多 12 个实例，外壳最多 64 个实例，每组最多 24 个操作。 |
 | `manage_experience` | `operation`、`revision`。可用用户给出的 `name` 保存，已有名称时可省略，未命名布局需由用户命名。切换须带 `id`，`default` 表示默认。应用写入成功并发布对应状态后返回回执。 |
 | `playback_action` | `action` 仅接受登记的语义动作。即时重听捕获发送时的行首。界面按钮在点按时读取行首或本地收藏。`line_replayed` 回传 `positionMs` 和跳转时的 `playRequested`，播放或暂停状态保持。 |
+| `online_search` | `query` 为 1–100 字符，`limit` 为 1–10 的整数，缺省为 3。沿网易云结果顺序按歌曲 ID 去重。非空时返回 `online_search_results` 和 `{batchId, tracks:[{number,title,artist,album,available}]}`，空时返回 `online_search_empty`。 |
+| `online_play` | `batchId` 必须匹配发送此轮时仍可见的候选批次，`number` 为从 1 开始的显示序号，且必须与用户明确说出的序号一致。没有候选时可省略批次以取得拒绝回执。准备阶段复查所选歌曲权限。提交阶段复查会话与批次。原生入口接收后回传 `online_play_submitted`，播放器状态负责汇报起播。 |
+| `load_skill` | `name` 只接受 `find-and-play-music` 或 `edit-layout`。从 `assets/assistant-skills/<name>/SKILL.md` 读取工作流，返回 `skill_loaded`。 |
 
 体验存为 `noBackupFilesDir/experiences.json`，使用 `AtomicFile`，最多 16 份。版本 `2` 保存原有页面、实例、属性、绑定、可选 `pages.shell` 和 `hiddenSources`。读取版本 `1` 时保留页面顺序与绑定，外壳和来源可见性取默认值。`pages.shell` 缺省时使用内置模板，显式空值只补上可用的 `ami_assistant`。草稿、预览、撤销快照和会话保留在内存。会话上下文与体验资料均使用最少的界面语义数据，密钥只用于 DeepSeek HTTPS 认证。
 
@@ -41,6 +44,9 @@
 | 文档未知版本或读取失败 | 保留原记录，显示默认体验；写入禁用。 |
 | 当前歌词无有效时间或播放器不支持跳转 | 返回固定原因，保持播放位置。 |
 | 本地收藏为空或无可读歌曲 | 返回固定原因，保持原播放队列。 |
+| 已退出网易云或账号访问轮次变化 | `online_login_required` 或 `online_stale_account`。丢弃旧查询或选择，账号变化时从对话移除旧候选列表。 |
+| 批次失效、序号越界或选项不可播 | `online_stale_results`、`online_invalid_number` 或 `online_track_unavailable`。当前播放保留，本轮结束选歌。 |
+| 用户要求先看、选歌意图不明确，或模型传了另一个序号 | `online_play_intent_required` 或 `online_play_number_mismatch`。歌曲和队列保留。 |
 
 ## 5. 典型用例
 
@@ -57,13 +63,19 @@
 - 取消预览恢复预览前的布局，撤销恢复上一组修改前的布局。再次点选当前已保存体验会保留撤销。默认体验固定在「我的体验」的首行。
 - 唱片架配置 `source=netease`，底部按钮绑定 `shuffle_local_favorites`，展示与点按时的播放来源各自独立。
 - 模型返回带旧 `visit` 的 `move` 时，整组编辑保持原状，当前界面可继续交互。
+- 当前页面数据的 `musicSearch` 保留最近一批的短编号与展示字段。原始曲目、账号与音源资料留在本机。收起助手后仍可引用本批。新搜索后沿用新批序号，原序号始终以展示顺序为准，构建队列时再过滤不可播放项。
+- 搜索所在轮以原生候选展示结果。同一轮内，模型换关键词重试并收到相同的搜索状态时，界面只展示一条提示，每次调用仍向模型返回原生回执。后续轮可以提交一次指定项，重复参数复用既有回执。出现拒绝时不替换歌曲。同一轮的已提交回执和列表直接显示，起播以播放器状态为准。
+- `CloudMusic.verifyAgentTrack` 固定网易云访问轮次，读取所选曲目的最新权限和实际时长。明确授权后才复用同账号完整音频缓存，否则用现有原生音源解析验证完整可播。准备阶段可取消，试听、短音源和拒绝回执保持当前队列。Bridge 在准备后于同一结算边界复查权限并提交。
 
 ## 6. 验证要点
 
 - Core 测试核对目录登记、成组编辑、实例 ID、解绑、预览、撤销、冷启动读取、未知版本和磁盘失败。对第三来源夹具复用 `hide_source` 和 `show_source`，验证旧体验迁移及空外壳保存。
 - 模型夹具核对多轮结果、重复操作、过期页面、取消和已执行的本机回执。模型声称已保存时，分别模拟漏调用、磁盘失败和成功重试，核对实际草稿、文件与回执。真实 API 验收记录具体模型和用例范围。
 - Android 专用测试安装核对四处入口、会话接续、真实歌词时间、来源隔离、默认升级和外部 Bridge 回归。
+- 助手与 Bridge 用同一组合成歌曲核对所选标识、队列和两个 Bridge 权限。模拟账号切换、取消准备、序号越界、不可播和重复调用，检查提交次数与最终播放器状态。运行时对照用同一 `ExperienceTurnExchange` 输送模型请求和执行守卫，比较相同场景。
 
 ## 7. 绑定示例
 
 重听按钮保存 `binding: "replay_current_line"`。`ExperienceMusic` 在执行时验证歌曲、歌词版本、媒体命令权限和真实行首。体验文件只留动作引用，起点毫秒和歌曲身份由当前播放器在运行时提供。
+
+显示第 2 项后，第二轮用 `{"batchId":"b1","number":2}` 选择。第 1 项不可播时仍选择原第 2 项。先滤掉不可播放项再按第 2 项取歌会错选版本。

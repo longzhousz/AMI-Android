@@ -24,6 +24,7 @@ class AmiViewModel internal constructor(
     experienceChatClient: ExperienceChatClient = DeepSeekExperienceChatClient(),
     readExperienceKey: (suspend () -> String?)? = null,
     experienceStore: ExperienceStore? = null,
+    experienceTurnRuntime: ExperienceTurnRuntime = builtInExperienceTurnRuntime(),
 ) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, { repository, models -> TranslationClient(repository, models) })
 
@@ -40,7 +41,7 @@ class AmiViewModel internal constructor(
     internal val experiences = ExperienceStateHolder(viewModelScope, experienceCatalog, experienceStore ?: ExperienceStore(app))
     internal val experienceRuntime = ExperienceRuntime(this, experienceCatalog, viewModelScope)
     internal val experienceChat =
-        ExperienceChatHolder(viewModelScope, experienceChatClient, readExperienceKey ?: { repository.secrets.read() }, experienceRuntime)
+        ExperienceChatHolder(viewModelScope, experienceChatClient, readExperienceKey ?: { repository.secrets.read() }, experienceRuntime, experienceTurnRuntime)
     val player get() = playback.player
     val playerSelection get() = playback.playerSelection
     val lyrics get() = playback.lyrics

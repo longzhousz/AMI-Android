@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -53,7 +54,7 @@ internal class NeteaseAccount(
     private var likedPlaylist: String? = null
     val likes: NeteaseLikes =
         NeteaseLikes(read = { session ->
-            val auth = likeCredentials(session)
+            val auth = credentialsForSession(session)
             val rows =
                 web
                     .post("song/like/get", JSONObject().put("uid", neteaseId(auth.getString("uid"))), auth.getString("cookie"))
@@ -61,7 +62,7 @@ internal class NeteaseAccount(
             require(rows.length() <= 100000) { "红心列表过大，暂时无法读取" }
             (0 until rows.length()).map { neteaseId(rows.optString(it)) }.toSet()
         }, write = { session, id, liked ->
-            val auth = likeCredentials(session)
+            val auth = credentialsForSession(session)
             val songId = neteaseId(id)
             // The web radio endpoint answers -460 for every parameter layout, so writes go
             // through the official mobile client endpoint that still accepts like/unlike.
@@ -84,7 +85,7 @@ internal class NeteaseAccount(
             }
         })
 
-    private fun likeCredentials(session: Long): JSONObject =
+    private fun credentialsForSession(session: Long): JSONObject =
         synchronized(authLock) {
             requireSession(session)
             credentials()
@@ -102,6 +103,11 @@ internal class NeteaseAccount(
 
     private val lists = LinkedHashMap<String, PlaylistIds>(4, .75f, true)
 
+    internal data class TrackAccess(
+        val duration: Long,
+        val canUseCachedAudio: Boolean,
+    )
+
     private class TrackRows(
         root: JSONObject,
     ) {
@@ -110,6 +116,14 @@ internal class NeteaseAccount(
             (root.optJSONArray("songs") ?: JSONArray()).let { songs ->
                 (0 until songs.length()).associate { songs.getJSONObject(it).let { row -> row.optString("id") to row } }
             }
+
+        fun access(id: String): TrackAccess? {
+            val song = byId[id] ?: return null
+            val privilege = rights[id] ?: return null
+            if ((privilege.optString("st").toIntOrNull() ?: -1) < 0) return null
+            val duration = trackDuration(song).takeIf { it > 0 } ?: return null
+            return TrackAccess(duration, privilege.optInt("pl") > 0)
+        }
 
         fun track(id: String): JSONObject =
             byId[id]?.let { NeteaseAccount.track(it, rights[id]) } ?: JSONObject()
@@ -126,10 +140,10 @@ internal class NeteaseAccount(
 
     private fun credentials(): JSONObject = secret.read()?.let(::JSONObject) ?: error("请先登录网易云音乐")
 
-    fun accountKey(): String =
+    fun accountKey(expectedSession: Long? = null): String =
         java.security.MessageDigest
             .getInstance("SHA-256")
-            .digest(credentials().getString("uid").toByteArray())
+            .digest((if (expectedSession == null) credentials() else credentialsForSession(expectedSession)).getString("uid").toByteArray())
             .joinToString("") { "%02x".format(it) }
 
     suspend fun login(rawCookies: String): String =
@@ -265,35 +279,7 @@ internal class NeteaseAccount(
                 }
 
                 "search" -> {
-                    val query = data.getString("query").trim()
-                    require(query.length in 1..100)
-                    val offset = data.optInt("offset")
-                    require(offset in 0..20000)
-                    val root =
-                        web
-                            .post(
-                                "cloudsearch/pc",
-                                JSONObject()
-                                    .put("s", query)
-                                    .put("type", 1)
-                                    .put("limit", 30)
-                                    .put("offset", offset)
-                                    .put("total", true),
-                                cookie,
-                            ).optJSONObject("result") ?: JSONObject()
-                    val rows = root.optJSONArray("songs") ?: JSONArray()
-                    require(rows.length() <= 30)
-                    JSONObject()
-                        .put(
-                            "tracks",
-                            JSONArray().apply {
-                                for (i in 0 until rows.length()) {
-                                    val row = rows.getJSONObject(i)
-                                    put(track(row, row.optJSONObject("privilege")))
-                                }
-                            },
-                        ).put("nextOffset", offset + rows.length())
-                        .put("more", offset + rows.length() < root.optInt("songCount"))
+                    readSearch(data.getString("query"), data.optInt("offset"), cookie)
                 }
 
                 "fm", "daily" -> {
@@ -390,6 +376,50 @@ internal class NeteaseAccount(
             }
         }
 
+    internal suspend fun search(
+        query: String,
+        offset: Int,
+        expectedSession: Long,
+    ): JSONObject =
+        withContext(Dispatchers.IO) {
+            val cookie = neteaseCookies(credentialsForSession(expectedSession).getString("cookie"))
+            readSearch(query, offset, cookie).also { requireSession(expectedSession) }
+        }
+
+    private suspend fun readSearch(
+        query: String,
+        offset: Int,
+        cookie: String,
+    ): JSONObject {
+        val term = query.trim()
+        require(term.length in 1..100 && offset in 0..20000)
+        val root =
+            web
+                .post(
+                    "cloudsearch/pc",
+                    JSONObject()
+                        .put("s", term)
+                        .put("type", 1)
+                        .put("limit", 30)
+                        .put("offset", offset)
+                        .put("total", true),
+                    cookie,
+                ).optJSONObject("result") ?: JSONObject()
+        val rows = root.optJSONArray("songs") ?: JSONArray()
+        require(rows.length() <= 30)
+        return JSONObject()
+            .put(
+                "tracks",
+                JSONArray().apply {
+                    for (i in 0 until rows.length()) {
+                        val row = rows.getJSONObject(i)
+                        put(track(row, row.optJSONObject("privilege")))
+                    }
+                },
+            ).put("nextOffset", offset + rows.length())
+            .put("more", offset + rows.length() < root.optInt("songCount"))
+    }
+
     private suspend fun browseTracks(
         path: String,
         data: JSONObject,
@@ -422,7 +452,7 @@ internal class NeteaseAccount(
         onPage: suspend (JSONObject) -> Boolean,
     ) {
         val id = neteaseId(collection.id)
-        val cookie = neteaseCookies(likeCredentials(session).getString("cookie"))
+        val cookie = neteaseCookies(credentialsForSession(session).getString("cookie"))
         val album = collection.kind == "album"
         val key = if (album) "albumTracks:$id" else "tracks:$id"
         val (listing, detail) = cachedListing(key, session)?.let { it to null } ?: readTrackListing(id, album, cookie)
@@ -479,10 +509,7 @@ internal class NeteaseAccount(
         val ids = if (offset < end) listing.ids.subList(offset, end) else emptyList()
         val tracks = JSONArray()
         if (ids.isNotEmpty()) {
-            val rows =
-                albumRows ?: TrackRows(
-                    web.post("v3/song/detail", JSONObject().put("c", JSONArray(ids.map { JSONObject().put("id", it) }).toString()), cookie),
-                )
+            val rows = albumRows ?: readTrackRows(ids, cookie)
             ids.forEach { tracks.put(rows.track(it)) }
         }
         val next = offset + ids.size
@@ -498,6 +525,52 @@ internal class NeteaseAccount(
             }
     }
 
+    private suspend fun readTrackRows(
+        ids: List<String>,
+        cookie: String,
+    ): TrackRows = TrackRows(web.post("v3/song/detail", JSONObject().put("c", JSONArray(ids.map { JSONObject().put("id", it) }).toString()), cookie))
+
+    internal suspend fun trackAccess(
+        id: String,
+        expectedSession: Long,
+    ): TrackAccess? =
+        withContext(Dispatchers.IO) {
+            val songId = neteaseId(id)
+            val cookie = neteaseCookies(credentialsForSession(expectedSession).getString("cookie"))
+            readTrackRows(listOf(songId), cookie).access(songId).also { requireSession(expectedSession) }
+        }
+
+    /** Resolve a fresh source for the pinned session without changing playback diagnostics. */
+    internal suspend fun prepareAgentStream(
+        id: String,
+        duration: Long,
+        session: Long,
+        checkAccount: () -> Unit,
+    ) {
+        val coroutine = currentCoroutineContext()
+
+        fun checkCurrent() {
+            coroutine.ensureActive()
+            checkAccount()
+            requireSession(session)
+        }
+        runInterruptible(Dispatchers.IO) {
+            checkCurrent()
+            val cookie = streamCookie(credentialsForSession(session), session, ::checkCurrent)
+            val requestedAt = android.os.SystemClock.elapsedRealtime()
+            val audio =
+                requestAuthorizedAudio(id, duration, cookie) { _, _, request ->
+                    checkCurrent()
+                    request()
+                }
+            checkCurrent()
+            synchronized(authLock) {
+                requireSession(session)
+                rememberStream(id, duration, audio, requestedAt)
+            }
+        }
+    }
+
     /** A few short-lived, account-bound URLs avoid re-resolving every range/seek. Never persisted. */
     fun stream(
         id: String,
@@ -506,33 +579,13 @@ internal class NeteaseAccount(
         neteaseId(id)
         val (auth, session) =
             synchronized(authLock) {
-                streams[id]?.takeIf { it.duration == duration && it.until > android.os.SystemClock.elapsedRealtime() }?.let { return it.audio }
+                streams[id]?.takeIf { it.duration == duration && it.until > android.os.SystemClock.elapsedRealtime() }?.let {
+                    failures.remove(id)
+                    return it.audio
+                }
                 credentials() to likes.state.value.session
             }
-        val originalCookie = neteaseCookies(auth.getString("cookie"))
-        val cookie =
-            if (originalCookie.split(';').any { it.trim().startsWith("__csrf=") }) {
-                originalCookie
-            } else {
-                synchronized(warmLock) {
-                    val current =
-                        synchronized(authLock) {
-                            if (likes.state.value.session != session) throw kotlinx.coroutines.CancellationException("网易云账号已变化")
-                            neteaseCookies(credentials().getString("cookie"))
-                        }
-                    if (current.split(';').any { it.trim().startsWith("__csrf=") } || warmedSession == session) {
-                        current
-                    } else {
-                        warmedSession = session
-                        val fresh = runCatching { web.preheat(current) }.getOrDefault(current)
-                        synchronized(authLock) {
-                            if (likes.state.value.session != session) throw kotlinx.coroutines.CancellationException("网易云账号已变化")
-                            if (fresh != current) secret.save(credentials().put("cookie", fresh).toString())
-                        }
-                        fresh
-                    }
-                }
-            }
+        val cookie = streamCookie(auth, session)
         val requestedAt = android.os.SystemClock.elapsedRealtime()
         val attempts = ArrayList<String>(8)
 
@@ -559,18 +612,12 @@ internal class NeteaseAccount(
         }
         val audio =
             try {
-                authorizedNeteaseAudio(
-                    id,
-                    duration,
-                    { data -> measured("android", data) { web.blockingAudio(data, cookie) } },
-                    { path, data -> measured(if (path.endsWith("/v1")) "web" else "web-legacy", data) { web.blockingPost(path, data, cookie) } },
-                    desktop = { data -> measured("desktop", data) { web.blockingAudio(data, cookie, desktop = true) } },
-                )
+                requestAuthorizedAudio(id, duration, cookie, ::measured)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 synchronized(authLock) {
-                    if (likes.state.value.session != session) throw kotlinx.coroutines.CancellationException("网易云账号已变化")
+                    requireSession(session)
                     failures[id] =
                         StreamFailure(
                             session,
@@ -582,16 +629,64 @@ internal class NeteaseAccount(
                 throw failure
             }
         synchronized(authLock) {
-            if (likes.state.value.session != session) throw kotlinx.coroutines.CancellationException("网易云账号已变化")
+            requireSession(session)
             failures.remove(id)
-            val lifetime = (audio.validForSeconds.coerceAtMost(600) - 30).coerceAtLeast(0) * 1000
-            if (requestedAt + lifetime > android.os.SystemClock.elapsedRealtime()) {
-                streams[id] = StreamSource(audio, duration, requestedAt + lifetime)
-                while (streams.size > 3) streams.remove(streams.keys.first())
-            }
+            rememberStream(id, duration, audio, requestedAt)
         }
         android.util.Log.i("AmiAudio", "source=netease level=${audio.level ?: "unknown"} codec=${audio.codec} bitrate=${audio.bitrate ?: 0}")
         return audio
+    }
+
+    private fun streamCookie(
+        auth: JSONObject,
+        session: Long,
+        checkCurrent: () -> Unit = {},
+    ): String {
+        val original = neteaseCookies(auth.getString("cookie"))
+        if (original.split(';').any { it.trim().startsWith("__csrf=") }) return original
+        return synchronized(warmLock) {
+            checkCurrent()
+            val current = neteaseCookies(credentialsForSession(session).getString("cookie"))
+            if (current.split(';').any { it.trim().startsWith("__csrf=") } || warmedSession == session) {
+                return@synchronized current
+            }
+            val fresh = runCatching { web.preheat(current) }.getOrDefault(current)
+            checkCurrent()
+            synchronized(authLock) {
+                requireSession(session)
+                warmedSession = session
+                if (fresh != current) secret.save(credentials().put("cookie", fresh).toString())
+            }
+            fresh
+        }
+    }
+
+    private fun requestAuthorizedAudio(
+        id: String,
+        duration: Long,
+        cookie: String,
+        probe: (String, JSONObject, () -> JSONObject) -> JSONObject,
+    ): NeteaseAudio =
+        authorizedNeteaseAudio(
+            id,
+            duration,
+            { data -> probe("android", data) { web.blockingAudio(data, cookie) } },
+            { path, data -> probe(if (path.endsWith("/v1")) "web" else "web-legacy", data) { web.blockingPost(path, data, cookie) } },
+            desktop = { data -> probe("desktop", data) { web.blockingAudio(data, cookie, desktop = true) } },
+        )
+
+    // Caller holds authLock and has checked the session.
+    private fun rememberStream(
+        id: String,
+        duration: Long,
+        audio: NeteaseAudio,
+        requestedAt: Long,
+    ) {
+        val lifetime = (audio.validForSeconds.coerceAtMost(600) - 30).coerceAtLeast(0) * 1000
+        if (requestedAt + lifetime > android.os.SystemClock.elapsedRealtime()) {
+            streams[id] = StreamSource(audio, duration, requestedAt + lifetime)
+            while (streams.size > 3) streams.remove(streams.keys.first())
+        }
     }
 
     companion object {

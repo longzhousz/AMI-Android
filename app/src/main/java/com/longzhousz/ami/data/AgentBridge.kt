@@ -22,6 +22,8 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Instant
 import java.util.Base64
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /** Opt-in SAF inbox. Only explicitly shared JSON requests are read, never the audio library. */
 class AgentBridge(
@@ -46,7 +48,9 @@ class AgentBridge(
         val action: String,
         val startedAt: Long,
         val bytes: Long,
-    ) {
+    ) : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<RequestDescriptor>
+
         val cancellation = CompletableDeferred<Unit>()
         private var settled: ActionResult? = null
         private var execution: Job? = null
@@ -67,6 +71,15 @@ class AgentBridge(
         @Synchronized fun settle(result: ActionResult): ActionResult {
             if (settled == null) settled = result
             return settled!!
+        }
+
+        @Synchronized fun commit(
+            caller: CoroutineContext,
+            submit: () -> ActionResult,
+        ): ActionResult {
+            settled?.let { return it }
+            caller.ensureActive()
+            return submit().also { settled = it }
         }
 
         @Synchronized fun settledResult(): ActionResult? = settled
@@ -299,18 +312,35 @@ class AgentBridge(
             }.getOrNull()
         }
 
-    private suspend fun hasPermissions(
+    internal suspend fun hasPermissions(
         action: String,
         payload: JSONObject,
-    ): Boolean =
-        withContext(Dispatchers.IO) {
-            val keys = AgentProtocol.permissionsFor(action).orEmpty().toMutableSet()
-            val target = payload.optString("target")
-            when {
-                action == "like.read" || action == "like.set" -> keys += if (target == "cloud") "agentOnline" else "agentLibrary"
-                action == "lyrics.import" || action == "lyrics.clear" -> keys += "agentLibrary"
+    ): Boolean = withContext(Dispatchers.IO) { permissionsGranted(action, payload) }
+
+    private fun permissionsGranted(
+        action: String,
+        payload: JSONObject,
+    ): Boolean {
+        val keys = AgentProtocol.permissionsFor(action).orEmpty().toMutableSet()
+        val target = payload.optString("target")
+        when {
+            action == "like.read" || action == "like.set" -> keys += if (target == "cloud") "agentOnline" else "agentLibrary"
+            action == "lyrics.import" || action == "lyrics.clear" -> keys += "agentLibrary"
+        }
+        return keys.all { repository.prefs.getBoolean(it, AgentProtocol.permissionDefaults.getValue(it)) }
+    }
+
+    internal suspend fun commitOnlinePlay(
+        payload: JSONObject,
+        submit: () -> ActionResult,
+    ): ActionResult =
+        withContext(Dispatchers.Main.immediate) {
+            val caller = currentCoroutineContext()
+            val request = caller[RequestDescriptor] ?: return@withContext submit()
+            // Settings changes also run on Main. Settle with native acceptance before agent.cancel can win.
+            request.commit(caller) {
+                if (permissionsGranted("online.play", payload)) submit() else ActionResult(AgentProtocol.STATUS_BLOCKED)
             }
-            keys.all { repository.prefs.getBoolean(it, AgentProtocol.permissionDefaults.getValue(it)) }
         }
 
     internal suspend fun executeSafely(
@@ -330,7 +360,11 @@ class AgentBridge(
                         descriptor.register(currentCoroutineContext()[Job]!!)
                         val result =
                             try {
-                                execute(action, payload)
+                                if (action == "online.play") {
+                                    withContext(descriptor) { execute(action, payload) }
+                                } else {
+                                    execute(action, payload)
+                                }
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Exception) {
@@ -352,7 +386,7 @@ class AgentBridge(
         } catch (cancelled: CancellationException) {
             currentCoroutineContext().ensureActive()
             // The cancelled child can win select even though the request already has a final receipt.
-            return descriptor.settledResult()?.takeIf { it.status == AgentProtocol.STATUS_CANCELLED } ?: throw cancelled
+            return descriptor.settledResult()?.takeIf { it.status == AgentProtocol.STATUS_CANCELLED || action == "online.play" } ?: throw cancelled
         } catch (_: Exception) {
             return descriptor.settle(ActionResult(AgentProtocol.STATUS_FAILED))
         } finally {

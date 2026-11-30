@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val assistantAdk = providers.gradleProperty("amiAssistantAdk").map(String::toBooleanStrict).getOrElse(false)
+val assistantHarnessInstrument = providers.gradleProperty("amiAssistantHarnessInstrument").map(String::toBooleanStrict).getOrElse(false)
+
 android {
     namespace = "com.longzhousz.ami"
     compileSdk = 37
@@ -12,7 +15,9 @@ android {
         targetSdk = 37
         versionCode = 52
         versionName = "0.4.4"
-        testInstrumentationRunner = "com.longzhousz.ami.RecoverySeedInstrumentation"
+        testInstrumentationRunner =
+            if (assistantHarnessInstrument) "com.longzhousz.ami.AssistantHarnessInstrumentation" else "com.longzhousz.ami.RecoverySeedInstrumentation"
+        buildConfigField("boolean", "ASSISTANT_HARNESS_FIXTURE", "false")
     }
     buildFeatures {
         compose = true
@@ -78,24 +83,54 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             applicationIdSuffix = ".assistanttest"
             matchingFallbacks += "release"
+            if (assistantHarnessInstrument) {
+                buildConfigField("boolean", "ASSISTANT_HARNESS_FIXTURE", "true")
+                proguardFiles("assistant-harness-target-rules.pro")
+            }
         }
     }
     packaging { resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1") }
     testOptions { unitTests.isReturnDefaultValues = true }
+    if (assistantHarnessInstrument) {
+        testBuildType = "assistantTest"
+        // The test APK starts the comparison using only Android framework APIs.
+        sourceSets.named("androidTest") {
+            java.setSrcDirs(listOf("src/assistantHarnessTest/java"))
+            kotlin.setSrcDirs(emptyList<String>())
+        }
+    }
 }
 
 androidComponents {
+    onVariants { variant ->
+        val useAdk = assistantAdk && variant.buildType == "assistantTest"
+        val runtime = if (useAdk) "assistantAdk" else "assistantKotlin"
+        checkNotNull(variant.sources.kotlin).addStaticSourceDirectory("src/$runtime/kotlin")
+        if (assistantHarnessInstrument && variant.buildType == "assistantTest") {
+            checkNotNull(variant.sources.kotlin).addStaticSourceDirectory("src/assistantHarness/kotlin")
+        }
+        if (useAdk) {
+            variant.packaging.resources.merges
+                .addAll("META-INF/INDEX.LIST", "META-INF/DEPENDENCIES")
+        }
+    }
     onVariants(selector().withBuildType("assistantTest")) { variant ->
-        val testVersion = "0.5.4-test"
+        val testVersion = "0.5.5-test"
         variant.outputs.forEach { output ->
             output.versionName.set(testVersion)
-            output.versionCode.set(62)
+            output.versionCode.set(63)
             output.outputFileName.set("AMI-Android-$testVersion.apk")
         }
     }
 }
 
 dependencies {
+    if (assistantAdk) {
+        add("assistantTestImplementation", "com.google.adk:google-adk-kotlin-core-android:1.6.0") {
+            // Android supplies XmlPullParser. The AMI adapter uses only native tools.
+            exclude(group = "net.sf.kxml", module = "kxml2")
+        }
+    }
     implementation(platform("androidx.compose:compose-bom:2026.03.00"))
     implementation("io.github.kyant0:backdrop:1.0.6")
     implementation("androidx.activity:activity-compose:1.11.0")
@@ -113,13 +148,15 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
-    androidTestImplementation("androidx.test:runner:1.7.0")
-    androidTestImplementation("androidx.test.ext:junit:1.3.0")
-    androidTestImplementation("androidx.test:rules:1.7.0")
-    androidTestImplementation("androidx.test:core-ktx:1.7.0")
-    androidTestImplementation(platform("androidx.compose:compose-bom:2026.03.00"))
-    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
-    // Compose's older transitive Espresso uses hidden input APIs removed on API 37.
-    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
+    if (!assistantHarnessInstrument) {
+        androidTestImplementation("androidx.test:runner:1.7.0")
+        androidTestImplementation("androidx.test.ext:junit:1.3.0")
+        androidTestImplementation("androidx.test:rules:1.7.0")
+        androidTestImplementation("androidx.test:core-ktx:1.7.0")
+        androidTestImplementation(platform("androidx.compose:compose-bom:2026.03.00"))
+        androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+        // Compose's older transitive Espresso uses hidden input APIs removed on API 37.
+        androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
+    }
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

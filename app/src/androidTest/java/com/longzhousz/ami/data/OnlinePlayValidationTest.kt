@@ -9,7 +9,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.AmiApplication
 import com.longzhousz.ami.AmiViewModel
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -21,7 +23,7 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class OnlinePlayValidationTest {
     @Test fun invalidOnlinePlayPayloadDoesNotReachThePlayer() =
-        runBlocking {
+        run {
             val instrumentation = InstrumentationRegistry.getInstrumentation()
             val context = instrumentation.targetContext
             val name = "qa-online-play-validation-${System.nanoTime()}"
@@ -38,15 +40,21 @@ class OnlinePlayValidationTest {
                 }
                 val actions = model!!.library.agentActions
                 model!!.cloud.configured.value = false
-                val before = model!!.player.state.value
+                val before = runBlocking { withTimeout(5_000) { model!!.player.state.first { it.connected } } }
 
-                assertThrows(IllegalStateException::class.java) { actions.onlinePlay(trackPayload("javascript:alert(1)")) }
+                assertThrows(IllegalStateException::class.java) { runBlocking { actions.onlinePlay(trackPayload("javascript:alert(1)")) } }
                 model!!.cloud.configured.value = true
-                assertThrows(IllegalArgumentException::class.java) { actions.onlinePlay(trackPayload("javascript:alert(1)")) }
-                assertThrows(IllegalArgumentException::class.java) { actions.onlinePlay(trackPayload("101", originalId = "0")) }
-                assertThrows(IllegalArgumentException::class.java) { actions.onlinePlay(trackPayload("101", artistId = "javascript:alert(1)")) }
-                assertThrows(IllegalArgumentException::class.java) { actions.onlinePlay(JSONObject().put("tracks", JSONArray()).put("index", 0)) }
-                assertEquals("Unauthenticated and malformed payloads must not touch playback", before, model!!.player.state.value)
+                assertThrows(IllegalArgumentException::class.java) { runBlocking { actions.onlinePlay(trackPayload("javascript:alert(1)")) } }
+                assertThrows(IllegalArgumentException::class.java) { runBlocking { actions.onlinePlay(trackPayload("101", originalId = "0")) } }
+                assertThrows(IllegalArgumentException::class.java) { runBlocking { actions.onlinePlay(trackPayload("101", originalId = "102")) } }
+                assertThrows(IllegalArgumentException::class.java) { runBlocking { actions.onlinePlay(trackPayload("101", artistId = "javascript:alert(1)")) } }
+                assertThrows(IllegalArgumentException::class.java) {
+                    runBlocking { actions.onlinePlay(JSONObject().put("tracks", JSONArray()).put("index", 0)) }
+                }
+                val after = model!!.player.state.value
+                assertEquals("Rejected payloads must preserve the selected track", before.id, after.id)
+                assertEquals("Rejected payloads must preserve the current queue", before.queue, after.queue)
+                assertEquals("Rejected payloads must preserve playback", before.playing, after.playing)
             } finally {
                 instrumentation.runOnMainSync {
                     model?.player?.pause()
