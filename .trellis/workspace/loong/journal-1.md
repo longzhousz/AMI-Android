@@ -143,3 +143,33 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 6: AMI 助手能力落地与 0.5.7-test 验收
+<!-- trellis-session: v=2 fp=ff09f0617bc796c4 -->
+
+**Date**: 2026-11-30
+**Task**: AMI 助手能力落地与 0.5.7-test 验收
+**Branch**: `codex/ai-native-library-modularity`
+
+### Summary
+
+接入播放、曲库、歌单、系统原生操作与本周组合整理，交付独立 AssistantTest。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `94ed30c` | Extend AMI assistant and Bridge with native music capabilities |
+
+### Testing
+
+- [OK] 217 项 JVM、51 项 API 36 定向回归、16 项优化包离线回放。AssistantTest 65 同签名覆盖安装通过。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 专用网易云账号真实歌单写入验收，QQ 音乐取得正式接入授权。
