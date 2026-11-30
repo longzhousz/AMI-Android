@@ -1,0 +1,6 @@
+{"file":".trellis/spec/backend/index.md","reason":"项目非 UI 层规范入口"}
+{"file":".trellis/spec/backend/ami-experiences.md","reason":"保留助手引用和原生回执契约"}
+{"file":"docs/AGENT_BRIDGE.md","reason":"验证外部权限与旧协议兼容"}
+{"file":".trellis/spec/backend/error-handling.md","reason":"取消、账号和失败隔离"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"分层约束和构建验收"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"核对两个入口与原生执行的契约"}
