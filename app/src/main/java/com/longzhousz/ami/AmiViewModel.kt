@@ -9,6 +9,7 @@ import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.ExperienceCatalog
 import com.longzhousz.ami.core.harness.HarnessKernel
 import com.longzhousz.ami.core.harness.HarnessProvider
+import com.longzhousz.ami.core.harness.PlaylistOperations
 import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.data.DeepSeekExperienceChatClient
 import com.longzhousz.ami.data.ExperienceChatClient
@@ -16,6 +17,7 @@ import com.longzhousz.ami.data.ExperienceStore
 import com.longzhousz.ami.data.LibraryRepository
 import com.longzhousz.ami.data.TranslationClient
 import com.longzhousz.ami.data.TranslationModelCatalog
+import com.longzhousz.ami.data.agentPlaybackHarnessProvider
 import com.longzhousz.ami.data.localHarnessProvider
 import com.longzhousz.ami.data.neteaseHarnessProvider
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,7 +43,14 @@ class AmiViewModel internal constructor(
     val theme = _theme.asStateFlow()
     val playback = PlaybackStateHolder(app, repository, viewModelScope, ::showMessage, clientFactory, catalogFactory)
     val online = OnlineStateHolder(repository, viewModelScope, playback, ::showMessage)
-    internal val harness = HarnessKernel(listOf(neteaseHarnessProvider(cloud, online::submitCloud), localHarnessProvider(repository, ::submitLocalHarness)) + harnessProviders)
+    internal val harness: HarnessKernel =
+        HarnessKernel(
+            listOf(
+                PlaylistOperations.register(neteaseHarnessProvider(cloud, online::submitCloud), cloud.neteasePlaylists) { cloud.isAgentAccountCurrent(it.account) },
+                PlaylistOperations.register(localHarnessProvider(repository, ::submitLocalHarness), repository.localPlaylists),
+                agentPlaybackHarnessProvider(cloud) { library.agentActions },
+            ) + harnessProviders,
+        )
     val library = LibraryStateHolder(app, repository, viewModelScope, playback, online, harness, ::showMessage, ::restoreSettings)
     private val experienceCatalog = ExperienceCatalog(includeTrackDuration = BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "assistantTest")
     internal val experiences = ExperienceStateHolder(viewModelScope, experienceCatalog, experienceStore ?: ExperienceStore(app))

@@ -10,7 +10,7 @@
 
 | 存储 | 实现 | 文件 | 用途 |
 | --- | --- | --- | --- |
-| 曲库库 | `LibraryDatabase : SQLiteOpenHelper`，版本 6（`LibraryDatabase.kt:31-34`） | 默认 `ami.sqlite3` | 曲库、歌词、扫描缓存、播放队列、译文、操作日志、听歌统计、备份链接 |
+| 曲库库 | `LibraryDatabase : SQLiteOpenHelper`，版本 7（`LibraryDatabase.kt:31-34`） | 默认 `ami.sqlite3` | 曲库、歌词、扫描缓存、播放队列、译文、操作日志、听歌统计、备份链接、本地歌单 |
 | 在线音频库 | `OnlineAudioCache : SQLiteOpenHelper`，版本 1（`OnlineAudioCache.kt:18-24`） | `noBackupFilesDir/online-audio.db`；音频在 `cacheDir/online-audio` | 可重建的在线缓存元数据、账号 scope、收听与淘汰时间 |
 | 恢复暂存库 | `SQLiteDatabase.openOrCreateDatabase`（`PersonalDataBackup.kt:108-109`） | `cacheDir/ami-restore-*.db` | 单次恢复的流式解析、校验与合并；结束必删 |
 | 在线队列元数据 | JSON 文件，不是 SQLite | `noBackupFilesDir/netease-queue.json`（`data/CloudMusic.kt:34`） | 云歌元数据与账号标识 |
@@ -41,6 +41,8 @@
 | `playback_checkpoint` | 当前索引、位置、循环、随机 | `singleton=1` 单行 |
 | `actions` | 用户／Agent 操作审计 | 只保留最近 200 条（`LibraryDatabase.kt:569`） |
 | `backup_song_links` | 备份匹配指纹、待应用收藏与歌词 | `reference` 主键；`applied_to` 标记已应用 |
+| `local_playlists`、`local_playlist_items` | 本地歌单、顺序、删除记录 | 歌单 UUID。成员持有备份关联，源曲目缺失时保持顺序 |
+| `local_playlist_selection`、`local_playlist_requests` | 常用歌单选择与最近写入回执 | 仅保存在本机，最多保存 512 条成功写入的回执 |
 | `listening_*` | 统计曲目、日／小时计数、来源与状态 | 不挂 `songs` 外键 |
 
 - `Song.primaryArtistId`/`primaryArtistName`/`albumId` 只存在于内存模型（`Models.kt:33-35`），不是 `songs` 列；不要为了字段对齐随手加列。原因：在线字段不属于本地曲库 schema。
@@ -52,7 +54,7 @@
 
 ## Migrations
 
-- 当前版本 6；`onUpgrade` 主要是 `if (oldVersion < N)` 增量分支：2 歌词列、3 性能表、4 懒加载歌词、5 统计表、5→6 统计来源、6 备份链接。唯一不是 `<` 判定的是 `if (oldVersion == 5) migrateListeningOrigins(db)`（`LibraryDatabase.kt:62-77`）。从 4 直接升到 6 时，`<5` 建出的统计表已带 `origin INTEGER NOT NULL DEFAULT 1`，不会再执行来源迁移。
+- 当前版本 7。`onUpgrade` 主要是 `if (oldVersion < N)` 增量分支：2 歌词列、3 性能表、4 懒加载歌词、5 统计表、5→6 统计来源、6 备份链接、7 本地歌单。唯一不是 `<` 判定的是 `if (oldVersion == 5) migrateListeningOrigins(db)`（`LibraryDatabase.kt:62-77`）。从 4 直接升到 6 或 7 时，`<5` 建出的统计表已带 `origin INTEGER NOT NULL DEFAULT 1`，不会再执行来源迁移。
 - 新 schema 变更必须提升版本并追加新分支，不改已发布分支；已安装用户只会执行自己缺少的那些分支。原因：版本分支是单向的，改写旧分支不会在已安装设备重跑。
 - 迁移以 `ALTER TABLE ADD COLUMN`、`CREATE TABLE`、`CREATE INDEX` 为主；搬移数据只做 `INSERT ... SELECT`/`UPDATE`，不删用户表。原因：每一步都必须能在旧数据上原地完成。
 - 对已有表用 `ALTER TABLE ADD COLUMN` 新增 NOT NULL 列必须给默认值（如 `has_lyrics INTEGER NOT NULL DEFAULT 0`，`LibraryDatabase.kt:93`）；新建表的 NOT NULL 列不需要。原因：旧数据必须可继续读出。
@@ -87,7 +89,7 @@
 ## Data Invariants
 
 1. **ID 命名空间互斥**：本地歌曲 ID 是 64 位十六进制 SHA-256（`LibraryScanner.kt:374`），CUE 分轨是 `sha256(identity#曲号)`（`LibraryScanner.kt:243`），在线歌曲必须以 `netease:` 开头且 URI 以 `ami-cloud://song/` 开头（`core/CloudMusic.kt:225`）；`songs.id` 永远不存 `netease:`。原因：收藏、歌词、队列恢复都按 ID 前缀分流。
-2. **`songs` 只由本地路径写**：扫描、本地收藏、曲序、删除、备份链接；在线歌单、红心、在线缓存不写 `songs`、`lyric_overrides` 或 `netease_lyrics`。原因：账号内容只读，唯一写操作红心走网络。
+2. **`songs` 只由本地路径写**：扫描、本地收藏、曲序、删除、备份链接。云端歌单和红心在对应账号的服务端读写，在线缓存用自身的索引。
 3. **重扫保留用户字段**：`upsert` 的 UPDATE 不含 `favorite`、`user_order`、`imported_at`，手动歌词在 `lyric_overrides` 不被覆盖（`LibraryDatabase.kt:383-387`）。原因：扫描只刷新文件元数据，不重置用户数据。
 4. **删歌前先迁移 CUE 数据**：`song_lyrics`/`lyric_overrides` 级联删除（`LibraryDatabase.kt:89`、`:95`），CUE 接管必须在同一事务里先继承再删来源行（`LibraryScanner.kt:150-156`、`LibraryDatabase.kt:457-471`）。原因：避免收藏、手排曲序和手动歌词随整轨消失。
 5. **在线路径不落曲库表**：`data/CloudMusic`/`OnlineStateHolder` 不访问 `repository.db`；云歌队列元数据只进 `netease-queue.json`，封面字节只进 `cacheDir/OnlineArtwork`；`playback_queue` 无账号列，恢复时由 `CloudMusic.loadSavedQueue()` 按当前账号过滤在线元数据、`PlaybackSnapshot.restore()` 按 ID 合并顺序。原因：换账号不能把上一账号的歌单写进本地库。
@@ -95,8 +97,9 @@
 7. **统计独立于曲库**：`listening_*` 不挂 `songs` 外键，`music_key` 可为 `netease:<id>` 或 `local:<digest>`（`ListeningStats.kt:83-84`），来源 UUID 区分安装。计时用 `SystemClock.elapsedRealtime()` 累计实际播放时长，`System.currentTimeMillis()` + `ZoneId.systemDefault()` 只决定当时本地日期/小时桶；暂停、换歌、结束时提交小批事务。备份合并同来源同日期同维度取较大值、不同来源求和；`clear()` 删除全部 `listening_*` 后必须插入新的随机来源 UUID。原因：删歌、清缓存、换账号不能让年报丢历史，墙钟或歌曲时长会把统计改成错误口径。
 8. **备份只合并不覆盖**：只读写白名单表；合并用 `MAX(millis, excluded.millis)`、`favorite=MAX(favorite,?)`、`user_order=COALESCE(...)`（`BackupMerge.kt:55`、`BackupSongLinks.kt:114`）。原因：重复导入和多设备合并必须单调，旧备份不能降低已记录值。
 9. **缓存清理只碰自己的文件**：`LibraryRepository.cleanup()` 只删 `AudioCache`/`Covers` 中未被 `songs` 引用的文件；`OnlineAudioCache.cleanup()` 只清 `cacheDir/online-audio`；`OnlineArtworkCache.cleanup()` 只清 `cacheDir/OnlineArtwork`。原因：跨目录清理会删掉另一来源的媒体。
-10. **备份白名单同步**：`PersonalDataBackup.tables` 只含 `listening_*`、`backup_song_links`、`translations`、`netease_lyrics`；`songs`、`song_lyrics`、`lyric_overrides`、`playback_*`、`scan_cache`、`actions` 不直接导出，曲库的用户数据由 `backup_song_links` 间接携带。新增可备份表或列时三处清单（导出、暂存校验、合并）和文档必须一起改。原因：漏改任何一处都会让恢复丢数据或拒绝合法文件。
+10. **备份白名单同步**：`PersonalDataBackup.tables` 只含 `listening_*`、`backup_song_links`、`translations`、`netease_lyrics` 和本地歌单与成员关系。`songs`、`song_lyrics`、`lyric_overrides`、`playback_*`、`scan_cache`、`actions` 不直接导出，曲库的用户数据由 `backup_song_links` 间接携带。新增可备份表或列时三处清单（导出、暂存校验、合并）和文档必须一起改。原因：漏改任何一处都会让恢复丢数据或拒绝合法文件。
 11. **歌词来源固定**：`netease_lyrics` 只由歌词文件夹导入（`LyricImporter`，数字文件名）和备份恢复（`BackupMerge`）写入；在线播放歌词只进 `data/CloudMusic` 内存缓存。`lyric_overrides` 只由手动关联（`setLyrics`）、CUE 继承和备份链接写入。原因：重扫或在线播放不得覆盖用户手动关联。
+12. **歌单成员引用本地备份关联**：解析先用原曲目 ID，再使用已确认的备份匹配。扫描和 CUE 更新不会删除成员，缺失成员保留位置和展示信息。删除歌单时只移除成员及选中关联，保留 UUID 删除记录以防同一备份重复导入后复活。SQLite 将本地修改和写入回执原子提交，建单 ID 由调用方及请求编号派生。
 
 ## Known Debt
 
@@ -183,13 +186,14 @@ override fun onUpgrade(
     if (oldVersion < 5) createListeningTables(db)
     if (oldVersion == 5) migrateListeningOrigins(db)
     if (oldVersion < 6) createBackupLinks(db)
+    if (oldVersion < 7) createLocalPlaylistTables(db)
 }
 ```
 
 ## References
 
 - [本地导入与在线账号：数据边界与代码地图](../../../docs/LOCAL_IMPORT_CLOUD_MAP.md) — 第 8 节不变量、第 12 节检查清单
-- [个人数据备份与恢复](../../../docs/DATA_BACKUP.md) — schema 6、白名单与合并规则
+- [个人数据备份与恢复](../../../docs/DATA_BACKUP.md) — schema 7、白名单与合并规则
 - [状态、检查与诊断](../../../docs/ENGINEERING.md) — 私密诊断与静态检查
 - [本地构建与真机调试](../../../docs/LOCAL_DEVELOPMENT.md) — 工具链、测试边界、备份迁移
 - [产品约束与行为文档](../../../docs/PRODUCT_CONSTRAINTS.md)

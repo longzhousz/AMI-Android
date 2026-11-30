@@ -114,6 +114,13 @@ internal fun ExperienceAssistantPanel(
     val layout by model.experiences.state.collectAsStateWithLifecycle()
     val hasKey by model.hasKey.collectAsStateWithLifecycle()
     val runtime = model.experienceRuntime
+    DisposableEffect(model) {
+        runtime.setAssistantVisible(true)
+        onDispose {
+            runtime.setAssistantVisible(false)
+            model.experienceChat.finishConfirmation(false)
+        }
+    }
     val selected by runtime.selectedComponent.collectAsStateWithLifecycle()
     val management by runtime.management.collectAsStateWithLifecycle()
     var manage by rememberSaveable { mutableStateOf(false) }
@@ -248,8 +255,26 @@ internal fun ExperienceAssistantPanel(
                 )
             }
             if (keyDialog) DeepSeekKeyDialog(model) { keyDialog = false }
+            AssistantConfirmationDialog(chat.confirmationLabel, chat.running, model.experienceChat::finishConfirmation)
         }
     }
+}
+
+@Composable
+private fun AssistantConfirmationDialog(
+    label: String?,
+    running: Boolean,
+    onFinish: (Boolean) -> Unit,
+) {
+    if (label == null) return
+    val dismiss = { onFinish(false) }
+    GlassAlertDialog(
+        dismiss,
+        title = { Text("确认操作") },
+        text = { Text(label) },
+        confirmButton = { TextButton({ onFinish(true) }, enabled = !running) { Text("确认") } },
+        dismissButton = { TextButton(dismiss) { Text("取消") } },
+    )
 }
 
 @Composable
@@ -718,5 +743,43 @@ internal fun experienceStatus(code: String): Int =
         ONLINE_PLAY_ALREADY_DECIDED -> R.string.experience_search_play_already_decided
         ONLINE_PLAY_INTENT_REQUIRED -> R.string.experience_search_play_intent_required
         ONLINE_PLAY_NUMBER_MISMATCH -> R.string.experience_search_play_number_mismatch
+        else -> nativeExperienceStatus(code)
+    }
+
+private fun nativeExperienceStatus(code: String): Int =
+    when (code) {
+        "native_result" -> R.string.experience_native_result
+        "native_submitted" -> R.string.experience_native_submitted
+        "playlist_list" -> R.string.experience_playlist_list
+        "playlist_read" -> R.string.experience_playlist_read
+        "playlist_saved" -> R.string.experience_playlist_saved
+        "playlist_deleted" -> R.string.experience_playlist_deleted
+        "playlist_workflow_preview" -> R.string.experience_playlist_draft
+        "playlist_workflow_complete" -> R.string.experience_playlist_workflow_complete
+        "playlist_workflow_partial" -> R.string.experience_playlist_workflow_partial
+        "playlist_workflow_cancelled" -> R.string.experience_playlist_workflow_cancelled
+        "playlist_choices_required" -> R.string.experience_playlist_choices_required
+        "requires_confirmation" -> R.string.experience_native_confirmation
+        "stale_context" -> R.string.experience_search_account_changed
+        "stale_reference" -> R.string.experience_search_stale
+        "invalid_number" -> R.string.experience_search_number_invalid
+        "unavailable_object" -> R.string.experience_search_track_unavailable
+        "unknown_outcome" -> R.string.experience_native_unknown
+        "request_limit" -> R.string.experience_native_request_limit
+        "cancelled" -> R.string.experience_chat_cancelled
+        "private_fm_queue_locked" -> R.string.experience_private_fm_queue_locked
+        "system_stats_ready" -> R.string.experience_system_stats_ready
+        "system_translation_ready" -> R.string.experience_system_translation_ready
+        "system_scan_submitted" -> R.string.experience_system_scan_submitted
+        "system_scan_cancelled" -> R.string.experience_system_scan_cancelled
+        "system_no_authorized_folders" -> R.string.experience_system_no_folders
+        "system_scan_busy" -> R.string.experience_system_scan_busy
+        "system_cache_preview" -> R.string.experience_system_cache_preview
+        "system_cache_confirm" -> R.string.experience_native_confirmation
+        "system_cache_stale" -> R.string.experience_system_cache_stale
+        "system_cache_complete" -> R.string.experience_system_cache_complete
+        "system_cache_empty" -> R.string.experience_system_cache_empty
+        "system_navigation_requested" -> R.string.experience_system_navigation
+        "system_navigation_unavailable" -> R.string.experience_system_navigation_unavailable
         else -> R.string.experience_failed
     }

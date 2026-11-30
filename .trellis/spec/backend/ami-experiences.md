@@ -81,3 +81,9 @@
 重听按钮保存 `binding: "replay_current_line"`。`ExperienceMusic` 在执行时验证歌曲、歌词版本、媒体命令权限和真实行首。体验文件只留动作引用，起点毫秒和歌曲身份由当前播放器在运行时提供。
 
 显示第 2 项后，第二轮用 `{"batchId":"b1","number":2}` 选择。第 1 项不可播时仍选择原第 2 项。先滤掉不可播放项再按第 2 项取歌会错选版本。
+
+## 原生确认与系统页面
+
+长耗时工具应声明 `ExperienceChatTool.cancellable=true`。删除、清理或组合写入可从 `ExperienceChatReceipt.confirmation` 发布原生对话。只有 `ExperienceChatHolder.finishConfirmation(true)` 才能执行确认回调，账号变化和面板关闭会取消待确认项。中断的组合写入提供逐项原生回执。
+
+`ami_system` 的 `open_native` 为一次性导航。AmiApp 消费请求并调用官方登录、现有文件夹授权、备份 SAF 选择或原生更新界面。模型参数只描述目的地；Activity Result 和业务持有者处理结果。缓存清理用预估票据绑定实际可清文件，确认后重核快照。歌词翻译绑定发送时的媒体 revision，换歌后不发布上一首的译文。

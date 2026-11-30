@@ -48,7 +48,7 @@
 - 播放持久化保持单写入者：`PlaybackStore.kt:18` 明确“一个进程一个 writer”，位置检查点不重写队列（`:39` 只在队列变化时写队列）；新增持久化不要开第二个 writer。
 - 备份导出／恢复共用 `repository.importLock`（`LibraryStateHolder.kt:103`）；扫描由 `ImportWorker` 持同一把锁（`data/ImportWorker.kt:45`）。手动收藏、排序、删除和歌词关联当前不持 `importLock`，这是已知边界（[本地导入与在线账号](../../../docs/LOCAL_IMPORT_CLOUD_MAP.md) R5）；改动这些路径时不要假设它们已串行化，也不要另开第二个曲库 writer。导出／恢复流式写临时文件，不把整库或整个备份载入内存。
 - 备份是 `ami.personal` / version 1 的固定表白名单与设置白名单，最大 64 MiB；曲目／关联／译文各最多 50,000 条，日／小时计数各最多 400,000 条，单文本字段最多 2,000,000 字符。新增可备份个人数据必须同时改 `PersonalDataBackup.tables` / `BackupSettings.keys` 与校验；不要加入 Cookie、API Key、Agent 令牌或调用权限、云端红心、在线歌单、音乐/封面文件、音源 URL、SAF 授权、原始路径、安装权限或播放队列。系统自动备份与设备迁移保持禁用（`allowBackup=false` 与 `data_extraction_rules` 全域 exclude），个人数据交换只走 `ami.personal` / version 1 的手动导出恢复（[备份恢复](../../../docs/DATA_BACKUP.md)）。
-- 在线歌单、专辑、曲库和红心对服务器只读；但在线播放队列、封面和播放检查点会按现有逻辑落盘，不要对外宣称“在线数据完全不落本地”（[本地导入与在线账号](../../../docs/LOCAL_IMPORT_CLOUD_MAP.md) R11）。在线路径除红心外不新增歌单写接口。
+- 通过已登录账号读在线歌单、专辑、曲库及红心。远程写入限于红心和经授权的自建歌单操作。当前队列、封面、播放检查点及建单收据按各自规则保存在应用目录。[本地导入与在线账号](../../../docs/LOCAL_IMPORT_CLOUD_MAP.md)
 
 ## Diagnostics And Privacy
 
@@ -99,7 +99,7 @@
 
 - [ ] 本地 ID 仍是 64 位十六进制、CUE 仍是 `sha256(identity#曲号)`（`core/Models.kt:76-89`、`LibraryScanner.kt:243`）；在线 ID 以 `netease:` 开头且 `uri` 以 `ami-cloud://song/` 开头（`core/CloudMusic.kt:165-168`、`:225`）。
 - [ ] `songs` / `lyric_overrides` 仍只由本地路径写；`LibraryScanner` 不调用 `CloudMusic` / `NeteaseAccount`；除用户授权的 SAF 读取外，它唯一的外部请求是无凭据的网易云封面 CDN（[本地导入与在线账号](../../../docs/LOCAL_IMPORT_CLOUD_MAP.md)）。
-- [ ] 本地收藏与云端红心按 `isCloudSong()` 分流（`AmiViewModel.kt:135-136`）；在线路径仍只有红心一个写接口。
+- [ ] 本地收藏与云端红心按 `isCloudSong()` 分流。云端自建歌单的编辑和删除经过当前账号及所有权校验。
 - [ ] `upsert` 的 UPDATE 没有加入 `favorite`、`user_order`、`imported_at`（`LibraryDatabase.kt:383-385`），CUE 接管仍迁移用户字段（`LibraryDatabase.kt:456-467`）。
 - [ ] 在线缓存、本地 NCM／封面缓存、在线封面目录仍分离；备份白名单没有 Cookie、API Key、云端红心、在线歌单、SAF 授权、原始路径或播放队列。
 - [ ] 队列恢复仍按原 ID 顺序映射，账号不一致时不载入在线项；退出登录仍清理在线队列与 FM 续接状态。

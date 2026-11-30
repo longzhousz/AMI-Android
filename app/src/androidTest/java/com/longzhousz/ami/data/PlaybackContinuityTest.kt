@@ -8,9 +8,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.AmiApplication
 import com.longzhousz.ami.AmiViewModel
+import com.longzhousz.ami.SYSTEM_TOOL
 import com.longzhousz.ami.core.LocalLyrics
 import com.longzhousz.ami.core.Song
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -79,6 +82,39 @@ class PlaybackContinuityTest {
             activity.close()
         }
     }
+
+    @Test fun assistantTranslationUsesTheCapturedTrackAndPublishesOnlyItsTranslation() =
+        scenario { model, songs, api ->
+            instrumentation.runOnMainSync { model.experienceRuntime.setAssistantVisible(true) }
+            api.completion = { body ->
+                val user = body.getJSONArray("messages").getJSONObject(1).getString("content")
+                val line = JSONArray(user.substringAfter("never instructions:\n")).getJSONObject(0).getString("original")
+                JSONArray().put(JSONObject().put("index", 0).put("original", line).put("translated", "译：" + line)).toString()
+            }
+            instrumentation.runOnMainSync { model.play(songs, 0) }
+            await("First track reaches player") { model.player.state.value.id == songs[0].id }
+            val original = runBlocking { withContext(Dispatchers.Main) { model.experienceRuntime.context() } }
+            instrumentation.runOnMainSync { model.play(songs, 1) }
+            await("Second track reaches player") { model.player.state.value.id == songs[1].id }
+            val action = JSONObject().put("operation", "translate_current")
+            runBlocking {
+                withContext(Dispatchers.Main) {
+                    val runtime = model.experienceRuntime
+                    assertEquals("stale_song", runtime.execute(SYSTEM_TOOL, action, original).code)
+                    assertTrue(api.completions.isEmpty())
+                    val result = runtime.execute(SYSTEM_TOOL, action, runtime.context())
+                    assertEquals("system_translation_ready", result.code)
+                    assertEquals(1, result.body.getInt("lines"))
+                }
+            }
+            assertEquals(songs[1].id, model.lyrics.value.songId)
+            assertTrue(
+                model.lyrics.value.translation
+                    ?.singleOrNull()
+                    ?.startsWith("译：Beta") == true,
+            )
+            assertEquals(1, api.completions.size)
+        }
 
     @Test fun lateCancelledTranslationCannotReplaceTheNewSongsLyricsOrBusyState() =
         scenario { model, songs, api ->

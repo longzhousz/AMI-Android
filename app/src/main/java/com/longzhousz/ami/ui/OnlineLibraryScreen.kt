@@ -228,6 +228,8 @@ internal fun OnlineLibraryContent(
     val searching = globalSearchAvailable && submitted.isNotBlank()
     val showingTracks = favorites || selected != null || searching
     val key = if (searching) "search:$submitted" else collection?.key
+    val playlistRevision = if (searching) 0L else collection?.playlistRevision ?: 0L
+    var seenPlaylistRevision by remember(session, key) { mutableLongStateOf(playlistRevision) }
     val initialPage = remember(session) { key?.let { cloud.savedPage(favorites, it) } }
     var offset by remember(session) { mutableIntStateOf(0) }
     var reload by remember(session) { mutableIntStateOf(0) }
@@ -347,7 +349,7 @@ internal fun OnlineLibraryContent(
     }
     val detailActive = openedAlbum == null || searchActive
     val needsTracks = searching || (favorites && (showContent || showFavoritesArtwork)) || (selected != null && (showAlbumTracks || showAlbumMetadata))
-    LaunchedEffect(configured, session, key, selectedVisit, offset, reload, detailActive, needsTracks, if (favorites) likesRevision else 0L) {
+    LaunchedEffect(configured, session, key, selectedVisit, offset, reload, detailActive, needsTracks, playlistRevision, if (favorites) likesRevision else 0L) {
         if (!detailActive) return@LaunchedEffect
         if (!configured) {
             tracks = emptyList()
@@ -360,6 +362,13 @@ internal fun OnlineLibraryContent(
         if (key == null || !needsTracks) {
             loading = false
             return@LaunchedEffect
+        }
+        if (seenPlaylistRevision != playlistRevision) {
+            seenPlaylistRevision = playlistRevision
+            if (offset != 0) {
+                offset = 0
+                return@LaunchedEffect
+            }
         }
         if (favorites && seenLikesRevision != likesRevision) {
             seenLikesRevision = likesRevision

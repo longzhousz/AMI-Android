@@ -37,6 +37,7 @@ internal object AgentProtocol {
             "agentOnline" to false,
             "agentLibrary" to false,
             "agentStats" to false,
+            "agentPlaylists" to false,
         )
 
     val permissions =
@@ -71,6 +72,8 @@ internal object AgentProtocol {
             "online.likes.refresh" to setOf("agentOnline"),
             "online.play" to setOf("agentOnline", "agentPlayback"),
             "online.prepare.cancel" to setOf("agentOnline"),
+            "playlist.manage" to emptySet<String>(),
+            "playlist.delete" to emptySet<String>(),
             "lyrics.translateCurrent" to setOf("agentTranslation"),
             "lyrics.clear" to setOf("agentTranslation"),
             "lyrics.import" to setOf("agentLibrary"),
@@ -113,7 +116,9 @@ internal object AgentProtocol {
             "app.update.install",
         )
 
-    val confirmationActions = setOf("cache.cleanupApply", "online.cache.cleanupApply", "stats.clear")
+    val confirmationActions = setOf("cache.cleanupApply", "online.cache.cleanupApply", "stats.clear", "playlist.delete")
+
+    fun isPlaylist(action: String) = action == "playlist.manage" || action == "playlist.delete"
 
     private val forbiddenFields =
         setOf(

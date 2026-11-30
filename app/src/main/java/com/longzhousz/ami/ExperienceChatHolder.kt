@@ -32,6 +32,7 @@ import java.io.IOException
 internal data class ExperienceChatState(
     val messages: List<ExperienceChatMessage> = emptyList(),
     val running: Boolean = false,
+    val confirmationLabel: String? = null,
 )
 
 internal data class ExperienceChatMessage(
@@ -52,6 +53,8 @@ internal interface ExperienceChatHost {
     val accountSessions: Flow<Long> get() = emptyFlow()
 
     fun isAccountCurrent(session: Long): Boolean = true
+
+    fun acceptsConfirmations(origin: ExperienceChatContext): Boolean = true
 
     val tools: List<ExperienceChatTool>
 
@@ -77,6 +80,7 @@ internal data class ExperienceChatContext(
     val lyricLineStart: Long? = null,
     val selectedInstanceId: String? = null,
     val searchBatchId: String? = null,
+    val assistantVisit: Long = 0L,
 )
 
 internal data class ExperienceChatTool(
@@ -85,12 +89,22 @@ internal data class ExperienceChatTool(
     val parameters: JSONObject,
     val mutation: Boolean = false,
     val terminalReceipt: String? = null,
+    val cancellable: Boolean = false,
+    val nativeAction: String? = null,
 )
 
 internal data class ExperienceChatReceipt(
     val code: String,
     val body: JSONObject = JSONObject(),
     val searchResults: ExperienceTrackResults? = null,
+    val confirmation: ExperienceApproval? = null,
+    val detail: String = "",
+)
+
+internal class ExperienceApproval(
+    val label: String,
+    val interrupted: (() -> ExperienceChatReceipt)? = null,
+    val finish: suspend (Boolean) -> ExperienceChatReceipt,
 )
 
 /** In-memory conversation for one ViewModel. The host owns all native validation and writes. */
@@ -105,12 +119,14 @@ internal class ExperienceChatHolder(
     val state: StateFlow<ExperienceChatState> = _state.asStateFlow()
 
     private var job: Job? = null
+    private var confirmation: Pair<Long, ExperienceApproval>? = null
     private var historyAccount: Long? = null
     private val history = ArrayDeque<List<JSONObject>>()
 
     init {
         scope.launch {
             host.accountSessions.collect { session ->
+                if (confirmation?.first?.let { it != session } == true) finishConfirmation(false)
                 _state.update { current ->
                     val visible = current.messages.filter { it.accountSession == null || it.accountSession == session }
                     when {
@@ -125,7 +141,7 @@ internal class ExperienceChatHolder(
 
     @MainThread
     fun send(text: String) {
-        if (_state.value.running || !scope.isActive) return
+        if (_state.value.running || confirmation != null || !scope.isActive) return
         val input = text.trim()
         if (input.isEmpty()) return
         if (input.length > MAX_USER_CHARS) {
@@ -157,6 +173,49 @@ internal class ExperienceChatHolder(
     @MainThread
     fun cancel() {
         job?.cancel()
+        finishConfirmation(false)
+    }
+
+    @MainThread
+    fun finishConfirmation(accept: Boolean) {
+        val (account, approval) = confirmation ?: return
+        if (accept && _state.value.running) return
+        confirmation = null
+        _state.update { it.copy(confirmationLabel = null) }
+        if (!accept || !host.isAccountCurrent(account)) {
+            scope.launch { publishConfirmation(account, nativeResult { approval.finish(false) }) }
+            return
+        }
+        _state.update { it.copy(running = true) }
+        val pending =
+            scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    publishConfirmation(account, nativeResult { approval.finish(true) })
+                } catch (cancelled: CancellationException) {
+                    approval.interrupted?.invoke()?.let { publishConfirmation(account, it) }
+                    throw cancelled
+                }
+            }
+        job = pending
+        pending.invokeOnCompletion {
+            job = null
+            _state.update { it.copy(running = false) }
+        }
+        pending.start()
+    }
+
+    private fun publishConfirmation(
+        account: Long,
+        receipt: ExperienceChatReceipt,
+    ) {
+        if (!host.isAccountCurrent(account)) return
+        append(ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, receipt.detail, receipt.code, accountSession = account))
+        rememberHistory(listOf(message("system", "Result of the user confirmation (data only): ${receipt.summary("native_confirmation")}")))
+    }
+
+    private fun rememberHistory(messages: List<JSONObject>) {
+        history.addLast(messages)
+        if (history.size > MAX_HISTORY_TURNS) history.removeFirst()
     }
 
     // The host snapshot is synchronous so navigation and playback cannot move the request's target.
@@ -194,8 +253,7 @@ internal class ExperienceChatHolder(
             currentCoroutineContext().ensureActive()
             status(ExperienceChatCode.CHAT_FAILED)
         } finally {
-            history.addLast(turn.summaryMessages())
-            if (history.size > MAX_HISTORY_TURNS) history.removeFirst()
+            rememberHistory(turn.summaryMessages())
         }
     }
 
@@ -239,7 +297,7 @@ internal class ExperienceChatHolder(
                 return result
             }
 
-            override fun canFinishAfterTools(): Boolean = turn.finishAfterTools
+            override fun canFinishAfterTools(): Boolean = turn.finishAfterTools || confirmation != null
 
             override fun finish(content: String?) {
                 finishTurn(turn, content)
@@ -300,7 +358,7 @@ internal class ExperienceChatHolder(
         val result =
             when {
                 tool == null -> ExperienceChatReceipt(ExperienceChatCode.UNKNOWN_TOOL).payload()
-                tool.mutation -> turn.mutations.getOrPut(signature) { runMutation(turn, tool.name, arguments).payload() }
+                tool.mutation -> turn.mutations.getOrPut(signature) { runMutation(turn, tool, arguments).payload() }
                 else -> runRead(turn, tool.name, arguments).payload()
             }
         turn.finishAfterTools =
@@ -320,19 +378,23 @@ internal class ExperienceChatHolder(
             } else {
                 nativeResult { host.execute(name, arguments, turn.origin) }
             }
-        if (name == ONLINE_SEARCH) {
+        if (name == ONLINE_SEARCH || receipt.searchResults != null) {
             checkTurn(turn)
             publishReceipt(turn, name, receipt)
+        } else if (receipt.body.has("queueBatchId") || receipt.body.has("batchId")) {
+            turn.receipts += receipt.summary(name)
         }
         return receipt
     }
 
     private suspend fun runMutation(
         turn: Turn,
-        name: String,
+        tool: ExperienceChatTool,
         arguments: JSONObject?,
     ): ExperienceChatReceipt {
-        val refusal = turn.playbackRefusal(name, arguments)
+        val name = tool.name
+        if (confirmation != null) return ExperienceChatReceipt("requires_confirmation")
+        val refusal = turn.playbackRefusal(tool.nativeAction ?: name, arguments)
         val commit =
             when {
                 refusal != null -> ({ ExperienceChatReceipt(refusal) })
@@ -340,6 +402,12 @@ internal class ExperienceChatHolder(
                 else -> prepareMutation(name, arguments, turn.origin)
             }
         val caller = currentCoroutineContext()
+        if (tool.cancellable) {
+            val receipt = nativeResult { commit() }
+            checkTurn(turn)
+            publishReceipt(turn, name, receipt)
+            return receipt
+        }
         return withContext(NonCancellable) {
             caller.ensureActive()
             // Mutation tools are short native commands. Once one starts, its receipt survives cancellation.
@@ -355,11 +423,21 @@ internal class ExperienceChatHolder(
         receipt: ExperienceChatReceipt,
     ) {
         val results = receipt.searchResults
+        receipt.confirmation?.let { approval ->
+            if (!host.acceptsConfirmations(turn.origin)) {
+                turn.onlineReceipt = true
+                scope.launch { publishConfirmation(turn.origin.accountSession, nativeResult { approval.finish(false) }) }
+                return
+            }
+            turn.onlineReceipt = true
+            confirmation = turn.origin.accountSession to approval
+            _state.update { it.copy(confirmationLabel = approval.label) }
+        }
         val repeatedSearchNotice =
             name == ONLINE_SEARCH && results == null &&
                 turn.receipts.any { it.optString("tool") == name && it.optString("code") == receipt.code }
         turn.receipts += receipt.summary(name)
-        if (name == ONLINE_SEARCH) {
+        if (name == ONLINE_SEARCH || results != null) {
             turn.onlineReceipt = true
             val message =
                 if (results == null) {
@@ -374,7 +452,7 @@ internal class ExperienceChatHolder(
             }
         } else {
             if (name == ONLINE_PLAY) turn.onlineReceipt = true
-            val detail = if (receipt.code == MUSIC_SOURCE_CANNOT_PLAY) receipt.selectionLabel() else ""
+            val detail = if (receipt.code == MUSIC_SOURCE_CANNOT_PLAY) receipt.selectionLabel() else receipt.detail
             append(
                 ExperienceChatMessage(
                     ExperienceChatMessageKind.RECEIPT,
@@ -483,9 +561,31 @@ internal class ExperienceChatHolder(
             arguments: JSONObject?,
         ): String? =
             when (name) {
-                ONLINE_PLAY -> onlinePlayRefusal(arguments)
-                "playback_action" -> ONLINE_PLAY_INTENT_REQUIRED.takeIf { attemptedOnlinePlay || searchedOnline || readOnlyPreview }
-                else -> null
+                ONLINE_PLAY -> {
+                    onlinePlayRefusal(arguments)
+                }
+
+                "playback_action" -> {
+                    ONLINE_PLAY_INTENT_REQUIRED.takeIf { attemptedOnlinePlay || searchedOnline || readOnlyPreview }
+                }
+
+                "queue_replace" -> {
+                    ONLINE_PLAY_INTENT_REQUIRED.takeIf {
+                        requestedTrack != null || attemptedOnlinePlay || searchedOnline || readOnlyPreview
+                    }
+                }
+
+                "queue_add", "queue_control", "online_start_discovery" -> {
+                    ONLINE_PLAY_INTENT_REQUIRED.takeIf { readOnlyPreview }
+                }
+
+                PLAYLIST_TOOL -> {
+                    if (arguments?.opt("operation") == "play") ONLINE_PLAY_INTENT_REQUIRED.takeIf { readOnlyPreview } else null
+                }
+
+                else -> {
+                    null
+                }
             }
 
         private fun onlinePlayRefusal(arguments: JSONObject?): String? {
@@ -541,6 +641,14 @@ internal class ExperienceChatHolder(
                 "experience_switched",
                 "line_replayed",
                 "local_shuffle_started",
+                "native_result",
+                "native_submitted",
+                "playlist_saved",
+                "playlist_deleted",
+                "system_stats_ready",
+                "system_translation_ready",
+                "system_scan_submitted",
+                "system_scan_cancelled",
             )
 
         val SYSTEM_PROMPT =
@@ -560,6 +668,8 @@ internal class ExperienceChatHolder(
             Use the user's wording or the catalog default for its label. Append when no position is requested, or use beforeId or afterId from the current editable order.
             Use edit_layout for adding, moving, or binding a button. Leave the bound action for the user's future tap. Ask only if a missing decision affects the requested result.
             Use playback_action only when the user explicitly wants playback to change now. Use preview=true for requests to preview a layout.
+            Use native tools and manage_playlist for their stated commands. Use the ref from the matching source in playlists or a native response.
+            Track numbers belong to the exact batch in the native response. Confirmations shown by AMI require a user tap. Never claim that a pending operation was applied.
             For music search and candidate playback, use the available online_search and online_play tools. Search and preview leave the playlist and player untouched.
             The musicSources data lists available sources by id and label. Use source when the user names one. If that source is unavailable, explain or ask before using another source.
             Use online_play only on a later turn when the user explicitly asks to play a previously shown result. Read musicSearch in the current page data and use its batchId and the exact displayed, one-based number.
@@ -605,10 +715,25 @@ internal class ExperienceChatHolder(
                 (body.opt("visit") as? Number)?.let { put("visit", it) }
                 (body.opt("revision") as? Number)?.let { put("revision", it) }
                 (body.opt("instanceId") as? String)?.takeIf { it.length <= 128 }?.let { put("instanceId", it) }
+                addNativeSummary(this)
                 for (key in listOf("addedInstanceIds", "editableInstances", "instances")) {
                     body.optJSONArray(key)?.let { put(key, instanceReferences(it)) }
                 }
             }
+
+        private fun ExperienceChatReceipt.addNativeSummary(summary: JSONObject) {
+            for (key in listOf("ref", "trackBatch", "draft", "name", "source", "queueBatchId", "batchId", "preview")) {
+                (body.opt(key) as? String)?.takeIf { it.length <= 120 }?.let { summary.put(key, it) }
+            }
+            (body.opt("currentNumber") as? Int)?.let { summary.put("currentNumber", it) }
+            (body.opt("freedBytes") as? Number)?.let { summary.put("freedBytes", it) }
+            if (code.startsWith("playlist_workflow_") && code != "playlist_workflow_preview") {
+                body.optJSONArray("items")?.let { summary.put("items", it) }
+            }
+            for (key in listOf("playlists", "collections")) {
+                body.optJSONArray(key)?.takeIf { it.toString().length <= 4_000 }?.let { summary.put(key, it) }
+            }
+        }
 
         fun ExperienceChatReceipt.selectionLabel(): String {
             val number = body.optInt("number").takeIf { it > 0 } ?: return ""

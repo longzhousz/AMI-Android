@@ -1,12 +1,16 @@
 package com.longzhousz.ami.data
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Process
 import android.provider.DocumentsContract
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -22,8 +26,11 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Instant
 import java.util.Base64
+import java.util.UUID
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
+
+private val playlistEdits = setOf("create", "rename", "add", "remove", "reorder")
 
 /** Opt-in SAF inbox. Only explicitly shared JSON requests are read, never the audio library. */
 class AgentBridge(
@@ -36,7 +43,11 @@ class AgentBridge(
     private val workers = mutableMapOf<String, Job>()
     private val inFlight = mutableMapOf<String, RequestDescriptor>()
     private val pending = mutableMapOf<String, PendingRequest>()
+    private val resolvingPending = mutableSetOf<String>()
     private val requestSize = mutableMapOf<String, Long>()
+
+    @Volatile private var playlistSession = UUID.randomUUID().toString()
+    internal var describePlaylistDeletion: (JSONObject) -> String? = { null }
 
     data class ActionResult(
         val status: String = AgentProtocol.STATUS_SUCCESS,
@@ -49,6 +60,7 @@ class AgentBridge(
         val action: String,
         val startedAt: Long,
         val bytes: Long,
+        val authorized: () -> Boolean = { true },
     ) : AbstractCoroutineContextElement(Key) {
         companion object Key : CoroutineContext.Key<RequestDescriptor>
 
@@ -94,6 +106,14 @@ class AgentBridge(
         val root: Uri,
         val createdAt: Long,
         val bytes: Long,
+        val label: String?,
+        val authorized: () -> Boolean,
+    )
+
+    private class Scan(
+        val root: Uri,
+        val token: String,
+        val playlistSession: String,
     )
 
     data class RequestInfo(
@@ -102,6 +122,7 @@ class AgentBridge(
         val state: String,
         val createdAt: Long,
         val bytes: Long,
+        val label: String? = null,
     )
 
     fun newToken(): String =
@@ -112,13 +133,24 @@ class AgentBridge(
                 ByteArray(32).also {
                     SecureRandom().nextBytes(it)
                 },
-            ).also { secret.save(it) }
+            ).also {
+                secret.save(it)
+                invalidatePlaylistSession()
+            }
+
+    internal fun invalidatePlaylistSession() {
+        playlistSession = UUID.randomUUID().toString()
+    }
+
+    internal fun playlistSessionId() = playlistSession
 
     fun tokenConfigured(): Boolean = secret.read().orEmpty().isNotBlank()
 
     fun requestInfo(): List<RequestInfo> =
         synchronized(pending) {
-            pending.map { (id, request) -> RequestInfo(id, request.action, AgentProtocol.STATUS_REQUIRES_CONFIRMATION, request.createdAt, request.bytes) }
+            pending.filterKeys { it !in resolvingPending }.map { (id, request) ->
+                RequestInfo(id, request.action, AgentProtocol.STATUS_REQUIRES_CONFIRMATION, request.createdAt, request.bytes, request.label)
+            }
         }.let { info ->
             synchronized(inFlight) { info + inFlight.map { (id, request) -> RequestInfo(id, request.action, "running", request.startedAt, request.bytes) } }
         }
@@ -129,49 +161,33 @@ class AgentBridge(
         accept: Boolean,
         execute: suspend (String, JSONObject) -> ActionResult,
     ) {
-        val request =
-            synchronized(pending) {
-                pending[requestId]
-            } ?: return
+        val request = claimPending(requestId) ?: return
         val completion = CompletableDeferred<Unit>()
-        var execution: Job? = null
-        val worker =
-            workScope.launch {
-                try {
-                    val result =
-                        when {
-                            !hasPermissions(request.action, request.payload) -> {
-                                ActionResult(AgentProtocol.STATUS_BLOCKED, error = AgentProtocol.ERROR_BLOCKED)
-                            }
-
-                            !accept -> {
-                                ActionResult(AgentProtocol.STATUS_CANCELLED)
-                            }
-
-                            else -> {
-                                executeSafely(request.action, request.payload, requestId) { action, payload ->
-                                    execution = currentCoroutineContext()[Job]
-                                    execute(action, payload)
-                                }
-                            }
+        workScope.launch {
+            try {
+                val result =
+                    when {
+                        !request.authorized() || !hasPermissions(request.action, request.payload) -> {
+                            ActionResult(AgentProtocol.STATUS_BLOCKED, error = AgentProtocol.ERROR_BLOCKED)
                         }
-                    finalize(request.root, requestId, request.action, request.uri, result)
-                } catch (_: Exception) {
-                    Unit
-                } finally {
-                    withContext(Dispatchers.IO) { deleteQuietly(request.destination) }
-                    synchronized(pending) { pending.remove(requestId) }
-                    requestSize.remove(requestId)
-                    completion.complete(Unit)
-                }
+
+                        !accept -> {
+                            ActionResult(AgentProtocol.STATUS_CANCELLED)
+                        }
+
+                        else -> {
+                            executeSafely(request.action, request.payload, requestId, request.authorized, execute)
+                        }
+                    }
+                finalize(request.root, requestId, request.action, request.uri, result)
+            } catch (_: Exception) {
+                Unit
+            } finally {
+                finishPending(requestId, request)
+                completion.complete(Unit)
             }
-        try {
-            completion.await()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } finally {
-            worker.cancel()
         }
+        completion.await()
     }
 
     suspend fun process(execute: suspend (String, JSONObject) -> ActionResult) {
@@ -179,12 +195,14 @@ class AgentBridge(
         try {
             val root = repository.prefs.getString("bridgeFolder", null)?.let(Uri::parse) ?: return
             if (!repository.prefs.getBoolean("bridgeEnabled", false)) return
+            val session = playlistSessionId()
             val secretValue =
                 try {
                     secret.read().orEmpty()
                 } catch (_: Exception) {
                     return
                 }
+            val scan = Scan(root, secretValue, session)
             val files =
                 withContext(Dispatchers.IO) {
                     runCatching { files(root) }.getOrDefault(emptyList())
@@ -192,7 +210,7 @@ class AgentBridge(
             clearExpiredPending(root, files)
             for ((name, uri, size) in files.take(20)) {
                 if (!name.endsWith(".request.json") || size > 32768) continue
-                handleRequest(root, secretValue, uri, size, execute)
+                handleRequest(scan, uri, size, execute)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -204,8 +222,7 @@ class AgentBridge(
     }
 
     private suspend fun handleRequest(
-        root: Uri,
-        secretValue: String,
+        scan: Scan,
         uri: Uri,
         size: Long,
         execute: suspend (String, JSONObject) -> ActionResult,
@@ -219,7 +236,7 @@ class AgentBridge(
         val processed = processed()
         requestSize[id] = size
         try {
-            dispatch(root, id, action, payload, sent, uri, size, processed, secretValue, execute)
+            dispatch(scan, id, action, payload, sent, uri, size, processed, execute)
         } finally {
             requestSize.remove(id)
         }
@@ -227,7 +244,7 @@ class AgentBridge(
 
     @Suppress("LongParameterList")
     private suspend fun dispatch(
-        root: Uri,
+        scan: Scan,
         id: String,
         action: String,
         payload: JSONObject,
@@ -235,12 +252,14 @@ class AgentBridge(
         uri: Uri,
         size: Long,
         processed: Set<String>,
-        secretValue: String,
         execute: suspend (String, JSONObject) -> ActionResult,
     ) {
+        val root = scan.root
+        val authorized = authorization(action, scan)
         val result =
             when {
-                secretValue.isBlank() || !MessageDigest.isEqual(secretValue.toByteArray(), sent.toByteArray()) -> {
+                scan.token.isBlank() || playlistSessionId() != scan.playlistSession ||
+                    !MessageDigest.isEqual(scan.token.toByteArray(), sent.toByteArray()) -> {
                     ActionResult(AgentProtocol.STATUS_UNAUTHORIZED, error = AgentProtocol.ERROR_INVALID_TOKEN)
                 }
 
@@ -273,8 +292,12 @@ class AgentBridge(
                     ActionResult(AgentProtocol.STATUS_BLOCKED)
                 }
 
+                !authorized() -> {
+                    ActionResult(AgentProtocol.STATUS_BLOCKED)
+                }
+
                 action in AgentProtocol.confirmationActions -> {
-                    val confirmation = requestConfirmation(id, action, payload, uri, size, root)
+                    val confirmation = requestConfirmation(id, action, payload, uri, size, root, authorized)
                     if (confirmation.status == AgentProtocol.STATUS_SUCCESS) return
                     confirmation
                 }
@@ -283,7 +306,7 @@ class AgentBridge(
                     val worker =
                         workScope.launch {
                             try {
-                                finalize(root, id, action, uri, executeSafely(action, payload, id, execute))
+                                finalize(root, id, action, uri, executeSafely(action, payload, id, authorized, execute))
                             } catch (_: Exception) {
                                 Unit
                             }
@@ -325,10 +348,45 @@ class AgentBridge(
         val keys = AgentProtocol.permissionsFor(action).orEmpty().toMutableSet()
         val target = payload.optString("target")
         when {
-            action == "like.read" || action == "like.set" -> keys += if (target == "cloud") "agentOnline" else "agentLibrary"
-            action == "lyrics.import" || action == "lyrics.clear" -> keys += "agentLibrary"
+            action == "like.read" || action == "like.set" -> {
+                keys += if (target == "cloud") "agentOnline" else "agentLibrary"
+            }
+
+            action == "lyrics.import" || action == "lyrics.clear" -> {
+                keys += "agentLibrary"
+            }
+
+            AgentProtocol.isPlaylist(action) -> {
+                keys +=
+                    when (payload.opt("source")) {
+                        "local" -> "agentLibrary"
+                        NETEASE_HARNESS_SOURCE -> "agentOnline"
+                        else -> return false
+                    }
+                if (payload.opt("operation") == "play") keys += "agentPlayback"
+                if (payload.opt("operation") == "reorder") keys += "agentReorder"
+                if (action == "playlist.delete" || payload.opt("operation") in playlistEdits) keys += "agentPlaylists"
+            }
         }
         return keys.all { repository.prefs.getBoolean(it, AgentProtocol.permissionDefaults.getValue(it)) }
+    }
+
+    private fun authorization(
+        action: String,
+        scan: Scan,
+    ): () -> Boolean {
+        if (!AgentProtocol.isPlaylist(action)) return { true }
+        val session = scan.playlistSession
+        return {
+            playlistSessionId() == session && repository.prefs.getBoolean("bridgeEnabled", false) &&
+                repository.prefs.getString("bridgeFolder", null) == scan.root.toString() &&
+                context.checkUriPermission(
+                    scan.root,
+                    Process.myPid(),
+                    Process.myUid(),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                ) == PackageManager.PERMISSION_GRANTED
+        }
     }
 
     internal suspend fun commitOnlinePlay(
@@ -348,11 +406,12 @@ class AgentBridge(
         action: String,
         payload: JSONObject,
         requestId: String,
+        authorized: () -> Boolean = { true },
         execute: suspend (String, JSONObject) -> ActionResult,
     ): ActionResult {
         if (!isActiveRequest(requestId)) reserve(requestId)
         val bytes = requestSize[requestId] ?: payload.toString().length.toLong()
-        val descriptor = RequestDescriptor(requestId, action, System.currentTimeMillis(), bytes)
+        val descriptor = RequestDescriptor(requestId, action, System.currentTimeMillis(), bytes, authorized)
         synchronized(inFlight) { inFlight[requestId] = descriptor }
         try {
             return coroutineScope {
@@ -361,7 +420,9 @@ class AgentBridge(
                         descriptor.register(currentCoroutineContext()[Job]!!)
                         val result =
                             try {
-                                if (action == "online.play" || action == "online.search") {
+                                if (!descriptor.authorized()) {
+                                    ActionResult(AgentProtocol.STATUS_BLOCKED)
+                                } else if (action == "online.play" || action == "online.search" || AgentProtocol.isPlaylist(action)) {
                                     withContext(descriptor) { execute(action, payload) }
                                 } else {
                                     execute(action, payload)
@@ -398,11 +459,42 @@ class AgentBridge(
 
     internal fun cancelRequest(target: String): ActionResult {
         if (!AgentProtocol.requestId.matches(target)) return ActionResult(AgentProtocol.STATUS_INVALID, error = AgentProtocol.ERROR_INVALID_REQUEST_ID)
+        val waiting = claimPending(target) { it.action == "playlist.delete" }
+        if (waiting != null) {
+            workScope.launch {
+                try {
+                    finalize(waiting.root, target, waiting.action, waiting.uri, ActionResult(AgentProtocol.STATUS_CANCELLED))
+                } finally {
+                    finishPending(target, waiting)
+                }
+            }
+            return ActionResult()
+        }
         val descriptor =
             synchronized(inFlight) {
                 inFlight[target]
             } ?: return ActionResult(AgentProtocol.STATUS_CONFLICT)
         return if (descriptor.cancel()) ActionResult() else ActionResult(AgentProtocol.STATUS_CONFLICT)
+    }
+
+    private fun claimPending(
+        id: String,
+        matches: (PendingRequest) -> Boolean = { true },
+    ): PendingRequest? =
+        synchronized(pending) {
+            pending[id]?.takeIf { matches(it) && resolvingPending.add(id) }
+        }
+
+    private fun finishPending(
+        id: String,
+        request: PendingRequest,
+    ) {
+        deleteQuietly(request.destination)
+        synchronized(pending) {
+            pending.remove(id)
+            resolvingPending.remove(id)
+        }
+        requestSize.remove(id)
     }
 
     private suspend fun requestConfirmation(
@@ -412,8 +504,16 @@ class AgentBridge(
         uri: Uri,
         size: Long,
         root: Uri,
+        authorized: () -> Boolean,
     ): ActionResult =
         withContext(Dispatchers.IO) {
+            val label =
+                if (action == "playlist.delete") {
+                    describePlaylistDeletion(payload)
+                        ?: return@withContext ActionResult(AgentProtocol.STATUS_INVALID, error = "stale_reference")
+                } else {
+                    null
+                }
             val destination =
                 createDocument(root, "$id.pending.json")
                     ?: return@withContext ActionResult(AgentProtocol.STATUS_FAILED)
@@ -437,7 +537,8 @@ class AgentBridge(
                 return@withContext ActionResult(AgentProtocol.STATUS_FAILED)
             }
             if (!isActiveRequest(id)) reserve(id)
-            synchronized(pending) { pending[id] = PendingRequest(action, payload, uri, destination, root, System.currentTimeMillis(), size) }
+            val stillAuthorized = { authorized() && (label == null || describePlaylistDeletion(payload) == label) }
+            synchronized(pending) { pending[id] = PendingRequest(action, payload, uri, destination, root, System.currentTimeMillis(), size, label, stillAuthorized) }
             requestSize[id] = size
             ActionResult()
         }
@@ -472,14 +573,18 @@ class AgentBridge(
         val memory =
             synchronized(pending) {
                 pending.entries
-                    .filter { (_, request) -> now - request.createdAt > 15 * 60_000L }
-                    .onEach { (id, _) -> pending.remove(id) }
-                    .map { (id, request) -> Triple(id, request.uri, request) }
+                    .filter { (id, request) -> id !in resolvingPending && now - request.createdAt > 15 * 60_000L }
+                    .onEach { (id, _) -> resolvingPending.add(id) }
+                    .map { (id, request) -> id to request }
             }
-        memory.forEach { (id, uri, request) ->
-            requestSize.remove(id)
-            withContext(Dispatchers.IO) { deleteQuietly(request.destination) }
-            finalize(root, id, request.action, uri, ActionResult(AgentProtocol.STATUS_TIMEOUT))
+        withContext(Dispatchers.IO + NonCancellable) {
+            memory.forEach { (id, request) ->
+                try {
+                    finalize(request.root, id, request.action, request.uri, ActionResult(AgentProtocol.STATUS_TIMEOUT))
+                } finally {
+                    finishPending(id, request)
+                }
+            }
         }
     }
 

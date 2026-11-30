@@ -48,6 +48,8 @@ data class PlaybackState(
     val error: String? = null,
     val advancing: Boolean = false,
     val nextId: String? = null,
+    val currentIndex: Int? = null,
+    val queueRevision: Long = 0L,
 )
 
 class PlayerConnection(
@@ -60,6 +62,7 @@ class PlayerConnection(
     private var queue: List<String> = emptyList()
     internal var mediaRevision = 0L
         private set
+    private var queueRevision = 0L
     private val listener =
         object : Player.Listener {
             override fun onEvents(
@@ -84,7 +87,10 @@ class PlayerConnection(
         val c = controller ?: return
         if (updateQueue) {
             val ids = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }
-            if (ids != queue) queue = ids
+            if (ids != queue) {
+                queue = ids
+                queueRevision++
+            }
         }
         val cloud = (context.applicationContext as com.longzhousz.ami.AmiApplication).repository.cloud
         val recovering = c.currentMediaItem?.mediaId?.let { cloud.recoveringAudio == it } == true
@@ -109,6 +115,8 @@ class PlayerConnection(
                 },
                 advancing = c.isPlaying,
                 nextId = c.nextMediaItemIndex.takeIf { it >= 0 }?.let { c.getMediaItemAt(it).mediaId },
+                currentIndex = c.currentMediaItemIndex.takeIf { it in queue.indices },
+                queueRevision = queueRevision,
             )
     }
 
@@ -238,6 +246,33 @@ class PlayerConnection(
 
     fun remove(id: String) {
         controller?.let { c -> (c.mediaItemCount - 1 downTo 0).filter { c.getMediaItemAt(it).mediaId == id }.forEach { c.removeMediaItem(it) } }
+    }
+
+    internal fun removeQueueItem(index: Int) {
+        val current = editableQueue(index)
+        current.removeMediaItem(index)
+    }
+
+    internal fun moveQueueItem(
+        index: Int,
+        destination: Int,
+    ) {
+        val current = editableQueue(index)
+        require(destination in 0 until current.mediaItemCount)
+        current.moveMediaItem(index, destination)
+    }
+
+    private fun editableQueue(index: Int): MediaController {
+        val current = checkNotNull(controller)
+        check(current.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS))
+        require(index in 0 until current.mediaItemCount)
+        return current
+    }
+
+    internal fun queueMatches(ids: List<String>): Boolean {
+        val current = controller ?: return false
+        return current.isCommandAvailable(Player.COMMAND_GET_TIMELINE) && current.mediaItemCount == ids.size &&
+            ids.indices.all { current.getMediaItemAt(it).mediaId == ids[it] }
     }
 
     /** Signing out must not leave an old account's stream in the session queue. */

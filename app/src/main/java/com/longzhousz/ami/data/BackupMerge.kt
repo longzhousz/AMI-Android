@@ -42,6 +42,7 @@ internal fun mergePersonalData(
         live.execSQL("INSERT OR REPLACE INTO listening_status(singleton,incomplete) VALUES(1,1)")
     }
     mergeDocuments(library, stage, checkActive)
+    mergeLocalPlaylists(live, stage, checkActive)
 }
 
 private fun mergeCounters(

@@ -44,6 +44,7 @@ import com.longzhousz.ami.core.LibrarySearchResult
 import com.longzhousz.ami.core.LibrarySnapshot
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.ExperienceLayout
+import com.longzhousz.ami.data.LocalPlaylistStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -71,6 +72,7 @@ internal fun LocalLibraryScreen(
     onPresentation: (Boolean) -> Unit = {},
     sourceSelector: (@Composable () -> Unit)? = null,
     layout: ExperienceLayout = ExperienceLayout(),
+    playlists: LocalPlaylistStore? = null,
 ) {
     var visit by rememberSaveable { mutableIntStateOf(0) }
     val localVisible = layout.showsSource("local")
@@ -132,6 +134,7 @@ internal fun LocalLibraryScreen(
                         searchAvailable = searchAvailable,
                         onPresentation = onPresentation,
                         layout = layout,
+                        onPlaylists = rememberLocalPlaylistAction(playlists, library, layout, sceneActive, favorites, onPlay),
                     )
                 }
             } else {
@@ -152,6 +155,21 @@ internal fun LocalLibraryScreen(
             }
         }
     }
+}
+
+@Composable
+private fun rememberLocalPlaylistAction(
+    store: LocalPlaylistStore?,
+    library: LibrarySnapshot,
+    layout: ExperienceLayout,
+    active: Boolean,
+    favorites: Boolean,
+    onPlay: (List<Song>, Int) -> Unit,
+): (() -> Unit)? {
+    if (store == null || !active || favorites || !layout.hasControl("library_playlists") || !layout.showsLocalControl("library_content")) return null
+    var open by remember { mutableStateOf(false) }
+    if (open) LocalPlaylistDialog(store, library, onPlay) { open = false }
+    return { open = true }
 }
 
 private fun localLibrarySourceSelector(
@@ -272,6 +290,7 @@ private fun LocalLibraryHome(
     searchAvailable: Boolean,
     onPresentation: (Boolean) -> Unit,
     layout: ExperienceLayout,
+    onPlaylists: (() -> Unit)?,
 ) {
     val showMode = !favorites && layout.showsLocalControl("library_mode")
     val showModeRow = showMode || (favorites && showContent)
@@ -312,7 +331,7 @@ private fun LocalLibraryHome(
         refreshing,
         refresh,
         toolbarVisibility,
-        hasToolbar = sourceSelector != null || searchAvailable || showModeRow,
+        hasToolbar = sourceSelector != null || searchAvailable || showModeRow || onPlaylists != null,
         toolbar = { toolbarModifier ->
             LocalLibraryToolbar(
                 layout,
@@ -331,6 +350,7 @@ private fun LocalLibraryHome(
                 favorites,
                 { savedMode = it },
                 toolbarModifier,
+                onPlaylists,
             )
         },
     ) { contentTop ->
@@ -469,6 +489,7 @@ private fun LocalLibraryToolbar(
     favorites: Boolean,
     onMode: (Int) -> Unit,
     modifier: Modifier,
+    onPlaylists: (() -> Unit)?,
 ) {
     val focus = LocalFocusManager.current
     val searchFocus = remember { FocusRequester() }
@@ -513,8 +534,8 @@ private fun LocalLibraryToolbar(
             visibility = toolbarVisibility,
             searchControl = librarySearchControl(favorites),
         )
-        if (!hasPrimaryRow && showModeRow) Spacer(Modifier.height(clearance.libraryRowOffsetBelowEntry))
-        LocalLibrarySecondaryToolbar(toolbarVisibility, showModeRow, hasPrimaryRow, mode, favorites, onMode)
+        if (!hasPrimaryRow && (showModeRow || onPlaylists != null)) Spacer(Modifier.height(clearance.libraryRowOffsetBelowEntry))
+        LocalLibrarySecondaryToolbar(toolbarVisibility, showModeRow, hasPrimaryRow, mode, favorites, onMode, onPlaylists)
         if (search != null) {
             searchVisibility.LibrarySearchExpansion {
                 LibrarySearchField(query, onQuery, searchFocus, stringResource(R.string.local_library_search_hint), "library-search", Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp)) {
@@ -533,11 +554,18 @@ private fun LocalLibrarySecondaryToolbar(
     mode: Int,
     favorites: Boolean,
     onMode: (Int) -> Unit,
+    onPlaylists: (() -> Unit)?,
 ) {
-    if (showModeRow) {
+    if (showModeRow || onPlaylists != null) {
         LibraryFloatingToolbar(visibility) {
-            Box(Modifier.padding(start = 24.dp, end = 24.dp, top = if (hasPrimaryRow) 8.dp else 0.dp)) {
-                LocalLibraryModeRow(mode, favorites, onMode)
+            FlowRow(
+                Modifier.padding(start = 24.dp, end = 24.dp, top = if (hasPrimaryRow) 8.dp else 0.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showModeRow) LocalLibraryModeRow(mode, favorites, onMode)
+                if (onPlaylists != null) GlassButton(onPlaylists, Modifier.heightIn(min = 48.dp)) { Text("歌单") }
             }
         }
     }

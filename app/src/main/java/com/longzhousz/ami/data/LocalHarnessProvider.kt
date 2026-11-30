@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.Process
 import android.provider.DocumentsContract
 import com.longzhousz.ami.core.Song
-import com.longzhousz.ami.core.harness.HarnessCaller
 import com.longzhousz.ami.core.harness.HarnessContext
 import com.longzhousz.ami.core.harness.HarnessObject
 import com.longzhousz.ami.core.harness.HarnessOperation
@@ -28,14 +27,14 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileNotFoundException
 
-private const val LOCAL_HARNESS_SOURCE = "local"
+internal const val LOCAL_HARNESS_SOURCE = "local"
 
 internal fun localHarnessProvider(
     repository: LibraryRepository,
     submit: (List<Song>, Int) -> Boolean,
 ): HarnessProvider {
     val provider = LocalMusicOperations(repository, submit)
-    val available: (HarnessContext) -> Boolean = { it.caller == HarnessCaller.Assistant && provider.available() }
+    val available: (HarnessContext) -> Boolean = { provider.available() }
     return HarnessProvider(
         LOCAL_HARNESS_SOURCE,
         "本地曲库",
@@ -95,6 +94,8 @@ private class LocalMusicOperations(
 
     suspend fun preparePlay(selection: MusicSelection): HarnessResult<MusicCommit> =
         withContext(Dispatchers.IO) {
+            repository.load()
+            repository.loading.first { !it }
             val library = repository.library.value
             val selectedId =
                 selection.tracks[selection.index]

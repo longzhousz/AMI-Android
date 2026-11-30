@@ -98,6 +98,9 @@
     <string name="settings_local_info">%1$d 个已授权文件夹 · %2$d 首歌曲\n\n支持音频、LRC、CUE 与经典 NCM。只读取你选择的文件夹，保留已导入的曲库与收藏。开启导入进度通知后，可在后台查看导入进度。</string>
     <string name="settings_cache_limit_info" formatted="false">近 7 天有效收听至少 3 次的在线歌曲会自动缓存，下次优先使用本地副本，移动网络也可缓存。连续 7 天未听或超出上限时回收较旧的缓存。这里仅限制常听歌曲缓存，不包含原始音乐。</string>
     <string name="settings_cache_info">音乐转换与封面缓存：%1$s · %2$d 个文件\n可安全清理：%3$s\n\n只清理未被曲库引用的应用缓存。正在使用的音频缓存和原始音乐都会保留。</string>
+    <string name="assistant_cache_estimate">可清理 %1$d 个本地缓存文件，预计释放 %2$s。</string>
+    <string name="assistant_confirm_local_cache">清理 %1$d 个未被曲库引用的本地缓存文件，预计释放 %2$s？</string>
+    <string name="assistant_cache_freed">已释放 %1$s 本地缓存。</string>
     <string name="settings_cache_limit" formatted="false">常听歌曲缓存上限</string>
     <string name="settings_cache" formatted="false">缓存管理</string>
     <string name="settings_agent" formatted="false">Agent 与自动化</string>
@@ -109,7 +112,7 @@
     <string name="settings_account_actions" formatted="false">可以重新登录或退出当前账号。</string>
     <string name="settings_sign_in_again" formatted="false">重新登录</string>
     <string name="settings_sign_out" formatted="false">退出登录</string>
-    <string name="settings_privacy_body" formatted="false">AMI 只读取你授权的音乐与歌词文件夹，不改写原始文件。NCM 缺图时可获取其元数据指定的 HTTPS 封面。\n\n应用内网易云播放需要你在本应用的官方 HTTPS 网页自行登录，并点击“完成登录”。AMI 只保存本次会话，使用 Android Keystore 加密，用于直接向网易云读取歌单、搜索、歌词和有权限的播放地址；不读取其他应用的密码或登录数据，不向第三方代理发送会话。退出登录会删除保存的会话。\n\n旧版手机随播由网易云 App 播放。经你批准的通知使用权，AMI 只读取网易云的媒体会话信息、封面和播放进度，并发送你点击的播放控制；不读取或保存聊天等普通通知正文。\n\n随播歌词优先使用已导入的本地内容，缺少时向 LRCLIB 发送歌名、歌手、专辑和时长以匹配歌词，不发送音频或网易云登录凭据。AMI 不缓存随播音频；网易云自己的缓存由其设置管理。未找到歌词不影响播放。\n\n主动翻译时只向 DeepSeek 发送歌词与翻译要求；模型预设更新只获取模型列表，不自动重译。API Key 使用 Android Keystore 加密，排除在备份之外，不进入操作记录。\n\n卸载会删除本包的曲库记录、译文、授权与缓存，请保留原始文件。\n\n手动备份只包含聆听统计、本地收藏、非机密设置、歌词关联和译文，不包含登录凭据、API Key、音频缓存或文件夹授权。备份含个人听歌习惯，请自行保管。</string>
+    <string name="settings_privacy_body" formatted="false">AMI 只读取你授权的音乐与歌词文件夹，不改写原始文件。NCM 缺图时可获取其元数据指定的 HTTPS 封面。\n\n应用内网易云播放需要你在本应用的官方 HTTPS 网页自行登录，并点击“完成登录”。AMI 只保存本次会话，使用 Android Keystore 加密，用于直接向网易云读取歌单、搜索、歌词和有权限的播放地址，并按你的操作同步红心和自建歌单；不读取其他应用的密码或登录数据，不向第三方代理发送会话。退出登录会删除保存的会话。\n\n旧版手机随播由网易云 App 播放。经你批准的通知使用权，AMI 只读取网易云的媒体会话信息、封面和播放进度，并发送你点击的播放控制；不读取或保存聊天等普通通知正文。\n\n随播歌词优先使用已导入的本地内容，缺少时向 LRCLIB 发送歌名、歌手、专辑和时长以匹配歌词，不发送音频或网易云登录凭据。AMI 不缓存随播音频；网易云自己的缓存由其设置管理。未找到歌词不影响播放。\n\n主动翻译时只向 DeepSeek 发送歌词与翻译要求；模型预设更新只获取模型列表，不自动重译。API Key 使用 Android Keystore 加密，排除在备份之外，不进入操作记录。\n\n卸载会删除本包的曲库记录、译文、授权与缓存，请保留原始文件。\n\n手动备份只包含聆听统计、本地收藏、非机密设置、歌词关联和译文，不包含登录凭据、API Key、音频缓存或文件夹授权。备份含个人听歌习惯，请自行保管。</string>
     <string name="player_quality">当前音质：%1$s</string>
     <string name="player_mode">播放模式：%1$s</string>
 </resources>

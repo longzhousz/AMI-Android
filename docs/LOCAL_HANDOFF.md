@@ -1,17 +1,17 @@
 # AMI 当前交接
 
-当前发布 **0.4.4 / versionCode 52**（`com.longzhousz.ami.musicpreview`，最低 Android 13）。开发分支 `codex/ai-native-library-modularity` 以 `origin/main@d421174` 为基线。助手测试版 **0.5.6-test / 64** 使用 `com.longzhousz.ami.assistanttest`，安装名 **AMI Test**，可与原版并存。
+当前发布 **0.4.4 / versionCode 52**（`com.longzhousz.ami.musicpreview`，最低 Android 13）。开发分支 `codex/ai-native-library-modularity` 以 `origin/main@d421174` 为基线。助手测试版 **0.5.7-test / 65** 使用 `com.longzhousz.ami.assistanttest`，安装名 **AMI Test**，可与原版并存。
 
 ## 当前方向
 
-AMI 正在从本地播放器转为 agent-native。应用内助手可以查询网易云和已授权的本地曲库，展示原生候选，并在随后一轮按明确序号提交播放。查歌保留当前队列。外部 Agent 继续通过交换文件夹接入，与助手通过同一 Harness 调用网易云查询和原生播放。原生「编辑布局」和模型使用同一份体验，在断网时可以隐藏来源、增减可选控件和恢复默认。AI 按所选位置固定在各页的同一处，窄屏由其他控件换行。[使用说明](USER_GUIDE.md#ami-助手与我的体验) · [界面设计规范](UI_DESIGN.md) · [Agent Bridge](AGENT_BRIDGE.md)
+AMI 的应用内助手支持查歌与选曲、播放与队列控制、按来源设置红心、网易云曲库与发现、离线歌单和网易云自建歌单。可以从本周聆听记录预览歌单草稿，确认后写入，取消或部分失败后核对余下项目。歌词翻译、统计、授权重扫与缓存沿用原生持有者。登录、备份恢复、文件夹授权与安装更新由原生界面接续。外部 Agent 仍通过 SAF Bridge 交换文件，旧动作沿用原格式。[使用说明](USER_GUIDE.md#ami-助手与我的体验) · [Agent Bridge](AGENT_BRIDGE.md)
 
 ## 验证范围
 
-`spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`、`assembleDebugAndroidTest` 和 `assembleAssistantTest` 通过。JVM 通过 208 项，专用 API 36 模拟器通过 29 项定向回归，覆盖实际 SAF 文件交换、授权撤销、有序候选、账号隔离、原生播放、取消及布局。跨页固定入口与玻璃效果见 [助手界面验证](../.trellis/tasks/11-25-ai-native-library-modularity/verification.md)。
+`spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`、`assembleDebugAndroidTest` 和 `assembleAssistantTest` 已通过。JVM 通过 217 项。专用 API 36 模拟器通过 51 项定向回归，核对 Media3 播放、旧库迁移、备份、实际 SAF 文件交换和权限撤销。Kotlin 优化夹具的 16 项离线回放通过。[本轮验收](../.trellis/tasks/11-30-ami-agent-capabilities/verification.md) · [能力覆盖表](../.trellis/tasks/11-30-ami-agent-capabilities/coverage.md)
 
-交付包继续使用 Kotlin。QQ 音乐查询通过合成目录验证，歌单写入通过内存夹具验证。原生查询、授权及音频使用合成数据，真实模型与离线回放分开记录。[本轮 Harness 验收](../.trellis/tasks/archive/2026-11/11-30-ami-harness-kernel/verification.md) · [上一轮 Kotlin／ADK 对照](../.trellis/tasks/archive/2026-11/11-27-ami-assistant-harness/verification.md)
+真实网易云歌单写入仍需专用账号验证。QQ 音乐仍待正式目录和播放授权，当前只在合成优化夹具中登记。模型对话验证使用夹具，本轮未覆盖真机。
 
-安装包为 `artifacts/AMI-Android-0.5.6-test-64.apk`，SHA-256 为 `f4c6f34ea27c68ff57027d2ddbb856349e742c4643c039e1ca27bc25dc77113b`。测试包签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
+安装包为 `artifacts/AMI-Android-0.5.7-test-65.apk`，SHA-256 为 `80d605d61e6b2299430661c44a298790912a637cf09db82f5939da32196752d3`。签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`，与上一助手测试版一致。专用模拟器覆盖安装后保留首次安装时间，并可打开助手面板。
 
 0.4.4 的发布说明、行为清单与验证数字保留在 [0.4.4 归档](archive/LOCAL_HANDOFF_0.4.4.md)；更早记录见 Git 历史。构建、真机与测试边界见 [本地开发](LOCAL_DEVELOPMENT.md)。

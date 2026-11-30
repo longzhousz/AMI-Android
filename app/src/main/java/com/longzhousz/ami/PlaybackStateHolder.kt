@@ -156,20 +156,18 @@ class PlaybackStateHolder internal constructor(
         name: String,
         block: () -> Unit,
     ) {
-        try {
-            act(name, block)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: IllegalStateException) {
-            throw failure
-        } catch (failure: IllegalArgumentException) {
-            throw failure
-        }
+        val applied =
+            tryAction(name) {
+                block()
+                true
+            }
+        check(applied) { "播放器未接受此操作" }
     }
 
     private fun startTranslation(
         song: Song,
         force: Boolean,
+        owner: CoroutineScope = scope,
     ): Deferred<List<String>>? {
         val key = currentKey()
         if (key.id != song.id) return null
@@ -181,7 +179,7 @@ class PlaybackStateHolder internal constructor(
         val current = _lyrics.value.takeIf { it.songId == song.id && it.revision == key.revision } ?: CurrentLyrics(song.id, key.revision)
         publish(current.copy(translating = true))
         val task =
-            scope.async(start = CoroutineStart.LAZY) {
+            owner.async(start = CoroutineStart.LAZY) {
                 try {
                     val summary = findSong(song.id) ?: throw CancellationException("Song removed")
                     val document = loadLyrics(summary)
@@ -421,6 +419,8 @@ class PlaybackStateHolder internal constructor(
         song: Song,
         force: Boolean = false,
     ) = (startTranslation(song, force) ?: error("当前歌曲已经切换")).await()
+
+    internal suspend fun translateForAssistant(song: Song) = kotlinx.coroutines.coroutineScope { (startTranslation(song, force = false, owner = this) ?: error("当前歌曲已经切换")).await() }
 
     internal fun cancelTranslation() {
         translationEpoch++

@@ -13,6 +13,7 @@ internal val experienceControlNames =
         "discover_fm" to "发现音乐中的私人 FM",
         "discover_daily" to "发现音乐中的每日推荐",
         "library_mode" to "曲库专辑和歌曲视图切换",
+        "library_playlists" to "本地歌单入口",
         "library_content" to "曲库内容",
         "library_import" to "导入音乐入口",
         "netease_login" to "网易云登录入口",

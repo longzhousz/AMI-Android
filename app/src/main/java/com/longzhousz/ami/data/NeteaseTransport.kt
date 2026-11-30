@@ -2,6 +2,7 @@ package com.longzhousz.ami.data
 
 import com.longzhousz.ami.core.NeteaseForm
 import kotlinx.coroutines.*
+import org.json.JSONException
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URI
@@ -59,6 +60,7 @@ internal class NeteaseTransport(
         path: String,
         data: JSONObject,
         cookie: String,
+        beforeSend: () -> Unit = {},
     ): JSONObject =
         withContext(Dispatchers.IO) {
             val http = connection(path, cookie)
@@ -66,7 +68,11 @@ internal class NeteaseTransport(
                 val worker =
                     CoroutineScope(continuation.context).launch {
                         try {
-                            val result = read(http, data, cookie)
+                            val result =
+                                read(http, data, cookie, beforeSend = {
+                                    ensureActive()
+                                    beforeSend()
+                                })
                             if (continuation.isActive) continuation.resume(result)
                         } catch (
                             error: Exception,
@@ -140,6 +146,7 @@ internal class NeteaseTransport(
         cookie: String,
         clientPath: String? = null,
         desktop: Boolean = false,
+        beforeSend: () -> Unit = {},
     ): JSONObject {
         require(cookie.length <= 16384 && cookie.none { it == '\r' || it == '\n' })
         val csrf =
@@ -212,7 +219,12 @@ internal class NeteaseTransport(
             http.setRequestProperty("Cookie", cookie)
         }
         val form = if (clientPath == null) webForm(payload.toString()) else NeteaseForm.encodeClient(clientPath, payload.toString())
+        beforeSend()
         http.outputStream.use { it.write(form.toByteArray(Charsets.UTF_8)) }
+        return readResponse(http)
+    }
+
+    private fun readResponse(http: HttpURLConnection): JSONObject {
         val status = http.responseCode
         if (status == 401) throw NeteaseLoginExpired()
         if (status != 200) throw NeteaseRequestRejected(status)
@@ -233,7 +245,7 @@ internal class NeteaseTransport(
         val result =
             try {
                 JSONObject(text)
-            } catch (_: Exception) {
+            } catch (_: JSONException) {
                 error("网易云返回异常，请稍后重试")
             }
         when (result.optInt("code")) {

@@ -34,7 +34,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.longzhousz.ami.AmiApplication
 import com.longzhousz.ami.AmiViewModel
+import com.longzhousz.ami.ExperienceSystemDestination
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.CloudPlaylist
 import com.longzhousz.ami.core.ListeningScale
@@ -85,6 +87,7 @@ fun AmiApp(
     val localVisible = layout.showsSource("local")
     val neteaseVisible = layout.showsSource("netease")
     var assistantOpen by rememberSaveable { mutableStateOf(false) }
+    var assistantSettingsFrom by rememberSaveable { mutableStateOf<Int?>(null) }
     var originalLibrary by rememberSaveable { mutableStateOf(false) }
     var favoritesSource by rememberSaveable { mutableStateOf<String?>(null) }
     val hasLocalMusic = library.songs.isNotEmpty()
@@ -314,6 +317,7 @@ fun AmiApp(
         }
 
         fun navigate(index: Int) {
+            if (index != 2) assistantSettingsFrom = null
             page = index
             albumKey = null
             experienceAlbum = null
@@ -328,12 +332,27 @@ fun AmiApp(
                 1 -> if (localFavoritesSelected) localFavoritesRefresh++ else onlineFavoritesRefresh++
             }
         }
-        LaunchedEffect(experience.ready, tabs, page, layout) {
-            if (experience.ready) {
+        LaunchedEffect(experience.ready, tabs, page, layout, assistantSettingsFrom) {
+            if (experience.ready && (assistantSettingsFrom == null || page != 2)) {
                 val next = appPageAfterLayoutChange(layout, tabs, page)
                 if (next != page) navigate(next)
             }
         }
+        BackHandler(assistantSettingsFrom != null && page == 2 && !fullPlayer && !queue) {
+            val previous = assistantSettingsFrom ?: 0
+            assistantSettingsFrom = null
+            navigate(previous)
+        }
+        AssistantSystemNavigation(model, assistantOpen, onImport, onCloseAssistant = {
+            model.experienceRuntime.clearSelection()
+            assistantOpen = false
+        }, onUpdate = {
+            if (assistantSettingsFrom == null) assistantSettingsFrom = page
+            queueRequested = false
+            fullPlayer = false
+            navigate(2)
+            model.getApplication<AmiApplication>().updates.checkManually()
+        })
         val openAssistant = {
             model.experienceRuntime.clearSelection()
             focus.clearFocus()
@@ -410,7 +429,8 @@ fun AmiApp(
                                             }
 
                                             destination.page == 2 -> {
-                                                pageState.SaveableStateProvider("settings") {
+                                                val settingsKey = if (assistantSettingsFrom != null) "assistant-update" else "settings"
+                                                pageState.SaveableStateProvider(settingsKey) {
                                                     Box(Modifier.padding(bottom = floatingInset)) {
                                                         val colors = MaterialTheme.colorScheme
                                                         MaterialTheme(colorScheme = if (darkTheme) colors.copy(primary = Color.White, onSurfaceVariant = Color.White.copy(alpha = .72f)) else colors) {
@@ -423,7 +443,7 @@ fun AmiApp(
                                                                 onListening = { page = 6 },
                                                                 onInstallUpdate = onInstallUpdate,
                                                                 settingsVisible = page == 2 && !fullPlayer && !queue && selectedAlbum == null && remove == null && !assistantOpen,
-                                                                layout = layout,
+                                                                layout = if (assistantSettingsFrom != null) ExperienceLayout(emptyMap()) else layout,
                                                             )
                                                         }
                                                     }
@@ -531,6 +551,7 @@ fun AmiApp(
                                                         playback.id,
                                                         floatingInset,
                                                         selectedAlbum = selectedAlbum,
+                                                        playlists = model.repository.localPlaylists,
                                                         onCloud = { librarySource = "cloud" },
                                                         onRefresh = ::refreshLocalLibrary,
                                                         refreshRequest = localLibraryRefresh,
@@ -736,6 +757,31 @@ fun AmiApp(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AssistantSystemNavigation(
+    model: AmiViewModel,
+    assistantOpen: Boolean,
+    onImport: () -> Unit,
+    onCloseAssistant: () -> Unit,
+    onUpdate: () -> Unit,
+) {
+    val system = model.experienceRuntime.system
+    val request by system.navigation.collectAsStateWithLifecycle()
+    val signIn = rememberNeteaseLogin(model)
+    val restore = rememberRestoreBackup(model)
+    LaunchedEffect(request) {
+        val launch = request ?: return@LaunchedEffect
+        if (!system.consumeNavigation(launch) || !assistantOpen) return@LaunchedEffect
+        onCloseAssistant()
+        when (launch.destination) {
+            ExperienceSystemDestination.Login -> signIn()
+            ExperienceSystemDestination.Import -> onImport()
+            ExperienceSystemDestination.BackupRestore -> restore()
+            ExperienceSystemDestination.Update -> onUpdate()
         }
     }
 }

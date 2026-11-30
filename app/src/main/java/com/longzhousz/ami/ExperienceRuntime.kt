@@ -2,6 +2,8 @@ package com.longzhousz.ami
 
 import android.app.Application
 import androidx.annotation.MainThread
+import com.longzhousz.ami.core.ListeningPeriod
+import com.longzhousz.ami.core.ListeningScale
 import com.longzhousz.ami.core.experience.ExperienceCatalog
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
@@ -13,6 +15,7 @@ import com.longzhousz.ami.core.experience.ExperiencePageProjection
 import com.longzhousz.ami.core.experience.hasOnlyExperienceFields
 import com.longzhousz.ami.core.harness.HarnessCapability
 import com.longzhousz.ami.core.harness.MusicOperations
+import com.longzhousz.ami.core.harness.PlaylistOperations
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDate
 
 internal data class ExperienceManagementState(
     val running: Boolean = false,
@@ -40,9 +44,17 @@ internal class ExperienceRuntime(
 ) : ExperienceChatHost {
     private val store get() = model.experiences
     private val music = ExperienceMusic(model)
-    private val harness = ExperienceMusicHarness(model.harness, ::isAccountCurrent)
+    val system = ExperienceSystemTools(model)
+    private val harness =
+        ExperienceMusicHarness(model.harness, weeklyTracks = {
+            model.repository.listeningStats
+                .report(ListeningPeriod(ListeningScale.WEEK, LocalDate.now()))
+                .topSongs
+        }, accountCurrent = ::isAccountCurrent)
     private val pageSession = ExperiencePageSession(catalog)
     private val _management = MutableStateFlow(ExperienceManagementState())
+    private var assistantVisit = 0L
+    private var assistantVisible = false
     val management = _management.asStateFlow()
     val selectedComponent: StateFlow<ExperienceComponent?> = pageSession.selectedComponent
     val sourceIds: List<String> get() = catalog.sourceIds
@@ -73,6 +85,15 @@ internal class ExperienceRuntime(
     @MainThread
     fun clearSelection() = pageSession.clearSelection()
 
+    @MainThread
+    fun setAssistantVisible(visible: Boolean) {
+        if (visible == assistantVisible) return
+        assistantVisible = visible
+        assistantVisit++
+    }
+
+    override fun acceptsConfirmations(origin: ExperienceChatContext): Boolean = assistantVisible && origin.assistantVisit == assistantVisit
+
     override fun context(): ExperienceChatContext {
         val snapshot = store.state.value
         val projection = pageSession.project(snapshot)
@@ -99,11 +120,15 @@ internal class ExperienceRuntime(
         return ExperienceChatContext(
             pageSession.visit,
             session,
-            info.put("musicSearch", search?.toToolJson() ?: JSONObject.NULL).put("musicSources", capabilities.musicSources()),
+            info
+                .put("musicSearch", search?.toToolJson() ?: JSONObject.NULL)
+                .put("musicSources", capabilities.musicSources())
+                .put("playlists", harness.visiblePlaylists(session)),
             playbackRevision = model.player.mediaRevision,
             lyricLineStart = music.lineAtRequest(),
             selectedInstanceId = selectedInstanceId,
             searchBatchId = search?.id,
+            assistantVisit = assistantVisit,
         )
     }
 
@@ -114,9 +139,14 @@ internal class ExperienceRuntime(
             val sources = capabilities.filter { it.key == MusicOperations.Search }.map(HarnessCapability::providerId)
             return buildList {
                 addAll(layoutExperienceTools)
+                add(system.tool)
                 if (sources.isNotEmpty()) add(musicSearchTool(sources))
                 // The selection tool can report a stale or read-only reference even when playback is unavailable.
                 add(musicPlayTool())
+                val playlistSources = capabilities.filter { it.key == PlaylistOperations.ListAll }.map(HarnessCapability::providerId)
+                if (playlistSources.isNotEmpty()) add(playlistTool(playlistSources))
+                val workflowSources = playlistSources.filter { it in sources }
+                if (workflowSources.isNotEmpty()) add(weeklyPlaylistTool(workflowSources))
                 addAll(capabilities.mapNotNull(HarnessCapability::nativeTool))
             }
         }
@@ -135,7 +165,10 @@ internal class ExperienceRuntime(
             "edit_layout" -> edit(arguments, origin)
             "manage_experience" -> manage(arguments, origin)
             "playback_action" -> playback(arguments, origin)
-            else -> harness.executeRead(name, arguments, origin.accountSession)
+            PLAYLIST_TOOL -> harness.executePlaylist(arguments, origin)
+            WEEKLY_PLAYLIST_TOOL -> harness.executeWeeklyPlaylist(arguments, origin)
+            SYSTEM_TOOL -> system.execute(arguments, origin) { current(origin) && acceptsConfirmations(origin) }
+            else -> harness.executeNative(name, arguments, origin)
         }
     }
 

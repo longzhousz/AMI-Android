@@ -37,6 +37,7 @@ data class CloudPlaylist(
     val count: Int,
     val kind: String = "",
     val artist: String = "",
+    val playlistRevision: Long = 0,
 ) {
     val key get() = "$kind:$id"
 }

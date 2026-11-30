@@ -2,6 +2,7 @@ package com.longzhousz.ami.data
 
 import android.content.Context
 import com.longzhousz.ami.core.*
+import com.longzhousz.ami.core.harness.MusicCandidate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -11,7 +12,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** First-party account/library access. Only explicit heart actions write to the signed-in account. */
+/** First-party account access for library reads and explicitly requested writes. */
 internal class NeteaseAccount(
     context: Context,
     private val web: NeteaseTransport = NeteaseTransport(),
@@ -102,6 +103,7 @@ internal class NeteaseAccount(
     )
 
     private val lists = LinkedHashMap<String, PlaylistIds>(4, .75f, true)
+    private var listsGeneration = 0L
 
     internal data class TrackAccess(
         val duration: Long,
@@ -178,14 +180,24 @@ internal class NeteaseAccount(
         }
     }
 
-    fun invalidate() = synchronized(lists) { lists.clear() }
+    fun invalidate() =
+        synchronized(lists) {
+            lists.clear()
+            listsGeneration++
+            Unit
+        }
 
     suspend fun request(
         path: String,
         data: JSONObject,
+        expectedSession: Long? = null,
     ): JSONObject =
         withContext(Dispatchers.IO) {
-            val (auth, session) = synchronized(authLock) { credentials() to likes.state.value.session }
+            val (auth, session) =
+                synchronized(authLock) {
+                    if (expectedSession != null) requireSession(expectedSession)
+                    credentials() to likes.state.value.session
+                }
             val cookie = neteaseCookies(auth.getString("cookie"))
             when (path) {
                 "status" -> {
@@ -195,83 +207,11 @@ internal class NeteaseAccount(
                 }
 
                 "playlists" -> {
-                    val all = JSONArray()
-                    var offset = 0
-                    var more = true
-                    while (more && offset < 1000) {
-                        val root =
-                            web.post(
-                                "user/playlist",
-                                JSONObject()
-                                    .put("uid", neteaseId(auth.getString("uid")))
-                                    .put("limit", 100)
-                                    .put("offset", offset)
-                                    .put("includeVideo", false),
-                                cookie,
-                            )
-                        val rows = root.optJSONArray("playlist") ?: JSONArray()
-                        // NetEase appends the liked playlist outside `limit` on the first page; it
-                        // does not advance the page offset, so only normal rows count toward 100.
-                        val page = playlistPageCount(rows)
-                        require(page <= 100) { "歌单列表异常，请稍后重试" }
-                        for (i in 0 until rows.length()) {
-                            val row = rows.getJSONObject(i)
-                            val kind =
-                                when {
-                                    row.optInt("specialType") == 5 -> "liked"
-                                    row.optJSONObject("creator")?.optString("userId") == auth.getString("uid") -> "created"
-                                    else -> "collected"
-                                }
-                            if (kind == "liked") {
-                                synchronized(authLock) {
-                                    if (likes.state.value.session == session) likedPlaylist = neteaseId(row.optString("id"))
-                                }
-                            }
-                            all.put(
-                                JSONObject()
-                                    .put("id", neteaseId(row.optString("id")))
-                                    .put("title", row.optString("name").take(200))
-                                    .put("cover", picture(row.optString("coverImgUrl")))
-                                    .put("count", row.optInt("trackCount").coerceAtLeast(0))
-                                    .put("kind", kind),
-                            )
-                        }
-                        offset += page
-                        more = page == 100 && root.optBoolean("more")
-                    }
-                    require(all.length() <= 1001) { "歌单数量过多，请稍后分批读取" }
-                    JSONObject().put("playlists", all)
+                    readPlaylists(auth.getString("uid"), cookie, session)
                 }
 
                 "albums" -> {
-                    val all = JSONArray()
-                    var offset = 0
-                    do {
-                        val root = web.post("album/sublist", JSONObject().put("limit", 100).put("offset", offset).put("total", true), cookie)
-                        val rows = root.optJSONArray("data") ?: JSONArray()
-                        require(rows.length() <= 100)
-                        for (i in 0 until rows.length()) {
-                            val row = rows.getJSONObject(i)
-                            val artists = row.optJSONArray("artists") ?: JSONArray()
-                            val artist =
-                                (0 until artists.length())
-                                    .map {
-                                        artists.getJSONObject(it).optString("name")
-                                    }.filter { it.isNotBlank() }
-                                    .joinToString(" / ")
-                            all.put(
-                                JSONObject()
-                                    .put("id", neteaseId(row.optString("id")))
-                                    .put("title", row.optString("name").take(200))
-                                    .put("cover", picture(row.optString("picUrl")))
-                                    .put("count", row.optInt("size").coerceAtLeast(0))
-                                    .put("kind", "album")
-                                    .put("artist", artist.take(200)),
-                            )
-                        }
-                        offset += rows.length()
-                    } while (rows.length() == 100 && root.optBoolean("hasMore") && offset < 1000)
-                    JSONObject().put("albums", all)
+                    readAlbums(cookie)
                 }
 
                 "tracks", "albumTracks" -> {
@@ -306,68 +246,7 @@ internal class NeteaseAccount(
                 }
 
                 "lyrics" -> {
-                    val id = neteaseId(data.getString("id"))
-                    val root =
-                        try {
-                            web.post(
-                                "song/lyric/v1",
-                                JSONObject()
-                                    .put("id", id)
-                                    .put("cp", false)
-                                    .put("lv", 0)
-                                    .put("tv", 0)
-                                    .put("rv", 0)
-                                    .put("kv", 0)
-                                    .put("yv", 0)
-                                    .put("ytv", 0)
-                                    .put("yrv", 0),
-                                cookie,
-                            )
-                        } catch (
-                            cancelled: kotlinx.coroutines.CancellationException,
-                        ) {
-                            throw cancelled
-                        } catch (
-                            expired: NeteaseLoginExpired,
-                        ) {
-                            throw expired
-                        } catch (
-                            _: Exception,
-                        ) {
-                            web.post(
-                                "song/lyric",
-                                JSONObject()
-                                    .put("id", id)
-                                    .put("lv", -1)
-                                    .put("tv", -1)
-                                    .put("rv", -1)
-                                    .put("kv", -1),
-                                cookie,
-                            )
-                        }
-                    val words =
-                        root
-                            .optJSONObject("yrc")
-                            ?.optString("lyric")
-                            .orEmpty()
-                            .take(500000)
-                    val original =
-                        root
-                            .optJSONObject("lrc")
-                            ?.optString("lyric")
-                            .orEmpty()
-                            .take(500000)
-                    JSONObject()
-                        .put("original", NeteaseLyrics.playbackOriginal(original, words))
-                        .put("wordTimed", words)
-                        .put(
-                            "translated",
-                            root
-                                .optJSONObject("tlyric")
-                                ?.optString("lyric")
-                                .orEmpty()
-                                .take(500000),
-                        )
+                    readLyrics(neteaseId(data.getString("id")), cookie)
                 }
 
                 else -> {
@@ -375,6 +254,102 @@ internal class NeteaseAccount(
                 }
             }
         }
+
+    private suspend fun readAlbums(cookie: String): JSONObject {
+        val all = JSONArray()
+        var offset = 0
+        do {
+            val root = web.post("album/sublist", JSONObject().put("limit", 100).put("offset", offset).put("total", true), cookie)
+            val rows = root.optJSONArray("data") ?: JSONArray()
+            require(rows.length() <= 100)
+            for (i in 0 until rows.length()) {
+                val row = rows.getJSONObject(i)
+                val artists = row.optJSONArray("artists") ?: JSONArray()
+                val artist =
+                    (0 until artists.length())
+                        .map {
+                            artists.getJSONObject(it).optString("name")
+                        }.filter { it.isNotBlank() }
+                        .joinToString(" / ")
+                all.put(
+                    JSONObject()
+                        .put("id", neteaseId(row.optString("id")))
+                        .put("title", row.optString("name").take(200))
+                        .put("cover", picture(row.optString("picUrl")))
+                        .put("count", row.optInt("size").coerceAtLeast(0))
+                        .put("kind", "album")
+                        .put("artist", artist.take(200)),
+                )
+            }
+            offset += rows.length()
+        } while (rows.length() == 100 && root.optBoolean("hasMore") && offset < 1000)
+        return JSONObject().put("albums", all)
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Legacy lyric fallback covers invalid, rejected and interrupted HTTP responses.
+    private suspend fun readLyrics(id: String, cookie: String): JSONObject {
+        val root =
+            try {
+                web.post(
+                    "song/lyric/v1",
+                    JSONObject()
+                        .put("id", id)
+                        .put("cp", false)
+                        .put("lv", 0)
+                        .put("tv", 0)
+                        .put("rv", 0)
+                        .put("kv", 0)
+                        .put("yv", 0)
+                        .put("ytv", 0)
+                        .put("yrv", 0),
+                    cookie,
+                )
+            } catch (
+                cancelled: kotlinx.coroutines.CancellationException,
+            ) {
+                throw cancelled
+            } catch (
+                expired: NeteaseLoginExpired,
+            ) {
+                throw expired
+            } catch (
+                _: Exception,
+            ) {
+                web.post(
+                    "song/lyric",
+                    JSONObject()
+                        .put("id", id)
+                        .put("lv", -1)
+                        .put("tv", -1)
+                        .put("rv", -1)
+                        .put("kv", -1),
+                    cookie,
+                )
+            }
+        val words =
+            root
+                .optJSONObject("yrc")
+                ?.optString("lyric")
+                .orEmpty()
+                .take(500000)
+        val original =
+            root
+                .optJSONObject("lrc")
+                ?.optString("lyric")
+                .orEmpty()
+                .take(500000)
+        return JSONObject()
+            .put("original", NeteaseLyrics.playbackOriginal(original, words))
+            .put("wordTimed", words)
+            .put(
+                "translated",
+                root
+                    .optJSONObject("tlyric")
+                    ?.optString("lyric")
+                    .orEmpty()
+                    .take(500000),
+            )
+    }
 
     internal suspend fun search(
         query: String,
@@ -431,13 +406,16 @@ internal class NeteaseAccount(
         require(offset in 0..20000)
         val album = path == "albumTracks"
         val key = "$path:$id"
+        val generation = synchronized(lists) { listsGeneration }
         val (listing, albumDetail) =
             cachedListing(key, session)?.let { it to null } ?: readTrackListing(id, album, cookie).also { (loaded, _) ->
                 synchronized(authLock) {
                     requireSession(session)
                     synchronized(lists) {
-                        lists[key] = loaded
-                        while (lists.size > 4) lists.remove(lists.keys.first())
+                        if (generation == listsGeneration) {
+                            lists[key] = loaded
+                            while (lists.size > 4) lists.remove(lists.keys.first())
+                        }
                     }
                 }
             }
@@ -529,6 +507,102 @@ internal class NeteaseAccount(
         ids: List<String>,
         cookie: String,
     ): TrackRows = TrackRows(web.post("v3/song/detail", JSONObject().put("c", JSONArray(ids.map { JSONObject().put("id", it) }).toString()), cookie))
+
+    private suspend fun readPlaylists(
+        uid: String,
+        cookie: String,
+        session: Long,
+        authorize: () -> Unit = {},
+    ): JSONObject {
+        val all = JSONArray()
+        var offset = 0
+        var more = true
+        while (more && offset < 1000) {
+            val root =
+                web.post(
+                    "user/playlist",
+                    JSONObject()
+                        .put("uid", neteaseId(uid))
+                        .put("limit", 100)
+                        .put("offset", offset)
+                        .put("includeVideo", false),
+                    cookie,
+                    beforeSend = authorize,
+                )
+            authorize()
+            val rows = root.getJSONArray("playlist")
+            // NetEase appends the liked playlist outside `limit` on the first page; it
+            // does not advance the page offset, so only normal rows count toward 100.
+            val page = playlistPageCount(rows)
+            require(page <= 100) { "歌单列表异常，请稍后重试" }
+            for (i in 0 until rows.length()) {
+                val row = rows.getJSONObject(i)
+                val kind =
+                    when {
+                        row.optInt("specialType") == 5 -> "liked"
+                        row.optJSONObject("creator")?.optString("userId") == uid -> "created"
+                        else -> "collected"
+                    }
+                if (kind == "liked") {
+                    synchronized(authLock) {
+                        if (likes.state.value.session == session) likedPlaylist = neteaseId(row.optString("id"))
+                    }
+                }
+                all.put(
+                    JSONObject()
+                        .put("id", neteaseId(row.optString("id")))
+                        .put("title", row.optString("name").take(200))
+                        .put("cover", picture(row.optString("coverImgUrl")))
+                        .put("count", row.optInt("trackCount").coerceAtLeast(0))
+                        .put("kind", kind)
+                        .put("writable", kind == "created" && row.optInt("specialType", -1) == 0 && !row.optBoolean("subscribed")),
+                )
+            }
+            offset += page
+            more = root.optBoolean("more", true)
+            if (page != 100) break
+        }
+        require(all.length() <= 1001) { "歌单数量过多，请稍后分批读取" }
+        return JSONObject().put("playlists", all).put("more", more)
+    }
+
+    internal fun playlistSession(
+        session: Long,
+        authorize: () -> Unit,
+        toCandidates: (JSONObject) -> List<MusicCandidate>,
+    ): NeteasePlaylistSession {
+        val auth = credentialsForSession(session)
+        val uid = auth.getString("uid")
+        val cookie = neteaseCookies(auth.getString("cookie"))
+        return NeteasePlaylistSession(
+            owner = uid,
+            accountKey = accountKey(session),
+            request = { path, data -> web.post(path, data, cookie, beforeSend = authorize) },
+            list = { readPlaylists(uid, cookie, session, authorize) },
+            tracks = { ids ->
+                if (ids.isEmpty()) {
+                    emptyList()
+                } else {
+                    val listing = PlaylistIds(System.nanoTime(), ids)
+                    toCandidates(trackPage(listing, 0, false, cookie, null, pageSize = ids.size))
+                }
+            },
+            authorize = authorize,
+        )
+    }
+
+    internal fun invalidatePlaylist(
+        id: String,
+        session: Long,
+    ) {
+        synchronized(authLock) {
+            if (likes.state.value.session != session) return
+            synchronized(lists) {
+                lists.remove("tracks:$id")
+                listsGeneration++
+            }
+        }
+    }
 
     internal suspend fun trackAccess(
         id: String,

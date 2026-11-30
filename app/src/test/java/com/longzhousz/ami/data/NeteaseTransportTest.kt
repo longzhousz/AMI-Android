@@ -15,6 +15,20 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class NeteaseTransportTest {
+    @Test fun authorizationIsRecheckedOnTheWorkerBeforeAMutationSendsData() =
+        runBlocking {
+            val connection = Response("{\"code\":200}")
+            try {
+                NeteaseTransport { connection }.post("playlist/remove", JSONObject().put("ids", "[42]"), "MUSIC_U=test") {
+                    error("Fixture revoked permission")
+                }
+                fail("Revoked write accepted")
+            } catch (_: IllegalStateException) {
+            }
+            assertEquals(0, connection.body.size())
+            assertFalse(connection.opened)
+        }
+
     @Test fun requestsStayOnFirstPartyHttpsWithNoRedirectAndCloseAfterSuccess() =
         runBlocking {
             val connection = Response("{\"code\":200}")

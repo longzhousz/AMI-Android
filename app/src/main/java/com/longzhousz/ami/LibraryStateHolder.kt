@@ -7,6 +7,7 @@ import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.harness.HarnessKernel
 import com.longzhousz.ami.data.AgentActions
 import com.longzhousz.ami.data.AgentBridge
+import com.longzhousz.ami.data.AgentPlaylists
 import com.longzhousz.ami.data.AgentProtocol
 import com.longzhousz.ami.data.AppDiagnostics
 import com.longzhousz.ami.data.LibraryRepository
@@ -39,6 +40,10 @@ class LibraryStateHolder internal constructor(
 ) {
     private val player get() = playback.player
     val bridge = AgentBridge(repository)
+    private val agentPlaylists =
+        AgentPlaylists(harness, repository.cloud, bridge).also { actions ->
+            bridge.describePlaylistDeletion = actions::describeDeletion
+        }
     private val _bridgeEnabled = MutableStateFlow(repository.prefs.getBoolean("bridgeEnabled", false))
     val bridgeEnabled = _bridgeEnabled.asStateFlow()
     private val _bridgeAlbum = MutableStateFlow<String?>(null)
@@ -167,16 +172,22 @@ class LibraryStateHolder internal constructor(
 
     internal val agentActions by lazy { AgentActions(this, playback, harness = harness) }
 
-    suspend fun processBridge() = bridge.process { action, payload -> agentActions.execute(action, payload) }
+    suspend fun processBridge() = bridge.process(::executeBridge)
 
     suspend fun confirmBridgePending(
         requestId: String,
         accept: Boolean,
-    ) = bridge.confirm(requestId, accept) { action, payload -> agentActions.execute(action, payload) }
+    ) = bridge.confirm(requestId, accept, ::executeBridge)
+
+    private suspend fun executeBridge(
+        action: String,
+        payload: org.json.JSONObject,
+    ): AgentBridge.ActionResult = if (AgentProtocol.isPlaylist(action)) agentPlaylists.execute(action, payload) else agentActions.execute(action, payload)
 
     fun favorite(song: Song) = persistAction("library.favorite") { repository.favorite(song) }
 
     fun setBridgeEnabled(enabled: Boolean) {
+        if (_bridgeEnabled.value != enabled) bridge.invalidatePlaylistSession()
         repository.prefs
             .edit()
             .putBoolean("bridgeEnabled", enabled)
@@ -196,6 +207,7 @@ class LibraryStateHolder internal constructor(
         allowed: Boolean,
     ) {
         require(key in permissionDefaults)
+        if (!allowed) bridge.invalidatePlaylistSession()
         repository.prefs
             .edit()
             .putBoolean(key, allowed)
@@ -215,6 +227,7 @@ class LibraryStateHolder internal constructor(
     }
 
     fun setBridgeFolder(uri: Uri) {
+        bridge.invalidatePlaylistSession()
         repository.prefs
             .edit()
             .putString("bridgeFolder", uri.toString())
@@ -252,6 +265,13 @@ class LibraryStateHolder internal constructor(
     internal fun refreshBridgeCloudLikes() = online.refreshCloudLikes(true)
 
     internal suspend fun cancelBridgeCloudPreparation() = withContext(Dispatchers.Main.immediate) { online.cancelCloudPreparation() }
+
+    internal fun submitAgentDiscovery(
+        tracks: List<com.longzhousz.ami.core.CloudTrack>,
+        index: Int,
+        session: Long,
+        radioToken: String?,
+    ) = online.submitCloud(tracks, index, session, radioToken)
 
     internal fun cancelBridgeTranslation() = playback.cancelTranslation()
 

@@ -119,7 +119,7 @@ class PersonalDataBackupTest {
                 old.execSQL("INSERT INTO listening_hour VALUES(?,12,1234)", arrayOf(day.toEpochDay()))
             }
             val old = LibraryDatabase(context, name).also { databases += it }
-            assertEquals(6, old.readableDatabase.version)
+            assertEquals(7, old.readableDatabase.version)
             assertEquals(1234L, total(old))
             val another = database()
             restore(another, export(old))
@@ -219,7 +219,7 @@ class PersonalDataBackupTest {
                     JSONObject(json.toString()).apply { getJSONObject("tables").getJSONArray("listening_origins").let { it.put(it.getJSONArray(0)) } }.toString().toByteArray(),
                     JSONObject(json.toString()).apply { getJSONObject("tables").getJSONArray("listening_hour").getJSONArray(0).put(3, -1) }.toString().toByteArray(),
                     JSONObject(json.toString()).apply { getJSONObject("tables").put("listening_origins", JSONArray()) }.toString().toByteArray(),
-                    json.toString().replace("\"version\":1", "\"version\":1,\"version\":1").toByteArray(),
+                    json.toString().replace("\"version\":2", "\"version\":2,\"version\":2").toByteArray(),
                 )
             for (invalid in variants) {
                 assertThrows(Exception::class.java) { restore(b, invalid) }

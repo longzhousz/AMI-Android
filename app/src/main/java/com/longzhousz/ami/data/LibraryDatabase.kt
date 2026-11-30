@@ -31,7 +31,7 @@ data class InheritedSongData(
 class LibraryDatabase(
     context: Context,
     name: String = "ami.sqlite3",
-) : SQLiteOpenHelper(context, name, null, 6) {
+) : SQLiteOpenHelper(context, name, null, 7) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
@@ -57,6 +57,7 @@ class LibraryDatabase(
         createLazyLyricsTables(db)
         createListeningTables(db)
         createBackupLinks(db)
+        createLocalPlaylistTables(db)
     }
 
     override fun onUpgrade(
@@ -74,6 +75,7 @@ class LibraryDatabase(
         if (oldVersion < 5) createListeningTables(db)
         if (oldVersion == 5) migrateListeningOrigins(db)
         if (oldVersion < 6) createBackupLinks(db)
+        if (oldVersion < 7) createLocalPlaylistTables(db)
     }
 
     private fun createPerformanceTables(db: SQLiteDatabase) {
@@ -303,7 +305,7 @@ class LibraryDatabase(
     /** Restore a queue without loading every lyric or joining the full collection. */
     @Synchronized fun playbackSongs(ids: List<String>): List<Song> =
         ids.distinct().chunked(400).flatMap { batch ->
-            readableDatabase.rawQuery("SELECT id,uri,source,folder,title,artist,album,duration,cover,start,end FROM songs WHERE id IN (${batch.joinToString { "?" }})", batch.toTypedArray()).use { c ->
+            readableDatabase.rawQuery("SELECT id,uri,source,folder,title,artist,album,duration,cover,start,end,album_artist,netease_id,track,disc,favorite FROM songs WHERE id IN (${batch.joinToString { "?" }})", batch.toTypedArray()).use { c ->
                 buildList {
                     while (c.moveToNext()) {
                         add(
@@ -319,6 +321,11 @@ class LibraryDatabase(
                                 cover = c.getString(8),
                                 start = c.getLong(9),
                                 end = if (c.isNull(10)) null else c.getLong(10),
+                                albumArtist = c.getString(11),
+                                neteaseId = c.getString(12),
+                                track = c.getInt(13),
+                                disc = c.getInt(14),
+                                favorite = c.getInt(15) != 0,
                             ),
                         )
                     }

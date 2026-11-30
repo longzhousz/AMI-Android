@@ -1,5 +1,6 @@
 package com.longzhousz.ami.data
 
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import com.longzhousz.ami.core.LocalLyrics
 import com.longzhousz.ami.core.digest
@@ -18,7 +19,7 @@ internal fun createBackupLinks(db: SQLiteDatabase) {
     db.execSQL("CREATE INDEX backup_song_links_applied ON backup_song_links(applied_to)")
 }
 
-private fun songFingerprint(row: android.database.Cursor): String =
+private fun songFingerprint(row: Cursor): String =
     digest(
         JSONArray()
             .apply {
@@ -27,46 +28,59 @@ private fun songFingerprint(row: android.database.Cursor): String =
             }.toString(),
     )
 
+private const val LINK_SONG_COLUMNS = "id,title,artist,album,duration,start,end,track,disc,COALESCE(user_order,-1),favorite"
+
 /** Only metadata and explicit lyric associations; never media URIs, folder grants or cover paths. */
 internal fun LibraryDatabase.captureBackupLinks() {
     val sql = writableDatabase
-    sql.rawQuery("SELECT id,title,artist,album,duration,start,end,track,disc,COALESCE(user_order,-1),favorite FROM songs", null).use { rows ->
-        while (rows.moveToNext()) {
-            val id = rows.getString(0)
-            val saved =
-                sql.rawQuery("SELECT reference,aliases FROM backup_song_links WHERE applied_to=? LIMIT 1", arrayOf(id)).use {
-                    if (it.moveToFirst()) it.getString(0) to it.getString(1) else id to "[]"
-                }
-            val aliases = JSONArray(saved.second).let { a -> (0 until a.length()).map { a.getString(it) } }.toMutableSet()
-            aliases += id
-            val lyric =
-                sql.rawQuery("SELECT original,translated,name FROM lyric_overrides WHERE song_id=?", arrayOf(id)).use {
-                    if (it.moveToFirst()) listOf(it.getString(0), it.getString(1), it.getString(2)) else listOf("", "", "")
-                }
-            sql.execSQL(
-                "INSERT OR REPLACE INTO backup_song_links VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                arrayOf<Any?>(
-                    saved.first,
-                    songFingerprint(rows),
-                    rows.getString(1),
-                    rows.getString(2),
-                    rows.getString(3),
-                    rows.getLong(4),
-                    rows.getLong(5),
-                    if (rows.isNull(6)) null else rows.getLong(6),
-                    rows.getInt(7),
-                    rows.getInt(8),
-                    rows.getInt(10),
-                    rows.getLong(9).takeIf { it >= 0 },
-                    lyric[0],
-                    lyric[1],
-                    lyric[2],
-                    JSONArray(aliases.toList().takeLast(32)).toString(),
-                    id,
-                ),
-            )
-        }
+    sql.rawQuery("SELECT $LINK_SONG_COLUMNS FROM songs", null).use { rows ->
+        while (rows.moveToNext()) sql.captureSongLink(rows)
     }
+}
+
+/** Save one reference at add time so the playlist survives later deletion or a CUE replacement. */
+internal fun LibraryDatabase.capturePlaylistLink(id: String): String? {
+    val sql = writableDatabase
+    return sql.rawQuery("SELECT $LINK_SONG_COLUMNS FROM songs WHERE id=?", arrayOf(id)).use { rows ->
+        if (rows.moveToFirst()) sql.captureSongLink(rows) else null
+    }
+}
+
+private fun SQLiteDatabase.captureSongLink(row: Cursor): String {
+    val id = row.getString(0)
+    val saved =
+        rawQuery("SELECT reference,aliases FROM backup_song_links WHERE applied_to=? ORDER BY reference LIMIT 1", arrayOf(id)).use {
+            if (it.moveToFirst()) it.getString(0) to it.getString(1) else id to "[]"
+        }
+    val aliases = JSONArray(saved.second).let { a -> (0 until a.length()).map { a.getString(it) } }.toMutableSet()
+    aliases += id
+    val lyric =
+        rawQuery("SELECT original,translated,name FROM lyric_overrides WHERE song_id=?", arrayOf(id)).use {
+            if (it.moveToFirst()) listOf(it.getString(0), it.getString(1), it.getString(2)) else listOf("", "", "")
+        }
+    execSQL(
+        "INSERT OR REPLACE INTO backup_song_links VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        arrayOf<Any?>(
+            saved.first,
+            songFingerprint(row),
+            row.getString(1),
+            row.getString(2),
+            row.getString(3),
+            row.getLong(4),
+            row.getLong(5),
+            if (row.isNull(6)) null else row.getLong(6),
+            row.getInt(7),
+            row.getInt(8),
+            row.getInt(10),
+            row.getLong(9).takeIf { it >= 0 },
+            lyric[0],
+            lyric[1],
+            lyric[2],
+            JSONArray(aliases.toList().takeLast(32)).toString(),
+            id,
+        ),
+    )
+    return saved.first
 }
 
 /** Apply once, after the scan has finished. Ambiguous duplicate recordings wait for an exact ID. */

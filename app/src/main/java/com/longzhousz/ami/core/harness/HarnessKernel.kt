@@ -14,6 +14,8 @@ internal data class HarnessContext(
     val isCurrent: () -> Boolean,
     val allows: (providerId: String, action: String) -> Boolean = { _, _ -> true },
     val requestId: String? = null,
+    val resolveMusic: (batchId: String, number: Int) -> MusicCandidate? = { _, _ -> null },
+    val publishMusic: (List<MusicCandidate>) -> JSONObject? = { null },
 ) {
     internal val scope get() = HarnessScope(caller, sessionId, account)
 }
@@ -186,12 +188,13 @@ internal class HarnessKernel(
         toolName: String,
         context: HarnessContext,
         args: JSONObject,
+        confirmation: String? = null,
     ): HarnessResult<JSONObject> {
         currentCoroutineContext().ensureActive()
         val operation =
             providers[providerId]?.operations?.singleOrNull { it.key.modelTool?.name == toolName }
                 ?: return HarnessResult.Failed(HarnessFailure.UNKNOWN_CAPABILITY)
-        return dispatchModel(providerId, operation, context, args)
+        return dispatchModel(providerId, operation, context, args, confirmation)
     }
 
     fun cancelWrite(context: HarnessContext): HarnessResult<Unit> = if (context.isCurrent()) writes.cancel(context) else HarnessResult.Failed(HarnessFailure.STALE_CONTEXT)
@@ -259,11 +262,12 @@ internal class HarnessKernel(
         operation: HarnessOperation<P, R>,
         context: HarnessContext,
         args: JSONObject,
+        confirmation: String?,
     ): HarnessResult<JSONObject> {
         access(context, providerId, operation)?.let { return it }
         val binding = operation.key.modelBinding ?: return HarnessResult.Failed(HarnessFailure.UNKNOWN_CAPABILITY)
         val decoded = binding.decode(args) ?: return HarnessResult.Failed(HarnessFailure.INVALID_ARGUMENTS)
-        return when (val result = dispatch(providerId, operation, context, decoded, confirmation = null)) {
+        return when (val result = dispatch(providerId, operation, context, decoded, confirmation)) {
             is HarnessResult.Complete -> HarnessResult.Complete(binding.encode(result.value))
             is HarnessResult.Submitted -> HarnessResult.Submitted(binding.encode(result.value))
             is HarnessResult.Pending -> result

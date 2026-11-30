@@ -2,6 +2,7 @@ package com.longzhousz.ami
 
 import androidx.annotation.MainThread
 import com.longzhousz.ami.core.CloudLibraryState
+import com.longzhousz.ami.core.CloudPlaylist
 import com.longzhousz.ami.core.CloudTrack
 import com.longzhousz.ami.core.ErrorCode
 import com.longzhousz.ami.core.OnlineAlbumOrder
@@ -13,6 +14,7 @@ import com.longzhousz.ami.data.AppDiagnostics
 import com.longzhousz.ami.data.ExperienceChatCode
 import com.longzhousz.ami.data.LibraryRepository
 import com.longzhousz.ami.data.NeteaseLoginExpired
+import com.longzhousz.ami.data.NeteasePlaylistEdit
 import com.longzhousz.ami.data.StaleOnlineAccount
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +61,46 @@ class OnlineStateHolder internal constructor(
     internal val albumOrder = mutableAlbumOrder.asStateFlow()
     private val _discovering = MutableStateFlow(false)
     val discovering = _discovering.asStateFlow()
+
+    init {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            cloud.playlistChanges.collect(::applyPlaylistEdit)
+        }
+    }
+
+    private fun applyPlaylistEdit(edit: NeteasePlaylistEdit) {
+        if (!cloud.isAgentAccountCurrent(edit.session) || _onlineLibrary.value.session != edit.session) return
+        if (!_onlineLibrary.value.playlistsLoaded) {
+            if (playlistsJob?.isActive == true) {
+                playlistsJob?.cancel()
+                playlistsJob = null
+                refreshOnlinePlaylists()
+            }
+            return
+        }
+        playlistsJob?.cancel()
+        playlistsJob = null
+        _onlineLibrary.update { state ->
+            val rows = state.createdPlaylists
+            val existing = rows.firstOrNull { it.id == edit.playlist.id }
+            val edited =
+                if (edit.deleted) {
+                    rows.filterNot { it.id == edit.playlist.id }
+                } else {
+                    val result =
+                        (existing ?: CloudPlaylist(edit.playlist.id, "", null, 0, "created")).let {
+                            it.copy(title = edit.playlist.name, count = edit.playlist.count, playlistRevision = it.playlistRevision + 1)
+                        }
+                    if (existing == null) listOf(result) + rows else rows.map { if (it.id == result.id) result else it }
+                }
+            state.copy(
+                createdPlaylists = edited,
+                library = state.library.copy(collections = state.library.collections.filterNot { it.kind == "created" } + edited),
+                refreshing = state.albumsLoading,
+                playlistsLoading = false,
+            )
+        }
+    }
 
     fun cancelCloudPreparation() {
         cloudPlayJob?.cancel()
@@ -225,6 +267,7 @@ class OnlineStateHolder internal constructor(
         tracks: List<CloudTrack>,
         index: Int,
         session: Long,
+        radioToken: String? = null,
     ): OnlinePlaySubmission =
         try {
             cloud.withAgentAccount(session) {
@@ -242,7 +285,7 @@ class OnlineStateHolder internal constructor(
                     }
 
                     else -> {
-                        launchCloudPlayback(tracks.toList(), index, session)
+                        launchCloudPlayback(tracks.toList(), index, session, radioToken)
                         OnlinePlaySubmission.Submitted
                     }
                 }
@@ -257,6 +300,7 @@ class OnlineStateHolder internal constructor(
         tracks: List<CloudTrack>,
         index: Int,
         session: Long? = null,
+        radioToken: String? = null,
     ) {
         repository.prefs
             .edit()
@@ -266,7 +310,7 @@ class OnlineStateHolder internal constructor(
         cloudPlayJob =
             scope.launch {
                 try {
-                    startCloudQueue(tracks, index, session = session)
+                    startCloudQueue(tracks, index, radioToken, session)
                 } catch (
                     cancelled: CancellationException,
                 ) {
@@ -339,7 +383,7 @@ class OnlineStateHolder internal constructor(
         val available = tracks.filter { it.available }
         val start = (selectedIndex - 500).coerceIn(0, (available.size - 1000).coerceAtLeast(0))
         val queue = available.drop(start).take(1000)
-        if (session == null) cloud.rememberQueue(queue, radioToken) else cloud.rememberAgentQueue(queue, session)
+        if (session == null) cloud.rememberQueue(queue, radioToken) else cloud.rememberAgentQueue(queue, session, radioToken)
         currentCoroutineContext().ensureActive()
         val songs = queue.map { it.song() }
         val play = { playback.act("player.play") { player.play(songs, selectedIndex - start, radioToken != null) } }

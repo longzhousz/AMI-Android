@@ -10,11 +10,15 @@ import com.longzhousz.ami.core.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 
 data class ImportState(
     val running: Boolean = false,
@@ -39,6 +43,7 @@ class LibraryRepository internal constructor(
     }
 
     val db = LibraryDatabase(context)
+    internal val localPlaylists = LocalPlaylistStore(db, context)
     val secrets = SecretStore(context)
     val prefs = context.getSharedPreferences("ami", Context.MODE_PRIVATE)
     val audioCacheLimit =
@@ -112,6 +117,7 @@ class LibraryRepository internal constructor(
     @Synchronized fun reload() {
         // A headset, system browser or background import does not need the UI/search snapshot.
         if (!libraryRequested.get()) return
+        localPlaylists.invalidate()
         val fresh = db.songSummaries()
         if (fresh != library.value.songs) {
             val snapshot = LibrarySnapshot(fresh)
@@ -195,11 +201,70 @@ class LibraryRepository internal constructor(
         val reclaimable: Long,
     )
 
+    internal data class CleanupEstimate(
+        val info: CacheInfo,
+        val eligibleFiles: Int,
+        internal val fingerprint: List<Byte>,
+    )
+
+    private data class CachedFile(
+        val file: File,
+        val bytes: Long = file.length(),
+        val modifiedAt: Long = file.lastModified(),
+    )
+
     fun cacheInfo(): CacheInfo {
         val referenced = referencedFiles()
-        val files = listOf(audioDir, coverDir).flatMap { it.listFiles()?.toList().orEmpty() }.filter { it.isFile }
+        val files = cacheFiles()
         return CacheInfo(files.sumOf { it.length() }, files.size, files.filter { it.canonicalPath !in referenced }.sumOf { it.length() })
     }
+
+    internal suspend fun estimateCleanup(): CleanupEstimate =
+        withContext(Dispatchers.IO) {
+            val (estimate, _) = cleanupPlan()
+            estimate
+        }
+
+    internal suspend fun cleanEstimatedCache(
+        estimate: CleanupEstimate,
+        allowed: () -> Boolean,
+    ): Long? =
+        withContext(Dispatchers.IO) {
+            importLock.withLock {
+                ensureActive()
+                if (!allowed() || importState.value.running) return@withLock null
+                val (current, files) = cleanupPlan()
+                if (current.fingerprint != estimate.fingerprint) return@withLock null
+                var freed = 0L
+                for (cached in files) {
+                    ensureActive()
+                    if (!allowed()) break
+                    if (cached.file.length() == cached.bytes && cached.file.lastModified() == cached.modifiedAt && cached.file.delete()) {
+                        freed += cached.bytes
+                    }
+                }
+                freed
+            }
+        }
+
+    private fun cleanupPlan(): Pair<CleanupEstimate, List<CachedFile>> {
+        val referenced = referencedFiles()
+        val all = cacheFiles()
+        val eligible = all.filter { it.canonicalPath !in referenced }.sortedBy(File::getPath).map(::CachedFile)
+        val info = CacheInfo(all.sumOf(File::length), all.size, eligible.sumOf(CachedFile::bytes))
+        val digest = MessageDigest.getInstance("SHA-256")
+        val numbers = ByteBuffer.allocate(2 * Long.SIZE_BYTES + Int.SIZE_BYTES)
+        eligible.forEach { row ->
+            val name = row.file.path.toByteArray(Charsets.UTF_8)
+            numbers.clear()
+            numbers.putInt(name.size).putLong(row.bytes).putLong(row.modifiedAt)
+            digest.update(numbers.array())
+            digest.update(name)
+        }
+        return CleanupEstimate(info, eligible.size, digest.digest().toList()) to eligible
+    }
+
+    private fun cacheFiles(): List<File> = listOf(audioDir, coverDir).flatMap { it.listFiles()?.toList().orEmpty() }.filter(File::isFile)
 
     fun cleanup(): Long {
         check(!importState.value.running) { "请等待导入完成" }

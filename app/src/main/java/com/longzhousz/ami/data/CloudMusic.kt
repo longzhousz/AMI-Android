@@ -6,11 +6,14 @@ import android.os.SystemClock
 import android.util.AtomicFile
 import android.util.LruCache
 import com.longzhousz.ami.core.*
+import com.longzhousz.ami.core.harness.PlaylistSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -28,6 +31,12 @@ import kotlin.coroutines.resumeWithException
 
 internal class StaleOnlineAccount : IllegalStateException()
 
+internal data class NeteasePlaylistEdit(
+    val session: Long,
+    val playlist: PlaylistSummary,
+    val deleted: Boolean,
+)
+
 /** Direct phone login by default; cloudPreview retains the older paired-PC experiment. */
 class CloudMusic internal constructor(
     private val context: Context,
@@ -40,6 +49,24 @@ class CloudMusic internal constructor(
     constructor(context: Context, direct: Boolean = com.longzhousz.ami.BuildConfig.BUILD_TYPE != "cloudPreview") : this(context, direct, NeteaseTransport())
 
     private val account = NeteaseAccount(context, web)
+    private val playlistEdits = MutableSharedFlow<NeteasePlaylistEdit>()
+    internal val playlistChanges = playlistEdits.asSharedFlow()
+    internal val neteasePlaylists by lazy {
+        NeteasePlaylistGateway(
+            openSession = { caller, checkAccess ->
+                requireAgentAccount(caller.account)
+                account.playlistSession(caller.account, authorize = {
+                    checkAccess()
+                    requireAgentAccount(caller.account)
+                }) { response ->
+                    page(response, cacheArtwork = false).tracks.map { it.harnessCandidate(caller.account) }
+                }
+            },
+            creates = NeteasePlaylistCreateJournal(AtomicFile(File(context.noBackupFilesDir, "netease-playlist-receipts.json"))),
+            invalidate = ::invalidateAgentPlaylist,
+            publish = { session, playlist, deleted -> playlistEdits.emit(NeteasePlaylistEdit(session, playlist, deleted)) },
+        )
+    }
     private val audioCache by lazy { cache ?: (context.applicationContext as com.longzhousz.ami.AmiApplication).repository.onlineCache }
     private val authLock = Any()
     private val accountChanges = Mutex()
@@ -173,9 +200,30 @@ class CloudMusic internal constructor(
         searchPageGeneration++
     }
 
+    private fun invalidateAgentPlaylist(
+        session: Long,
+        id: String,
+    ) {
+        account.invalidatePlaylist(id, session)
+        synchronized(this) {
+            if (likes.value.session != session) return
+            val key = "created:$id"
+            if (pages[0]?.first == key) pages[0] = null
+            val prefix = "$session:$key:"
+            searchPages
+                .snapshot()
+                .keys
+                .filter { it.startsWith(prefix) }
+                .forEach(searchPages::remove)
+            searchPageGeneration++
+        }
+    }
+
     suspend fun refreshLikes(force: Boolean = false) {
         if (direct && configured.value) account.likes.refresh(force)
     }
+
+    internal suspend fun refreshLikesForAgent(session: Long) = readForAgent(session) { refreshLikes(force = true) }
 
     suspend fun setLike(
         originalId: String,
@@ -299,23 +347,25 @@ class CloudMusic internal constructor(
 
     suspend fun profile(): String = request("status").optString("nickname", "网易云音乐")
 
-    suspend fun playlists(): List<CloudPlaylist> =
-        request("playlists").getJSONArray("playlists").let { rows ->
+    suspend fun playlists(session: Long? = null): List<CloudPlaylist> =
+        request("playlists", expectedSession = session).getJSONArray("playlists").let { rows ->
             require(rows.length() <= 1001)
             (0 until rows.length()).map { rows.getJSONObject(it) }.map { row ->
                 CloudPlaylist(id(row.getString("id")), row.getString("title").take(200), picture(row), row.optInt("count"), row.optString("kind"))
             }
         }
 
-    suspend fun albums(): List<CloudPlaylist> {
+    suspend fun albums(session: Long? = null): List<CloudPlaylist> {
         check(direct)
-        val rows = request("albums").getJSONArray("albums")
+        val rows = request("albums", expectedSession = session).getJSONArray("albums")
         require(rows.length() <= 1000)
         return (0 until rows.length())
             .map { rows.getJSONObject(it) }
             .map {
                 CloudPlaylist(id(it.getString("id")), it.getString("title").take(200), picture(it), it.optInt("count"), "album", it.optString("artist").take(200))
-            }.also { albums -> synchronized(this) { albums.forEach { album -> album.cover?.let { albumCovers[album.id] = it } } } }
+            }.also { albums ->
+                if (session == null) synchronized(this) { albums.forEach { album -> album.cover?.let { albumCovers[album.id] = it } } }
+            }
     }
 
     suspend fun library(): CloudLibrary {
@@ -323,6 +373,11 @@ class CloudMusic internal constructor(
         val playlists = playlists()
         return CloudLibrary(albums() + playlists.filter { it.kind == "created" }, playlists.firstOrNull { it.kind == "liked" })
     }
+
+    internal suspend fun collectionsForAgent(
+        kind: String,
+        session: Long,
+    ): List<CloudPlaylist> = readForAgent(session) { if (kind == "album") albums(session) else playlists(session).filter { it.kind == kind } }
 
     suspend fun tracks(
         collection: CloudPlaylist,
@@ -333,6 +388,18 @@ class CloudMusic internal constructor(
             page(request("albumTracks", JSONObject().put("id", id(collection.id)).put("offset", offset))).withAlbumCard(collection)
         } else {
             tracks(collection.id, offset)
+        }
+
+    internal suspend fun collectionTracksForAgent(
+        collection: CloudPlaylist,
+        offset: Int,
+        session: Long,
+    ): CloudTracks =
+        readForAgent(session) {
+            val album = collection.kind == "album"
+            val body = JSONObject().put("id", id(collection.id)).put("offset", offset)
+            val tracks = page(request(if (album) "albumTracks" else "tracks", body, expectedSession = session), cacheArtwork = false)
+            if (album) tracks.withAlbumCard(collection) else tracks
         }
 
     internal fun requireSearchSession(session: Long) {
@@ -481,10 +548,18 @@ class CloudMusic internal constructor(
             }
         }
 
-    suspend fun discovery(kind: String): List<CloudTrack> {
+    suspend fun discovery(
+        kind: String,
+        session: Long? = null,
+    ): List<CloudTrack> {
         require(direct && kind in setOf("fm", "daily"))
-        return page(request(kind)).tracks.distinctBy { it.id }.filter { it.available }
+        return page(request(kind, expectedSession = session), cacheArtwork = session == null).tracks.distinctBy { it.id }.filter { it.available }
     }
+
+    internal suspend fun discoveryForAgent(
+        kind: String,
+        session: Long,
+    ): List<CloudTrack> = readForAgent(session) { discovery(kind, session) }
 
     private fun page(
         result: JSONObject,
@@ -543,10 +618,35 @@ class CloudMusic internal constructor(
     internal suspend fun rememberAgentQueue(
         tracks: List<CloudTrack>,
         session: Long,
+        radioToken: String? = null,
     ) = accountChanges.withLock {
         requireAgentAccount(session)
-        storeQueue(tracks, radioToken = null, requireAccount = true)
+        storeQueue(tracks, radioToken, requireAccount = true)
     }
+
+    /** Preserve metadata for existing cloud items while preparing one new queue item. */
+    internal suspend fun rememberAgentQueueAddition(
+        currentIds: List<String>,
+        track: CloudTrack,
+        session: Long,
+    ): Boolean =
+        accountChanges.withLock {
+            requireAgentAccount(session)
+            withContext(Dispatchers.IO) {
+                queueLock.withLock {
+                    val owner = currentAccountKey() ?: throw NeteaseLoginExpired()
+                    if (radio.value != null || (catalogAccount != owner && currentIds.isNotEmpty())) return@withContext false
+                    val byId = queueTracks.takeIf { catalogAccount == owner }.orEmpty().associateBy { "netease:${it.id}" }
+                    val occupied = currentIds.distinct().map { byId[it] ?: return@withContext false }
+                    val required = (occupied + track).distinctBy(CloudTrack::id)
+                    if (required.size > 1000) return@withContext false
+                    val upcoming = (required.asSequence() + byId.values.asSequence()).distinctBy(CloudTrack::id).take(1000).toList()
+                    ensureActive()
+                    writeQueue(upcoming, radioToken = null, accountKey = owner)
+                    true
+                }
+            }
+        }
 
     private suspend fun storeQueue(
         tracks: List<CloudTrack>,
@@ -845,9 +945,10 @@ class CloudMusic internal constructor(
         path: String,
         body: JSONObject = JSONObject(),
         configured: CloudConnection? = null,
+        expectedSession: Long? = null,
     ): JSONObject =
         withContext(Dispatchers.IO) {
-            if (direct) return@withContext account.request(path, body)
+            if (direct) return@withContext account.request(path, body, expectedSession)
             val target = configured ?: connection()
             val http = URI(target.baseUrl + "/v1/" + path).toURL().openConnection() as HttpURLConnection
             suspendCancellableCoroutine { response ->

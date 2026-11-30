@@ -75,6 +75,94 @@ class AmiExperienceFlowTest {
     }
 
     @Test
+    fun systemNavigationReachesTheNativeImportEntry() {
+        val launched = AtomicBoolean()
+        withModel(SystemNavigationModel("import")) { model, _ ->
+            compose.setContent { AmiApp(model, { launched.set(true) }, {}, {}, {}, {}) }
+            openAssistant(model, ExperiencePage.LIBRARY)
+            send(model, "打开本地音乐文件夹授权")
+            compose.waitUntil(5_000) { launched.get() }
+            compose.onNodeWithTag("experience-panel").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun assistantUpdateLeavesTheCurrentSettingsSubpageForNativeUpdateFeedback() =
+        withModel(SystemNavigationModel("update")) { model, _ ->
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}, initialPage = 2) }
+            compose.onNodeWithText("存储与数据").performClick()
+            compose.onNodeWithText("备份与恢复").assertIsDisplayed()
+            openAssistant(model, ExperiencePage.SETTINGS)
+            send(model, "检查可安装的应用更新")
+            compose.onNodeWithText("当前构建不支持应用内更新").assertIsDisplayed()
+            compose.onNodeWithText("备份与恢复").assertDoesNotExist()
+        }
+
+    @Test
+    fun assistantPlaybackCommandsAndFavoritesReachNativeState() =
+        withModel(PlaybackModel()) { model, songs ->
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            compose.waitUntil(10_000) { model.player.state.value.connected }
+            compose.runOnIdle {
+                model.play(listOf(songs[0], songs[1], songs[0], songs[2]), 0)
+            }
+            compose.waitUntil(10_000) { model.player.state.value.id == songs.first().id && model.player.state.value.playing }
+            openAssistant(model, ExperiencePage.LIBRARY)
+
+            send(model, "暂停一下")
+            compose.waitUntil(10_000) { !model.player.state.value.playing }
+
+            send(model, "下一首")
+            compose.waitUntil(10_000) { model.player.state.value.id == songs[1].id }
+
+            send(model, "给现在这首本地歌加红心")
+            assertTrue(
+                model.repository.library.value.songsById
+                    .getValue(songs[1].id)
+                    .favorite,
+            )
+            assertFalse(
+                model.repository.library.value.songsById
+                    .getValue(songs[0].id)
+                    .favorite,
+            )
+
+            send(model, "把队列第三首挪到第二位")
+            val expected = listOf(songs[0].id, songs[0].id, songs[1].id, songs[2].id)
+            compose.waitUntil(10_000) { model.player.state.value.queue == expected }
+            assertEquals(songs[1].id, model.player.state.value.id)
+
+            runBlocking(Dispatchers.IO) { model.library.agentActions.execute("player.jump", JSONObject().put("index", 1)) }
+            compose.waitUntil(10_000) { model.player.state.value.currentIndex == 1 && model.player.state.value.playing }
+            val legacy = runBlocking(Dispatchers.IO) { model.library.agentActions.execute("queue.get", JSONObject()) }.data!!
+            assertEquals(1, legacy.getInt("currentIndex"))
+            val queueIds = legacy.getJSONArray("songIds")
+            assertEquals(expected, List(queueIds.length()) { queueIds.getString(it) })
+            runBlocking(Dispatchers.IO) { model.library.agentActions.execute("player.pause", JSONObject()) }
+            compose.waitUntil(10_000) { !model.player.state.value.playing }
+
+            val status =
+                runBlocking {
+                    withContext(Dispatchers.Main) { model.experienceRuntime.execute("native_8_playback_playback_status", JSONObject(), model.experienceRuntime.context()) }
+                }
+            compose.runOnIdle { model.player.remove(songs[2].id) }
+            compose.waitUntil(10_000) { model.player.state.value.queue == expected.dropLast(1) }
+            val stale =
+                runBlocking {
+                    withContext(Dispatchers.Main) {
+                        val remove = JSONObject().put("action", "remove").put("queueBatchId", status.body.getString("queueBatchId")).put("number", 1)
+                        model.experienceRuntime.execute("native_8_playback_queue_control", remove, model.experienceRuntime.context())
+                    }
+                }
+            assertEquals("stale_reference", stale.code)
+            assertEquals(expected.dropLast(1), model.player.state.value.queue)
+
+            send(model, "在本地找 Agent fixture 2")
+            send(model, "把刚才找到的第一首加入队列")
+            compose.waitUntil(10_000) { model.player.state.value.queue == expected }
+        }
+
+    @Test
     fun assistantActionsAreAboveThePanelWithStandardSpacing() =
         withModel(ExperienceChatClient { _, _, _ -> error("Empty assistant called the model") }, keyAvailable = false) { model, _ ->
             compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
@@ -609,6 +697,103 @@ class AmiExperienceFlowTest {
             repo.reload()
             audio.delete()
             if (addedKey) repo.secrets.save("")
+        }
+    }
+
+    private class SystemNavigationModel(
+        private val destination: String,
+    ) : ExperienceChatClient {
+        override suspend fun complete(
+            apiKey: String,
+            messages: List<JSONObject>,
+            tools: List<JSONObject>,
+        ): ExperienceChatReply =
+            if (messages.last().optString("role") == "tool") {
+                ExperienceChatReply("已交给应用操作")
+            } else {
+                ExperienceChatReply(
+                    null,
+                    listOf(
+                        ExperienceChatCall(
+                            "native-system",
+                            SYSTEM_TOOL,
+                            JSONObject().put("operation", "open_native").put("destination", destination).toString(),
+                        ),
+                    ),
+                )
+            }
+    }
+
+    private class PlaybackModel : ExperienceChatClient {
+        override suspend fun complete(
+            apiKey: String,
+            messages: List<JSONObject>,
+            tools: List<JSONObject>,
+        ): ExperienceChatReply {
+            val turn = messages.last { it.optString("role") == "user" }.getString("content")
+            val receipt =
+                messages
+                    .last()
+                    .takeIf { it.optString("role") == "tool" }
+                    ?.getString("content")
+                    ?.let(::JSONObject)
+            if (receipt?.optString("code") == "native_submitted") return ExperienceChatReply("已交给播放器。")
+            if (receipt?.optString("code") == "online_search_results") return ExperienceChatReply("请看搜索结果。")
+            val body = receipt?.optJSONObject("body")
+            if (body?.optBoolean("liked") == true) return ExperienceChatReply("已加红心。")
+            return when (turn) {
+                "暂停一下" -> {
+                    call(tools, "playback_control", JSONObject().put("action", "pause"))
+                }
+
+                "下一首" -> {
+                    call(tools, "playback_control", JSONObject().put("action", "next"))
+                }
+
+                "给现在这首本地歌加红心" -> {
+                    if (body == null) return call(tools, "playback_status", JSONObject())
+                    assertEquals("local", body.getJSONObject("currentTrack").getString("source"))
+                    assertFalse(body.has("songId"))
+                    call(tools, "favorite_set", JSONObject().put("batchId", body.getString("queueBatchId")).put("number", body.getInt("currentNumber")).put("liked", true))
+                }
+
+                "把队列第三首挪到第二位" -> {
+                    if (body == null) return call(tools, "playback_status", JSONObject())
+                    call(
+                        tools,
+                        "queue_control",
+                        JSONObject()
+                            .put("action", "move")
+                            .put("queueBatchId", body.getString("queueBatchId"))
+                            .put("number", 3)
+                            .put("destination", 2),
+                    )
+                }
+
+                "在本地找 Agent fixture 2" -> {
+                    ExperienceChatReply(toolCalls = listOf(ExperienceChatCall("find", "online_search", """{"query":"Agent fixture 2","source":"local"}""")))
+                }
+
+                "把刚才找到的第一首加入队列" -> {
+                    val origin = JSONObject(messages.first().getString("content").substringAfter("Current AMI page data:\n"))
+                    val batch = origin.getJSONObject("musicSearch").getString("batchId")
+                    call(tools, "queue_add", JSONObject().put("batchId", batch).put("number", 1))
+                }
+
+                else -> {
+                    error("Unexpected playback fixture request")
+                }
+            }
+        }
+
+        private fun call(
+            tools: List<JSONObject>,
+            name: String,
+            args: JSONObject,
+        ): ExperienceChatReply {
+            val prefix = "native_8_playback_"
+            val full = tools.map { it.getJSONObject("function").getString("name") }.single { it == "$prefix$name" }
+            return ExperienceChatReply(toolCalls = listOf(ExperienceChatCall(name, full, args.toString())))
         }
     }
 

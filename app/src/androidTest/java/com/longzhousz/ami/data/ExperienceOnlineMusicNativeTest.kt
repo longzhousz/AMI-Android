@@ -18,6 +18,7 @@ import com.longzhousz.ami.core.CloudTrack
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.harness.HarnessCaller
 import com.longzhousz.ami.core.harness.HarnessContext
+import com.longzhousz.ami.core.harness.HarnessFailure
 import com.longzhousz.ami.core.harness.HarnessKernel
 import com.longzhousz.ami.core.harness.HarnessResult
 import com.longzhousz.ami.core.harness.MusicOperations
@@ -56,6 +57,51 @@ import kotlin.io.path.createTempDirectory
 
 @RunWith(AndroidJUnit4::class)
 class ExperienceOnlineMusicNativeTest {
+    @Test fun assistantCollectionsAndDiscoveryPublishTheExactAccountScopedCandidates() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.signIn(42)
+                val cloud = fixture.cloud
+                val session = cloud.likes.value.session
+                val published = mutableListOf<String>()
+                val context =
+                    HarnessContext(
+                        HarnessCaller.Assistant,
+                        "playback-fixture",
+                        session,
+                        isCurrent = { cloud.likes.value.session == session },
+                        publishMusic = { rows ->
+                            published += rows.map { it.target.id }
+                            JSONObject().put("batchId", "fixture-tracks")
+                        },
+                    )
+                val kernel = HarnessKernel(listOf(agentPlaybackHarnessProvider(cloud) { error("Read-only path must preserve the player") }))
+
+                suspend fun call(
+                    name: String,
+                    args: JSONObject,
+                ) = kernel.executeModel("playback", name, context, args)
+
+                val listed = call("online_collections", JSONObject().put("kind", "created")) as HarnessResult.Complete
+                val row = listed.value.getJSONArray("collections").getJSONObject(0)
+                assertEquals("测试歌单", row.getString("title"))
+                assertFalse(row.has("id"))
+                val playlist = JSONObject().put("batchId", listed.value.getString("batchId")).put("number", 1)
+                assertTrue(call("online_collection_tracks", playlist) is HarnessResult.Complete)
+                assertEquals(listOf("102"), published.toList())
+
+                assertTrue(call("online_discovery", JSONObject().put("kind", "daily")) is HarnessResult.Complete)
+                assertTrue(call("online_discovery", JSONObject().put("kind", "fm")) is HarnessResult.Complete)
+                assertEquals(listOf("102", "101", "102"), published.toList())
+                assertFalse(fixture.queueExists())
+                assertTrue(kernel.catalog(context.copy(caller = HarnessCaller.Bridge)).isEmpty())
+
+                fixture.signIn(84)
+                assertEquals(HarnessResult.Failed(HarnessFailure.STALE_CONTEXT), call("online_collection_tracks", playlist))
+                assertEquals(listOf("102", "101", "102"), published.toList())
+            }
+        }
+
     @Test fun assistantAndBridgeRequireFreshPrivilegeAndCompleteAudioForTheSameNativeSong() =
         runBlocking {
             Fixture().use { fixture ->
@@ -355,6 +401,127 @@ class ExperienceOnlineMusicNativeTest {
             }
         }
 
+    @Test fun safPlaylistDeleteRequiresTheAuthorizedTargetAndNativeApproval() =
+        runBlocking {
+            val writeGranted = AtomicBoolean(true)
+            Fixture(writeGranted::get) { uri -> uri.authority == BridgeFixtureDocumentsProvider.AUTHORITY }.use { fixture ->
+                val owner = ViewModelStore()
+                val model =
+                    withContext(Dispatchers.Main) {
+                        AmiViewModel(
+                            fixture.app,
+                            clientFactory = { repository, models -> TranslationClient(repository, models) },
+                            repository = fixture.repository,
+                        ).also { owner.put("saf-playlists", it) }
+                    }
+                val folder = File(BridgeFixtureDocumentsProvider.directory(fixture.app), "fixture-playlist-${System.nanoTime()}")
+                check(folder.mkdirs())
+                try {
+                    val tree = DocumentsContract.buildTreeDocumentUri(BridgeFixtureDocumentsProvider.AUTHORITY, folder.name)
+                    withContext(Dispatchers.Main) {
+                        model.library.setBridgeFolder(tree)
+                        model.setBridgeEnabled(true)
+                        model.setBridgePermission("agentLibrary", true)
+                    }
+                    var token = withContext(Dispatchers.IO) { model.bridge.newToken() }
+                    val payload = JSONObject().put("source", "local").put("operation", "create").put("name", "同名测试歌单")
+
+                    suspend fun create(id: String) = safRequest(model, folder, id, "playlist.manage", token, payload)
+                    assertEquals(AgentProtocol.STATUS_BLOCKED, create("blocked-create").getString("status"))
+                    withContext(Dispatchers.Main) { model.setBridgePermission("agentPlaylists", true) }
+                    val first = create("create-first").getJSONObject("data").getString("ref")
+                    val second = create("create-second").getJSONObject("data").getString("ref")
+                    assertTrue(first != second)
+                    assertEquals(AgentProtocol.STATUS_DUPLICATE, create("create-second").getString("status"))
+                    assertEquals(
+                        2,
+                        model.repository.localPlaylists
+                            .load()
+                            .playlists.size,
+                    )
+
+                    suspend fun requestDelete(
+                        id: String,
+                        ref: String,
+                    ) {
+                        File(folder, "$id.request.json").writeText(
+                            JSONObject()
+                                .put("request_id", id)
+                                .put("token", token)
+                                .put("action", "playlist.delete")
+                                .put("payload", JSONObject().put("source", "local").put("ref", ref))
+                                .toString(),
+                        )
+                        withTimeout(5_000) {
+                            while (model.library.bridgePending.none { it.requestId == id }) {
+                                model.processBridge()
+                                val early = File(folder, "$id.result.json")
+                                if (early.length() > 0) {
+                                    val response = JSONObject(early.readText())
+                                    error("No native confirmation for $id (${response.optString("status")}/${response.optString("error")})")
+                                }
+                                delay(20)
+                            }
+                        }
+                        assertEquals(
+                            "删除歌单「同名测试歌单」 · 0 首 · ${ref.takeLast(6)}",
+                            model.library.bridgePending
+                                .first { it.requestId == id }
+                                .label,
+                        )
+                        assertEquals(
+                            2,
+                            model.repository.localPlaylists
+                                .load()
+                                .playlists.size,
+                        )
+                    }
+
+                    requestDelete("delete-old-token", second)
+                    token = withContext(Dispatchers.IO) { model.bridge.newToken() }
+                    model.confirmBridgePending("delete-old-token", true)
+                    val rejected = JSONObject(File(folder, "delete-old-token.result.json").readText())
+                    assertEquals(AgentProtocol.STATUS_BLOCKED, rejected.getString("status"))
+                    val list = safRequest(model, folder, "read-current-lists", "playlist.manage", token, JSONObject().put("source", "local").put("operation", "list"))
+                    val ref =
+                        list
+                            .getJSONObject("data")
+                            .getJSONArray("playlists")
+                            .getJSONObject(1)
+                            .getString("ref")
+                    requestDelete("delete-no-write", ref)
+                    writeGranted.set(false)
+                    model.confirmBridgePending("delete-no-write", true)
+                    assertEquals(
+                        2,
+                        model.repository.localPlaylists
+                            .load()
+                            .playlists.size,
+                    )
+                    assertEquals(
+                        AgentProtocol.STATUS_BLOCKED,
+                        JSONObject(File(folder, "delete-no-write.result.json").readText()).getString("status"),
+                    )
+                    writeGranted.set(true)
+                    requestDelete("delete-approved", ref)
+                    model.confirmBridgePending("delete-approved", true)
+                    assertEquals(
+                        1,
+                        model.repository.localPlaylists
+                            .load()
+                            .playlists.size,
+                    )
+                    assertEquals(
+                        AgentProtocol.STATUS_SUCCESS,
+                        JSONObject(File(folder, "delete-approved.result.json").readText()).getString("status"),
+                    )
+                } finally {
+                    withContext(Dispatchers.Main) { owner.clear() }
+                    folder.deleteRecursively()
+                }
+            }
+        }
+
     @Test fun revokingOneLocalRootInvalidatesTheMixedBatchAndFiltersTheNextSearch() =
         runBlocking {
             val rootA = DocumentsContract.buildTreeDocumentUri("com.longzhousz.ami.test.local-grants", "root-a")
@@ -470,6 +637,7 @@ class ExperienceOnlineMusicNativeTest {
     private enum class Audio { Full, Trial, Short, Forbidden }
 
     private class Fixture(
+        private val writeGranted: () -> Boolean = { true },
         private val checkReadGrant: ((Uri) -> Boolean)? = null,
     ) : AutoCloseable {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AmiApplication
@@ -503,9 +671,21 @@ class ExperienceOnlineMusicNativeTest {
                     modeFlags: Int,
                 ): Int =
                     when (checkReadGrant?.invoke(uri)) {
-                        true -> PackageManager.PERMISSION_GRANTED
-                        false -> PackageManager.PERMISSION_DENIED
-                        null -> super.checkUriPermission(uri, pid, uid, modeFlags)
+                        true -> {
+                            if (modeFlags and android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION == 0 || writeGranted()) {
+                                PackageManager.PERMISSION_GRANTED
+                            } else {
+                                PackageManager.PERMISSION_DENIED
+                            }
+                        }
+
+                        false -> {
+                            PackageManager.PERMISSION_DENIED
+                        }
+
+                        null -> {
+                            super.checkUriPermission(uri, pid, uid, modeFlags)
+                        }
                     }
             }
         private val cache = OnlineAudioCache(context)
@@ -622,6 +802,30 @@ class ExperienceOnlineMusicNativeTest {
 
                     "/weapi/cloudsearch/pc" -> {
                         search(JSONObject(request.toString("UTF-8")).getString("s"))
+                    }
+
+                    "/weapi/user/playlist" -> {
+                        val owner = JSONObject(request.toString("UTF-8")).getString("uid")
+                        val row =
+                            JSONObject()
+                                .put("id", 41)
+                                .put("name", "测试歌单")
+                                .put("trackCount", 1)
+                                .put("creator", JSONObject().put("userId", owner))
+                        JSONObject().put("playlist", JSONArray().put(row)).put("more", false)
+                    }
+
+                    "/weapi/v6/playlist/detail" -> {
+                        check(JSONObject(request.toString("UTF-8")).getString("id") == "41")
+                        JSONObject().put("playlist", JSONObject().put("trackIds", JSONArray().put(JSONObject().put("id", 102))))
+                    }
+
+                    "/weapi/v3/discovery/recommend/songs" -> {
+                        JSONObject().put("data", JSONObject().put("dailySongs", JSONArray().put(track(101)).put(track(103))))
+                    }
+
+                    "/weapi/v1/radio/get" -> {
+                        JSONObject().put("data", JSONArray().put(track(102)).put(track(103)))
                     }
 
                     "/weapi/v3/song/detail" -> {

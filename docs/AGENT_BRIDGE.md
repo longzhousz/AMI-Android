@@ -37,7 +37,7 @@ AMI 是 agent-music-interface。Agent 通过用户显式授权的 SAF 交换文�
 
 ## 权限与动作
 
-八组权限的默认值为：`agentPlayback` 开；`agentQueue`、`agentReorder`、`agentTranslation`、`agentCache`、`agentOnline`、`agentLibrary`、`agentStats` 关。`like.read` 与 `like.set` 根据 `payload.target` 追加检查：`cloud` 用 `agentOnline`，本地红心用 `agentLibrary`。`lyrics.import`、`lyrics.clear` 同时需要 `agentLibrary`。
+`agentPlayback` 默认开启。`agentQueue`、`agentReorder`、`agentTranslation`、`agentCache`、`agentOnline`、`agentLibrary`、`agentStats`、`agentPlaylists` 默认关闭。`like.read` 与 `like.set` 按 `payload.target` 追加检查来源权限。`lyrics.import`、`lyrics.clear` 同时需要 `agentLibrary`。
 
 | action | 所需权限 |
 | --- | --- |
@@ -51,6 +51,7 @@ AMI 是 agent-music-interface。Agent 通过用户显式授权的 SAF 交换文�
 | `like.read` / `like.set` | `agentOnline` 或 `agentLibrary`，按 `target` |
 | `online.likes.read` / `online.library.read` / `online.tracks.read` / `online.search` / `online.discover` / `online.library.refresh` / `online.likes.refresh` / `online.prepare.cancel` | `agentOnline` |
 | `online.play` | `agentOnline`, `agentPlayback` |
+| `playlist.manage` / `playlist.delete` | `agentLibrary` 或 `agentOnline`，按 `source`。写入还需 `agentPlaylists`，重排还需 `agentReorder`，播放还需 `agentPlayback` |
 | `lyrics.translateCurrent` / `lyrics.clear` / `lyrics.models.read` / `lyrics.models.refresh` / `lyrics.model.set` / `lyrics.style.set` | `agentTranslation` |
 | `lyrics.import` | `agentLibrary` |
 | `library.scan` / `library.scan.cancel` / `library.remove` / `library.roots.read` / `library.roots.remove` | `agentLibrary` |
@@ -72,6 +73,24 @@ AMI 是 agent-music-interface。Agent 通过用户显式授权的 SAF 交换文�
 
 `online.library.read` 返回当前账号的收藏专辑与自建歌单 `collections`，以及「我喜欢的音乐」`liked`；每项含 `id`、`title`、`kind` 和 `count`，专辑另含 `artist`，不返回封面或音源 URL。`online.tracks.read` 使用 `id`、`kind`（`album`、`created`、`liked`，也可用 `playlist`）和可选 `offset`，按每页 30 首返回与搜索、发现相同的 `tracks`、`nextOffset` 和 `more`；取得后可直接传给 `online.play`。`online.likes.read` 仍返回红心歌曲 ID 与同步状态；需要歌曲资料时读取 `liked.id` 对应的歌单。
 
+### 自建歌单
+
+`playlist.manage` 的 `source` 为 `local` 或 `netease`。网易云需要当前账号登录。流程可用以下 `operation`。
+
+| 操作 | 其余字段与返回值 |
+| --- | --- |
+| `list` | 可传 `offset`。每页最多 25 项，返回 `playlists`、`total`、`nextOffset`；每项有 `ref`、名称和歌曲数 |
+| `read` | 传 `ref`。返回当前可查看的曲序、`trackBatch` 与 `complete` |
+| `search` | 传 `query`。返回同来源歌曲候选与 `batchId` |
+| `create` / `rename` | 传 `name`。改名再传 `ref`，成功后返回目标歌单 |
+| `add` | 传 `ref`、搜索的 `batchId` 和从 1 开始的 `number` |
+| `remove` / `play` | 传 `ref`、读取的 `trackBatch` 和从 1 开始的 `number`；实际起播以播放器为准 |
+| `reorder` | 传 `ref`、读取的 `trackBatch` 及包含全部原序号的 `order`。需 `complete=true` |
+
+网易云歌单暂以首 50 项提供曲目资料。曲数大于已读回数量时仍可按已显示的序号选曲，整单重排需要完整曲序。
+
+`playlist.delete` 的 payload 只带 `source` 和 `ref`。待确认界面显示目标歌单，由用户确认后执行。歌单引用最长 15 分钟，账号切换、令牌重置、权限撤销或更换交换文件夹后重新读取。调用返回结果未知时，先读取歌单核对，避免用新编号重发建单。
+
 ### 歌词、曲库、缓存与统计
 
 `lyrics.translateCurrent` 可传 `force`；`lyrics.clear` 与 `lyrics.import` 使用现有歌曲、歌词文件夹能力；`lyrics.model.set` 使用 `selection` 与可选 `automaticUpdates`；`lyrics.style.set` 使用不超过 2000 字的 `style`。译文正文和私有一个人路径不会进入结果文件。
@@ -80,8 +99,8 @@ AMI 是 agent-music-interface。Agent 通过用户显式授权的 SAF 交换文�
 
 ## 确认、取消与边界
 
-`cache.cleanupApply`、`online.cache.cleanupApply`、`stats.clear` 先返回 `requires_confirmation`，并在交换文件夹写出 `<request_id>.pending.json`，此时不写 `result.json`、也不删除原请求。在 Agent 设置中确认或拒绝后，才按当前权限执行动作、写出最终 `<request_id>.result.json` 并删除请求；确认请求 15 分钟未处理会超时，进程重启后遗留的 pending 文件也会在轮询中按时间或原始请求缺失收尾。确认期间不允许 JSON 调用方传入 URI 或替用户点确认。
+`cache.cleanupApply`、`online.cache.cleanupApply`、`stats.clear`、`playlist.delete` 先返回 `requires_confirmation`，并在交换文件夹写出 `<request_id>.pending.json`。在 Agent 设置中确认或拒绝后，按当前权限处理并写最终结果，随后删除原请求。确认请求 15 分钟后超时；进程重启后遗留的 pending 文件也会在轮询中按超时或原请求缺失收尾。授权和确认由用户在原生界面完成。
 
-`agent.cancel` 用 `target_request_id` 取消当前仍在执行、且尚未写结果的请求；被取消请求的结果为 `cancelled`。找不到目标时返回 `conflict`。`agent.requests` 返回当前待确认和执行中请求的 ID、动作、状态、时间与字节数，不含令牌、路径或 payload。`online.prepare.cancel`、`library.scan.cancel` 是独立业务取消，不等同于请求级取消。
+`agent.cancel` 用 `target_request_id` 取消尚未完成的执行，或取消尚待确认的歌单删除。被取消请求的结果为 `cancelled`。找不到目标时返回 `conflict`。`agent.requests` 返回待确认和执行中请求的 ID、动作、状态、时间与字节数。`online.prepare.cancel`、`library.scan.cancel` 分别取消对应的应用流程。
 
 登录、退出、Webview Cookie、令牌生成／重置、交换文件夹和曲库文件夹授权、手动关联歌词、备份导出／恢复、更新安装只允许在界面操作；其 action 若被 JSON 调用，返回 `requires_ui`。Bridge 不接受 JSON 调用方传入的 URI 或路径，只使用此前在界面授权的 SAF 目录；打开 `agentLibrary` 后，`library.scan` 会扫描已授权音乐与歌词根目录，`lyrics.import` 会扫描已授权歌词根目录。Bridge 不保存请求 payload 或令牌，不新增网络监听端口。

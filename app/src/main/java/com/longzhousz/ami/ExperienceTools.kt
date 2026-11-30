@@ -9,6 +9,8 @@ import org.json.JSONObject
 
 internal const val ONLINE_SEARCH = "online_search"
 internal const val ONLINE_PLAY = "online_play"
+internal const val PLAYLIST_TOOL = "manage_playlist"
+internal const val WEEKLY_PLAYLIST_TOOL = "weekly_playlist"
 internal const val ONLINE_STALE_ACCOUNT = "online_stale_account"
 internal const val ONLINE_STALE_RESULTS = "online_stale_results"
 internal const val ONLINE_PLAY_ALREADY_DECIDED = "online_play_already_decided"
@@ -89,16 +91,61 @@ internal fun musicPlayTool() = MusicOperations.PreparePlay.musicTool("online_pla
 
 internal fun HarnessCapability.nativeToolName(): String? {
     val model = key.modelTool ?: return null
-    // Generic read actions are cancellable; playback and writes have explicit native commit boundaries.
-    if (key.effect != HarnessEffect.Read || key.modelBinding == null) return null
+    if (key.modelBinding == null) return null
     return "native_${providerId.length}_${providerId}_${model.name}".takeIf { it.length <= 64 && TOOL_NAME.matches(it) }
 }
 
 internal fun HarnessCapability.nativeTool(): ExperienceChatTool? {
     val name = nativeToolName() ?: return null
     val model = checkNotNull(key.modelTool)
-    return ExperienceChatTool(name, "$providerLabel. ${model.description}", model.parameters)
+    return ExperienceChatTool(name, "$providerLabel. ${model.description}", model.parameters, key.effect != HarnessEffect.Read, cancellable = true, nativeAction = model.name)
 }
+
+internal fun playlistTool(sources: List<String>) =
+    ExperienceChatTool(
+        PLAYLIST_TOOL,
+        "管理指定来源的自建歌单。list 列出歌单，可用 offset 翻页；read 用 ref 读取有序歌曲。create 用 name；rename 用 ref 和 name。" +
+            "add 用 ref 以及同来源已展示歌曲的 batchId、number。remove/play 用 ref、read 返回的 trackBatch、number。" +
+            "reorder 用 ref、trackBatch 和全部从 1 开始的序号 order；delete 用 ref，等待用户点确认。只按本轮明确意图写入或播放。",
+        objectSchema(
+            mapOf(
+                "source" to choices(*sources.toTypedArray()),
+                "operation" to choices("list", "read", "create", "rename", "add", "remove", "reorder", "delete", "play"),
+                "name" to type("string"),
+                "offset" to type("integer"),
+                "ref" to type("string"),
+                "batchId" to type("string"),
+                "number" to type("integer"),
+                "trackBatch" to type("string"),
+                "order" to type("array").put("items", type("integer")),
+            ),
+            "source",
+            "operation",
+        ),
+        mutation = true,
+        cancellable = true,
+    )
+
+internal fun weeklyPlaylistTool(sources: List<String>) =
+    ExperienceChatTool(
+        WEEKLY_PLAYLIST_TOOL,
+        "按本周实际收听时长为指定来源整理最多 10 首。preview 用 source 和用户给的歌单 name，只生成草稿。" +
+            "choose 用 draft、歌曲行 number 和候选 choice，choice=0 跳过。apply 用 draft，等待原生确认。" +
+            "部分失败可再次用同一 draft 申请确认。",
+        objectSchema(
+            mapOf(
+                "operation" to choices("preview", "choose", "apply"),
+                "source" to choices(*sources.toTypedArray()),
+                "name" to type("string"),
+                "draft" to type("string"),
+                "number" to type("integer"),
+                "choice" to type("integer"),
+            ),
+            "operation",
+        ),
+        mutation = true,
+        cancellable = true,
+    )
 
 private val TOOL_NAME = Regex("[a-zA-Z0-9_-]+")
 

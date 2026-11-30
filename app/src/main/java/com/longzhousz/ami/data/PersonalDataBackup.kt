@@ -43,7 +43,10 @@ internal class PersonalDataBackup(
                 Table("backup_song_links", "reference TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,title TEXT NOT NULL,artist TEXT NOT NULL,album TEXT NOT NULL,duration INTEGER NOT NULL,start INTEGER NOT NULL,end INTEGER,track INTEGER NOT NULL,disc INTEGER NOT NULL,favorite INTEGER NOT NULL,user_order INTEGER,original TEXT NOT NULL,translated TEXT NOT NULL,name TEXT NOT NULL,aliases TEXT NOT NULL", 50_000),
                 Table("translations", "cache_key TEXT PRIMARY KEY,body TEXT NOT NULL", 50_000),
                 Table("netease_lyrics", "music_id TEXT PRIMARY KEY,original TEXT NOT NULL,translated TEXT NOT NULL,name TEXT NOT NULL", 50_000),
+                Table("local_playlists", "playlist_id TEXT NOT NULL PRIMARY KEY,playlist_name TEXT NOT NULL,deleted INTEGER NOT NULL", 50_000),
+                Table("local_playlist_items", "playlist_id TEXT NOT NULL,reference TEXT NOT NULL,position INTEGER NOT NULL", 50_000),
             )
+        private val playlistTables = setOf("local_playlists", "local_playlist_items")
         private val identifier = Regex("[A-Za-z0-9_:-]{1,160}")
         private val hash = Regex("[a-f0-9]{64}")
         private val origin = Regex("[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}")
@@ -69,7 +72,7 @@ internal class PersonalDataBackup(
                 .name("format")
                 .value("ami.personal")
                 .name("version")
-                .value(1)
+                .value(2)
             writer.name("settings").beginObject()
             settings.forEach { (key, value) -> writer.name(key).value(value) }
             writer.endObject().name("tables").beginObject()
@@ -111,6 +114,8 @@ internal class PersonalDataBackup(
             for (table in tables) stage.execSQL("CREATE TABLE ${table.name}(${table.definition})")
             stage.execSQL("CREATE UNIQUE INDEX song_counter ON listening_song_day(day,track,origin)")
             stage.execSQL("CREATE UNIQUE INDEX hour_counter ON listening_hour(day,hour,origin)")
+            stage.execSQL("CREATE UNIQUE INDEX playlist_position ON local_playlist_items(playlist_id,position)")
+            stage.execSQL("CREATE UNIQUE INDEX playlist_reference ON local_playlist_items(playlist_id,reference)")
             val decoder =
                 Charsets.UTF_8
                     .newDecoder()
@@ -119,6 +124,8 @@ internal class PersonalDataBackup(
             val reader = JsonReader(java.io.InputStreamReader(BoundedInput(input), decoder))
             val seen = mutableSetOf<String>()
             val settings = linkedMapOf<String, String>()
+            var version: Long? = null
+            var seenTables = emptySet<String>()
             stage.beginTransaction()
             try {
                 reader.beginObject()
@@ -127,14 +134,16 @@ internal class PersonalDataBackup(
                     require(seen.add(name))
                     when (name) {
                         "format" -> require(reader.nextString() == "ami.personal")
-                        "version" -> require(integer(reader) == 1L)
+                        "version" -> version = integer(reader).also { require(it in 1L..2L) }
                         "settings" -> readSettings(reader, settings)
-                        "tables" -> readTables(reader, stage, checkActive)
+                        "tables" -> seenTables = readTables(reader, stage, checkActive)
                         else -> error("Unknown backup field")
                     }
                 }
                 reader.endObject()
                 require(reader.peek() == JsonToken.END_DOCUMENT && seen == setOf("format", "version", "settings", "tables"))
+                val tableNames = tables.map { it.name }.toSet()
+                require(seenTables == if (version == 1L) tableNames - playlistTables else tableNames)
                 validateStage(stage)
                 checkActive()
                 stage.setTransactionSuccessful()
@@ -169,7 +178,7 @@ internal class PersonalDataBackup(
         reader: JsonReader,
         stage: SQLiteDatabase,
         checkActive: () -> Unit,
-    ) {
+    ): Set<String> {
         val seen = mutableSetOf<String>()
         reader.beginObject()
         while (reader.hasNext()) {
@@ -210,7 +219,7 @@ internal class PersonalDataBackup(
             reader.endArray()
         }
         reader.endObject()
-        require(seen == tables.map { it.name }.toSet())
+        return seen
     }
 
     private fun integer(reader: JsonReader): Long {
@@ -226,6 +235,7 @@ internal class PersonalDataBackup(
         empty("SELECT 1 FROM listening_origins WHERE id<1 LIMIT 1")
         empty("SELECT 1 FROM listening_status WHERE singleton<>1 OR incomplete NOT IN (0,1) LIMIT 1")
         empty("SELECT 1 FROM backup_song_links WHERE duration NOT BETWEEN 0 AND 604800000 OR start NOT BETWEEN 0 AND 604800000 OR end<start OR end>604800000 OR track NOT BETWEEN 0 AND 100000 OR disc NOT BETWEEN 0 AND 100000 OR favorite NOT IN (0,1) OR user_order<0 LIMIT 1")
+        validatePlaylistStage(stage)
         // Every day has the same denominator in rankings and the hour chart, including imported history.
         empty("SELECT 1 FROM (SELECT day,origin,SUM(millis) total FROM listening_song_day GROUP BY day,origin EXCEPT SELECT day,origin,SUM(millis) FROM listening_hour GROUP BY day,origin) LIMIT 1")
         empty("SELECT 1 FROM (SELECT day,origin,SUM(millis) total FROM listening_hour GROUP BY day,origin EXCEPT SELECT day,origin,SUM(millis) FROM listening_song_day GROUP BY day,origin) LIMIT 1")
@@ -247,6 +257,14 @@ internal class PersonalDataBackup(
 
             "source" -> {
                 require(origin.matches(value))
+            }
+
+            "playlist_id" -> {
+                require(origin.matches(value))
+            }
+
+            "playlist_name" -> {
+                require(value.length <= LOCAL_PLAYLIST_NAME_LIMIT && value.trim() == value && value.none(Char::isISOControl))
             }
 
             "cover" -> {

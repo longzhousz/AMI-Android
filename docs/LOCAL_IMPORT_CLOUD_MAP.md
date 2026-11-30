@@ -16,8 +16,8 @@
 **本地导入与登录后的网易云账号不会冲突。** 两者是独立数据面：
 
 - 本地歌曲写入 `songs`、`song_lyrics`、`lyric_overrides`、`netease_lyrics`、`scan_cache` 及私有文件目录；普通歌曲 ID 是 SAF 文件身份的 SHA-256（64 位十六进制），CUE 虚拟曲目是 `sha256(identity#曲号)`。
-- 在线歌单、专辑、曲库、红心只读；在线歌曲是合成对象 `id="netease:<数字>"`、`uri="ami-cloud://song/..."`，**从不写 `songs` 表**。
-- 账号内容唯一的写接口是红心 `song/like`；导入链路完全不调用 `CloudMusic` / `NeteaseAccount`。
+- 歌单、专辑、曲库、红心按需从当前账号读取。在线歌曲使用 `id="netease:<数字>"` 和 `uri="ami-cloud://song/..."` 的合成对象。
+- 网易云远程写入包括红心与 Agent 自建歌单操作。导入链路完全独立，`songs` 只由本地数据面写入。
 
 需要区分“冲突”和“联动”：同一首歌本地一份、在线一份时，会出现两个条目，本地收藏与云端红心各自独立、互不同步。听歌统计只在**歌曲 key** 上按网易云 ID 合并为 `netease:<id>`；艺人/专辑维度不会合并——本地歌曲没有 `primaryArtistId`/`albumId`，正常播放时用艺人/专辑名称摘要，云歌用 `netease-artist:`/`netease-album:` 结构 ID。这是当前设计，不是数据串写。
 
@@ -185,7 +185,8 @@ LibraryScanner
 2. 歌单列表、专辑、曲目、搜索、红心均按需读取；歌单与收藏专辑分别请求，一方失败不阻塞另一方，错误提示可分别重试。歌单目录和分页只在内存，当前在线播放队列的曲目元数据写入 `netease-queue.json` 并记录 `accountKey()` 生成的账号标识，当前活动队列的 ID 写入 `playback_queue`。
 3. 红心由 `song/like` 写入；`NeteaseLikes` 先乐观更新 `ids+pending`，成功后修补已载入的“我喜欢”前缀，失败按 `before` 回滚。`login/logout` 都会 `reset()`，旧 session 的结果不回写新账号。
 4. 登录还会停止 FM、清空音源/失败缓存，并通过 `cacheAccount()` 切换在线音频缓存；不同 uid 会清掉上一账号的缓存。退出登录清凭据、红心状态、在线音频缓存、歌单分页、在线歌词内存、在线队列元数据和 FM 续接状态，并停止、移出播放器中的在线曲目；本地 `songs`、本地收藏、`netease_lyrics`、SAF 授权、听歌统计不变。
-5. 客户端没有创建、编辑、删除、收藏/取消收藏歌单或专辑的接口；除红心外，在线路径都是读操作。
+5. 应用内助手和外部 Agent 通过 Harness 管理当前账号自建的普通歌单。创建、改名、加减曲目、全量重排及已确认的删除使用固定网易云 HTTPS 端点，并在同账号读回核验。歌单按稳定 ID 区分。编辑只影响已验证的目标歌单目录和缓存。
+6. 创建使用随机私密名称识别远端临时歌单，再改为用户指定名称。取消或断线后，同请求可查回已创建对象并继续完成命名。结果未知且未找到临时歌单时保持待核对状态。应用以最多 1,024 条本机收据约束重复建单，容量用尽时暂停接受新建请求。收据记录摘要、临时标记及歌曲集合 ID，位于 `noBackupFilesDir`。
 
 ## 6. 交叉点矩阵
 
@@ -228,7 +229,7 @@ LibraryScanner
 2. **`songs` 只由本地路径写**：扫描、收藏、排序、删除、备份链接。在线歌单、红心、在线缓存不得写 `songs` 或 `lyric_overrides`。
 3. **收藏与红心分流**：本地 `songs.favorite`；云端 `CloudLikes.ids`。UI、ViewModel、Agent、备份都必须按 `isCloudSong()` 或显式 `target` 分流。
 4. **重扫保留用户字段**：`upsert` 的 UPDATE 不能加入 `favorite`、`user_order`、`imported_at`；手动歌词在 `lyric_overrides`，`upsert` 不覆盖。CUE 接管会在同一事务内、删除来源 `songs` 行之前，把 `favorite`、`user_order` 和 `lyric_overrides` 迁移到分轨 ID（`inheritUserData()`）；删行后的 `ON DELETE CASCADE` 不会再影响已迁移数据。
-5. **账号内容只读，红心例外**：不要新增创建/编辑/删除歌单的调用；红心写入必须保留 session、pending、失败回滚和账号切换失效。
+5. **按当前账号写入**：红心保留 session、pending 和失败回滚。自建歌单操作复核所有权和有效授权，删除需要确认，未知结果使用同账号读回。
 6. **导入不调用账号接口**：`LibraryScanner` 不调用 `CloudMusic`/`NeteaseAccount`；除读取用户授权的 SAF 文档外，唯一外部请求是无凭据的网易云封面 CDN。
 7. **缓存目录分离**：本地 NCM/封面在 `filesDir/AudioCache`、`filesDir/Covers`；在线音频在 `cacheDir/online-audio`；在线封面在 `cacheDir/OnlineArtwork`。清理逻辑不要跨目录。
 8. **备份白名单**：不导出 Cookie、API Key、云端红心、在线歌单、SAF 授权、播放队列和原始路径；恢复不向云端重放。
@@ -252,7 +253,7 @@ LibraryScanner
 | R8 | 低 | 重扫时同名 LRC 暂时读取失败，已有自动侧载歌词可能被清空，直到下一次成功扫描恢复；手动歌词不受影响。 | `LibraryScanner.readSong()` 的 `sidecar` 异常分支、`upsert()` | 未覆盖 |
 | R9 | 低 | Agent 的 `like.set target=cloud` 接受任意 1–20 位数字 ID，不校验歌曲是否属于当前 catalog/队列；需要 `agentOnline` 权限和显式 target，权限追加在 `AgentBridge.hasPermissions()`。 | `AgentActions.likeSet()`、`NeteaseLikes.set()`、`AgentBridge.kt` | 协议测试未覆盖该边界 |
 | R10 | 低 | `cleanup()` 不取 `importLock`，只做一次 `check(!running)` 就开始列文件删除；这是 check-then-delete 的 TOCTOU：扫描可在检查之后启动并写入 NCM/封面，删除随后发生。 | `LibraryRepository.cleanup()`、`ImportWorker.doWork()` | 未覆盖 |
-| R11 | 信息 | 在线歌单目录/分页只在内存，但当前在线播放队列、封面、播放检查点会落盘；因此“在线数据完全不落本地”的说法不准确。 | `CloudMusic.kt`、`PlaybackStore.kt`、`OnlineArtworkCache.kt` | 部分：`OnlineLibraryTest` 覆盖队列不写 URL/凭据 |
+| R11 | 信息 | 在线歌单目录和分页只在内存。当前在线播放队列、封面、播放检查点和建单收据会写入应用的私有目录。 | `CloudMusic.kt`、`PlaybackStore.kt`、`OnlineArtworkCache.kt`、`NeteasePlaylistCreateJournal.kt` | `OnlineLibraryTest` 覆盖队列字段，`NeteasePlaylistGatewayTest` 覆盖建单收据与重复提交 |
 | R12 | 信息 | 本地数字文件名歌词会以 `CONFLICT_REPLACE` 覆盖同 `music_id` 的 `netease_lyrics` 缓存；只影响本地歌曲和手机随播，在线播放歌词走网络。 | `LyricImporter.kt`、`LibraryDatabase.cacheLyrics()` | `NeteaseImportTest` 覆盖关联与手动歌词 |
 
 ### R1 补充：CUE 的两种失败链
@@ -349,7 +350,7 @@ LibraryScanner
 - [ ] `upsert` 的 UPDATE 没有加入 `favorite`、`user_order`、`imported_at`。
 - [ ] 本地收藏与云端红心仍按 `isCloudSong()` / `target` 分流。
 - [ ] `LibraryScanner` 仍不调用 `CloudMusic` / `NeteaseAccount`。
-- [ ] 在线路径仍只有红心一个写接口。
+- [ ] 在线写入按红心、自建歌单分流，每次执行使用该账号访问轮次。
 - [ ] 在线缓存、本地 NCM 缓存、封面缓存目录仍分离。
 - [ ] `netease_lyrics` 的写入仍只来自歌词导入和备份恢复。
 - [ ] 备份白名单没有加入 Cookie、云端红心、在线歌单、SAF 授权或原始路径。

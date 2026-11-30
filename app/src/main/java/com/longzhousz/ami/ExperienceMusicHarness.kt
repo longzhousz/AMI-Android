@@ -1,5 +1,6 @@
 package com.longzhousz.ami
 
+import com.longzhousz.ami.core.ListeningRank
 import com.longzhousz.ami.core.experience.hasOnlyExperienceFields
 import com.longzhousz.ami.core.harness.HarnessBatch
 import com.longzhousz.ami.core.harness.HarnessCaller
@@ -13,10 +14,14 @@ import com.longzhousz.ami.core.harness.MusicCandidate
 import com.longzhousz.ami.core.harness.MusicOperations
 import com.longzhousz.ami.core.harness.MusicSearch
 import com.longzhousz.ami.core.harness.MusicSelection
+import com.longzhousz.ami.core.harness.PlaylistSession
+import com.longzhousz.ami.core.harness.WeeklyPlaylistWorkflow
 import com.longzhousz.ami.data.ExperienceChatCode
 import com.longzhousz.ami.data.NETEASE_HARNESS_SOURCE
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -56,10 +61,13 @@ internal data class ExperienceTrackResults(
 /** Adapts the assistant's visible ordinals to the typed music operations shared with Bridge. */
 internal class ExperienceMusicHarness(
     private val kernel: HarnessKernel,
+    weeklyTracks: suspend () -> List<ListeningRank> = { emptyList() },
     private val accountCurrent: (Long) -> Boolean,
 ) {
     private val sessionId = UUID.randomUUID().toString()
     private val references = HarnessReferences(MusicCandidate::target)
+    private val playlists = PlaylistSession(kernel)
+    private val weeklyPlaylist = WeeklyPlaylistWorkflow(kernel, weeklyTracks)
 
     fun catalog(session: Long): List<HarnessCapability> = kernel.catalog(caller(session))
 
@@ -231,19 +239,180 @@ internal class ExperienceMusicHarness(
             else -> ExperienceChatReceipt(ExperienceChatCode.TOOL_FAILED)
         }
 
-    suspend fun executeRead(
+    fun visiblePlaylists(session: Long): JSONArray = playlists.visible(caller(session))
+
+    suspend fun executePlaylist(
+        arguments: JSONObject,
+        origin: ExperienceChatContext,
+    ): ExperienceChatReceipt {
+        val result = playlists.execute(toolCaller(origin), arguments) { commit -> withContext(Dispatchers.Main.immediate) { commit() } }
+        return result.receipt()
+    }
+
+    suspend fun executeWeeklyPlaylist(
+        arguments: JSONObject,
+        origin: ExperienceChatContext,
+    ): ExperienceChatReceipt = weeklyPlaylist.execute(toolCaller(origin), arguments).receipt()
+
+    private fun PlaylistSession.Result.receipt(): ExperienceChatReceipt =
+        ExperienceChatReceipt(
+            code,
+            data,
+            confirmation =
+                approval?.let { pending ->
+                    ExperienceApproval(
+                        pending.label,
+                        finish = { accept -> pending.finish(accept).receipt() },
+                        interrupted =
+                            pending.interrupted?.let { result ->
+                                { result().receipt() }
+                            },
+                    )
+                },
+            detail = detail(),
+        )
+
+    private fun PlaylistSession.Result.detail(): String =
+        when (code) {
+            "playlist_list" -> {
+                data.optJSONArray("playlists").rows { item, index ->
+                    "$index. ${item.optString("name")} · ${item.optInt("count")} 首"
+                }
+            }
+
+            "playlist_read" -> {
+                data.optJSONArray("tracks").rows { item, index ->
+                    "$index. ${item.optString("title")} · ${item.optString("artist")} · ${item.optString("album")}"
+                }
+            }
+
+            "playlist_saved" -> {
+                "「${data.optString("name")}」 · ${data.optInt("count")} 首"
+            }
+
+            "playlist_workflow_preview" -> {
+                data.optJSONArray("items").rows { item, index ->
+                    val options = item.optJSONArray("options")
+                    val choice = item.opt("choice") as? Int
+                    val state =
+                        when (choice) {
+                            null -> "待选择"
+                            0 -> "跳过"
+                            else -> "选择 $choice"
+                        }
+                    "$index. ${item.optString("title")} · $state" +
+                        options.rows { option, number ->
+                            val reason = if (option.optString("reason") == "same_recording") "同一录音" else "曲名和艺人匹配"
+                            "\n  $number. ${option.optString("title")} · ${option.optString("artist")} · ${option.optString("album")} · $reason"
+                        }
+                }
+            }
+
+            "playlist_workflow_complete", "playlist_workflow_partial", "playlist_workflow_cancelled" -> {
+                data.optJSONArray("items").rows { item, index ->
+                    val state =
+                        when (item.optString("result")) {
+                            "added" -> "已加入"
+                            "already_added" -> "已在歌单"
+                            "skipped_declined" -> "按选择跳过"
+                            "skipped_unavailable" -> "无可用版本，已跳过"
+                            "skipped_duplicate" -> "重复，已跳过"
+                            "unavailable_object" -> "曲目不可用"
+                            HarnessFailure.UNKNOWN_OUTCOME -> "提交结果待核对"
+                            "not_started" -> "尚未执行"
+                            else -> "待重试"
+                        }
+                    "$index. ${item.optString("title")} · $state"
+                } +
+                    when (data.optString("orderIssue")) {
+                        "playlist_changed" -> "\n歌单已有其他改动，需要重新核对顺序。"
+                        "", "null" -> ""
+                        else -> "\n歌单曲序待核对。"
+                    }
+            }
+
+            else -> {
+                ""
+            }
+        }
+
+    private fun JSONArray?.rows(format: (JSONObject, Int) -> String): String = if (this == null) "" else (0 until length()).mapNotNull { index -> optJSONObject(index)?.let { format(it, index + 1) } }.joinToString("\n")
+
+    suspend fun executeNative(
         name: String,
         arguments: JSONObject,
-        session: Long,
+        origin: ExperienceChatContext,
     ): ExperienceChatReceipt {
-        val context = caller(session)
-        val found = kernel.catalog(context).firstOrNull { it.nativeToolName() == name } ?: return ExperienceChatReceipt("unknown_tool")
-        val result = kernel.executeModel(found.providerId, checkNotNull(found.key.modelTool).name, context, arguments)
-        return when (result) {
-            is HarnessResult.Complete -> ExperienceChatReceipt("native_result", result.value)
-            is HarnessResult.Failed -> ExperienceChatReceipt(assistantFailure(result.code))
-            else -> ExperienceChatReceipt(ExperienceChatCode.TOOL_FAILED)
+        var published: ExperienceTrackResults? = null
+        val context = toolCaller(origin) { published = it }
+        val found =
+            kernel.catalog(context).firstOrNull { it.nativeToolName() == name }
+                ?: return ExperienceChatReceipt("unknown_tool")
+        val toolName = checkNotNull(found.key.modelTool).name
+
+        suspend fun run(confirmation: String? = null): HarnessResult<JSONObject> = kernel.executeModel(found.providerId, toolName, context, arguments, confirmation)
+        return when (val result = run()) {
+            is HarnessResult.Complete -> {
+                ExperienceChatReceipt("native_result", result.value, published)
+            }
+
+            is HarnessResult.Submitted -> {
+                ExperienceChatReceipt("native_submitted", result.value, published)
+            }
+
+            is HarnessResult.Failed -> {
+                ExperienceChatReceipt(result.code)
+            }
+
+            is HarnessResult.Pending -> {
+                ExperienceChatReceipt(
+                    "requires_confirmation",
+                    confirmation =
+                        ExperienceApproval(found.key.modelTool.description, finish = { accept ->
+                            if (!accept) {
+                                kernel.cancelWrite(context)
+                                ExperienceChatReceipt(HarnessFailure.CANCELLED)
+                            } else {
+                                when (val settled = run(result.confirmation)) {
+                                    is HarnessResult.Complete -> ExperienceChatReceipt("native_result", settled.value, published)
+                                    is HarnessResult.Submitted -> ExperienceChatReceipt("native_submitted", settled.value, published)
+                                    is HarnessResult.Failed -> ExperienceChatReceipt(settled.code)
+                                    else -> ExperienceChatReceipt(ExperienceChatCode.TOOL_FAILED)
+                                }
+                            }
+                        }),
+                )
+            }
         }
+    }
+
+    private fun toolCaller(
+        origin: ExperienceChatContext,
+        publishResult: (ExperienceTrackResults) -> Unit = {},
+    ): HarnessContext {
+        val context = caller(origin.accountSession)
+        return context.copy(
+            requestId = UUID.randomUUID().toString(),
+            resolveMusic = { batchId, number ->
+                if (batchId != origin.searchBatchId) {
+                    null
+                } else {
+                    (references.resolve(context, batchId, number) as? HarnessResult.Complete)?.value?.let { selection ->
+                        selection.batch.items[selection.index].takeIf { kernel.canReferenceMusic(context, selection.batch.items) }
+                    }
+                }
+            },
+            publishMusic = { candidates ->
+                val tracks = candidates.distinctBy(MusicCandidate::target).take(10)
+                val ticket = references.begin(context)
+                if (ticket == null || (tracks.isNotEmpty() && !kernel.canReferenceMusic(context, tracks))) {
+                    null
+                } else {
+                    val receipt = publish(context, ticket, tracks, kernel.catalog(context))
+                    receipt.searchResults?.also(publishResult)?.toToolJson()
+                }
+            },
+        )
     }
 
     private fun HarnessBatch<MusicCandidate>.results(catalog: List<HarnessCapability>): ExperienceTrackResults {

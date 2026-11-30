@@ -40,6 +40,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@Composable
+internal fun rememberRestoreBackup(model: AmiViewModel): () -> Unit {
+    val restore =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) model.library.restoreData(uri)
+        }
+    return { restore.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+}
+
 @Suppress("CyclomaticComplexMethod") // The existing settings screen owns its section and dialog navigation.
 @Composable
 internal fun SettingsScreen(
@@ -74,10 +83,7 @@ internal fun SettingsScreen(
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
             if (uri != null) model.library.exportData(uri)
         }
-    val restoreBackup =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) model.library.restoreData(uri)
-        }
+    val restoreBackup = rememberRestoreBackup(model)
     val signIn = rememberNeteaseLogin(model)
     val scope = rememberCoroutineScope()
     val updates = (LocalContext.current.applicationContext as com.longzhousz.ami.AmiApplication).updates
@@ -225,7 +231,7 @@ internal fun SettingsScreen(
                 dismissButton = {
                     TextButton({
                         dialog = null
-                        restoreBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                        restoreBackup()
                     }, enabled = !backupBusy && !importState.running) { Text(stringResource(R.string.backup_restore)) }
                 },
             )
@@ -526,6 +532,7 @@ internal fun DeepSeekKeyDialog(
                     "agentOnline" to "读取网易云与红心",
                     "agentLibrary" to "曲库与本地红心",
                     "agentStats" to "聆听统计",
+                    "agentPlaylists" to "编辑自建歌单",
                 )
             AgentProtocol.permissionDefaults.forEach { (key, default) ->
                 val allowed = permissions[key] ?: default
@@ -536,6 +543,7 @@ internal fun DeepSeekKeyDialog(
             }
             pending.forEach { request ->
                 Text("待确认：${request.action} · ${request.requestId}", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
+                request.label?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 Row {
                     TextButton({
                         scope.launch {
