@@ -16,10 +16,10 @@
 ## 领取顺序
 
 1. [网易云自建歌单管理](../11-30-ami-netease-playlists/prd.md)
-2. [播放、队列、收藏与曲库动作接入](../11-30-ami-playback-library-tools/prd.md)
-3. [本地离线歌单](../11-30-ami-local-playlists/prd.md)
-4. [歌词、统计、存储与系统页面接入](../11-30-ami-library-system-tools/prd.md)
+2. [播放、队列、收藏与曲库动作接入](../archive/2026-11/11-30-ami-playback-library-tools/prd.md)
+3. [本地离线歌单](../archive/2026-11/11-30-ami-local-playlists/prd.md)
+4. [歌词、统计、存储与系统页面接入](../archive/2026-11/11-30-ami-library-system-tools/prd.md)
 5. [QQ 音乐真实来源接入](../11-30-ami-qq-music-provider/prd.md)
-6. [跨步骤整理与批量歌单操作](../11-30-ami-agent-workflows/prd.md)
+6. [跨步骤整理与批量歌单操作](../archive/2026-11/11-30-ami-agent-workflows/prd.md)
 
 优先领取网易云歌单。播放与曲库、本地歌单、其余系统入口、QQ 接入可分别评审。组合整理待一个可写歌单来源与统计读取就绪后集成。共用注册表和协议文件由合并方协调。
