@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 4
+- **Total Sessions**: 5
 - **Last Active**: 2026-11-30
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~115 | Active |
+| `journal-1.md` | ~145 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 5 | 2026-11-30 | Complete AMI harness kernel | `81e069d` | `codex/ai-native-library-modularity` |
 | 4 | 2026-11-30 | AMI 助手跨轮选歌与 0.5.5-test | `530a0a9`, `18ceffd`, `a392760` | `codex/ai-native-library-modularity` |
 | 3 | 2026-11-25 | Trellis 文档结构只读检查 | - | `codex/library-scroll-immersion` |
 | 2 | 2026-11-24 | 曲库滚动沉浸 | `d967cec` | `codex/library-scroll-immersion` |

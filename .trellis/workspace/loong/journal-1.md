@@ -113,3 +113,33 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 5: Complete AMI harness kernel
+<!-- trellis-session: v=2 fp=fb73652cb5289866 -->
+
+**Date**: 2026-11-30
+**Task**: Complete AMI harness kernel
+**Branch**: `codex/ai-native-library-modularity`
+
+### Summary
+
+共享 Harness 双入口，完成本地与 QQ 扩展性、内存歌单写操作、同设备性能及 AssistantTest 0.5.6 验收。
+
+### Main Changes
+
+- 助手与 SAF Bridge 共用查询和播放准备。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `81e069d` | Share native music operations through the AMI harness |
+
+### Testing
+
+- [OK] 208 项 JVM、29 项定向模拟器、80 项离线场景、6 项 DeepSeek 场景通过。
+
+### Status
+
+[OK] **Completed**
