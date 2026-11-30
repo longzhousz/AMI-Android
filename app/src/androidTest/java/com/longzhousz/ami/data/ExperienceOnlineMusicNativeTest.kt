@@ -197,6 +197,36 @@ class ExperienceOnlineMusicNativeTest {
             }
         }
 
+    @Test fun cancellingANewSearchKeepsThePreviousSelectionAvailable() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.signIn(42)
+                val session = fixture.cloud.likes.value.session
+                val selectedIds = mutableListOf<String>()
+                val online =
+                    ExperienceOnlineMusic(fixture.cloud) { tracks, index, _ ->
+                        selectedIds += tracks[index].id
+                        OnlinePlaySubmission.Submitted
+                    }
+                val batch = checkNotNull(online.search(args("晴天"), session).searchResults)
+                val gate = Gate().also { fixture.slowSearch = it }
+                val pending = async { online.search(args("慢"), session) }
+                try {
+                    withTimeout(5_000) { gate.started.await() }
+                    pending.cancel()
+                    gate.release()
+                    withTimeout(5_000) { pending.join() }
+                    assertTrue(pending.isCancelled)
+                    assertEquals(batch, online.currentBatch(session))
+                    assertTrue(selectedIds.isEmpty())
+                    assertEquals("online_play_submitted", online.preparePlay(selection(batch.id, 2), session, batch.id).invoke().code)
+                    assertEquals(listOf("102"), selectedIds)
+                } finally {
+                    gate.release()
+                }
+            }
+        }
+
     @Test fun cancellingTheInFlightAudioCheckPreventsQueueSubmission() =
         runBlocking {
             Fixture().use { fixture ->

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.ViewModelStore
@@ -538,7 +539,15 @@ class AmiExperienceFlowTest {
         message: String,
     ) {
         compose.onNodeWithTag("experience-input").performTextReplacement(message)
-        compose.onNodeWithContentDescription("发送").performClick()
+        compose.onNodeWithContentDescription("发送").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick) { click ->
+            assertTrue(click())
+            assertEquals(
+                message,
+                model.experienceChat.state.value.messages
+                    .lastOrNull { it.kind == ExperienceChatMessageKind.USER }
+                    ?.text,
+            )
+        }
         compose.waitUntil(10_000) {
             val chat = model.experienceChat.state.value
             !chat.running && chat.messages.lastOrNull { it.kind == ExperienceChatMessageKind.USER }?.text == message

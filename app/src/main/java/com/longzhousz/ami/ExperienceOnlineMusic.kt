@@ -115,7 +115,6 @@ internal class ExperienceOnlineMusic(
 
     @Synchronized private fun beginSearch(session: Long): Long =
         cloud.withAgentAccount(session) {
-            batch = null
             searchSequence = Math.incrementExact(searchSequence)
             searchSequence
         }
@@ -132,6 +131,7 @@ internal class ExperienceOnlineMusic(
                 }
 
                 tracks.isEmpty() -> {
+                    batch = null
                     ExperienceChatReceipt("online_search_empty")
                 }
 
