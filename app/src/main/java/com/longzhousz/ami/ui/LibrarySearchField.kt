@@ -27,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.R
+import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
 
 @Composable
 internal fun Transition<Boolean>.LibrarySearchExpansion(content: @Composable () -> Unit) {
@@ -48,29 +49,31 @@ internal fun LibrarySearchField(
     onSubmit: () -> Unit,
 ) {
     val shape = RoundedCornerShape(22.dp)
-    OutlinedTextField(
-        query,
-        onQuery,
-        modifier
-            .fillMaxWidth()
-            .liquidGlass(shape)
-            .focusRequester(focus)
-            .testTag(tag),
-        placeholder = { Text(placeholder) },
-        leadingIcon = { Icon(Icons.Rounded.Search, null) },
-        trailingIcon = {
-            if (query.isNotEmpty()) ActionIcon(Icons.Rounded.Close, stringResource(R.string.library_search_clear), { onQuery("") })
-        },
-        singleLine = true,
-        shape = shape,
-        colors =
-            OutlinedTextFieldDefaults.colors(
-                unfocusedBorderColor = Color.Transparent,
-                focusedBorderColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent,
-                focusedContainerColor = Color.Transparent,
-            ),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
-    )
+    ReadableGlassContent {
+        OutlinedTextField(
+            query,
+            onQuery,
+            modifier
+                .fillMaxWidth()
+                .liquidGlass(shape, ExperienceSurfaceRole.Panel)
+                .focusRequester(focus)
+                .testTag(tag),
+            placeholder = { Text(placeholder) },
+            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+            trailingIcon = {
+                if (query.isNotEmpty()) ActionIcon(Icons.Rounded.Close, stringResource(R.string.library_search_clear), { onQuery("") }, glass = false)
+            },
+            singleLine = true,
+            shape = shape,
+            colors =
+                OutlinedTextFieldDefaults.colors(
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedBorderColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedContainerColor = Color.Transparent,
+                ),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+        )
+    }
 }

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="experience_collapse_assistant">收起助手</string>
     <string name="experience_assistant">AMI 助手</string>
     <string name="experience_manage">我的体验</string>
     <string name="experience_back_to_chat">返回对话</string>

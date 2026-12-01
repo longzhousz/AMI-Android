@@ -23,6 +23,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.ExperienceLayout
+import com.longzhousz.ami.core.experience.ExperienceSpacing
+import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
 
 internal enum class SettingsSection(
     @StringRes val title: Int,
@@ -72,7 +74,7 @@ internal fun SettingsMenu(
                     top = if (section == SettingsSection.HOME) maxOf(12.dp, clearance.topInset) else 0.dp,
                     bottom = 30.dp,
                 ),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(ExperienceSpacing.Compact.sectionDp.dp),
             content = content,
         )
     }
@@ -88,7 +90,7 @@ internal fun SettingsHome(
     onSection: (SettingsSection) -> Unit,
     layout: ExperienceLayout = ExperienceLayout(),
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(ExperienceSpacing.Compact.sectionDp.dp)) {
         layout.settingsHomeGroups(showAccounts).forEach { group ->
             SettingsGroup {
                 group.forEach { type ->
@@ -188,7 +190,9 @@ internal fun AssistantVisibilitySetting(
 
 @Composable
 internal fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().liquidGlass(RoundedCornerShape(24.dp)), content = content)
+    GlassSurface(Modifier.fillMaxWidth(), role = ExperienceSurfaceRole.Panel) {
+        Column(Modifier.fillMaxWidth(), content = content)
+    }
 }
 
 @Composable

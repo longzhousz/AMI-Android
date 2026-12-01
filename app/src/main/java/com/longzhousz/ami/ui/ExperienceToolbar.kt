@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
+import com.longzhousz.ami.core.experience.ExperienceSpacing
 
 internal fun librarySearchControl(favorites: Boolean): String = if (favorites) "favorites_search" else "library_search"
 
@@ -59,6 +60,7 @@ private fun LibraryToolbarActions(
     actionCount: Int,
     actions: @Composable FlowRowScope.() -> Unit,
 ) {
+    val actionGap = ExperienceSpacing.Compact.groupDp.dp
     val clearance = LocalAssistantClearance.current
     Layout(
         content = {
@@ -66,8 +68,8 @@ private fun LibraryToolbarActions(
             if (actionCount > 0) {
                 FlowRow(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(actionGap, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(actionGap),
                     itemVerticalAlignment = Alignment.CenterVertically,
                     content = actions,
                 )
@@ -80,7 +82,7 @@ private fun LibraryToolbarActions(
         val sourceWidth = source?.width ?: 0
         val sourceHeight = source?.height ?: 0
         val iconWidth = 48.dp.roundToPx()
-        val gap = 8.dp.roundToPx()
+        val gap = actionGap.roundToPx()
         val insetStart = clearance.start.roundToPx()
         val sideWidth = (loose.maxWidth - insetStart - clearance.end.roundToPx()).coerceAtLeast(0)
         // Measure the switch at its natural width so its second tab cannot be squeezed to a remnant.
@@ -136,7 +138,7 @@ internal fun LibrarySceneToolbar(
                     end = if (belowEntry) 0.dp else clearance.end,
                     top = if (belowEntry) clearance.libraryRowOffsetBelowEntry else clearance.rowOffset,
                 ).heightIn(min = maxOf(48.dp, clearance.libraryRowOffsetBelowEntry - 8.dp)),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(ExperienceSpacing.Compact.groupDp.dp),
             verticalAlignment = Alignment.CenterVertically,
             content = content,
         )

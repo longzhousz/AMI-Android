@@ -1,22 +1,39 @@
 package com.longzhousz.ami
 
 import android.net.Uri
+import android.view.WindowInsets
+import android.view.inspector.WindowInspector
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelStore
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.harness.HarnessEffect
+import com.longzhousz.ami.core.harness.HarnessFailure
+import com.longzhousz.ami.core.harness.HarnessKey
+import com.longzhousz.ami.core.harness.HarnessModelBinding
+import com.longzhousz.ami.core.harness.HarnessModelTool
+import com.longzhousz.ami.core.harness.HarnessObject
+import com.longzhousz.ami.core.harness.HarnessOperation
+import com.longzhousz.ami.core.harness.HarnessProvider
+import com.longzhousz.ami.core.harness.HarnessReconciliation
+import com.longzhousz.ami.core.harness.HarnessResult
+import com.longzhousz.ami.core.harness.HarnessWritePolicy
 import com.longzhousz.ami.data.ExperienceChatCall
 import com.longzhousz.ami.data.ExperienceChatClient
 import com.longzhousz.ami.data.ExperienceChatCode
@@ -30,6 +47,7 @@ import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.AssistantHistory
 import com.longzhousz.ami.ui.AssistantReadingState
 import com.longzhousz.ami.ui.rememberAssistantReadingState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -44,6 +62,7 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 @RunWith(AndroidJUnit4::class)
@@ -176,6 +195,7 @@ class AmiExperienceFlowTest {
             compose.onNodeWithText("设置 DeepSeek API Key").performClick()
             compose.onNodeWithTag("experience-panel").assertDoesNotExist()
             compose.onNodeWithTag("settings-assistant").assertIsDisplayed()
+            compose.onNodeWithTag("experience-open").assertIsNotFocused()
             compose.onNodeWithContentDescription("返回设置").performClick()
             compose.onNodeWithText("存储与数据").performScrollTo().performClick()
             compose.onNodeWithTag("experience-open").performClick()
@@ -361,6 +381,221 @@ class AmiExperienceFlowTest {
         }
 
     @Test
+    fun draggingTheHandleMovesBothSurfacesAndCanSettleBackOrFlingClosed() =
+        withModel(ExperienceChatClient { _, _, _ -> error("Unexpected chat request") }) { model, _ ->
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            openAssistant(model, ExperiencePage.LIBRARY)
+            val panel = compose.onNodeWithTag("experience-panel")
+            val handle = compose.onNodeWithTag("experience-panel-handle")
+            val close = compose.onNodeWithTag("experience-close")
+            val initial = panel.fetchSemanticsNode().boundsInRoot
+            val actionsTop = close.fetchSemanticsNode().boundsInRoot.top
+            val visit = compose.runOnIdle { model.experienceRuntime.context().assistantVisit }
+            handle.performTouchInput {
+                down(center)
+                repeat(3) { moveBy(Offset(0f, initial.height * .035f), delayMillis = 80) }
+            }
+            val shift = panel.fetchSemanticsNode().boundsInRoot.top - initial.top
+            assertTrue("The panel should follow while the pointer is still down", shift > 1f)
+            assertEquals(shift, close.fetchSemanticsNode().boundsInRoot.top - actionsTop, 1f)
+            handle.performTouchInput {
+                advanceEventTime(250)
+                up()
+            }
+            assertEquals(initial.top, panel.fetchSemanticsNode().boundsInRoot.top, 1f)
+
+            handle.performTouchInput { swipe(center, center + Offset(64.dp.toPx(), 0f), durationMillis = 200) }
+            assertEquals(initial.top, panel.fetchSemanticsNode().boundsInRoot.top, 1f)
+            handle.performTouchInput {
+                down(center)
+                repeat(4) { moveBy(Offset(0f, initial.height * .14f), delayMillis = 60) }
+                cancel()
+            }
+            assertEquals(initial.top, panel.fetchSemanticsNode().boundsInRoot.top, 1f)
+            assertTrue(model.experienceRuntime.hasAssistantVisit(visit))
+            handle.performTouchInput { swipe(center, center + Offset(0f, 96.dp.toPx()), durationMillis = 72) }
+            panel.assertDoesNotExist()
+            val launcher = compose.onNodeWithTag("experience-open").assertIsDisplayed()
+            compose.waitUntil(5_000) { isFocused().matches(launcher.fetchSemanticsNode()) }
+            launcher.assertIsFocused()
+            compose.runOnIdle {
+                assertFalse(model.experienceRuntime.hasAssistantVisit(visit))
+                assertEquals(visit + 1, model.experienceRuntime.context().assistantVisit)
+                assertEquals(
+                    ExperiencePage.LIBRARY.id,
+                    model.experienceRuntime
+                        .context()
+                        .info
+                        .getString("page"),
+                )
+            }
+        }
+
+    @Test
+    fun aReverseDragCanCatchTheClosingPanelWithoutEndingItsVisit() =
+        withModel(ExperienceChatClient { _, _, _ -> error("Unexpected chat request") }) { model, _ ->
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            openAssistant(model, ExperiencePage.LIBRARY)
+            val handle = compose.onNodeWithTag("experience-panel-handle")
+            val panel = compose.onNodeWithTag("experience-panel")
+            val initial = panel.fetchSemanticsNode().boundsInRoot
+            val visit = compose.runOnIdle { model.experienceRuntime.context().assistantVisit }
+            compose.mainClock.autoAdvance = false
+            try {
+                handle.performTouchInput { swipe(center, center + Offset(0f, initial.height * .60f), durationMillis = 500) }
+                compose.mainClock.advanceTimeBy(32)
+                val displaced = panel.fetchSemanticsNode().boundsInRoot.top - initial.top
+                assertTrue(displaced > initial.height * .3f)
+                handle.performTouchInput {
+                    down(center)
+                    repeat(4) { moveBy(Offset(0f, -displaced / 4), delayMillis = 40) }
+                    advanceEventTime(200)
+                    up()
+                }
+            } finally {
+                compose.mainClock.autoAdvance = true
+            }
+            assertEquals(initial.top, panel.fetchSemanticsNode().boundsInRoot.top, 1f)
+            assertTrue(model.experienceRuntime.hasAssistantVisit(visit))
+        }
+
+    @Test
+    fun readingOlderMessagesThenDraggingClosedRestoresTheirOffsetAndTheUnsentDraft() {
+        val pendingReply = CompletableDeferred<Unit>()
+        val lastPrompt = "继续整理合成曲目"
+        val client =
+            ExperienceChatClient { _, messages, _ ->
+                if (messages.last().optString("content") == lastPrompt) pendingReply.await()
+                ExperienceChatReply("合成曲目说明")
+            }
+        withModel(client) { model, _ ->
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            openAssistant(model, ExperiencePage.LIBRARY)
+            repeat(7) { send(model, "第 ${it + 1} 首合成曲目") }
+            val input = compose.onNodeWithTag("experience-input")
+            input.performTextReplacement(lastPrompt)
+            compose.onNodeWithContentDescription("发送").performClick()
+            compose.waitUntil(5_000) { model.experienceChat.state.value.running }
+            val draft = "再给我找一首"
+            input.performTextReplacement(draft)
+            if (imeVisible()) pressSystemBack()
+            val history = compose.onNodeWithTag("experience-history")
+            val messages = model.experienceChat.state.value.messages
+            val index = messages.indexOfFirst { it.text == "第 3 首合成曲目" }
+            val message = compose.onNodeWithTag("experience-message-${messages[index].id}")
+            history.performScrollToIndex(index)
+
+            fun offset() = (message.getUnclippedBoundsInRoot().top - history.getUnclippedBoundsInRoot().top).value
+
+            val initial = offset()
+            history.performTouchInput { swipeDown(startY = height * .4f, endY = height * .5f, durationMillis = 600) }
+            val scrolled = offset()
+            assertTrue("Scrolling the history should move the old message inside the stationary panel", scrolled > initial + 1f)
+            val height =
+                compose
+                    .onNodeWithTag("experience-panel")
+                    .fetchSemanticsNode()
+                    .boundsInRoot.height
+            compose.onNodeWithTag("experience-panel-handle").performTouchInput { swipe(center, center + Offset(0f, height * .66f), durationMillis = 600) }
+            compose.onNodeWithTag("experience-panel").assertDoesNotExist()
+            assertTrue(model.experienceChat.state.value.running)
+            pendingReply.complete(Unit)
+            compose.waitUntil(5_000) { !model.experienceChat.state.value.running }
+            openAssistant(model, ExperiencePage.LIBRARY)
+            message.assertIsDisplayed()
+            assertEquals(scrolled, offset(), 1f)
+            input.assertTextContains(draft)
+            val settled = model.experienceChat.state.value.messages
+            assertEquals(messages, settled.take(messages.size))
+            assertEquals("合成曲目说明", settled.last().text)
+            compose.onNodeWithText("查看新消息").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun systemBackHidesTheImeBeforeThePanelAndSemanticDismissPreservesTheDraft() =
+        withModel(ExperienceChatClient { _, _, _ -> error("Unexpected chat request") }) { model, _ ->
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            openAssistant(model, ExperiencePage.LIBRARY)
+            val input = compose.onNodeWithTag("experience-input")
+            val draft = "写到这里"
+            input.performClick().performTextInput(draft)
+            compose.waitUntil(5_000) { imeVisible() }
+            val visit = compose.runOnIdle { model.experienceRuntime.context().assistantVisit }
+            pressSystemBack()
+            compose.waitUntil(5_000) { !imeVisible() }
+            input.assertIsDisplayed().assertIsFocused().assertTextContains(draft)
+            assertTrue(model.experienceRuntime.hasAssistantVisit(visit))
+            input.performClick()
+            compose.waitUntil(5_000) { imeVisible() }
+            input.performSemanticsAction(SemanticsActions.SetSelection) { select -> assertTrue(select(2, 2, false)) }
+            compose.onNodeWithTag("experience-panel-handle").performSemanticsAction(SemanticsActions.Dismiss)
+            compose.onNodeWithTag("experience-panel").assertDoesNotExist()
+            compose.waitUntil(5_000) { !imeVisible() }
+            openAssistant(model, ExperiencePage.LIBRARY)
+            input.assertTextContains(draft).assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(2)))
+            pressSystemBack()
+            compose.onNodeWithTag("experience-panel").assertDoesNotExist()
+        }
+
+    private fun imeVisible(): Boolean =
+        compose.runOnIdle {
+            WindowInspector.getGlobalWindowViews().any { view ->
+                view.hasWindowFocus() && view.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+            }
+        }
+
+    @Test
+    fun confirmationOwnsDragsAndRetiringItsVisitDiscardsTheWriteExactlyOnce() {
+        val writes = AtomicInteger()
+        val key =
+            HarnessKey<Unit, Unit>(
+                "write",
+                HarnessEffect.Write,
+                HarnessModelTool("write", "确认合成写入", JSONObject().put("type", "object")),
+                HarnessModelBinding({ Unit }, { JSONObject() }),
+                requiresConfirmation = true,
+            )
+        val operation =
+            HarnessOperation(
+                key,
+                write = HarnessWritePolicy({ origin, _ -> HarnessObject("fixture", "item", "one", origin.account) }, { "one" }, { _, _ -> HarnessReconciliation.NotApplied }),
+            ) { _, _ ->
+                writes.incrementAndGet()
+                HarnessResult.Complete(Unit)
+            }
+        val client = ExperienceChatClient { _, _, _ -> ExperienceChatReply(toolCalls = listOf(ExperienceChatCall("request", "native_7_fixture_write", "{}"))) }
+        withModel(client, providers = listOf(HarnessProvider("fixture", "测试", listOf(operation)))) { model, _ ->
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            openAssistant(model, ExperiencePage.LIBRARY)
+            val origin = compose.runOnIdle { model.experienceRuntime.context() }
+            send(model, "请求一次合成写入")
+            val prompt = compose.onNodeWithText("确认合成写入")
+            prompt.assertIsDisplayed().performTouchInput { swipe(center, center + Offset(0f, 100.dp.toPx()), durationMillis = 180) }
+            prompt.assertIsDisplayed()
+            assertTrue(model.experienceRuntime.acceptsConfirmations(origin))
+            compose.runOnIdle { model.setAssistantEnabled(false) }
+            compose.onNodeWithTag("experience-panel").assertDoesNotExist()
+            prompt.assertDoesNotExist()
+            compose.waitUntil(5_000) {
+                model.experienceChat.state.value.messages
+                    .any { it.code == HarnessFailure.CANCELLED }
+            }
+            assertFalse(model.experienceRuntime.acceptsConfirmations(origin))
+            compose.runOnIdle { model.setAssistantEnabled(true) }
+            openAssistant(model, ExperiencePage.LIBRARY)
+            prompt.assertDoesNotExist()
+            compose.runOnIdle { model.experienceChat.finishConfirmation(true) }
+            assertEquals(
+                1,
+                model.experienceChat.state.value.messages
+                    .count { it.code == HarnessFailure.CANCELLED },
+            )
+            assertEquals(0, writes.get())
+        }
+    }
+
+    @Test
     fun assistantActionsAreAboveThePanelWithStandardSpacing() =
         withModel(ExperienceChatClient { _, _, _ -> error("Empty assistant called the model") }, keyAvailable = false) { model, _ ->
             compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
@@ -383,6 +618,10 @@ class AmiExperienceFlowTest {
             compose.onNodeWithTag("experience-manage").performClick()
             compose.onNodeWithTag("experience-panel-back").performClick()
             compose.onNodeWithTag("experience-manage").assertIsDisplayed().performClick()
+            compose.onNodeWithTag("experience-edit-layout").performClick()
+            compose.onNodeWithTag("experience-panel-handle").assertDoesNotExist()
+            pressSystemBack()
+            compose.onNodeWithTag("experience-edit-layout").assertIsDisplayed()
             compose.closeAssistant()
             compose.onNodeWithTag("experience-panel").assertDoesNotExist()
             compose.onNodeWithTag("experience-open").assertIsDisplayed()
@@ -515,6 +754,39 @@ class AmiExperienceFlowTest {
             compose.closeAssistant()
             compose.onNodeWithContentDescription("曲库").assertIsDisplayed()
             compose.onNodeWithContentDescription("设置").assertIsDisplayed()
+        }
+
+    @Test
+    fun closingAssistantRestoresTheSelectedInstanceAndFallsBackAfterRemoval() =
+        withModel(ExperienceChatClient { _, _, _ -> error("Offline selection called the model") }, keyAvailable = false) { model, _ ->
+            val page = ExperiencePage.LIBRARY
+            val add = JSONArray()
+            for (id in listOf("first", "second")) {
+                add.put(
+                    JSONObject()
+                        .put("op", "add")
+                        .put("id", id)
+                        .put("type", "action_button")
+                        .put("properties", JSONObject().put("label", "听一首")),
+                )
+            }
+            val revision = model.experiences.state.value.revision
+            assertTrue(runBlocking { model.experiences.edit(page, emptyList(), revision, add, preview = false).ok })
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            val selected = compose.onNodeWithTag("experience-component:second")
+            selected.performSemanticsAction(SemanticsActions.OnLongClick) { assertTrue(it()) }
+            compose.closeAssistant()
+            selected.assertIsFocused()
+            compose.onNodeWithTag("experience-component:first").assertIsNotFocused()
+
+            selected.performTouchInput { longClick() }
+            compose.onNodeWithTag("experience-panel").assertIsDisplayed()
+            val state = model.experiences.state.value
+            val remove = JSONArray().put(JSONObject().put("op", "remove").put("id", "second"))
+            assertTrue(runBlocking { model.experiences.edit(page, state.layout.pages.getValue(page), state.revision, remove, preview = false).ok })
+            compose.closeAssistant()
+            selected.assertDoesNotExist()
+            compose.onNodeWithTag("experience-open").assertIsFocused()
         }
 
     @Test
@@ -851,6 +1123,7 @@ class AmiExperienceFlowTest {
         beforeExperienceWrite: () -> Unit = {},
         keyAvailable: Boolean = true,
         assistantPreference: Boolean? = true,
+        providers: List<HarnessProvider> = emptyList(),
         test: (AmiViewModel, List<Song>) -> Unit,
     ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -885,6 +1158,7 @@ class AmiExperienceFlowTest {
                         app,
                         { repo, catalog -> TranslationClient(repo, catalog) },
                         experienceChatClient = client,
+                        harnessProviders = providers,
                         readExperienceKey = { if (keyAvailable) "fixture-key" else null },
                         experienceStore =
                             ExperienceStore({ raw }, {

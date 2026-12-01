@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.core.OnlineAlbumOrder
+import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
 
 @Composable internal fun LibraryNavigationRefresh(
     request: Int,
@@ -236,11 +237,13 @@ internal val LocalLibrarySortMenu = staticCompositionLocalOf<MutableState<Boolea
 }
 
 @Composable private fun LibrarySegmentRow(content: @Composable RowScope.() -> Unit) {
-    Row(
-        Modifier.liquidGlass(CircleShape, prominent = true).padding(horizontal = 4.dp).selectableGroup(),
-        verticalAlignment = Alignment.CenterVertically,
-        content = content,
-    )
+    GlassSurface(shape = CircleShape, role = ExperienceSurfaceRole.Group) {
+        Row(
+            Modifier.padding(horizontal = 4.dp).selectableGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+    }
 }
 
 @Composable private fun LibrarySegment(
@@ -271,11 +274,11 @@ internal val LocalLibrarySortMenu = staticCompositionLocalOf<MutableState<Boolea
                 .fillMaxHeight()
                 .padding(vertical = 4.dp)
                 .clip(CircleShape)
-                .background(if (active) MaterialTheme.colorScheme.onSurface.copy(alpha = .14f) else Color.Transparent)
+                .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                 .padding(horizontal = 14.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

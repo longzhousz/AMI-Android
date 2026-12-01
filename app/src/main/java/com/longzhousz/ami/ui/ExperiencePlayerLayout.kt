@@ -1,6 +1,7 @@
 package com.longzhousz.ami.ui
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
@@ -11,12 +12,17 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -85,7 +91,13 @@ internal fun ExperiencePlayerLayout(
                     contentType = { instance -> instance.component.type.takeIf { instance.renderable } },
                 ) { (component, renderable) ->
                     val onSelect = onSelectComponent?.let { select -> { select(component) } }
-                    val selection = Modifier.selectExperienceComponent(R.string.experience_player_select_component, onSelect.takeIf { renderable })
+                    val selection =
+                        Modifier.selectExperienceComponent(
+                            R.string.experience_player_select_component,
+                            onSelect.takeIf { renderable },
+                            focusKey = "player:${component.id}",
+                            hasControlFocus = component.type == "action_button" || component.type == "play_controls",
+                        )
                     Box(Modifier.widthIn(max = contentWidth).testTag("experience-player-${component.id}"), contentAlignment = Alignment.Center) {
                         when (component.type.takeIf { renderable }) {
                             "cover" -> {
@@ -156,33 +168,50 @@ internal fun ExperiencePlayerLayout(
     }
 }
 
-@Composable
 internal fun Modifier.selectExperienceComponent(
     @StringRes actionLabel: Int,
     onSelect: (() -> Unit)?,
+    focusKey: String,
+    hasControlFocus: Boolean = false,
 ): Modifier {
     if (onSelect == null) return this
-    val label = stringResource(actionLabel)
-    val select by rememberUpdatedState(onSelect)
-    val haptics = LocalHapticFeedback.current
-    return sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-        .semantics(mergeDescendants = true) {
-            onLongClick(label) {
-                select()
-                true
-            }
-        }.pointerInput(haptics) {
-            awaitEachGesture {
-                // Let the native button or scrollable handle the gesture until the hold is recognized.
-                val down = awaitFirstDown(requireUnconsumed = false)
-                if (awaitLongPressOrCancellation(down.id) == null) return@awaitEachGesture
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                select()
-                // Consume the release before any button click handler sees it.
-                do {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    event.changes.forEach { it.consume() }
-                } while (event.changes.any { it.pressed })
-            }
+    // Bind the requester only when the modifier is actually installed on the control.
+    return composed {
+        val focus = LocalAssistantReturnFocus.current
+        val requester = remember { FocusRequester() }
+        DisposableEffect(focus, focusKey, requester) {
+            focus?.targets?.set(focusKey, requester)
+            onDispose { focus?.targets?.remove(focusKey, requester) }
         }
+        val label = stringResource(actionLabel)
+        val select by rememberUpdatedState {
+            focus?.origin = focusKey
+            onSelect()
+        }
+        val haptics = LocalHapticFeedback.current
+        Modifier
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .focusRequester(requester)
+            .focusProperties { canFocus = true }
+            .then(if (hasControlFocus) Modifier else Modifier.focusable())
+            .semantics(mergeDescendants = true) {
+                onLongClick(label) {
+                    select()
+                    true
+                }
+            }.pointerInput(haptics) {
+                awaitEachGesture {
+                    // Let the native button or scrollable handle the gesture until the hold is recognized.
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (awaitLongPressOrCancellation(down.id) == null) return@awaitEachGesture
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    select()
+                    // Consume the release before any button click handler sees it.
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        event.changes.forEach { it.consume() }
+                    } while (event.changes.any { it.pressed })
+                }
+            }
+    }
 }

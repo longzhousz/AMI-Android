@@ -1,6 +1,7 @@
 package com.longzhousz.ami.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
@@ -11,16 +12,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
-import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -36,8 +36,10 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
+import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
 
 internal val LocalGlassBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+private val LocalInsideGlass = staticCompositionLocalOf { false }
 internal val LocalVisualsActive = compositionLocalOf { true }
 internal val ColorScheme.isDark: Boolean get() = surface.luminance() < .5f
 
@@ -91,6 +93,7 @@ internal class GlassLayer(
         Box(backdrop.capture(Modifier.matchParentSize())) { background() }
         CompositionLocalProvider(
             LocalGlassBackdrop provides backdrop,
+            LocalInsideGlass provides false,
             LocalContentColor provides MaterialTheme.colorScheme.onSurface,
         ) { content() }
     }
@@ -120,60 +123,96 @@ internal class GlassLayer(
     }
 }
 
-/** Kyant Backdrop's GPU optics: blur, lens refraction, edge highlight and soft shadow. */
+/** An independent window samples the same screen position, including when opened from another popup. */
+@Composable internal fun popupGlassBackdrop(): Backdrop? {
+    val source = LocalGlassBackdrop.current
+    return (source as? GlassLayer)?.inPopup ?: source
+}
+
+/** Keep secondary text and text actions readable on the darkest/lightest sampled pixels. */
+@Composable internal fun ReadableGlassContent(content: @Composable () -> Unit) {
+    val base = MaterialTheme.colorScheme
+    val colors =
+        remember(base) {
+            base.copy(
+                onSurfaceVariant = lerp(base.onSurfaceVariant, base.onSurface, .8f),
+                primary = lerp(base.primary, base.onSurface, .75f),
+                error = lerp(base.error, base.onSurface, .55f),
+            )
+        }
+    MaterialTheme(colorScheme = colors, content = content)
+}
+
+/** Only the outer surface samples a backdrop. Text-heavy nested panels may add their own tint. */
 @Composable internal fun Modifier.liquidGlass(
     shape: CornerBasedShape = RoundedCornerShape(24.dp),
-    prominent: Boolean = false,
+    role: ExperienceSurfaceRole = ExperienceSurfaceRole.Floating,
     backdrop: Backdrop? = LocalGlassBackdrop.current,
-    forMenu: Boolean = false,
 ): Modifier {
-    val dark = MaterialTheme.colorScheme.isDark
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.isDark
     val tintAlpha =
-        when {
-            forMenu -> if (dark) .74f else .68f
-            prominent -> if (dark) .48f else .60f
-            else -> if (dark) .34f else .42f
+        when (role) {
+            ExperienceSurfaceRole.Plain -> return this
+            ExperienceSurfaceRole.Solid -> return background(colors.surfaceContainer, shape)
+            ExperienceSurfaceRole.Floating -> if (dark) .66f else .56f
+            ExperienceSurfaceRole.Group -> if (dark) .71f else .64f
+            ExperienceSurfaceRole.Panel -> if (dark) .74f else .68f
         }
-    val tint = (if (dark) Color(0xFF202633) else Color.White).copy(alpha = tintAlpha)
+    val base = if (dark) Color(0xFF202633) else Color.White
+    val tint = base.copy(alpha = tintAlpha)
+    if (LocalInsideGlass.current) {
+        return if (role == ExperienceSurfaceRole.Panel) background(tint, shape) else this
+    }
+    if (backdrop == null) return background(base, shape)
     val blurRadius =
-        when {
-            forMenu -> 18.dp
-            prominent -> 10.dp
+        when (role) {
+            ExperienceSurfaceRole.Panel -> 18.dp
+            ExperienceSurfaceRole.Group -> 10.dp
             else -> 6.dp
         }
-    // Standalone previews/tests may not have a source; the application always supplies one.
-    if (backdrop == null) return this.then(Modifier.drawBehindGlassFallback(shape, tint))
     return drawBackdrop(
         backdrop,
         shape = { shape },
         effects = {
             vibrancy()
             blur(blurRadius.toPx())
-            lens(12.dp.toPx(), 24.dp.toPx(), depthEffect = true, chromaticAberration = prominent)
+            lens(12.dp.toPx(), 24.dp.toPx(), depthEffect = true, chromaticAberration = role == ExperienceSurfaceRole.Group)
         },
         highlight = { Highlight(width = .7.dp, alpha = if (dark) .65f else .85f) },
-        shadow = { Shadow(radius = if (prominent) 20.dp else 10.dp, color = Color.Black.copy(alpha = if (dark) .19f else .08f)) },
+        shadow = { Shadow(radius = if (role == ExperienceSurfaceRole.Group) 20.dp else 10.dp, color = Color.Black.copy(alpha = if (dark) .19f else .08f)) },
         onDrawSurface = { drawRect(tint) },
     )
 }
 
-private fun Modifier.drawBehindGlassFallback(
-    shape: CornerBasedShape,
-    tint: Color,
-): Modifier =
-    drawWithCache {
-        val outline = shape.createOutline(size, layoutDirection, this)
-        onDrawBehind { drawOutline(outline, tint) }
-    }
-
 @Composable internal fun GlassSurface(
     modifier: Modifier = Modifier,
     shape: CornerBasedShape = RoundedCornerShape(24.dp),
-    prominent: Boolean = false,
+    role: ExperienceSurfaceRole = ExperienceSurfaceRole.Group,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-        Box(modifier.liquidGlass(shape, prominent), content = content)
+    val surface = modifier.liquidGlass(shape, role)
+    val inside = role != ExperienceSurfaceRole.Plain || LocalInsideGlass.current
+    CompositionLocalProvider(LocalInsideGlass provides inside, LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        if (role == ExperienceSurfaceRole.Group || role == ExperienceSurfaceRole.Panel) {
+            ReadableGlassContent { Box(surface, content = content) }
+        } else {
+            Box(surface, content = content)
+        }
+    }
+}
+
+/** A native popup owns a new sampling surface, including when its trigger already sits on glass. */
+@Composable internal fun WindowGlassPanel(
+    shape: CornerBasedShape,
+    modifier: Modifier = Modifier,
+    content: @Composable (Modifier) -> Unit,
+) {
+    CompositionLocalProvider(LocalGlassBackdrop provides popupGlassBackdrop(), LocalInsideGlass provides false) {
+        val panel = modifier.liquidGlass(shape, ExperienceSurfaceRole.Panel)
+        CompositionLocalProvider(LocalInsideGlass provides true) {
+            ReadableGlassContent { content(panel) }
+        }
     }
 }
 
@@ -186,16 +225,18 @@ private fun Modifier.drawBehindGlassFallback(
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
 ) {
-    AlertDialog(
-        onDismissRequest,
-        confirmButton,
-        modifier.liquidGlass(RoundedCornerShape(28.dp), prominent = true),
-        dismissButton = dismissButton,
-        icon = icon,
-        title = title,
-        text = text,
-        containerColor = Color.Transparent,
-    )
+    WindowGlassPanel(RoundedCornerShape(28.dp), modifier) { panel ->
+        AlertDialog(
+            onDismissRequest,
+            confirmButton,
+            panel,
+            dismissButton = dismissButton,
+            icon = icon,
+            title = title,
+            text = text,
+            containerColor = Color.Transparent,
+        )
+    }
 }
 
 @Composable internal fun GlassSnackbarHost(
@@ -208,7 +249,7 @@ private fun Modifier.drawBehindGlassFallback(
         GlassSurface(
             Modifier.padding(12.dp),
             shape = RoundedCornerShape(22.dp),
-            prominent = true,
+            role = ExperienceSurfaceRole.Panel,
         ) {
             Row(
                 Modifier.padding(start = 16.dp, top = 10.dp, end = 8.dp, bottom = 10.dp),
@@ -241,18 +282,18 @@ private fun Modifier.drawBehindGlassFallback(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(24.dp)
-    val source = LocalGlassBackdrop.current
-    val backdrop = (source as? GlassLayer)?.inPopup ?: source
-    DropdownMenu(
-        expanded,
-        onDismissRequest,
-        modifier.liquidGlass(shape, prominent = true, backdrop = backdrop, forMenu = true),
-        shape = shape,
-        containerColor = Color.Transparent,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-        content = content,
-    )
+    WindowGlassPanel(shape, modifier) { panel ->
+        DropdownMenu(
+            expanded,
+            onDismissRequest,
+            panel,
+            shape = shape,
+            containerColor = Color.Transparent,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            content = content,
+        )
+    }
 }
 
 @Composable internal fun GlassButton(
@@ -264,9 +305,9 @@ private fun Modifier.drawBehindGlassFallback(
 ) {
     Button(
         onClick,
-        modifier.liquidGlass(CircleShape, prominent = true),
+        modifier.liquidGlass(CircleShape, ExperienceSurfaceRole.Group),
         enabled = enabled,
-        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.primary),
+        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface),
         contentPadding = contentPadding,
         content = content,
     )
