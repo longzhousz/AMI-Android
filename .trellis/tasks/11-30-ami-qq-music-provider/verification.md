@@ -40,3 +40,9 @@ AMI 当前尚未取得腾讯的应用级授权。QQ 浏览器的公开说明确�
 - 仓库 Wrapper 执行 `spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`、`assembleDebugAndroidTest` 和 `assembleAssistantTest`，均通过。JVM 235 项。API 36 专用模拟器 14 项仪器测试通过。
 - 新用例覆盖官方请求格式、同名不同 ID、响应大小、拒绝重定向、授权错误、凭据轮换、回包隔离、批次选中项与 Compose 点按。验证搜索结果对应到正确的歌曲页，作用在已展示批次。模型数据省略 Key、歌曲 ID 和页面 URL。
 - 优化测试包 `artifacts/AMI-Android-0.5.9-test-67.apk` 共 6,366,186 字节，SHA-256 为 `cb57119e2728273e7e3ba5792d1ab8dc7307e9cff9b97655c20e0b549009180b`。DEX 包含官方搜索端点，合成 QQ 夹具只在专用夹具变体。模拟器从同包名、同签名的 0.5.8-test 覆盖安装，保留首次安装时间。已打开 QQ 音乐 Skills 设置，确认官网入口、初始未保存状态和密码输入控件。有效个人 Key 下的真实搜索待验收。
+
+## 2026-12-01 网页登录与 AMI 原生播放
+
+- AMI 的网易云流程使用应用内官方页面的登录态。播放准备还会核对曲目权益、解析当前账号可用的音频源，再提交给 Media3。[网易云登录](../../../app/src/main/java/com/longzhousz/ami/NeteaseLoginActivity.kt) · [播放准备](../../../app/src/main/java/com/longzhousz/ami/data/CloudMusic.kt)
+- QQ 音乐 QPlay Auth 明确支持 H5 用户授权。接入方先注册并获批应用 AppID 和 AppKey，用户再在官方界面同意授权，回调返回给该应用的授权结果。公开资料中的普通官网登录态可用于网页播放器，AMI 原生播放还需要适用的曲流接口及授权。[QPlay Auth 登录鉴权](https://y.qq.com/music_developer/#/docs/openid%23/overview)
+- QQ 音乐 OpenAPI 的接入说明当前排除个人开发者申请，并按合作应用及用户权益判定能否返回播放链接。本次核对的是官方文档与 AMI 现有代码，暂无带授权的 QQ 音乐原生起播证据。[OpenAPI 方案概述](https://y.qq.com/music_developer/#/docs/openapi%23/overview)
