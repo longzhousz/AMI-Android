@@ -39,7 +39,7 @@ AMI 当前尚未取得腾讯的应用级授权。QQ 浏览器的公开说明确�
 
 - 仓库 Wrapper 执行 `spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`、`assembleDebugAndroidTest` 和 `assembleAssistantTest`，均通过。JVM 235 项。API 36 专用模拟器 14 项仪器测试通过。
 - 新用例覆盖官方请求格式、同名不同 ID、响应大小、拒绝重定向、授权错误、凭据轮换、回包隔离、批次选中项与 Compose 点按。验证搜索结果对应到正确的歌曲页，作用在已展示批次。模型数据省略 Key、歌曲 ID 和页面 URL。
-- 优化测试包 `artifacts/AMI-Android-0.5.9-test-67.apk` 共 6,366,186 字节，SHA-256 为 `cb57119e2728273e7e3ba5792d1ab8dc7307e9cff9b97655c20e0b549009180b`。DEX 包含官方搜索端点，合成 QQ 夹具只在专用夹具变体。模拟器从同包名、同签名的 0.5.8-test 覆盖安装，保留首次安装时间。已打开 QQ 音乐 Skills 设置，确认官网入口、初始未保存状态和密码输入控件。有效个人 Key 下的真实搜索待验收。
+- 优化测试包 `artifacts/AMI-Android-0.5.9-test-67.apk` 共 6,366,186 字节，SHA-256 为 `cb57119e2728273e7e3ba5792d1ab8dc7307e9cff9b97655c20e0b549009180b`。DEX 包含官方搜索端点，合成 QQ 夹具只在专用夹具变体。模拟器从同包名、同签名的 0.5.8-test 覆盖安装，保留首次安装时间。已打开 QQ 音乐 Skills 设置，确认官网入口、初始未保存状态和密码输入控件。个人 Key 的搜索及跳转实测见下方。
 
 ## 2026-12-01 网页登录与 AMI 原生播放
 
@@ -51,3 +51,4 @@ AMI 当前尚未取得腾讯的应用级授权。QQ 浏览器的公开说明确�
 
 - 用户在 API 36 模拟器的 AMI Test 0.5.9-test 中保存个人 Key。通过真实 DeepSeek 对话查询 QQ 音乐的 Hotel California，原生结果展示三项，第二项标明 1994 年现场版本。首次 DeepSeek 对话中断，重试后搜索成功。
 - 点第二项「在 QQ 音乐打开」后，Android 启动 Chrome。模拟器的 Chrome 首次使用界面要求用户继续，未完成目标歌曲页的核对和实际播放。候选顺序及对应页面选择另由现有夹具覆盖。
+- 用户确认保存后，重新发起含艺人名 Eagles 的查询，得到 3 条 QQ 音乐原生结果，第 2 项仍为《Hotel California (Live On MTV, 1994)》。点击该项再次启动 Chrome，页面停在首次使用的服务条款提示。
