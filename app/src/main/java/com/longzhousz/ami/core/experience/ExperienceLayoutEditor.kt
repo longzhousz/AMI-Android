@@ -64,7 +64,7 @@ private fun ExperienceCatalog.applyPlayerSample(
     return ExperienceEdit.Applied(layout.copy(pages = layout.pages + (page to sample)))
 }
 
-private fun componentIdsOutside(
+internal fun componentIdsOutside(
     layout: ExperienceLayout,
     page: ExperiencePage,
 ): MutableSet<String> {
@@ -273,7 +273,7 @@ private class ExperiencePageEditor(
         if (!operation.hasOnlyExperienceFields("op", "id")) return "invalid_operation"
         val previous = components[index]
         if (page != ExperiencePage.PLAYER || previous.type != "play_controls" || !catalog.isRenderable(page, previous)) return "invalid_placement"
-        val expanded = expandedPlayerControls(previous, layout)
+        val expanded = expandedPlayerControls(previous, layout, if (page in layout.pages) emptySet() else assignedIds)
         val lyrics = stockLyricsTarget()
         val total = components.size - 1 + expanded.size + if (lyrics == null) 0 else 1
         if (total > page.componentLimit) return "layout_limit"

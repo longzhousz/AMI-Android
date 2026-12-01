@@ -2,11 +2,17 @@ package com.longzhousz.ami
 
 import com.longzhousz.ami.core.experience.ExperienceCatalog
 import com.longzhousz.ami.core.experience.ExperienceComponent
+import com.longzhousz.ami.core.experience.ExperienceEdit
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperienceLayoutState
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.experience.ExperiencePageDefaults
+import com.longzhousz.ami.core.experience.PlayerLeaf
+import com.longzhousz.ami.core.experience.defaultPlayerExperienceComponents
+import com.longzhousz.ami.core.experience.editLayout
+import com.longzhousz.ami.core.experience.nativePlayerLeaf
 import com.longzhousz.ami.core.experience.projectCustomPlayer
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -20,6 +26,103 @@ class ExperiencePageSessionTest {
     private val cover = ExperienceComponent("cover", "cover", mapOf("size" to "large"))
     private val stock = listOf(cover)
     private val initial = ExperienceLayoutState(ready = true, revision = 2)
+
+    private val nativeAccess = PlayerEditAccess("first", 1, 2, canFavorite = true, assistantEnabled = true)
+
+    @Test fun nativeLeafSelectionsExposeTheSameIdsAsExplicitExpansionWithoutChangingTheOriginalPage() {
+        val occupied = listOf("controls", "cover", "controls_1.favorite", "controls_1.transport", "lyrics").map { ExperienceComponent(it, "album_shelf") }
+        val snapshot = initial.copy(layout = ExperienceLayout(mapOf(ExperiencePage.LIBRARY to occupied)))
+        val native = defaultPlayerExperienceComponents(false)
+        session.show(player, "player", native, false, snapshot.revision, playerAccess = nativeAccess)
+        val before = session.project(snapshot)
+        val composite = before.editableInstances.single { it.type == "play_controls" }
+        for (leaf in listOf(PlayerLeaf.Previous, PlayerLeaf.Play, PlayerLeaf.Next, PlayerLeaf.Favorite)) {
+            val target = checkNotNull(snapshot.layout.nativePlayerLeaf(leaf))
+            assertFalse(session.selectComponent(player, target.copy(parentId = "wrong"), snapshot))
+            assertTrue(session.selectComponent(player, target, snapshot))
+            assertEquals(target, session.selectedComponent.value)
+            val view = session.project(snapshot)
+            assertEquals("native_default", view.describe().getString("layoutMode"))
+            assertTrue(view.describe().getBoolean("nativeSelection"))
+            assertEquals(target, view.selectableInstance(target.id))
+        }
+        val view = session.project(snapshot)
+        assertFalse(view.displayedInstances.any { it.type in setOf("row", "column", "lyrics") })
+        val expandedLyrics = view.editableInstances.single { it.type == "lyrics" }
+        val hidden = inspectExperienceInstance(view.describe(), expandedLyrics.id).body.getJSONObject("instance")
+        assertFalse(hidden.getBoolean("visible"))
+        assertEquals("on_first_edit", hidden.getString("hiddenReason"))
+        val favorite = requireNotNull(session.selectedComponent.value)
+        val play = view.editableInstances.single { it.type == PlayerLeaf.Play.type }
+        val move = """{"op":"move","id":"${favorite.id}","parentId":"${play.parentId}","afterId":"${play.id}"}"""
+        val normal = JSONArray("[$move]")
+        val explicit = JSONArray("""[{"op":"expand","id":"${composite.id}"},$move]""")
+        val result = catalog.editLayout(snapshot.layout, player, view.baselineFor(normal), normal) as ExperienceEdit.Applied
+        assertEquals(result, catalog.editLayout(snapshot.layout, player, view.baselineFor(explicit), explicit))
+        assertEquals(
+            play.parentId,
+            result.layout.pages
+                .getValue(player)
+                .single { it.id == favorite.id }
+                .parentId,
+        )
+        assertEquals(occupied, result.layout.pages[ExperiencePage.LIBRARY])
+        assertNull(catalog.projectCustomPlayer(snapshot.layout))
+        session.clearSelection()
+        assertEquals(before.editableInstances, session.project(snapshot).editableInstances)
+        assertFalse(session.project(snapshot).describe().has("nativeSelection"))
+    }
+
+    @Test fun nativeLyricsViewKeepsItsRealVisibleNodesAndLimitsDirectSelectionToSupportedControls() {
+        val occupied = listOf("controls", "lyrics", "controls_1.play").map { ExperienceComponent(it, "album_shelf") }
+        val layout = ExperienceLayout(mapOf(ExperiencePage.LIBRARY to occupied))
+        val snapshot = initial.copy(layout = layout)
+        val stockLyrics = ExperiencePageDefaults(lyricsVisible = true).stock(player, layout)
+        session.show(player, "player", stockLyrics, false, snapshot.revision, playerAccess = nativeAccess)
+        val play = requireNotNull(layout.nativePlayerLeaf(PlayerLeaf.Play))
+        assertTrue(session.selectComponent(player, play, snapshot))
+        val view = session.project(snapshot)
+        assertTrue(view.displayedInstances.none { it.type == "row" || it.type == "column" })
+        assertEquals("lyrics_1", view.displayedInstances.single { it.type == "lyrics" }.id)
+        assertEquals("controls_1.play_1", view.selectableInstance(play.id)?.id)
+        for (leaf in listOf(PlayerLeaf.Title, PlayerLeaf.Timeline, PlayerLeaf.Queue, PlayerLeaf.Translation)) {
+            assertNull(layout.nativePlayerLeaf(leaf))
+            assertFalse(session.selectComponent(player, view.displayedInstances.single { it.type == leaf.type }, snapshot))
+        }
+        assertEquals(play, session.selectedComponent.value)
+        val lyricsOnly = layout.copy(pages = layout.pages + (ExperiencePage.SHELL to layout.shell.filterNot { it.type == "player_cover" }))
+        assertTrue(ExperiencePageDefaults().stock(player, lyricsOnly).any { it.type == "lyrics" })
+    }
+
+    @Test fun nativePlayerSelectionExpiresOnMediaPermissionVisitOrUnappliedRevisionChanges() {
+        val native = defaultPlayerExperienceComponents(false)
+        val favorite = checkNotNull(initial.layout.nativePlayerLeaf(PlayerLeaf.Favorite))
+
+        fun show(access: PlayerEditAccess) = session.show(player, "player", native, false, initial.revision, playerAccess = access)
+        show(nativeAccess)
+        val unselectedVisit = session.visit
+        show(nativeAccess.copy(songId = "another"))
+        assertEquals(unselectedVisit, session.visit)
+        show(nativeAccess)
+        for (newAccess in listOf(nativeAccess.copy(songId = "second"), nativeAccess.copy(mediaRevision = 2), nativeAccess.copy(account = 4), nativeAccess.copy(canFavorite = false), nativeAccess.copy(assistantEnabled = false))) {
+            show(nativeAccess)
+            assertTrue(session.selectComponent(player, favorite, initial))
+            val originalVisit = session.visit
+            assertFalse(session.playerCurrent(newAccess))
+            show(newAccess)
+            assertTrue(session.visit > originalVisit)
+            assertNull(session.selectedComponent.value)
+            assertFalse(session.project(initial).describe().has("nativeSelection"))
+            if (!newAccess.canFavorite || !newAccess.assistantEnabled) assertFalse(session.selectComponent(player, favorite, initial))
+        }
+        show(nativeAccess)
+        assertTrue(session.selectComponent(player, favorite, initial))
+        assertNull(session.reconcileSelection(initial.copy(revision = initial.revision + 1)))
+        assertFalse(session.selectComponent(player, favorite, initial.copy(readOnly = true)))
+        val explicit = initial.copy(layout = ExperienceLayout(mapOf(player to listOf(ExperienceComponent("legacy", "play_controls")))))
+        assertFalse(session.selectComponent(player, favorite, explicit))
+        assertNull(explicit.layout.nativePlayerLeaf(PlayerLeaf.Favorite))
+    }
 
     @Test
     fun groupReportsUseTheVisibleSurfaceRouteAndRevisionAndRetainTheResolvedStyle() {

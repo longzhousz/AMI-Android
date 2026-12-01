@@ -46,6 +46,7 @@ import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.experience.ExperiencePlayerProjection
 import com.longzhousz.ami.core.experience.PlayerLeaf
 import com.longzhousz.ami.core.experience.PlayerTransportTypes
+import com.longzhousz.ami.core.experience.nativePlayerLeaf
 import com.longzhousz.ami.core.experience.playerTransportTypes
 import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.playback.PlayMode
@@ -243,6 +244,7 @@ internal val PlayerColors =
                     position = displayedPosition,
                     modifier = Modifier.fillMaxWidth(),
                     playButtonModifier = playButtonModifier,
+                    onSelectNative = onSelectComponent.takeIf { customPlayer == null },
                     layout = layout,
                 )
             }
@@ -547,6 +549,7 @@ private fun PlayerControls(
     position: () -> Long,
     modifier: Modifier,
     playButtonModifier: Modifier,
+    onSelectNative: ((ExperienceComponent) -> Unit)?,
     layout: ExperienceLayout,
 ) {
     val types =
@@ -576,6 +579,7 @@ private fun PlayerControls(
             }
         }
     if (sections.isEmpty()) return
+    val selection: @Composable (String) -> Modifier = { type -> nativePlayerSelection(type, layout, actions, onSelectNative) }
 
     BoxWithConstraints(modifier) {
         val horizontal = if (maxWidth < 360.dp) 16.dp else 28.dp
@@ -585,7 +589,7 @@ private fun PlayerControls(
                 key(section) {
                     when (section) {
                         PlayerControlSection.Track -> {
-                            PlayerTrackHeader(song, actions, artworkProgress, thumbnail, track)
+                            PlayerTrackHeader(song, actions, artworkProgress, thumbnail, track, selection("player_favorite"))
                         }
 
                         PlayerControlSection.Timeline -> {
@@ -593,7 +597,7 @@ private fun PlayerControls(
                         }
 
                         PlayerControlSection.Transport -> {
-                            PlayerTransport(playback, actions, contentWidth, playButtonModifier, transport)
+                            PlayerTransport(playback, actions, contentWidth, playButtonModifier, transport, selection)
                         }
 
                         PlayerControlSection.Tools -> {
@@ -618,12 +622,38 @@ private fun PlayerControls(
 }
 
 @Composable
+private fun nativePlayerSelection(
+    type: String,
+    layout: ExperienceLayout,
+    actions: PlayerActions,
+    onSelect: ((ExperienceComponent) -> Unit)?,
+): Modifier {
+    if (onSelect == null || actions.external) return Modifier
+    val leaf =
+        when (type) {
+            PlayerLeaf.Favorite.shellControl -> PlayerLeaf.Favorite.takeIf { actions.canFavorite }
+            PlayerLeaf.Previous.shellControl -> PlayerLeaf.Previous.takeIf { actions.canPrevious }
+            PlayerLeaf.Play.shellControl -> PlayerLeaf.Play.takeIf { actions.canToggle }
+            PlayerLeaf.Next.shellControl -> PlayerLeaf.Next.takeIf { actions.canNext }
+            else -> null
+        } ?: return Modifier
+    val component = remember(layout, leaf) { layout.nativePlayerLeaf(leaf) } ?: return Modifier
+    return Modifier.selectExperienceComponent(
+        R.string.experience_player_select_component,
+        { onSelect(component) },
+        focusKey = "player:${component.id}",
+        hasControlFocus = true,
+    )
+}
+
+@Composable
 private fun PlayerTrackHeader(
     song: Song,
     actions: PlayerActions,
     artworkProgress: State<Float>?,
     thumbnail: Modifier?,
     types: List<String>,
+    favoriteModifier: Modifier,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 5.dp),
@@ -651,7 +681,7 @@ private fun PlayerTrackHeader(
                     }
 
                     "player_favorite" -> {
-                        PlayerFavorite(song, actions)
+                        PlayerFavorite(song, actions, favoriteModifier)
                     }
                 }
             }
@@ -715,6 +745,7 @@ private fun PlayerTransport(
     width: Dp,
     playButtonModifier: Modifier,
     types: List<String>,
+    selection: @Composable (String) -> Modifier,
 ) {
     val compact = width < 300.dp
     val skipSize = if (compact) 48.dp else 56.dp
@@ -732,7 +763,8 @@ private fun PlayerTransport(
     val buttons: @Composable () -> Unit = {
         types.forEach { type ->
             key(type) {
-                PlayerTransportControl(type, playback, actions, skipSize, playSize, if (type == "player_play") playButtonModifier else Modifier)
+                val modifier = if (type == "player_play") playButtonModifier else Modifier
+                PlayerTransportControl(type, playback, actions, skipSize, playSize, modifier.then(selection(type)))
             }
         }
     }

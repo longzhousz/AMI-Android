@@ -76,7 +76,9 @@ internal fun ExperienceLayoutEditor(
     var section by rememberSaveable {
         mutableStateOf(EditorSection.entries.firstOrNull { it.page != null && it.page == initialPage } ?: EditorSection.ENTRY)
     }
-    var preview by rememberSaveable { mutableStateOf(false) }
+    val directNativeSelection = initialPage == ExperiencePage.PLAYER && selected != null && initialPage !in state.layout.pages
+    var preview by rememberSaveable { mutableStateOf(directNativeSelection) }
+    val editVisit = runtime.presentedVisit
     var confirmClear by rememberSaveable { mutableStateOf(false) }
     val enabled = state.writable && !applying
     val layout = state.layout
@@ -106,7 +108,7 @@ internal fun ExperienceLayoutEditor(
             )
         }
         ExperienceNotice(notice)
-        key(section) {
+        key(section, editVisit, selected?.id) {
             val selectedIndex = projection?.editableInstances?.indexOfFirst { it.id == selected?.id } ?: -1
             val list = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex + 1)
             val drop = remember(state.revision, section) { mutableStateOf<EditorDrop?>(null) }
@@ -129,7 +131,7 @@ internal fun ExperienceLayoutEditor(
                             list,
                             drop,
                             enabled,
-                        ) { operation -> runtime.editLayoutInUi(page, JSONArray().put(operation), state.revision, preview) }
+                        ) { operation -> runtime.editLayoutInUi(page, JSONArray().put(operation), state.revision, preview, expectedVisit = editVisit) }
                     }
                     editorControls(layout, section, enabled, editShell)
                 }

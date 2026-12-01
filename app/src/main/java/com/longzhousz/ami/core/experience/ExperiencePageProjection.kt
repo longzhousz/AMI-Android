@@ -11,17 +11,55 @@ internal class ExperiencePageProjection(
     stock: List<ExperienceComponent>,
     private val stockOnly: Boolean,
     private val favoriteSource: String? = null,
+    val virtualSelectionId: String? = null,
 ) {
+    private val stockNodes = if (page == ExperiencePage.PLAYER && page !in layout.pages) layout.playerStockIds(stock) else stock
     private val custom = layout.pages[page]?.takeUnless { stockOnly }
+    private val controls = stockNodes.firstOrNull { it.type == "play_controls" }
+    private val nativeDraft =
+        if (virtualSelectionId != null && page == ExperiencePage.PLAYER && custom == null && !stockOnly && controls != null) {
+            val expand = JSONArray().put(JSONObject().put("op", "expand").put("id", controls.id))
+            (catalog.editLayout(layout, page, stockNodes, expand) as? ExperienceEdit.Applied)?.layout
+        } else {
+            null
+        }
     private val customPlayer = if (page == ExperiencePage.PLAYER && !stockOnly) catalog.projectCustomPlayer(layout) else null
     val editable = page.editable && !stockOnly
-    val displayedInstances = customPlayer?.instances?.map { it.component } ?: catalog.visibleTree(page, custom ?: stock, ::visible)
     val editableInstances =
         when {
             !editable -> emptyList()
             custom != null -> custom
-            else -> stock.filter { catalog.isRenderable(page, it) }
+            nativeDraft != null -> nativeDraft.pages.getValue(page)
+            else -> stockNodes.filter { catalog.isRenderable(page, it) }
         }
+
+    val displayedInstances =
+        when {
+            customPlayer != null -> {
+                customPlayer.instances.map { it.component }
+            }
+
+            nativeDraft != null -> {
+                val nativeLeaves =
+                    editableInstances.filter { component ->
+                        PlayerLeaf.of(component.type) != null && layout.showsPlayerLeaf(component) &&
+                            (component.type != PlayerLeaf.LyricsJump.type || (layout.hasControl("player_lyrics") && layout.hasControl("player_cover")))
+                    }
+                stockNodes.filter(::visible).flatMap { if (it == controls) nativeLeaves else listOf(it) }
+            }
+
+            else -> {
+                catalog.visibleTree(page, custom ?: stockNodes, ::visible)
+            }
+        }
+
+    /** Explicit expansion still starts from the original composite, including its validation and error indices. */
+    fun baselineFor(operations: JSONArray): List<ExperienceComponent> {
+        if (nativeDraft != null && (0 until operations.length()).any { operations.optJSONObject(it)?.let { op -> op.opt("op") == "expand" && op.opt("id") == controls?.id } == true }) {
+            return stockNodes
+        }
+        return editableInstances
+    }
 
     fun selectableInstance(id: String): ExperienceComponent? = displayedInstances.firstOrNull { it.id == id && it in editableInstances && catalog.isRenderable(page, it) }
 
@@ -38,7 +76,8 @@ internal class ExperiencePageProjection(
                 } else {
                     "native_default"
                 },
-            ).put("firstEditShowsCustom", editable && custom == null)
+            ).apply { if (nativeDraft != null) put("nativeSelection", true) }
+            .put("firstEditShowsCustom", editable && custom == null)
             .put("fixedControls", JSONArray(fixedControls()))
             .put("shell", JSONArray(layout.shell.map(ExperienceComponent::toJson)))
             .put("sources", catalog.describeSourceVisibility(layout))
@@ -68,6 +107,7 @@ internal class ExperiencePageProjection(
             !layout.showsPageContent(page) -> "page_hidden"
             component.contentSource?.let(layout::showsSource) == false -> "source_hidden"
             !showsFavoriteSlot(component, favoriteSource) -> "different_source"
+            nativeDraft != null && (component.isGroup || (component.type == "lyrics" && component !in stockNodes)) -> "on_first_edit"
             component.isGroup -> "empty_or_hidden_group"
             else -> "control_or_parent_hidden"
         }

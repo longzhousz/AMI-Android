@@ -40,6 +40,8 @@
 - `add` 省略父组时放在根。`move` 省略父组时在原父组内排序，显式 `parentId: "$root"` 可移回根。`index`、`beforeId`、`afterId` 最多一个，均对应目标父组的直接子项。指定父组并省略锚点时追加。移动组保留子树；移除组移除其子树；带子项的组只能直接替换为组。
 - `row` 在宽度不足时换行，`column` 纵向布局。两者支持 `gap`、`align`、`surface`。空组、被隐藏祖先的成员保留在 `editableInstances`，用户可添加成员或恢复权限后再次看到。未知组件保存属性与绑定，在可显示位置作为不可用项呈现。
 - `{"op":"expand","id":"controls"}` 将播放器复合实例展开为确定的子项，保留该实例 ID 作为外层纵向组，原绑定和外壳显隐继续生效。对页使用单条 `reset_page` 恢复默认，或在播放器使用单条 `player_sample` 和 `name=commute|lyrics_first` 载入样例。两者沿用预览、保存和一步撤销。
+- 默认播放器通过 `ExperienceLayout.nativePlayerLeaf` 为喜欢、上一首、播放或暂停、下一首返回实际展开时使用的实例 ID。选中只设置会话的 `selectedInstanceId`。`inspect_page` 保持 `layoutMode=native_default` 并返回 `nativeSelection=true`。`instances` 描述当前可见项，`editableInstances` 提供编辑树，首次展开才出现的组与歌词区标记为 `visible=false`、`hiddenReason=on_first_edit`。
+- 首次移动虚拟目标时，手动编辑与 `edit_layout` 在同一批中展开并修改。预览成功只增加一次修订，整批失败保留原生布局，取消预览或一步撤销可恢复原状。只有显式保存才写入体验文件。离开页面、切歌、账号或操作权限变化时清除现场选择。提交时复核访问轮次与布局修订，旧目标须重新选中。
 - 可定位的操作错误回传从 0 开始的 `operationIndex` 和已知的 `instanceId`。`invalid_placement` 对已识别类型给出 `validAreas`；当前页支持且仅允许根级时还给出 `validParentIds`。无效父组、跨父组锚点、自身后代、超过深度和替换非空组分别返回 `invalid_parent`、`invalid_anchor`、`layout_cycle`、`layout_depth`、`group_not_empty`。批内候选出错时整组丢弃。
 
 ## 4. 错误矩阵

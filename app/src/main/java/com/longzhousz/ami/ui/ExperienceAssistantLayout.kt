@@ -9,10 +9,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.ExperienceChatState
+import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayoutState
 import com.longzhousz.ami.core.experience.ExperiencePage
@@ -25,11 +27,17 @@ internal fun AssistantLayoutHeader(
     maxHeight: Dp,
     onEdit: () -> Unit,
     onUndo: () -> Unit,
+    selectedControl: String? = null,
     title: @Composable () -> Unit,
 ) {
-    if (components.isEmpty()) return
+    if (components.isEmpty() && selectedControl == null) return
     val children = remember(components) { components.groupBy(ExperienceComponent::parentId) }
     Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).verticalScroll(rememberScrollState())) {
+        if (selectedControl != null) {
+            TextButton(onEdit, Modifier.heightIn(min = 48.dp).testTag("experience-adjust-selected"), enabled = state.writable) {
+                Text(stringResource(R.string.experience_adjust_selected_control, selectedControl))
+            }
+        }
         AssistantGroupChildren(null, children) { node ->
             when (node.type) {
                 "assistant_title" -> title()
@@ -91,12 +99,24 @@ internal fun ColumnScope.AssistantConversationLayout(
 ) {
     val runtime = model.experienceRuntime
     val components = remember(layout) { runtime.editorPage(ExperiencePage.ASSISTANT, layout).displayedInstances }
+    val nativeControl =
+        if (selected != null && runtime.presentedPage == ExperiencePage.PLAYER && ExperiencePage.PLAYER !in layout.layout.pages) {
+            when (selected.type) {
+                "favorite_toggle" -> stringResource(R.string.experience_favorite_control)
+                "play_pause" -> stringResource(R.string.player_play)
+                "previous_track" -> stringResource(R.string.player_previous)
+                "next_track" -> stringResource(R.string.player_next)
+                else -> null
+            }
+        } else {
+            null
+        }
     // Reserve the composer's height before allocating space to optional tools and conversation history.
     Column(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
         CompositionLocalProvider(
             LocalExperienceGroupReport provides { id, lines, gap -> runtime.reportGroupLayout(ExperiencePage.ASSISTANT, layout.revision, id, lines, gap) },
         ) {
-            AssistantLayoutHeader(layout, components, optionalHeaderHeight, onEdit, { onManage("undo", null) }) {
+            AssistantLayoutHeader(layout, components, optionalHeaderHeight, onEdit, { onManage("undo", null) }, nativeControl) {
                 AssistantTitle(false, false, selected)
             }
         }

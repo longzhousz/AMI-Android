@@ -318,7 +318,7 @@ fun AmiApp(
         ) = model.experienceRuntime.onButton(page, component) { model.showMessage(resources.getString(experienceStatus(it))) }
 
         fun selectForAssistant(page: ExperiencePage): ((ExperienceComponent) -> Unit)? {
-            if (!assistantEnabled) return null
+            if (!assistantEnabled || !experience.writable) return null
             return { component ->
                 if (model.experienceRuntime.selectComponent(page, component)) {
                     assistantFocus.pending = false
