@@ -73,8 +73,10 @@ class ExperienceOfficialPageTest {
                     model.experienceChat.send("查找 Same")
                     val message =
                         withTimeout(10_000) {
-                            model.experienceChat.state.first { !it.running && it.messages.any { row -> row.searchResults != null } }
-                                .messages.single { it.searchResults != null }
+                            model.experienceChat.state
+                                .first { !it.running && it.messages.any { row -> row.searchResults != null } }
+                                .messages
+                                .single { it.searchResults != null }
                         }
                     val batch = checkNotNull(message.searchResults)
                     assertEquals("online_search_results", message.code)
