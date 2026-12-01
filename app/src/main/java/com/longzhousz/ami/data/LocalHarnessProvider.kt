@@ -42,6 +42,7 @@ internal fun localHarnessProvider(
             HarnessOperation(MusicOperations.Search, available = available, handler = provider::search),
             HarnessOperation(MusicOperations.PreparePlay, available = available) { _, selection -> provider.preparePlay(selection) },
         ),
+        recheckMusicAvailabilityOnCommit = false,
         canReference = { _, targets -> provider.canReference(targets) },
     )
 }
@@ -123,11 +124,11 @@ private class LocalMusicOperations(
         selected: Song,
     ): HarnessResult<Unit> {
         val songs = repository.library.value.songsById
-        val access = LocalMediaAccess(repository.context)
+        val hasGrant = LocalMediaAccess(repository.context).submissionGrantCheck()
         val authorized =
             queue.filter { song ->
                 val current = songs[song.id]
-                current != null && current.uri == song.uri && current.sourceUri == song.sourceUri && access.hasCurrentGrants(current)
+                current != null && current.uri == song.uri && current.sourceUri == song.sourceUri && hasGrant(current)
             }
         val index = authorized.indexOfFirst { it.id == selected.id }
         if (index == -1) return HarnessResult.Failed("local_access_unavailable")
@@ -138,13 +139,13 @@ private class LocalMusicOperations(
 internal class LocalMediaAccess(
     private val context: Context,
 ) {
-    private val readableTrees = mutableMapOf<String, Boolean>()
+    private val preparationGrants = mutableMapOf<String, Boolean>()
 
     fun canRead(rawUri: String): Boolean {
         val uri = Uri.parse(rawUri)
         return when (uri.scheme) {
             ContentResolver.SCHEME_FILE -> uri.path?.let { File(it).canRead() } == true
-            ContentResolver.SCHEME_CONTENT -> readableTrees.getOrPut(tree(rawUri, uri)) { hasCurrentGrant(rawUri) }
+            ContentResolver.SCHEME_CONTENT -> checkContentGrant(rawUri, uri, preparationGrants)
             else -> false
         }
     }
@@ -158,29 +159,47 @@ internal class LocalMediaAccess(
             false
         }
 
-    fun hasCurrentGrants(song: Song): Boolean = !song.isCloudSong() && hasCurrentGrant(song.sourceUri) && (song.uri == song.sourceUri || hasCurrentGrant(song.uri))
+    fun hasCurrentGrants(song: Song): Boolean = hasGrants(song, grants = null)
 
-    fun hasCurrentGrant(rawUri: String): Boolean {
+    fun hasCurrentGrant(rawUri: String): Boolean = hasGrant(rawUri, grants = null)
+
+    /** Create one fresh check for the prepared queue, including denied targets. */
+    fun submissionGrantCheck(): (Song) -> Boolean {
+        val grants = mutableMapOf<String, Boolean>()
+        return { song -> hasGrants(song, grants) }
+    }
+
+    private fun hasGrants(
+        song: Song,
+        grants: MutableMap<String, Boolean>?,
+    ): Boolean =
+        !song.isCloudSong() &&
+            hasGrant(song.sourceUri, grants) &&
+            (song.uri == song.sourceUri || hasGrant(song.uri, grants))
+
+    private fun hasGrant(
+        rawUri: String,
+        grants: MutableMap<String, Boolean>?,
+    ): Boolean {
         val uri = Uri.parse(rawUri)
         return when (uri.scheme) {
-            ContentResolver.SCHEME_FILE -> {
-                true
-            }
-
             // File readability was checked off Main during preparation.
-            ContentResolver.SCHEME_CONTENT -> {
-                context.checkUriPermission(Uri.parse(tree(rawUri, uri)), Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
-                    PackageManager.PERMISSION_GRANTED
-            }
+            ContentResolver.SCHEME_FILE -> true
 
-            else -> {
-                false
-            }
+            ContentResolver.SCHEME_CONTENT -> checkContentGrant(rawUri, uri, grants)
+
+            else -> false
         }
     }
 
-    private fun tree(
+    private fun checkContentGrant(
         rawUri: String,
         uri: Uri,
-    ): String = if (DocumentsContract.isTreeUri(uri)) rawUri.substringBefore("/document/") else rawUri
+        grants: MutableMap<String, Boolean>?,
+    ): Boolean {
+        val target = if (DocumentsContract.isTreeUri(uri)) rawUri.substringBefore("/document/") else rawUri
+        return grants?.getOrPut(target) { hasReadPermission(target) } ?: hasReadPermission(target)
+    }
+
+    private fun hasReadPermission(target: String): Boolean = context.checkUriPermission(Uri.parse(target), Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
 }

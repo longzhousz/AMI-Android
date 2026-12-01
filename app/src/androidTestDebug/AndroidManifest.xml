@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <provider
+            android:name="com.longzhousz.ami.data.LocalPlaybackFixtureProvider"
+            android:authorities="com.longzhousz.ami.test.local-playback-fixture"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:readPermission="com.longzhousz.ami.test.permission.READ_LOCAL_PLAYBACK_FIXTURE" />
+    </application>
+</manifest>

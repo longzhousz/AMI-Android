@@ -109,6 +109,13 @@ class LocalPlaylistStoreTest {
                         .map { it.song?.id },
                 )
                 assertNull(store.preparePlayback(id, version.id))
+                val remaining = requireNotNull(store.preparePlayback(id, raw.id))
+                assertTrue(
+                    store.submitPlayback(remaining) { queue, index ->
+                        assertEquals(listOf(raw.id), queue.map { it.id })
+                        assertEquals(0, index)
+                    },
+                )
                 store.apply(PlaylistChange.Remove(id, version.id))
                 val deleted = store.apply(PlaylistChange.Delete(id))
                 assertEquals(0, deleted.count)

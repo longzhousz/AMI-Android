@@ -77,6 +77,8 @@ internal data class HarnessProvider(
     val id: String,
     val label: String,
     val operations: List<HarnessOperation<*, *>>,
+    // A provider can validate the prepared queue's availability inside its commit.
+    internal val recheckMusicAvailabilityOnCommit: Boolean = true,
     internal val canReference: (HarnessContext, List<HarnessObject>) -> Boolean = { _, _ -> true },
 )
 
@@ -228,7 +230,7 @@ internal class HarnessKernel(
         prepared: PreparedMusic,
     ): HarnessResult<Unit> {
         val operation = resolve(providerId, MusicOperations.PreparePlay) ?: return HarnessResult.Failed(HarnessFailure.UNKNOWN_CAPABILITY)
-        access(context, providerId, operation)?.let { return it }
+        access(context, providerId, operation, checkAvailability = providers.getValue(providerId).recheckMusicAvailabilityOnCommit)?.let { return it }
         return prepared.submit(this, providerId, context)
     }
 
@@ -290,9 +292,10 @@ internal class HarnessKernel(
         context: HarnessContext,
         providerId: String,
         operation: HarnessOperation<*, *>,
+        checkAvailability: Boolean = true,
     ): HarnessResult.Failed? {
         authorize(context, providerId, operation)?.let { return it }
-        return if (operation.available(context)) null else HarnessResult.Failed(HarnessFailure.UNAVAILABLE)
+        return if (!checkAvailability || operation.available(context)) null else HarnessResult.Failed(HarnessFailure.UNAVAILABLE)
     }
 
     private fun authorize(

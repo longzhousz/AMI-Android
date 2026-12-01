@@ -176,8 +176,7 @@ internal class LocalPlaylistStore(
         submit: (List<Song>, Int) -> Unit,
     ): Boolean =
         withContext(Dispatchers.Main.immediate) {
-            val access = LocalMediaAccess(context)
-            val songs = playback.songs.filter(access::hasCurrentGrants)
+            val songs = playback.songs.filter(LocalMediaAccess(context).submissionGrantCheck())
             val index = songs.indexOfFirst { it.id == playback.selectedId }
             if (index < 0) return@withContext false
             submit(songs, index)
