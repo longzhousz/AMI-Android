@@ -289,7 +289,7 @@ class ExperienceChatHolderTest {
             val sessions = MutableStateFlow(81L)
             val entered = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
-            val results = ExperienceTrackResults("session-batch", listOf(ExperienceTrackRow("合成曲", "合成歌手", "合成专辑", true)))
+            val results = ExperienceTrackResults("session-batch", listOf(ExperienceTrackRow("合成曲", "合成歌手", "合成专辑", false, canOpenInProvider = true)))
             var searches = 0
             val host =
                 object : TestHost({ name, _, _ ->
@@ -316,15 +316,17 @@ class ExperienceChatHolderTest {
                 val holder = ExperienceChatHolder(scope, model, { "fixture-key" }, host)
                 holder.send("搜一下合成曲")
                 holder.awaitIdle()
-                assertEquals(
-                    results,
+                val displayed =
                     holder.state.value.messages
                         .last()
-                        .searchResults,
-                )
+                assertEquals(results, displayed.searchResults)
+                assertTrue(holder.canOpenResultPage(displayed.id, results.id, 1))
+                assertFalse(holder.canOpenResultPage(displayed.id, results.id, 2))
+                assertFalse(holder.canOpenResultPage(displayed.id, "another-batch", 1))
                 holder.send("再搜一组")
                 withTimeout(5_000) { entered.await() }
                 sessions.value = 82L
+                assertFalse(holder.canOpenResultPage(displayed.id, results.id, 1))
                 withTimeout(5_000) { holder.state.first { state -> state.messages.none { it.searchResults != null } } }
                 release.complete(Unit)
                 holder.awaitIdle()
@@ -341,6 +343,35 @@ class ExperienceChatHolderTest {
             } finally {
                 scope.cancel()
             }
+        }
+
+    @Test
+    fun repeatedTextsGetDistinctStableIdsAcrossBatchesAndHistoryTrimming() =
+        runBlocking {
+            val client = ScriptedClient(*Array(26) { ExperienceChatReply("同样的说明") })
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, TestHost())
+            repeat(25) {
+                holder.send("同样的问题")
+                holder.awaitIdle()
+            }
+            val before = holder.state.value.messages
+            assertEquals(24 * 3, before.size)
+            assertEquals(
+                24,
+                before
+                    .filter { it.kind == ExperienceChatMessageKind.ASSISTANT_DETAIL }
+                    .map { it.id }
+                    .toSet()
+                    .size,
+            )
+            assertEquals(before.size, before.map { it.id }.toSet().size)
+
+            holder.send("同样的问题")
+            holder.awaitIdle()
+            val after = holder.state.value.messages
+            assertEquals(before.drop(3), after.dropLast(3))
+            assertEquals(before.takeLast(3).map { it.copy(id = 0) }, after.takeLast(3).map { it.copy(id = 0) })
+            assertTrue(after.takeLast(3).all { it.id > before.last().id })
         }
 
     @Test
@@ -468,7 +499,8 @@ class ExperienceChatHolderTest {
                     ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT_DETAIL, "Which position would you like?"),
                 ),
                 holder.state.value.messages
-                    .takeLast(2),
+                    .takeLast(2)
+                    .map { it.copy(id = 0) },
             )
         }
 
@@ -553,7 +585,8 @@ class ExperienceChatHolderTest {
                     ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT_DETAIL, "The layout details are ready."),
                 ),
                 holder.state.value.messages
-                    .drop(1),
+                    .drop(1)
+                    .map { it.copy(id = 0) },
             )
             val firstResults = client.requests[1].takeLast(3)
             assertEquals(listOf("read", "write", "write"), firstResults.map { it.getString("tool_call_id") })
@@ -618,7 +651,8 @@ class ExperienceChatHolderTest {
                     ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT_DETAIL, claim),
                 ),
                 holder.state.value.messages
-                    .drop(1),
+                    .drop(1)
+                    .map { it.copy(id = 0) },
             )
             assertTrue(holder.receiptCodes().isEmpty())
 
@@ -652,7 +686,8 @@ class ExperienceChatHolderTest {
                     ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT_DETAIL, claim),
                 ),
                 holder.state.value.messages
-                    .drop(1),
+                    .drop(1)
+                    .map { it.copy(id = 0) },
             )
         }
 
@@ -680,7 +715,8 @@ class ExperienceChatHolderTest {
                         ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT_DETAIL, claim),
                     ),
                     holder.state.value.messages
-                        .drop(1),
+                        .drop(1)
+                        .map { it.copy(id = 0) },
                 )
             }
         }
@@ -725,7 +761,8 @@ class ExperienceChatHolderTest {
                     ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT_DETAIL, claim),
                 ),
                 holder.state.value.messages
-                    .drop(1),
+                    .drop(1)
+                    .map { it.copy(id = 0) },
             )
         }
 
@@ -780,7 +817,8 @@ class ExperienceChatHolderTest {
                     ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT_DETAIL, claim),
                 ),
                 holder.state.value.messages
-                    .takeLast(2),
+                    .takeLast(2)
+                    .map { it.copy(id = 0) },
             )
 
             failWrite = false
@@ -802,7 +840,8 @@ class ExperienceChatHolderTest {
                     ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT, claim),
                 ),
                 holder.state.value.messages
-                    .takeLast(2),
+                    .takeLast(2)
+                    .map { it.copy(id = 0) },
             )
         }
 
@@ -832,7 +871,13 @@ class ExperienceChatHolderTest {
 
             assertTrue(released.isCompleted)
             assertEquals(
-                listOf(ExperienceChatMessageKind.USER),
+                "chat_cancelled",
+                holder.state.value.messages
+                    .last()
+                    .code,
+            )
+            assertEquals(
+                listOf(ExperienceChatMessageKind.USER, ExperienceChatMessageKind.STATUS),
                 holder.state.value.messages
                     .map { it.kind },
             )
@@ -845,7 +890,8 @@ class ExperienceChatHolderTest {
                     ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT_DETAIL, "Hello again."),
                 ),
                 holder.state.value.messages
-                    .takeLast(2),
+                    .takeLast(2)
+                    .map { it.copy(id = 0) },
             )
         }
 

@@ -134,7 +134,7 @@ internal fun Modifier.observeLibraryScroll(toolbar: LibraryScrollToolbarState): 
     }
 
 @Composable
-private fun rememberTouchExplorationEnabled(): State<Boolean> {
+internal fun rememberTouchExplorationEnabled(): State<Boolean> {
     val manager = LocalContext.current.getSystemService(AccessibilityManager::class.java)
     val enabled = remember(manager) { mutableStateOf(manager?.isTouchExplorationEnabled == true) }
     DisposableEffect(manager) {

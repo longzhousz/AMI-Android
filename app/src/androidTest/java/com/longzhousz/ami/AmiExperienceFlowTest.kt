@@ -3,10 +3,13 @@ package com.longzhousz.ami
 import android.net.Uri
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -24,6 +27,8 @@ import com.longzhousz.ami.playback.PlayMode
 import com.longzhousz.ami.ui.AmiApp
 import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.AssistantHistory
+import com.longzhousz.ami.ui.AssistantReadingState
+import com.longzhousz.ami.ui.rememberAssistantReadingState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -38,6 +43,7 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 @RunWith(AndroidJUnit4::class)
 class AmiExperienceFlowTest {
@@ -54,7 +60,7 @@ class AmiExperienceFlowTest {
                     ExperienceTrackRow("晴天", "合成艺人丙", "现场专辑丙", true),
                 ),
             )
-        val chat = ExperienceChatState(listOf(ExperienceChatMessage(ExperienceChatMessageKind.SEARCH_RESULTS, "", searchResults = results)))
+        val chat = ExperienceChatState(listOf(ExperienceChatMessage(ExperienceChatMessageKind.SEARCH_RESULTS, "", searchResults = results, id = 1)))
         compose.setContent {
             AmiTheme("light") {
                 Surface { AssistantHistory(chat, Modifier.fillMaxSize()) }
@@ -82,16 +88,65 @@ class AmiExperienceFlowTest {
                 listOf("合成艺人甲", "合成艺人乙").map { ExperienceTrackRow("同名歌曲", it, "", available = false, canOpenInProvider = true) },
                 "QQ 音乐",
             )
-        val chat = ExperienceChatState(listOf(ExperienceChatMessage(ExperienceChatMessageKind.SEARCH_RESULTS, "", searchResults = results)))
-        val selections = mutableListOf<Pair<String, Int>>()
+        val chat = ExperienceChatState(listOf(ExperienceChatMessage(ExperienceChatMessageKind.SEARCH_RESULTS, "", searchResults = results, id = 7)))
+        val selections = mutableListOf<Triple<Long, String, Int>>()
         compose.setContent {
             AmiTheme("light") {
-                Surface { AssistantHistory(chat, Modifier.fillMaxSize()) { batch, number -> selections += batch to number } }
+                Surface { AssistantHistory(chat, Modifier.fillMaxSize()) { id, batch, number -> selections += Triple(id, batch, number) } }
             }
         }
         compose.onNodeWithTag("experience-search-result-2").assertTextContains("合成艺人乙")
         compose.onNodeWithTag("experience-open-result-2", useUnmergedTree = true).assertHasClickAction().performClick()
-        compose.runOnIdle { assertEquals(listOf("qq-batch" to 2), selections) }
+        compose.runOnIdle { assertEquals(listOf(Triple(7L, "qq-batch", 2)), selections) }
+    }
+
+    @Test
+    fun repeatedRepliesKeepTheReadingAnchorThroughAppendPanelReopenAndRestore() {
+        val messages = (1L..30L).map { ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT, "合成回复 $it", id = it) }
+        val chat = mutableStateOf(ExperienceChatState(messages))
+        val shown = mutableStateOf(true)
+        val restoration = StateRestorationTester(compose)
+        lateinit var reading: AssistantReadingState
+        restoration.setContent {
+            val state = rememberAssistantReadingState("fixture-session")
+            SideEffect { reading = state }
+            if (shown.value) {
+                AmiTheme("light") { Surface { AssistantHistory(chat.value, Modifier.fillMaxSize(), state) } }
+            }
+        }
+        compose.onNodeWithTag("experience-message-30").assertIsDisplayed()
+        compose.runOnIdle {
+            chat.value = chat.value.copy(messages = chat.value.messages + messages.last().copy(id = 31))
+        }
+        compose.onNodeWithTag("experience-message-31").assertIsDisplayed()
+
+        val history = compose.onNodeWithTag("experience-history")
+        history.performScrollToIndex(8)
+        history.performTouchInput { swipeUp(startY = height * .60f, endY = height * .53f, durationMillis = 600) }
+        val anchor = compose.runOnIdle { reading.position }
+        check(!anchor.atEnd)
+        repeat(2) { index ->
+            compose.runOnIdle {
+                chat.value = chat.value.copy(messages = chat.value.messages + messages.last().copy(id = (32L + index)))
+            }
+            compose.onNodeWithText("查看新消息").assertIsDisplayed()
+            compose.runOnIdle {
+                assertEquals(anchor.messageId, reading.position.messageId)
+                assertTrue(abs(anchor.offset - reading.position.offset) <= 1)
+            }
+        }
+        compose.runOnIdle { shown.value = false }
+        history.assertDoesNotExist()
+        compose.runOnIdle { shown.value = true }
+        history.assertIsDisplayed()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.runOnIdle {
+            assertEquals(anchor.messageId, reading.position.messageId)
+            assertTrue(abs(anchor.offset - reading.position.offset) <= 1)
+        }
+        compose.onNodeWithText("查看新消息").performClick()
+        compose.onNodeWithTag("experience-message-33").assertIsDisplayed()
+        compose.onNodeWithText("查看新消息").assertDoesNotExist()
     }
 
     @Test

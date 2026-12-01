@@ -6,9 +6,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,6 +27,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +72,7 @@ import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayoutState
 import com.longzhousz.ami.core.experience.ExperienceLimits
 import com.longzhousz.ami.data.ExperienceChatCode
+import kotlinx.coroutines.flow.filterNotNull
 
 internal val ExperienceLayoutState.writable: Boolean get() = ready && !readOnly
 
@@ -109,6 +110,7 @@ internal fun ExperienceEntry(
 @Composable
 internal fun ExperienceAssistantPanel(
     model: AmiViewModel,
+    reading: AssistantReadingState,
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -227,7 +229,7 @@ internal fun ExperienceAssistantPanel(
                             // Give the composer room first when the keyboard shrinks the panel.
                             Column(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                                 AssistantTitle(manage, editing, selected)
-                                AssistantHistory(chat, Modifier.weight(1f), model::openResultPage)
+                                AssistantHistory(chat, Modifier.weight(1f), reading, model::openResultPage)
                                 ExperienceNotice(panelNotice)
                                 if (layout.hasUnsavedChanges) {
                                     PendingExperienceLayout(layout, !management.running, manageLayout) {
@@ -236,6 +238,7 @@ internal fun ExperienceAssistantPanel(
                                 }
                             }
                             AssistantComposer(chat.running, hasKey, compact, input, { input = it }, {
+                                if (chat.confirmationLabel == null) reading.followLatest()
                                 model.experienceChat.send(input)
                                 input = ""
                             }, model.experienceChat::cancel, onOpenSettings)
@@ -270,10 +273,12 @@ private fun AssistantConfirmationDialog(
     val dismiss = { onFinish(false) }
     GlassAlertDialog(
         dismiss,
-        title = { Text("确认操作") },
-        text = { Text(label) },
-        confirmButton = { TextButton({ onFinish(true) }, enabled = !running) { Text("确认") } },
-        dismissButton = { TextButton(dismiss) { Text("取消") } },
+        title = { Text(stringResource(R.string.experience_confirm_action)) },
+        text = { Text(label, Modifier.verticalScroll(rememberScrollState())) },
+        confirmButton = {
+            TextButton({ onFinish(true) }, Modifier.heightIn(min = 48.dp), enabled = !running) { Text(stringResource(R.string.experience_confirm)) }
+        },
+        dismissButton = { TextButton(dismiss, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.common_cancel)) } },
     )
 }
 
@@ -353,34 +358,137 @@ internal fun selectedComponentLabel(component: ExperienceComponent): String =
 internal fun AssistantHistory(
     chat: ExperienceChatState,
     modifier: Modifier,
-    onOpenResult: (String, Int) -> Unit = { _, _ -> },
+    reading: AssistantReadingState = remember { AssistantReadingState() },
+    onOpenResult: (Long, String, Int) -> Unit = { _, _, _ -> },
 ) {
-    val list = rememberLazyListState()
-    LaunchedEffect(chat.messages.lastOrNull()) {
-        if (chat.messages.isNotEmpty()) list.requestScrollToItem(chat.messages.lastIndex)
+    val messages = chat.messages
+    val currentMessages by rememberUpdatedState(messages)
+    val latestId = messages.lastOrNull()?.id ?: 0L
+    val list = rememberAssistantHistoryList(messages, latestId, reading)
+    val showNewMessages by remember(reading, list, latestId) {
+        derivedStateOf { latestId > reading.position.latestReadId && list.canScrollForward }
     }
-    LazyColumn(
-        modifier.fillMaxWidth(),
-        state = list,
-        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        itemsIndexed(chat.messages) { index, message ->
-            AssistantMessage(message, onOpenResult) { list.requestScrollToItem(index) }
+    val visibleStatus = assistantHistoryStatus(messages, announce = !chat.running && !showNewMessages)
+    val label = stringResource(R.string.experience_new_messages)
+    Column(modifier.fillMaxWidth()) {
+        LazyColumn(
+            Modifier.fillMaxWidth().weight(1f).testTag("experience-history").semantics {
+                // Announce the latest settled status at the list level. Recycled rows keep only their own reading role.
+                if (visibleStatus != null) {
+                    liveRegion = LiveRegionMode.Polite
+                    stateDescription = visibleStatus
+                }
+            },
+            state = list,
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(messages, key = { it.id }, contentType = { it.kind }) { message ->
+                Box(Modifier.fillMaxWidth().testTag("experience-message-${message.id}")) {
+                    AssistantMessage(message, message.id in reading.expandedDetails, onOpenResult) {
+                        val index = currentMessages.indexOfFirst { it.id == message.id }
+                        if (index >= 0 && reading.toggleDetail(message.id) && !list.isScrollInProgress) list.requestScrollToItem(index)
+                    }
+                }
+            }
+            // An end marker also reaches the bottom of a reply taller than the viewport.
+            if (messages.isNotEmpty()) item(key = "$ASSISTANT_END_KEY$latestId") { Spacer(Modifier.height(1.dp)) }
+        }
+        if (showNewMessages) {
+            TextButton(
+                reading::followLatest,
+                Modifier.align(Alignment.End).heightIn(min = 48.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            ) {
+                Text(label)
+            }
         }
     }
 }
 
+private const val ASSISTANT_END_KEY = "assistant-end-"
+
+@Composable
+private fun rememberAssistantHistoryList(
+    messages: List<ExperienceChatMessage>,
+    latestId: Long,
+    reading: AssistantReadingState,
+): LazyListState {
+    val touchExploration by rememberTouchExplorationEnabled()
+    val followRequest = reading.followRequest
+    // Keep the viewport that existed before the incoming batch was laid out.
+    val previousPosition = remember(reading, messages, followRequest) { Snapshot.withoutReadObservation { reading.position } }
+    val list =
+        remember(reading) {
+            val initial = previousPosition.scrollTarget(messages, restore = true, follow = previousPosition.atEnd && !touchExploration)
+            LazyListState(initial?.index ?: 0, initial?.offset ?: 0)
+        }
+    LaunchedEffect(reading, messages, followRequest) {
+        reading.keepExistingDetails(messages)
+        val explicitFollow = reading.consumeFollowRequest(followRequest)
+        if (!explicitFollow && list.isScrollInProgress) return@LaunchedEffect
+        val follow = explicitFollow || (!touchExploration && previousPosition.atEnd && latestId > previousPosition.latestReadId)
+        previousPosition.scrollTarget(messages, restore = false, follow = follow)?.let { list.requestScrollToItem(it.index, it.offset) }
+    }
+    RecordAssistantViewport(list, reading)
+    return list
+}
+
+@Composable
+private fun assistantHistoryStatus(
+    messages: List<ExperienceChatMessage>,
+    announce: Boolean,
+): String? {
+    if (!announce) return null
+    val code =
+        remember(messages) {
+            messages
+                .asReversed()
+                .takeWhile { it.kind != ExperienceChatMessageKind.USER }
+                .firstOrNull { it.kind == ExperienceChatMessageKind.RECEIPT || it.kind == ExperienceChatMessageKind.STATUS }
+                ?.code
+        }
+    return code?.let { stringResource(experienceStatus(it)) }
+}
+
+@Composable
+private fun RecordAssistantViewport(
+    list: LazyListState,
+    reading: AssistantReadingState,
+) {
+    LaunchedEffect(list, reading) {
+        snapshotFlow {
+            val visible = list.layoutInfo.visibleItemsInfo
+            val messageId = visible.firstOrNull { it.index == list.firstVisibleItemIndex }?.key as? Long
+            val endId =
+                if (list.canScrollForward) {
+                    null
+                } else {
+                    (visible.lastOrNull()?.key as? String)?.removePrefix(ASSISTANT_END_KEY)?.toLongOrNull()
+                }
+            val anchorId = messageId ?: endId ?: return@snapshotFlow null
+            AssistantViewport(anchorId, if (messageId == null) 0 else list.firstVisibleItemScrollOffset, endId)
+        }.filterNotNull().collect { reading.updateViewport(it.messageId, it.offset, it.endId) }
+    }
+}
+
+private data class AssistantViewport(
+    val messageId: Long,
+    val offset: Int,
+    val endId: Long?,
+)
+
 @Composable
 private fun AssistantMessage(
     message: ExperienceChatMessage,
-    onOpenResult: (String, Int) -> Unit,
-    onExpandDetail: () -> Unit,
+    expanded: Boolean,
+    onOpenResult: (Long, String, Int) -> Unit,
+    onToggleDetail: () -> Unit,
 ) {
     val code = message.code
     val text = if (code != null) stringResource(experienceStatus(code)) else message.text
     when (message.kind) {
         ExperienceChatMessageKind.USER -> {
+            val speaker = stringResource(R.string.experience_speaker_user)
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                 Text(
                     text,
@@ -388,7 +496,8 @@ private fun AssistantMessage(
                         .fillMaxWidth(.86f)
                         .clip(RoundedCornerShape(18.dp))
                         .background(MaterialTheme.colorScheme.secondaryContainer)
-                        .padding(12.dp),
+                        .padding(12.dp)
+                        .semantics { stateDescription = speaker },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
@@ -396,20 +505,22 @@ private fun AssistantMessage(
         }
 
         ExperienceChatMessageKind.ASSISTANT -> {
-            Text(text, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyMedium)
+            val speaker = stringResource(R.string.experience_assistant)
+            Text(text, Modifier.padding(horizontal = 4.dp).semantics { stateDescription = speaker }, style = MaterialTheme.typography.bodyMedium)
         }
 
         ExperienceChatMessageKind.ASSISTANT_DETAIL -> {
-            AssistantDetail(message, text, onExpandDetail)
+            AssistantDetail(text, expanded, onToggleDetail)
         }
 
         ExperienceChatMessageKind.SEARCH_RESULTS -> {
-            message.searchResults?.let { AssistantSearchResults(it, onOpenResult) }
+            message.searchResults?.let { results -> AssistantSearchResults(results) { number -> onOpenResult(message.id, results.id, number) } }
         }
 
         ExperienceChatMessageKind.RECEIPT, ExperienceChatMessageKind.STATUS -> {
             val receipt = message.text.takeIf { code != null && it.isNotBlank() }?.let { "$text\n$it" } ?: text
-            Text(receipt, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val role = stringResource(if (message.kind == ExperienceChatMessageKind.RECEIPT) R.string.experience_operation_result else R.string.experience_status_update)
+            Text(receipt, Modifier.padding(horizontal = 4.dp).semantics { stateDescription = role }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -417,7 +528,7 @@ private fun AssistantMessage(
 @Composable
 private fun AssistantSearchResults(
     results: ExperienceTrackResults,
-    onOpenResult: (String, Int) -> Unit,
+    onOpenResult: (Int) -> Unit,
 ) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("experience-search-results"),
@@ -441,7 +552,7 @@ private fun AssistantSearchResults(
                 )
                 if (track.canOpenInProvider) {
                     TextButton(
-                        onClick = { onOpenResult(results.id, index + 1) },
+                        onClick = { onOpenResult(index + 1) },
                         modifier = Modifier.heightIn(min = 48.dp).testTag("experience-open-result-${index + 1}"),
                     ) {
                         Text(stringResource(R.string.experience_open_in_qq_music))
@@ -460,19 +571,14 @@ private fun AssistantSearchResults(
 
 @Composable
 private fun AssistantDetail(
-    message: ExperienceChatMessage,
     text: String,
-    onExpand: () -> Unit,
+    expanded: Boolean,
+    onToggle: () -> Unit,
 ) {
-    var expandedMessage by remember { mutableStateOf<ExperienceChatMessage?>(null, referentialEqualityPolicy()) }
-    val expanded = expandedMessage === message
     val state = stringResource(if (expanded) R.string.experience_detail_expanded else R.string.experience_detail_collapsed)
     Column(Modifier.padding(horizontal = 4.dp)) {
         TextButton(
-            {
-                expandedMessage = if (expanded) null else message
-                if (!expanded) onExpand()
-            },
+            onToggle,
             Modifier.heightIn(min = 48.dp).testTag("experience-assistant-detail").semantics { stateDescription = state },
         ) {
             Text(stringResource(if (expanded) R.string.experience_hide_assistant_detail else R.string.experience_show_assistant_detail))
@@ -770,6 +876,7 @@ private fun nativeExperienceStatus(code: String): Int =
         "qq_music_key_rejected" -> R.string.experience_qq_music_key_rejected
         "qq_music_rate_limited" -> R.string.experience_qq_music_rate_limited
         "qq_music_search_failed" -> R.string.experience_qq_music_search_failed
+        "qq_music_page_opened" -> R.string.experience_qq_music_page_opened
         "playlist_order_verified" -> R.string.experience_playlist_order_verified
         "playlist_order_unverified" -> R.string.experience_playlist_order_unverified
         PLAYLIST_ORDER_REQUIRED -> R.string.experience_playlist_order_required

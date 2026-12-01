@@ -326,32 +326,45 @@ internal class ExperienceMusicHarness(
             }
 
             "playlist_workflow_complete", "playlist_workflow_partial", "playlist_workflow_cancelled" -> {
-                data.optJSONArray("items").rows { item, index ->
-                    val state =
-                        when (item.optString("result")) {
-                            "added" -> "已加入"
-                            "already_added" -> "已在歌单"
-                            "skipped_declined" -> "按选择跳过"
-                            "skipped_unavailable" -> "无可用版本，已跳过"
-                            "skipped_duplicate" -> "重复，已跳过"
-                            "unavailable_object" -> "曲目不可用"
-                            HarnessFailure.UNKNOWN_OUTCOME -> "提交结果待核对"
-                            "not_started" -> "尚未执行"
-                            else -> "待重试"
-                        }
-                    "$index. ${item.optString("title")} · $state"
-                } +
-                    when (data.optString("orderIssue")) {
-                        "playlist_changed" -> "\n歌单已有其他改动，需要重新核对顺序。"
-                        "", "null" -> ""
-                        else -> "\n歌单曲序待核对。"
-                    }
+                playlistProgressDetail()
             }
 
             else -> {
                 ""
             }
         }
+
+    private fun PlaylistSession.Result.playlistProgressDetail(): String {
+        var complete = 0
+        var remaining = 0
+        val items =
+            data.optJSONArray("items").rows { item, index ->
+                val result = item.optString("result")
+                if (result == "added" || result == "already_added") complete++
+                if (result.isNotBlank() && result != "added" && result != "already_added" && !result.startsWith("skipped_")) remaining++
+                val state =
+                    when (result) {
+                        "added" -> "已加入"
+                        "already_added" -> "已在歌单"
+                        "skipped_declined" -> "按选择跳过"
+                        "skipped_unavailable" -> "无可用版本，已跳过"
+                        "skipped_duplicate" -> "重复，已跳过"
+                        "unavailable_object" -> "曲目不可用"
+                        HarnessFailure.UNKNOWN_OUTCOME -> "提交结果待核对"
+                        "not_started" -> "尚未执行"
+                        else -> "待重试"
+                    }
+                "$index. ${item.optString("title")} · $state"
+            }
+        val summary = if (code == "playlist_workflow_partial" && items.isNotEmpty()) "已完成 $complete 首，待处理 $remaining 首\n" else ""
+        val order =
+            when (data.optString("orderIssue")) {
+                "playlist_changed" -> "\n歌单已有其他改动，需要重新核对顺序。"
+                "", "null" -> ""
+                else -> "\n歌单曲序待核对。"
+            }
+        return summary + items + order
+    }
 
     private fun PlaylistSession.Result.playlistLabel(): String =
         data

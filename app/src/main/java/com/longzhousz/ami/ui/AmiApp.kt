@@ -90,6 +90,7 @@ fun AmiApp(
     val neteaseVisible = layout.showsSource("netease")
     var assistantRequested by rememberSaveable { mutableStateOf(false) }
     val assistantOpen = assistantEnabled && assistantRequested
+    val assistantReading = rememberAssistantReadingState(model.experienceChat.sessionId)
     var settingsReturnPage by rememberSaveable { mutableStateOf<Int?>(null) }
     var settingsReturnToPlayer by rememberSaveable { mutableStateOf(false) }
     var settingsShortcut by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
@@ -820,6 +821,7 @@ fun AmiApp(
                             if (assistantOpen) {
                                 ExperienceAssistantPanel(
                                     model,
+                                    assistantReading,
                                     onOpenSettings = {
                                         closeAssistant()
                                         openSettingsShortcut(SettingsSection.ASSISTANT)
