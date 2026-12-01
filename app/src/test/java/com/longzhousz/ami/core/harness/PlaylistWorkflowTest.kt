@@ -1,6 +1,8 @@
 package com.longzhousz.ami.core.harness
 
 import com.longzhousz.ami.core.ListeningRank
+import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.listeningTrack
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -116,6 +118,96 @@ class PlaylistWorkflowTest {
             assertTrue(gateway.writes.isEmpty())
         }
 
+    @Test fun theHistoricalKeyPreselectsOnlyTheRecordingInItsOwnSource() =
+        runBlocking {
+            val local = Fixture("local", listOf("variant", SHARED_TRACK_ID))
+            val netease = Fixture(SOURCE, listOf("variant", SHARED_TRACK_ID))
+            val localSong = Song(SHARED_TRACK_ID, "fixture:///track", folder = "fixture", title = "Same", artist = "Artist")
+            val neteaseSong = localSong.copy(id = "netease:$SHARED_TRACK_ID")
+            val localKey = "local:5994471abb01112afcc18159f6cc74b4f511b99806da59b3caf5a9c173cacfc5"
+            val neteaseKey = "netease:12345"
+            assertEquals(localKey, localSong.listeningTrack().key)
+            assertEquals(neteaseKey, neteaseSong.listeningTrack().key)
+
+            val workflow =
+                WeeklyPlaylistWorkflow(HarnessKernel(listOf(local.provider, netease.provider)), {
+                    listOf(rank(localKey, "Same"), rank(neteaseKey, "Same"))
+                })
+            val context = caller()
+            for ((source, exactIndex) in listOf("local" to 0, SOURCE to 1)) {
+                val preview = workflow.execute(context, args("preview").put("source", source).put("name", "Week"))
+                assertEquals("playlist_workflow_preview", preview.code)
+                val rows = preview.data.getJSONArray("items")
+                val exact = rows.getJSONObject(exactIndex)
+                val exactOptions = exact.getJSONArray("options")
+                assertEquals(1, exact.getInt("choice"))
+                assertEquals(1, exactOptions.length())
+                assertEquals("same_recording", exactOptions.getJSONObject(0).getString("reason"))
+                assertEquals(SHARED_TRACK_ID, exactOptions.getJSONObject(0).getString("album"))
+
+                val crossSource = rows.getJSONObject(1 - exactIndex)
+                val candidates = crossSource.getJSONArray("options")
+                assertTrue(crossSource.isNull("choice"))
+                assertEquals(2, candidates.length())
+                assertEquals(listOf("variant", SHARED_TRACK_ID), (0..1).map { candidates.getJSONObject(it).getString("album") })
+                assertEquals(List(2) { "title_and_artist" }, (0..1).map { candidates.getJSONObject(it).getString("reason") })
+                val apply = args("apply").put("draft", preview.data.getString("draft"))
+                assertEquals("playlist_choices_required", workflow.execute(context, apply).code)
+            }
+            assertTrue(local.writes.isEmpty())
+            assertTrue(netease.writes.isEmpty())
+        }
+
+    @Test fun identicalPlaylistAndTrackIdsCannotBeReusedAcrossSourcesOrAccounts() =
+        runBlocking {
+            val local = Fixture("local")
+            val netease = Fixture()
+            val session = PlaylistSession(HarnessKernel(listOf(local.provider, netease.provider)))
+            var account = 1L
+
+            suspend fun run(
+                source: String,
+                operation: String,
+                extras: JSONObject.() -> Unit = {},
+            ): PlaylistSession.Result {
+                val captured = account
+                val context = caller(captured).copy(isCurrent = { account == captured }, requestId = "add-fixture")
+                return session.execute(context, args(operation).put("source", source).apply(extras)) { it() }
+            }
+
+            suspend fun firstPlaylist(source: String): String {
+                val result = run(source, "list")
+                val row = result.data.getJSONArray("playlists").getJSONObject(0)
+                assertEquals("Same Name", row.getString("name"))
+                return row.getString("ref")
+            }
+
+            suspend fun add(
+                source: String,
+                reference: String,
+                batchId: String,
+            ) = run(source, "add") { put("ref", reference).put("batchId", batchId).put("number", 1) }
+
+            val localRef = firstPlaylist("local")
+            val neteaseRef = firstPlaylist(SOURCE)
+            val neteaseBatch = run(SOURCE, "search") { put("query", "Same") }.data.getString("batchId")
+            assertTrue(localRef != neteaseRef)
+            assertEquals(HarnessFailure.STALE_REFERENCE, run("local", "read") { put("ref", neteaseRef) }.code)
+            assertEquals(HarnessFailure.STALE_REFERENCE, add("local", localRef, neteaseBatch).code)
+
+            account = 2L
+            val otherAccountRef = firstPlaylist(SOURCE)
+            assertTrue(neteaseRef != otherAccountRef)
+            assertEquals(HarnessFailure.STALE_REFERENCE, run(SOURCE, "read") { put("ref", neteaseRef) }.code)
+            assertEquals(HarnessFailure.STALE_REFERENCE, add(SOURCE, otherAccountRef, neteaseBatch).code)
+            assertTrue(local.writes.isEmpty())
+            assertTrue(netease.writes.isEmpty())
+
+            val freshBatch = run(SOURCE, "search") { put("query", "Same") }.data.getString("batchId")
+            assertEquals("playlist_saved", add(SOURCE, otherAccountRef, freshBatch).code)
+            assertEquals(listOf("add-one"), netease.writes)
+        }
+
     private fun args(operation: String) = JSONObject().put("operation", operation)
 
     private fun rank(
@@ -125,7 +217,10 @@ class PlaylistWorkflowTest {
 
     private fun caller(account: Long = 1) = HarnessContext(HarnessCaller.Assistant, "weekly", account, isCurrent = { true })
 
-    private class Fixture : PlaylistGateway {
+    private class Fixture(
+        private val source: String = SOURCE,
+        private val sameTitleIds: List<String> = listOf("one", "two", "locked"),
+    ) : PlaylistGateway {
         val lists = listOf(PlaylistSummary("a", "Same Name", 1), PlaylistSummary("b", "Same Name", 1))
         val members = mutableListOf<String>()
         val writes = mutableListOf<String>()
@@ -135,13 +230,13 @@ class PlaylistWorkflowTest {
         val provider =
             PlaylistOperations.register(
                 HarnessProvider(
-                    SOURCE,
+                    source,
                     "Fixture",
                     listOf(
                         HarnessOperation(MusicOperations.Search) { context, query ->
                             val tracks =
                                 when (query.query) {
-                                    "Same" -> listOf(candidate(context, "one", "Same"), candidate(context, "two", "Same"), candidate(context, "locked", "Same", false))
+                                    "Same" -> sameTitleIds.map { candidate(context, it, "Same", available = it != "locked") }
                                     "Third" -> listOf(candidate(context, "three", "Third"))
                                     else -> emptyList()
                                 }
@@ -218,10 +313,11 @@ class PlaylistWorkflowTest {
             id: String,
             title: String,
             available: Boolean = true,
-        ) = MusicCandidate(HarnessObject(SOURCE, MusicOperations.TRACK_TYPE, id, context.account), title, "Artist", id, available)
+        ) = MusicCandidate(HarnessObject(source, MusicOperations.TRACK_TYPE, id, context.account), title, "Artist", id, available)
     }
 
     private companion object {
         const val SOURCE = "netease"
+        const val SHARED_TRACK_ID = "12345"
     }
 }
