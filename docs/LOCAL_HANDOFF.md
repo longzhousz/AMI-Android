@@ -10,7 +10,7 @@ AMI Test 的「设置 → 更多 → QQ 音乐 Skills」接受个人 Key。助�
 
 ## 验证范围
 
-`0.5.9-test` 的 `spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`、`assembleDebugAndroidTest` 和 `assembleAssistantTest` 已通过。JVM 235 项，API 36 专用模拟器 14 项定向测试通过。真实个人 Key 经助手查回 QQ 音乐歌曲，点选结果启动 Chrome，模拟器首次使用界面阻挡了目标页和播放核对。[QQ 音乐验收](../.trellis/tasks/11-30-ami-qq-music-provider/verification.md) · [能力覆盖表](../.trellis/tasks/11-30-ami-agent-capabilities/coverage.md)
+`0.5.9-test` 的 `spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`、`assembleDebugAndroidTest` 和 `assembleAssistantTest` 已通过。JVM 235 项，API 36 专用模拟器 14 项定向测试通过。真实个人 Key 经助手查回 QQ 音乐歌曲。选中的《Hotel California (Live On MTV, 1994)》在 Chrome 打开对应的官方歌曲页，已验证网页起播。AMI 原生播放待授权。[QQ 音乐验收](../.trellis/tasks/11-30-ami-qq-music-provider/verification.md) · [能力覆盖表](../.trellis/tasks/11-30-ami-agent-capabilities/coverage.md)
 
 2026-12-01 在独立 API 36 模拟器上使用专用账号和真实 DeepSeek 对话验收网易云歌单。0.5.8-test 按第 2 首、第 1 首加入临时歌单，原生核对回执与独立远端读回一致，临时歌单已清理。建单、改名、加减歌曲、显式重排与删除确认另有上一版记录。[有序加歌回归](../.trellis/tasks/11-30-ami-agent-capabilities/verification.md#2026-12-01-指定加歌顺序回归) · [网易云初验](../.trellis/tasks/archive/2026-12/11-30-ami-netease-playlists/verification.md)
 

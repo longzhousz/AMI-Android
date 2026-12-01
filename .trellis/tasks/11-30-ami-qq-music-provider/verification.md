@@ -52,3 +52,4 @@ AMI 当前尚未取得腾讯的应用级授权。QQ 浏览器的公开说明确�
 - 用户在 API 36 模拟器的 AMI Test 0.5.9-test 中保存个人 Key。通过真实 DeepSeek 对话查询 QQ 音乐的 Hotel California，原生结果展示三项，第二项标明 1994 年现场版本。首次 DeepSeek 对话中断，重试后搜索成功。
 - 点第二项「在 QQ 音乐打开」后，Android 启动 Chrome。模拟器的 Chrome 首次使用界面要求用户继续，未完成目标歌曲页的核对和实际播放。候选顺序及对应页面选择另由现有夹具覆盖。
 - 用户确认保存后，重新发起含艺人名 Eagles 的查询，得到 3 条 QQ 音乐原生结果，第 2 项仍为《Hotel California (Live On MTV, 1994)》。点击该项再次启动 Chrome，页面停在首次使用的服务条款提示。
+- 用户完成 Chrome 首次设置后，在同一模拟器再次点击第 2 项。QQ 音乐官方移动页面显示《Hotel California (Live On MTV, 1994)》和歌手 Eagles，和选中的结果一致。点网页的「播放歌曲」后按钮切为「暂停播放」，Android 检测到 Chrome 的音频轨启动，3 秒后仍为活动状态。暂停后按钮恢复为「播放歌曲」。
