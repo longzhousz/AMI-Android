@@ -23,6 +23,6 @@
   "relatedFiles": [],
   "notes": "",
   "meta": {
-    "acceptance_pending": "专用网易云账号中的真实建单、改名、加减、排序与删除验收"
+    "live_acceptance": "2026-12-01 使用 AMI Test 0.5.7-test、真实 DeepSeek 与专用网易云账号验收，清理读回 0 个临时歌单"
   }
 }
