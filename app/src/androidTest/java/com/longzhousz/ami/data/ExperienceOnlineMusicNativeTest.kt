@@ -51,6 +51,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -344,7 +345,7 @@ class ExperienceOnlineMusicNativeTest {
 
     @Test fun authenticatedSafRequestsUseTheSameSearchAndNativePlayOperations() =
         runBlocking {
-            withPlaybackFixture { fixture ->
+            withPlaybackFixture(Fixture(checkReadGrant = { uri -> uri.authority == BridgeFixtureDocumentsProvider.AUTHORITY })) { fixture ->
                 fixture.signIn(42)
                 val owner = ViewModelStore()
                 val model =
@@ -464,6 +465,7 @@ class ExperienceOnlineMusicNativeTest {
                     awaitPlayer(model, "first queue entry playing") { it.playing && it.currentIndex == 0 && it.duration > 0L }
                     assertPauseAndSeek(model, ::bridge)
                     assertQueueJump(model, songs, ::bridge)
+                    assertPrivateFmJump(fixture, model, ::bridge)
                 } finally {
                     withContext(Dispatchers.Main) {
                         model.player.clear()
@@ -540,16 +542,6 @@ class ExperienceOnlineMusicNativeTest {
         assertEquals(start + 3, model.playerSelection.value)
         assertEquals(AgentProtocol.STATUS_DUPLICATE, bridge("repeat-third", "player.jump", JSONObject().put("index", 0)))
         assertEquals(start + 3, model.playerSelection.value)
-        withContext(Dispatchers.Main) { model.cloud.radio.value = "routing-fixture-fm" }
-        try {
-            assertEquals("private_fm_queue_locked", assistantPlayer(model, "queue_control", jump(1)).code)
-            assertEquals(start + 3, model.playerSelection.value)
-            assertEquals(AgentProtocol.STATUS_SUCCESS, bridge("fm-jump", "player.jump", JSONObject().put("index", 0)))
-            awaitPlayer(model, "Bridge jump in private FM") { it.currentIndex == 0 && it.playing }
-        } finally {
-            withContext(Dispatchers.Main) { model.cloud.stopRadio() }
-        }
-        assertEquals(start + 4, model.playerSelection.value)
         withContext(Dispatchers.Main) { model.setBridgePermission("agentPlayback", false) }
         assertEquals(AgentProtocol.STATUS_BLOCKED, bridge("revoked-pause", "player.pause", JSONObject()))
         assertTrue(model.player.state.value.playing)
@@ -559,7 +551,33 @@ class ExperienceOnlineMusicNativeTest {
         withContext(Dispatchers.Main) { model.player.moveQueueItem(1, 0) }
         awaitPlayer(model, "queue order changed") { it.queue.firstOrNull() == songs[1].id }
         assertEquals("stale_reference", assistantPlayer(model, "queue_control", jump(3)).code)
-        assertEquals(start + 4, model.playerSelection.value)
+        assertEquals(start + 3, model.playerSelection.value)
+    }
+
+    private suspend fun assertPrivateFmJump(
+        fixture: Fixture,
+        model: AmiViewModel,
+        bridge: suspend (String, String, JSONObject) -> String,
+    ) {
+        fixture.signIn(42)
+        val tracks =
+            fixture.cloud
+                .search("晴天")
+                .tracks
+                .filter { it.available }
+        val token = UUID.randomUUID().toString()
+        val queue = fixture.cloud.prepareQueue(tracks, token)
+        withContext(Dispatchers.Main) { model.player.play(OnlineQueueSelection(queue, 1)) }
+        withTimeout(10_000) { fixture.cloud.radio.first { it == token } }
+        awaitPlayer(model, "private FM queue adopted") { it.queue == queue.songs.map(Song::id) && it.currentIndex == 1 }
+        val batch = assistantPlayer(model, "playback_status", JSONObject()).body.getString("queueBatchId")
+        val jump = JSONObject().put("action", "jump").put("queueBatchId", batch).put("number", 1)
+        val start = model.playerSelection.value
+        assertEquals("private_fm_queue_locked", assistantPlayer(model, "queue_control", jump).code)
+        assertEquals(start, model.playerSelection.value)
+        assertEquals(AgentProtocol.STATUS_SUCCESS, bridge("fm-jump", "player.jump", JSONObject().put("index", 0)))
+        awaitPlayer(model, "Bridge jump in private FM") { it.currentIndex == 0 }
+        assertEquals(start + 1, model.playerSelection.value)
     }
 
     private suspend fun assistantPlayer(

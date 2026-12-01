@@ -7,11 +7,13 @@ import android.media.browse.MediaBrowser
 import android.media.session.MediaController
 import android.media.session.PlaybackState
 import android.os.Bundle
+import android.os.Process
 import androidx.activity.ComponentActivity
 import androidx.test.runner.AndroidJUnitRunner
 import com.longzhousz.ami.core.PlaybackSnapshot
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.playback.PlaybackService
+import kotlinx.coroutines.runBlocking
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -27,6 +29,10 @@ class RecoverySeedInstrumentation : AndroidJUnitRunner() {
     override fun onStart() {
         if (phase == null) {
             super.onStart()
+            return
+        }
+        if (phase == "online-seed" || phase == "online-verify") {
+            onlineRecovery()
             return
         }
         try {
@@ -51,6 +57,20 @@ class RecoverySeedInstrumentation : AndroidJUnitRunner() {
             finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "AMI_RECOVERY_OK phase=$phase\n") })
         } catch (error: Throwable) {
             finish(Activity.RESULT_CANCELED, Bundle().apply { putString("stream", "AMI_RECOVERY_FAILED ${error.stackTraceToString()}\n") })
+        }
+    }
+
+    private fun onlineRecovery() {
+        try {
+            val fixture = QueueRecoveryMediaSessionTest()
+            runBlocking {
+                if (phase == "online-seed") fixture.seedOnlineRestart() else fixture.verifyOnlineRestart()
+            }
+            finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "AMI_RECOVERY_OK phase=$phase pid=${Process.myPid()}\n") })
+        } catch (failure: Exception) {
+            finish(Activity.RESULT_CANCELED, Bundle().apply { putString("stream", "AMI_RECOVERY_FAILED phase=$phase ${failure.javaClass.simpleName}\n") })
+        } catch (_: AssertionError) {
+            finish(Activity.RESULT_CANCELED, Bundle().apply { putString("stream", "AMI_RECOVERY_FAILED phase=$phase assertion\n") })
         }
     }
 

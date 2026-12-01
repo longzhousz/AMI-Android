@@ -765,10 +765,13 @@ class CloudMusic internal constructor(
             OnlineQueue(current.owner, current.radio, added)
         }
 
+    internal fun queueRecoveryRevision(): Long = synchronized(agentAccountLock) { queueAccountRevision }
+
     /** A new-format row always wins, including a tombstone or an unreadable payload. */
     internal suspend fun recoverQueue(
         ids: List<String>,
         onlinePayload: ByteArray?,
+        checkpointRevision: Long = queueRecoveryRevision(),
     ): OnlineQueue? =
         withContext(Dispatchers.IO) {
             if (ids.none { it.startsWith("netease:") }) {
@@ -778,6 +781,7 @@ class CloudMusic internal constructor(
             try {
                 // A failed login leaves the previous account and its durable queue usable.
                 accountChanges.withLock {
+                    if (checkpointRevision != queueRecoveryRevision()) return@withLock null
                     val owner = readQueueOwner()
                     if (owner == null) {
                         legacyQueueLock.withLock { queueFile.delete() }

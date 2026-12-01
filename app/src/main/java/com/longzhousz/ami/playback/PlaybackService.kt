@@ -427,15 +427,17 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private suspend fun restoreQueue() {
+        val cloud = repository.cloud
+        val checkpointRevision = cloud.queueRecoveryRevision()
         val checkpoint = repository.playback.loadCheckpoint()
         val snapshot = checkpoint.snapshot
         val (local, online) =
             withContext(Dispatchers.IO) {
-                repository.db.playbackSongs(snapshot.queue) to repository.cloud.recoverQueue(snapshot.queue, checkpoint.onlinePayload)
+                repository.db.playbackSongs(snapshot.queue) to cloud.recoverQueue(snapshot.queue, checkpoint.onlinePayload, checkpointRevision)
             }
         // A playlist command applied during disk IO takes precedence, even an explicit clear.
         if (!playlistTouched) {
-            val currentOnline = online?.takeIf { repository.cloud.isQueueOriginCurrent(it.origin) }
+            val currentOnline = online?.takeIf { cloud.isQueueOriginCurrent(it.origin) }
             val onlineSongs = currentOnline?.songs.orEmpty()
             val (items, location) =
                 if (checkpoint.onlinePayload == null) {

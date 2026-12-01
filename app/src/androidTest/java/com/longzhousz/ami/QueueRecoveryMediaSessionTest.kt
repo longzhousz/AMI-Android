@@ -43,6 +43,7 @@ class QueueRecoveryMediaSessionTest {
     private val x = CloudTrack("101", "101", "X from A", "QA", "QA", 180_000, null, true)
     private val y = x.copy(id = "102", originalId = "102", title = "Y")
     private val z = x.copy(id = "103", originalId = "103", title = "Z")
+    private val replacement = PlaybackSnapshot(listOf(z.song().id, x.song().id, local.id), 1, 2400, Player.REPEAT_MODE_OFF, false)
 
     @Test fun playbackServiceRestoresTheLastCommitAcrossAnAdoptedReplacement() =
         runBlocking {
@@ -55,7 +56,7 @@ class QueueRecoveryMediaSessionTest {
             val a = cloud.prepareQueue(listOf(x, y, x), radioA)
             val b = cloud.prepareQueue(listOf(z, x.copy(title = "X from B")), radioB)
             val snapshotA = PlaybackSnapshot(listOf(local.id) + a.songs.map(Song::id), 3, 1250, Player.REPEAT_MODE_ONE, false)
-            val snapshotB = PlaybackSnapshot(b.songs.map(Song::id) + local.id, 1, 2400, Player.REPEAT_MODE_OFF, false)
+            val snapshotB = replacement
             try {
                 usingController { controller ->
                     setQueue(controller, a, snapshotA, localFirst = true)
@@ -126,6 +127,56 @@ class QueueRecoveryMediaSessionTest {
                 }
             }
         }
+
+    internal suspend fun seedOnlineRestart() {
+        val secret = SecretStore(context, "netease-account")
+        check(!secret.configured())
+        stopPreviousPlaybackSession()
+        secret.save(JSONObject().put("uid", "1101").put("cookie", "MUSIC_U=fixture").toString())
+        val cloud = repository.cloud
+        repository.db.upsert(local)
+        try {
+            val a = cloud.prepareQueue(listOf(x, y, x), radioA)
+            val b = cloud.prepareQueue(listOf(z, x.copy(title = "X from B")), radioB)
+            val first = PlaybackSnapshot(listOf(local.id) + a.songs.map(Song::id), 3, 1250, Player.REPEAT_MODE_OFF, false)
+            usingController { controller ->
+                setQueue(controller, a, first, localFirst = true)
+                awaitCheckpoint(first)
+                setQueue(controller, b, replacement, localFirst = false)
+                awaitCheckpoint(replacement)
+            }
+        } catch (failure: Exception) {
+            clearProcessFixture()
+            throw failure
+        }
+    }
+
+    internal suspend fun verifyOnlineRestart() {
+        check(repository.db.playbackSnapshot() == replacement)
+        try {
+            usingController { controller ->
+                awaitControllerQueue(controller, replacement)
+                withContext(Dispatchers.Main) {
+                    assertEquals(replacement.position, controller.currentPosition)
+                    assertEquals(replacement.repeat, controller.repeatMode)
+                }
+                awaitRadio(radioB)
+                assertEquals(
+                    "X from B",
+                    repository.cloud.catalog.value[x.song().id]
+                        ?.title,
+                )
+            }
+        } finally {
+            clearProcessFixture()
+        }
+    }
+
+    private suspend fun clearProcessFixture() {
+        stopPreviousPlaybackSession()
+        repository.cloud.disconnect()
+        repository.db.remove(local.id)
+    }
 
     private suspend fun usingController(block: suspend (MediaController) -> Unit) {
         val future =

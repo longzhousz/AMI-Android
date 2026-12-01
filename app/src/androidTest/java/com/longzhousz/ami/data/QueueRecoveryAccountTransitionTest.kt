@@ -106,6 +106,26 @@ class QueueRecoveryAccountTransitionTest {
             }
         }
 
+    @Test fun successfulReloginRejectsACheckpointAlreadyReadForTheSameAccount() =
+        runBlocking {
+            val web =
+                NeteaseTransport(webForm = { it }, open = { address ->
+                    LoginConnection(address, response = { 200 }, body = """{"code":200,"profile":{"userId":1101,"nickname":"Fixture"}}""")
+                })
+
+            withFixture(web) { cloud ->
+                val queue = cloud.prepareQueue(listOf(track))
+                val revision = cloud.queueRecoveryRevision()
+                val ids = queue.songs.map { it.id }
+                val payload = queue.encode()
+                assertEquals(listOf(track), cloud.recoverQueue(ids, payload, revision)?.tracks)
+
+                cloud.login("MUSIC_U=fixture")
+                assertNull(cloud.recoverQueue(ids, payload, revision))
+                assertFalse(cloud.isQueueOriginCurrent(queue.origin))
+            }
+        }
+
     private suspend fun withFixture(
         web: NeteaseTransport,
         run: suspend (CloudMusic) -> Unit,

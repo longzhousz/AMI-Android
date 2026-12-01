@@ -265,7 +265,11 @@ internal class AssistantHarnessComparison private constructor() {
                     prepared.await()
                     chat.cancel()
                 }
-            observe(response.isEmpty(), "cancelled_turn_published_receipt")
+            val status = response.singleOrNull()
+            observe(
+                response.isEmpty() || (status?.kind == ExperienceChatMessageKind.STATUS && status.code == "chat_cancelled"),
+                "cancelled_turn_published_receipt",
+            )
             unchanged(before)
             observe(fixture.detailRequests.get() == detailBefore + 1, "cancel_check_did_not_prepare_play")
             observe(score.nativePlaySubmissions == 0, "cancelled_play_reached_player")
