@@ -15,7 +15,7 @@
 
 ## 领取顺序
 
-1. [网易云自建歌单管理](../11-30-ami-netease-playlists/prd.md)
+1. [网易云自建歌单管理](../archive/2026-12/11-30-ami-netease-playlists/prd.md)
 2. [播放、队列、收藏与曲库动作接入](../archive/2026-11/11-30-ami-playback-library-tools/prd.md)
 3. [本地离线歌单](../archive/2026-11/11-30-ami-local-playlists/prd.md)
 4. [歌词、统计、存储与系统页面接入](../archive/2026-11/11-30-ami-library-system-tools/prd.md)
