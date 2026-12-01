@@ -11,7 +11,7 @@
 | 退出与撤权 | 通用引用随访问轮次失效 | 真实回调或重新鉴权机制，以及正式会话的撤权回归 |
 | 开源许可 | 本轮没有引入 QQ 依赖、第三方实现或服务端 | 若取得正式合作入口，核对 SDK 再分发条款及 AMI 代码许可 |
 
-授权前保持此任务开放。真实验收应在独立 AssistantTest 中用同名不同版本验证选择与实际起播，撤权后复查旧引用。
+当时的验收要求是在独立 AssistantTest 中用同名不同版本验证选择与 AMI 内起播，撤权后复查旧引用。
 
 ## 2026-12-01 独立 Android 应用接入核对
 
@@ -43,7 +43,7 @@ AMI 当前尚未取得腾讯的应用级授权。QQ 浏览器的公开说明确�
 
 ## 2026-12-01 网页登录与 AMI 原生播放
 
-- AMI 的网易云流程使用应用内官方页面的登录态。播放准备还会核对曲目权益、解析当前账号可用的音频源，再提交给 Media3。[网易云登录](../../../app/src/main/java/com/longzhousz/ami/NeteaseLoginActivity.kt) · [播放准备](../../../app/src/main/java/com/longzhousz/ami/data/CloudMusic.kt)
+- AMI 的网易云流程使用应用内官方页面的登录态。播放准备还会核对曲目权益、解析当前账号可用的音频源，再提交给 Media3。[网易云登录](../../../../../app/src/main/java/com/longzhousz/ami/NeteaseLoginActivity.kt) · [播放准备](../../../../../app/src/main/java/com/longzhousz/ami/data/CloudMusic.kt)
 - QQ 音乐 QPlay Auth 明确支持 H5 用户授权。接入方先注册并获批应用 AppID 和 AppKey，用户再在官方界面同意授权，回调返回给该应用的授权结果。公开资料中的普通官网登录态可用于网页播放器，AMI 原生播放还需要适用的曲流接口及授权。[QPlay Auth 登录鉴权](https://y.qq.com/music_developer/#/docs/openid%23/overview)
 - QQ 音乐 OpenAPI 的接入说明当前排除个人开发者申请，并按合作应用及用户权益判定能否返回播放链接。本次核对的是官方文档与 AMI 现有代码，暂无带授权的 QQ 音乐原生起播证据。[OpenAPI 方案概述](https://y.qq.com/music_developer/#/docs/openapi%23/overview)
 
@@ -53,3 +53,7 @@ AMI 当前尚未取得腾讯的应用级授权。QQ 浏览器的公开说明确�
 - 点第二项「在 QQ 音乐打开」后，Android 启动 Chrome。模拟器的 Chrome 首次使用界面要求用户继续，未完成目标歌曲页的核对和实际播放。候选顺序及对应页面选择另由现有夹具覆盖。
 - 用户确认保存后，重新发起含艺人名 Eagles 的查询，得到 3 条 QQ 音乐原生结果，第 2 项仍为《Hotel California (Live On MTV, 1994)》。点击该项再次启动 Chrome，页面停在首次使用的服务条款提示。
 - 用户完成 Chrome 首次设置后，在同一模拟器再次点击第 2 项。QQ 音乐官方移动页面显示《Hotel California (Live On MTV, 1994)》和歌手 Eagles，和选中的结果一致。点网页的「播放歌曲」后按钮切为「暂停播放」，Android 检测到 Chrome 的音频轨启动，3 秒后仍为活动状态。暂停后按钮恢复为「播放歌曲」。
+
+## 2026-12-01 结项
+
+结论为 **无法完成**。查歌、对应版本跳转及官方网页起播已验证。当前权限无法完成 AMI 原生播放及 QQ 个人歌单、红心读取。 用户确认按这个结果结项。

@@ -9,4 +9,4 @@
 - 在覆盖安装后的优化包中开启助手并冷启动，按钮保持可见。关闭后再次冷启动，设置保持关闭且按钮隐藏。验收结束时助手开关处于关闭状态。
 - 独立测试包为 `artifacts/AMI-Android-0.5.10-test-68.apk`，包名 `com.longzhousz.ami.assistanttest`，大小 6,367,942 字节，SHA-256 为 `845fe953afe19868307afa40a8f59a575f4f4cb78365c90ad7b6ca67fbd8c774`。证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
 
-本次通过模拟器验证设置、入口与本机偏好。QQ 音乐查询和网页起播见[接入验收](../../../11-30-ami-qq-music-provider/verification.md)。
+本次通过模拟器验证设置、入口与本机偏好。QQ 音乐查询和网页起播见[接入验收](../11-30-ami-qq-music-provider/verification.md)。

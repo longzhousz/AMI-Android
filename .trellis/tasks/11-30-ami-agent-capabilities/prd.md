@@ -20,7 +20,7 @@
 2. [播放、队列、收藏与曲库动作接入](../archive/2026-11/11-30-ami-playback-library-tools/prd.md)
 3. [本地离线歌单](../archive/2026-11/11-30-ami-local-playlists/prd.md)
 4. [歌词、统计、存储与系统页面接入](../archive/2026-11/11-30-ami-library-system-tools/prd.md)
-5. [QQ 音乐真实来源接入](../11-30-ami-qq-music-provider/prd.md)
+5. [QQ 音乐真实来源接入（无法完成）](../archive/2026-12/11-30-ami-qq-music-provider/prd.md)
 6. [跨步骤整理与批量歌单操作](../archive/2026-11/11-30-ami-agent-workflows/prd.md)
 7. [账号与 AMI 助手设置](../archive/2026-12/12-01-ami-account-assistant-settings/prd.md)
 

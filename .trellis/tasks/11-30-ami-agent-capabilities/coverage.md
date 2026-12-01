@@ -23,6 +23,6 @@
 | 命名体验、控件、可见来源、还原布局 | 应用内工具及原生编辑器 | 应用内流程 | ExperienceRuntime、布局仪器回归 |
 | 封面、歌词跟随、歌词行重播、音质、外观、播放失败诊断 | 当前歌词行重播通过原生工具；其它由播放器或设置处理 | 播放状态以及原有可用动作 | PlayerScreen、播放与视觉 holder；保留手势及诊断显式入口 |
 | 交换授权、令牌、权限和请求确认 | 设置中的原生操作 | `bridge.status`、`agent.requests`、`agent.cancel` | AgentBridge；只从设置交付凭据和确认 |
-| QQ 音乐 | AMI Test 支持个人 Skills Key 查歌及点开官方歌曲页 | — | QQ 音乐 Skills 官方接口，AMI 内原生点播待授权。[接入核对](../11-30-ami-qq-music-provider/verification.md) |
+| QQ 音乐 | AMI Test 支持个人 Skills Key 查歌及点开官方歌曲页 | — | 现有权限无法完成 AMI 内原生点播及个人曲库读取，子任务已归档。[接入核对](../archive/2026-12/11-30-ami-qq-music-provider/verification.md) |
 
 应用内工具随账号、曲库来源和授权注册。Bridge 依默认关闭的分项授权运行，歌单写入再核对对应来源与编辑授权。需要 Android 授权、处理账号凭据或安装包的操作在原生界面接续，其数据留在本机。
