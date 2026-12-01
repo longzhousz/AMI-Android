@@ -53,9 +53,10 @@ class AssistantPanelBackdropTest {
 
     @Test
     fun dialogSamplesTheScreenUnderTheHeldPanelAndReturnsToItsOriginalColor() {
+        val evidence = MaterialEvidence.open("assistant-drag", "phase,probeX,probeY,probeScreenX,probeScreenY,splitScreenY,argb,redMinusBlue")
         var splitOnScreen by mutableFloatStateOf(0f)
         var canvasTop by mutableFloatStateOf(0f)
-        var probeY = 0f
+        var probeCenter = Offset.Zero
         var closed = 0
         compose.setContent {
             AmiTheme("light") {
@@ -80,7 +81,7 @@ class AssistantPanelBackdropTest {
                                 .size(36.dp)
                                 .align(androidx.compose.ui.Alignment.CenterHorizontally)
                                 .testTag("glass-probe")
-                                .onGloballyPositioned { probeY = it.positionOnScreen().y + it.size.height / 2f },
+                                .onGloballyPositioned { probeCenter = it.positionOnScreen() + Offset(it.size.width / 2f, it.size.height / 2f) },
                         )
                     }
                 }
@@ -92,24 +93,33 @@ class AssistantPanelBackdropTest {
                 .fetchSemanticsNode()
                 .boundsInRoot.height
         val distance = panelHeight * .27f
-        compose.runOnIdle { splitOnScreen = probeY + distance / 2f }
+        compose.runOnIdle { splitOnScreen = probeCenter.y + distance / 2f }
         val handle = compose.onNodeWithTag("experience-panel-handle")
         val probe = compose.onNodeWithTag("glass-probe")
 
-        fun redMinusBlue(): Int {
+        fun redMinusBlue(phase: String): Int {
             val image = probe.captureToImage().asAndroidBitmap()
-            val pixel = image.getPixel(image.width / 2, image.height / 2)
-            return android.graphics.Color.red(pixel) - android.graphics.Color.blue(pixel)
+            val x = image.width / 2
+            val y = image.height / 2
+            val pixel = image.getPixel(x, y)
+            val delta = android.graphics.Color.red(pixel) - android.graphics.Color.blue(pixel)
+            evidence?.let {
+                val center = compose.runOnIdle { probeCenter }
+                it.image("$phase-probe", image)
+                it.image("$phase-dialog", compose.onNode(isDialog()).captureToImage().asAndroidBitmap())
+                it.row(phase, x, y, center.x, center.y, splitOnScreen, evidenceArgb(pixel), delta)
+            }
+            return delta
         }
 
-        assertTrue("The expanded panel should sample the red band", redMinusBlue() > 10)
+        assertTrue("The expanded panel should sample the red band", redMinusBlue("expanded") > 10)
         handle.performTouchInput {
             down(center)
             repeat(4) { moveBy(Offset(0f, distance / 4), delayMillis = 50) }
         }
-        assertTrue("The held panel should sample the blue band under its new screen position", redMinusBlue() < -10)
+        assertTrue("The held panel should sample the blue band under its new screen position", redMinusBlue("held") < -10)
         handle.performTouchInput { cancel() }
-        assertTrue("Cancelling returns to the red band", redMinusBlue() > 10)
+        assertTrue("Cancelling returns to the red band", redMinusBlue("restored") > 10)
         compose.runOnIdle { assertEquals(0, closed) }
     }
 }

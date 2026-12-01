@@ -88,6 +88,7 @@ class ExperienceGroupPlacementTest {
     }
 
     @Test fun configuredGroupsRenderTheirChosenRolesOverTheSameCover() {
+        val evidence = MaterialEvidence.open("group-roles", "image,x,y,argb,red")
         var role by mutableStateOf("plain")
         compose.setContent {
             AmiTheme("light") {
@@ -102,12 +103,18 @@ class ExperienceGroupPlacementTest {
         fun center(value: String): Int {
             compose.runOnIdle { role = value }
             val pixels = compose.onNodeWithTag("surface").captureToImage().asAndroidBitmap()
-            return pixels.getPixel(pixels.width / 2, pixels.height / 2)
+            val x = pixels.width / 2
+            val y = pixels.height / 2
+            val pixel = pixels.getPixel(x, y)
+            evidence?.image(value, pixels)
+            evidence?.row("$value.png", x, y, evidenceArgb(pixel), android.graphics.Color.red(pixel))
+            return pixel
         }
         assertEquals(android.graphics.Color.BLACK, center("plain"))
-        val lightness = listOf("floating", "group", "panel", "solid").map { android.graphics.Color.red(center(it)) }
+        val sampled = listOf("floating", "group", "panel", "solid").map(::center)
+        val lightness = sampled.map { android.graphics.Color.red(it) }
         assertTrue("The runtime roles should retain their distinct tints: $lightness", lightness.zipWithNext().all { (a, b) -> a < b })
-        assertEquals(center("solid"), center("card"))
+        assertEquals(sampled.last(), center("card"))
     }
 
     @Test fun editorChoicesProduceTheSameLayoutAsAssistantOperations() {

@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -33,6 +34,7 @@ class ExperienceMaterialTest {
     @get:Rule val compose = createComposeRule()
 
     @Test fun textAndIconColorsRemainReadableOverSyntheticCovers() {
+        val evidence = MaterialEvidence.open("contrast", "image,swatch,x,foregroundY,backgroundY,foregroundARGB,backgroundARGB,contrast")
         var theme by mutableStateOf("light")
         var cover by mutableIntStateOf(0)
         val roles = listOf(ExperienceSurfaceRole.Floating, ExperienceSurfaceRole.Group, ExperienceSurfaceRole.Panel)
@@ -67,15 +69,20 @@ class ExperienceMaterialTest {
                     theme = mode
                     cover = pattern
                 }
+                val coverName = listOf("black", "white", "stripes")[pattern]
+                evidence?.image("$mode-$coverName-overview", compose.onRoot().captureToImage().asAndroidBitmap())
                 roles.forEach { role ->
                     val bitmap = compose.onNodeWithTag(role.id).captureToImage().asAndroidBitmap()
-                    val swatches = if (role == ExperienceSurfaceRole.Floating) 1 else 4
-                    for (index in 1..swatches) {
-                        val x = bitmap.width * index / (swatches + 1)
+                    val name = "$mode-$coverName-${role.id}"
+                    evidence?.image(name, bitmap)
+                    val swatches = if (role == ExperienceSurfaceRole.Floating) listOf("onSurface") else listOf("onSurface", "onSurfaceVariant", "primary", "error")
+                    for ((index, swatch) in swatches.withIndex()) {
+                        val x = bitmap.width * (index + 1) / (swatches.size + 1)
                         val foreground = bitmap.getPixel(x, bitmap.height / 2)
                         val background = bitmap.getPixel(x, bitmap.height * 2 / 3)
                         val ratio = ColorUtils.calculateContrast(foreground, background)
-                        assertTrue("$mode / $pattern / ${role.id} / $index = $ratio", ratio >= 4.5)
+                        evidence?.row("$name.png", swatch, x, bitmap.height / 2, bitmap.height * 2 / 3, evidenceArgb(foreground), evidenceArgb(background), ratio)
+                        assertTrue("$mode / $pattern / ${role.id} / $swatch = $ratio", ratio >= 4.5)
                     }
                 }
             }
@@ -83,6 +90,7 @@ class ExperienceMaterialTest {
     }
 
     @Test fun groupChildrenShareTheirParentSurface() {
+        val evidence = MaterialEvidence.open("shared", "image,x,y,argb")
         var nested by mutableStateOf(false)
         compose.setContent {
             AmiTheme("light") {
@@ -100,10 +108,23 @@ class ExperienceMaterialTest {
         val before = node.captureToImage().asAndroidBitmap()
         compose.runOnIdle { nested = true }
         val after = node.captureToImage().asAndroidBitmap()
-        assertEquals(before.getPixel(before.width / 2, before.height / 2), after.getPixel(after.width / 2, after.height / 2))
+
+        fun center(
+            name: String,
+            image: android.graphics.Bitmap,
+        ): Int {
+            val x = image.width / 2
+            val y = image.height / 2
+            val pixel = image.getPixel(x, y)
+            evidence?.image(name, image)
+            evidence?.row("$name.png", x, y, evidenceArgb(pixel))
+            return pixel
+        }
+        assertEquals(center("plain-child", before), center("floating-child", after))
     }
 
     @Test fun missingBackdropUsesAnOpaquePanelAndPlainPreservesTheCover() {
+        val evidence = MaterialEvidence.open("fallback", "image,x,y,argb")
         var cover by mutableStateOf(Color.Black)
         compose.setContent {
             AmiTheme("light") {
@@ -116,7 +137,13 @@ class ExperienceMaterialTest {
 
         fun center(tag: String): Int {
             val bitmap = compose.onNodeWithTag(tag).captureToImage().asAndroidBitmap()
-            return bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)
+            val x = bitmap.width / 2
+            val y = bitmap.height / 2
+            val pixel = bitmap.getPixel(x, y)
+            val name = "$tag-${if (cover == Color.Black) "black" else "white"}"
+            evidence?.image(name, bitmap)
+            evidence?.row("$name.png", x, y, evidenceArgb(pixel))
+            return pixel
         }
         val panel = center("fallback")
         assertEquals(android.graphics.Color.BLACK, center("plain"))
