@@ -26,15 +26,15 @@ class AmiApplication :
 
     private val repositoryHolder = lazy { LibraryRepository(this) }
 
-    // The optimized comparison uses the real Media3 service with an isolated synthetic library.
+    // Debug instrumentation and the optimized comparison share an isolated repository with Media3.
     @Volatile internal var assistantHarnessRepository: LibraryRepository? = null
         set(value) {
-            check(BuildConfig.ASSISTANT_HARNESS_FIXTURE)
+            check(BuildConfig.DEBUG || BuildConfig.ASSISTANT_HARNESS_FIXTURE)
             field = value
         }
 
     val repository: LibraryRepository
-        get() = assistantHarnessRepository.takeIf { BuildConfig.ASSISTANT_HARNESS_FIXTURE } ?: repositoryHolder.value
+        get() = assistantHarnessRepository.takeIf { BuildConfig.DEBUG || BuildConfig.ASSISTANT_HARNESS_FIXTURE } ?: repositoryHolder.value
 
     internal val updates by lazy {
         com.longzhousz.ami.data

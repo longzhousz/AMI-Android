@@ -24,6 +24,7 @@ import com.longzhousz.ami.core.harness.HarnessResult
 import com.longzhousz.ami.core.harness.MusicOperations
 import com.longzhousz.ami.core.harness.MusicSearch
 import com.longzhousz.ami.core.harness.MusicSelection
+import com.longzhousz.ami.stopPreviousPlaybackSession
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -341,7 +342,7 @@ class ExperienceOnlineMusicNativeTest {
 
     @Test fun authenticatedSafRequestsUseTheSameSearchAndNativePlayOperations() =
         runBlocking {
-            Fixture().use { fixture ->
+            withPlaybackFixture { fixture ->
                 fixture.signIn(42)
                 val owner = ViewModelStore()
                 val model =
@@ -388,6 +389,9 @@ class ExperienceOnlineMusicNativeTest {
                     val play = safRequest(model, folder, "play", "online.play", token, queue)
                     assertEquals(AgentProtocol.STATUS_SUCCESS, play.getString("status"))
                     withTimeout(5_000) { model.player.state.first { it.id == "netease:102" } }
+                    withTimeout(5_000) {
+                        fixture.cloud.playbackQueue.first { it?.songs?.map { song -> song.id } == listOf("netease:101", "netease:102") }
+                    }
                     assertEquals(listOf("102"), fixture.audioReads.toList())
 
                     val duplicate = safRequest(model, folder, "play", "online.play", token, queue)
@@ -400,6 +404,22 @@ class ExperienceOnlineMusicNativeTest {
                         owner.clear()
                     }
                     folder.deleteRecursively()
+                }
+            }
+        }
+
+    private suspend fun withPlaybackFixture(test: suspend (Fixture) -> Unit) =
+        Fixture().use { fixture ->
+            stopPreviousPlaybackSession()
+            val previous = fixture.app.assistantHarnessRepository
+            fixture.app.assistantHarnessRepository = fixture.repository
+            try {
+                test(fixture)
+            } finally {
+                try {
+                    stopPreviousPlaybackSession()
+                } finally {
+                    fixture.app.assistantHarnessRepository = previous
                 }
             }
         }

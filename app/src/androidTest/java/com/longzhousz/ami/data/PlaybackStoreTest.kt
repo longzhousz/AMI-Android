@@ -181,7 +181,7 @@ class PlaybackStoreTest {
                 createBackupLinks(old)
                 createLocalPlaylistTables(old)
                 expected.queue.forEachIndexed { index, id ->
-                    old.execSQL("INSERT INTO playback_queue VALUES (?,?)", arrayOf(index, id))
+                    old.execSQL("INSERT INTO playback_queue VALUES (?,?)", arrayOf<Any>(index, id))
                 }
                 old.execSQL("INSERT INTO playback_checkpoint VALUES (1,2,1200,1,1)")
             }
