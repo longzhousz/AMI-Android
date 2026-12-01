@@ -137,7 +137,8 @@ internal class GlassLayer(
             base.copy(
                 onSurfaceVariant = lerp(base.onSurfaceVariant, base.onSurface, .8f),
                 primary = lerp(base.primary, base.onSurface, .75f),
-                error = lerp(base.error, base.onSurface, .55f),
+                // Deepen red on light glass without mixing in the blue of AMI's body text.
+                error = if (base.isDark) lerp(base.error, base.onSurface, .55f) else lerp(base.error, Color.Black, .35f),
             )
         }
     MaterialTheme(colorScheme = colors, content = content)

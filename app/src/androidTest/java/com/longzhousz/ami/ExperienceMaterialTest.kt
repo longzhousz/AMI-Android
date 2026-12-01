@@ -63,6 +63,7 @@ class ExperienceMaterialTest {
                 }
             }
         }
+        val failures = mutableListOf<String>()
         for (mode in listOf("light", "dark")) {
             for (pattern in 0..2) {
                 compose.runOnIdle {
@@ -82,11 +83,12 @@ class ExperienceMaterialTest {
                         val background = bitmap.getPixel(x, bitmap.height * 2 / 3)
                         val ratio = ColorUtils.calculateContrast(foreground, background)
                         evidence?.row("$name.png", swatch, x, bitmap.height / 2, bitmap.height * 2 / 3, evidenceArgb(foreground), evidenceArgb(background), ratio)
-                        assertTrue("$mode / $pattern / ${role.id} / $swatch = $ratio", ratio >= 4.5)
+                        if (ratio < 4.5) failures += "$name / $swatch: ${evidenceArgb(foreground)} on ${evidenceArgb(background)} = $ratio"
                     }
                 }
             }
         }
+        assertTrue("Contrast below 4.5:1\n${failures.joinToString("\n")}", failures.isEmpty())
     }
 
     @Test fun groupChildrenShareTheirParentSurface() {
