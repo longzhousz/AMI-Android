@@ -77,7 +77,7 @@ class ExperienceLayoutTest {
 
         val edit = """{"op":"add","id":"shuffle","type":"action_button","properties":{"label":"随机播放"},"binding":"shuffle_local_favorites"}"""
         val rejected = catalog.editLayout(layout, page, initial.editableInstances, JSONArray().put(JSONObject(edit).put("index", 1)))
-        assertEquals(ExperienceEdit.Rejected("invalid_index"), rejected)
+        assertEquals(ExperienceEdit.Rejected("invalid_index", 0, "shuffle"), rejected)
 
         val applied = catalog.editLayout(layout, page, initial.editableInstances, JSONArray().put(JSONObject(edit))) as ExperienceEdit.Applied
         val custom = ExperiencePageProjection(catalog, page, applied.layout, stock, stockOnly = false).describe()
@@ -133,7 +133,7 @@ class ExperienceLayoutTest {
                     """[{"op":"add","id":"added","type":"action_button"},{"op":"add","id":"removed","type":"action_button"},""" +
                         """{"op":"remove","id":"removed"},$operation]""",
                 )
-            assertEquals(operation, ExperienceEdit.Rejected("invalid_anchor"), catalog.editLayout(layout, page, emptyList(), edits))
+            assertEquals(operation, ExperienceEdit.Rejected("invalid_anchor", 3, JSONObject(operation).getString("id")), catalog.editLayout(layout, page, emptyList(), edits))
             assertEquals(baseline, layout.pages.getValue(page))
         }
     }
@@ -192,20 +192,21 @@ class ExperienceLayoutTest {
                 """[{"op":"remove","id":"shelf"},{"op":"add","id":"shelf","type":"album_shelf"}]""" to "duplicate_instance",
             )
         scenarios.forEach { (operations, code) ->
-            assertEquals(operations, ExperienceEdit.Rejected(code), catalog.editLayout(ExperienceLayout(), ExperiencePage.LIBRARY, baseline, JSONArray(operations)))
+            val edits = JSONArray(operations)
+            assertEquals(operations, ExperienceEdit.Rejected(code, edits.length() - 1, edits.getJSONObject(edits.length() - 1).getString("id")), catalog.editLayout(ExperienceLayout(), ExperiencePage.LIBRARY, baseline, edits))
         }
     }
 
     @Test fun scopeAndLimitsAreCheckedBeforePublishing() {
         val add = JSONArray("""[{"op":"add","id":"shortcut","type":"action_button"}]""")
-        assertEquals(ExperienceEdit.Rejected("page_read_only"), catalog.editLayout(ExperienceLayout(), ExperiencePage.ALBUM, emptyList(), add))
+        assertEquals(ExperienceEdit.Rejected("page_read_only"), catalog.editLayout(ExperienceLayout(), ExperiencePage.OTHER, emptyList(), add))
         val stock = listOf(ExperienceComponent("native", "native_library"))
         assertEquals(ExperienceEdit.Rejected("invalid_placement"), catalog.editLayout(ExperienceLayout(), ExperiencePage.LIBRARY, stock, add))
         val other = ExperienceLayout(mapOf(ExperiencePage.PLAYER to listOf(ExperienceComponent("shortcut", "cover"))))
-        assertEquals(ExperienceEdit.Rejected("duplicate_instance"), catalog.editLayout(other, ExperiencePage.LIBRARY, baseline, add))
+        assertEquals(ExperienceEdit.Rejected("duplicate_instance", 0, "shortcut"), catalog.editLayout(other, ExperiencePage.LIBRARY, baseline, add))
 
         val full = List(ExperienceLimits.COMPONENTS_PER_PAGE) { ExperienceComponent("button$it", "action_button") }
-        assertEquals(ExperienceEdit.Rejected("layout_limit"), catalog.editLayout(ExperienceLayout(), ExperiencePage.LIBRARY, full, add))
+        assertEquals(ExperienceEdit.Rejected("layout_limit", 0, "shortcut"), catalog.editLayout(ExperienceLayout(), ExperiencePage.LIBRARY, full, add))
         val tooMany = JSONArray(List(ExperienceLimits.OPERATIONS + 1) { add.getJSONObject(0) })
         assertEquals(ExperienceEdit.Rejected("invalid_operation"), catalog.editLayout(ExperienceLayout(), ExperiencePage.LIBRARY, baseline, tooMany))
         assertFalse(catalog.isRenderable(ExperiencePage.PLAYER, ExperienceComponent("button", "action_button", mapOf("label" to "a".repeat(49)))))
@@ -259,7 +260,7 @@ class ExperienceLayoutTest {
             )
         for ((operation, reason) in rejected) {
             val operations = JSONArray("""[{"op":"hide_source","id":"netease"},{"op":"remove","id":"library_search"},$operation]""")
-            assertEquals(operation, ExperienceEdit.Rejected(reason), catalog.shellEdit(layout, operations))
+            assertEquals(operation, ExperienceEdit.Rejected(reason, 2, JSONObject(operation).opt("id") as? String), catalog.shellEdit(layout, operations))
             assertEquals(experienceControlDefaults, layout.shell)
             assertTrue(layout.hiddenSources.isEmpty())
         }

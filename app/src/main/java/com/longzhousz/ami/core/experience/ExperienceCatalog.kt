@@ -63,6 +63,11 @@ internal class ExperienceCatalog(
             add(ComponentType("native_album", "原生专辑详情。", setOf(ExperiencePage.ALBUM), editable = false))
             add(ComponentType("native_settings", "原生设置与系统授权入口。", setOf(ExperiencePage.SETTINGS), editable = false))
 
+            addAll(groupComponents)
+            addAll(playerLeafComponents)
+            addAll(assistantLayoutTypes)
+            addAll(surfaceComponentTypes)
+
             for ((id, name) in experienceControlNames) {
                 val properties = if (id == EXPERIENCE_ASSISTANT) experienceAssistantProperties else emptyMap()
                 add(ComponentType(id, name, setOf(ExperiencePage.SHELL), properties = properties))
@@ -74,11 +79,22 @@ internal class ExperienceCatalog(
                 validateRegistration(component)
                 add(component)
             }
-        }.associateBy(ComponentType::id)
+        }.also { registered -> require(registered.distinctBy(ComponentType::id).size == registered.size) }
+            .associateBy(ComponentType::id)
+
+    fun editableTypes(page: ExperiencePage): List<ComponentType> = types.values.filter { it.editable && page in it.pages }
 
     fun describe(page: ExperiencePage? = null): JSONObject =
         JSONObject()
-            .put("version", 1)
+            .put("version", 2)
+            .put(
+                "limits",
+                JSONObject()
+                    .put("nodes", ExperienceLimits.COMPONENTS_PER_PAGE)
+                    .put("shellNodes", ExperienceLimits.SHELL_COMPONENTS)
+                    .put("depth", ExperienceLimits.DEPTH)
+                    .put("operations", ExperienceLimits.OPERATIONS),
+            ).put("rootParent", ExperienceLimits.ROOT)
             .put("page", page?.id ?: JSONObject.NULL)
             .put("pages", JSONArray(ExperiencePage.entries.map(::describePage)))
             .put("components", JSONArray(types.values.filter { page == null || page in it.pages }.map(ComponentType::describe)))
@@ -103,6 +119,7 @@ internal class ExperienceCatalog(
         val type = types[component.type] ?: return "unknown_component"
         return when {
             !type.editable || page !in type.pages -> "invalid_placement"
+            component.parentId != null && !component.type.canNestOn(page) -> "invalid_placement"
             !ExperienceLimits.acceptsId(component.id) -> "invalid_operation"
             page == ExperiencePage.SHELL && component.id != component.type -> "invalid_operation"
             component.properties.any { (key, value) -> type.properties[key]?.accepts(value) != true } -> "invalid_properties"
@@ -115,7 +132,16 @@ internal class ExperienceCatalog(
         JSONObject()
             .put("id", page.id)
             .put("editable", page.editable)
-            .put("container", if (page.editable) "ordered" else "native")
+            .put(
+                "container",
+                if (page in groupPages) {
+                    "tree"
+                } else if (page.editable) {
+                    "ordered"
+                } else {
+                    "native"
+                },
+            )
 
     private fun validateRegistration(component: ComponentType) {
         require(ExperienceLimits.acceptsId(component.id))
@@ -141,6 +167,9 @@ internal class ExperienceCatalog(
                 .put("description", description)
                 .put("pages", JSONArray(pages.map(ExperiencePage::id)))
                 .put("editable", editable)
+                .put("acceptsChildren", id == "row" || id == "column")
+                .put("rootOnly", pages.none(id::canNestOn))
+                .put("singleInstance", pages.all { it in nativeSlotPages || it == ExperiencePage.SHELL })
                 .put("properties", JSONObject(properties.mapValues { (_, property) -> property.describe() }))
                 .put("reads", JSONArray(reads))
                 .put("events", if (clickActions.isEmpty()) JSONObject() else JSONObject().put("click", JSONArray(clickActions)))

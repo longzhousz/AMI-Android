@@ -17,7 +17,7 @@ internal data class ExperienceDocument(
             .toString()
 
     companion object {
-        private const val VERSION = 2
+        private const val VERSION = 3
 
         fun decode(value: String): ExperienceDocument {
             val input = JSONTokener(value)
@@ -69,11 +69,13 @@ internal data class ExperienceDocument(
             return buildMap {
                 for (key in value.keys()) {
                     val page = ExperiencePage.entries.firstOrNull { it.id == key && it.editable } ?: throw IllegalArgumentException()
-                    require(version >= 2 || page != ExperiencePage.SHELL)
+                    require(version >= 3 || page == ExperiencePage.LIBRARY || page == ExperiencePage.PLAYER || (version == 2 && page == ExperiencePage.SHELL))
                     val ids = if (page == ExperiencePage.SHELL) mutableSetOf() else assignedIds
                     val components = value.getJSONArray(key)
                     require(components.length() <= page.componentLimit)
-                    put(page, List(components.length()) { decodeComponent(components.getJSONObject(it), page, ids) })
+                    val items = List(components.length()) { decodeComponent(components.getJSONObject(it), page, ids, version) }
+                    if (page in nativeSlotPages) require(items.distinctBy(ExperienceComponent::type).size == items.size)
+                    put(page, requireNotNull(items.inTreeOrder()))
                 }
             }
         }
@@ -90,8 +92,12 @@ internal data class ExperienceDocument(
             value: JSONObject,
             page: ExperiencePage,
             assignedIds: MutableSet<String>,
+            version: Int,
         ): ExperienceComponent {
-            require(value.hasOnlyExperienceFields("id", "type", "properties", "binding"))
+            require(value.hasOnlyExperienceFields("id", "type", "properties", "binding", "parentId"))
+            require(version >= 3 || !value.has("parentId"))
+            val parentId = if (value.isNull("parentId")) null else value.requiredId("parentId")
+            require(parentId == null || page in groupPages)
             val binding = value.optionalString("binding")
             require(binding == null || ExperienceLimits.acceptsId(binding))
             val properties = value.getJSONObject("properties").readExperienceProperties() ?: throw IllegalArgumentException()
@@ -100,7 +106,7 @@ internal data class ExperienceDocument(
             require(assignedIds.add(id))
             require(page != ExperiencePage.SHELL || (id == type && binding == null))
             // Validate the envelope independently of the current component registry.
-            return ExperienceComponent(id, type, properties, binding)
+            return ExperienceComponent(id, type, properties, binding, parentId)
         }
 
         private fun JSONObject.requiredId(key: String): String {

@@ -10,6 +10,8 @@ internal sealed interface ExperienceEdit {
 
     data class Rejected(
         val code: String,
+        val operationIndex: Int? = null,
+        val instanceId: String? = null,
     ) : ExperienceEdit
 }
 
@@ -18,23 +20,51 @@ internal fun ExperienceCatalog.editLayout(
     page: ExperiencePage,
     baseline: List<ExperienceComponent>,
     operations: JSONArray,
+    sourceError: (String) -> String? = { null },
 ): ExperienceEdit {
     if (!page.editable) return ExperienceEdit.Rejected("page_read_only")
     if (operations.length() !in 1..ExperienceLimits.OPERATIONS) return ExperienceEdit.Rejected("invalid_operation")
+    val single = operations.optJSONObject(0)?.takeIf { operations.length() == 1 }
+    if (single?.opt("op") == "reset_page" && single.hasOnlyExperienceFields("op")) {
+        return ExperienceEdit.Applied(layout.copy(pages = layout.pages - page))
+    }
     val current = if (page == ExperiencePage.SHELL) layout.shell else layout.pages[page] ?: baseline
     val occupied = componentIdsOutside(layout, page)
+    if (single?.opt("op") == "player_sample") {
+        return applyPlayerSample(page, single, layout, occupied)
+    }
     if (current.size > page.componentLimit) return ExperienceEdit.Rejected("layout_limit")
     for (component in current) {
         if (!occupied.add(component.id)) return ExperienceEdit.Rejected("duplicate_instance")
         if (page !in layout.pages) validationError(page, component)?.let { return ExperienceEdit.Rejected(it) }
     }
-    val editor = ExperiencePageEditor(this, page, current, occupied, layout.hiddenSources)
+    val editor = ExperiencePageEditor(this, page, current, occupied, layout)
     for (index in 0 until operations.length()) {
-        val operation = operations.optJSONObject(index) ?: return ExperienceEdit.Rejected("invalid_operation")
-        editor.apply(operation)?.let { return ExperienceEdit.Rejected(it) }
+        val operation = operations.optJSONObject(index) ?: return ExperienceEdit.Rejected("invalid_operation", index)
+        val error = editor.apply(operation) ?: (operation.optJSONObject("properties")?.opt("source") as? String)?.let(sourceError)
+        error?.let {
+            return ExperienceEdit.Rejected(it, index, (operation.opt("id") as? String)?.takeIf(ExperienceLimits::acceptsId))
+        }
     }
     val pages = if (editor.components == current) layout.pages else layout.pages + (page to editor.components.toList())
     return ExperienceEdit.Applied(layout.copy(pages = pages, hiddenSources = editor.hiddenSources))
+}
+
+private fun ExperienceCatalog.applyPlayerSample(
+    page: ExperiencePage,
+    operation: JSONObject,
+    layout: ExperienceLayout,
+    occupied: MutableSet<String>,
+): ExperienceEdit {
+    if (page != ExperiencePage.PLAYER) return ExperienceEdit.Rejected("invalid_placement", 0)
+    if (!operation.hasOnlyExperienceFields("op", "name")) return ExperienceEdit.Rejected("invalid_operation", 0)
+    val sample = playerExperienceSamples[operation.opt("name") as? String] ?: return ExperienceEdit.Rejected("invalid_operation", 0)
+    if (sample.size > page.componentLimit || sample.inTreeOrder() != sample) return ExperienceEdit.Rejected("layout_limit", 0)
+    for (component in sample) {
+        if (!occupied.add(component.id)) return ExperienceEdit.Rejected("duplicate_instance", 0, component.id)
+        validationError(page, component)?.let { return ExperienceEdit.Rejected(it, 0, component.id) }
+    }
+    return ExperienceEdit.Applied(layout.copy(pages = layout.pages + (page to sample)))
 }
 
 private fun componentIdsOutside(
@@ -55,10 +85,10 @@ private class ExperiencePageEditor(
     private val page: ExperiencePage,
     initial: List<ExperienceComponent>,
     private val assignedIds: MutableSet<String>,
-    hiddenSources: Set<String>,
+    private val layout: ExperienceLayout,
 ) {
     val components = initial.map { it.copy(properties = it.properties.toMap()) }.toMutableList()
-    var hiddenSources = hiddenSources
+    var hiddenSources = layout.hiddenSources
         private set
 
     fun apply(operation: JSONObject): String? {
@@ -91,6 +121,7 @@ private class ExperiencePageEditor(
             "replace" -> replace(operation, id, index)
             "remove" -> remove(operation, index)
             "bind" -> bind(operation, index)
+            "expand" -> expand(operation, index)
             else -> "invalid_operation"
         }
     }
@@ -117,11 +148,12 @@ private class ExperiencePageEditor(
         operation: JSONObject,
         id: String,
     ): String? {
-        if (!operation.hasOnlyExperienceFields("op", "id", "type", "properties", "binding", "index", "beforeId", "afterId")) return "invalid_operation"
+        if (!operation.hasOnlyExperienceFields("op", "id", "type", "properties", "binding", "parentId", "index", "beforeId", "afterId")) return "invalid_operation"
         if (id in assignedIds) return "duplicate_instance"
         val component = operation.newComponent(id) ?: return "invalid_operation"
         if (page == ExperiencePage.SHELL && component.type == EXPERIENCE_ASSISTANT) return "duplicate_instance"
-        if (components.size == page.componentLimit) return "layout_limit"
+        if (duplicateSlot(component)) return "duplicate_component"
+        if (components.size >= page.componentLimit) return "layout_limit"
         catalog.validationError(page, component)?.let { return it }
         place(operation, component)?.let { return it }
         assignedIds.add(id)
@@ -132,7 +164,7 @@ private class ExperiencePageEditor(
         operation: JSONObject,
         from: Int,
     ): String? {
-        if (!operation.hasOnlyExperienceFields("op", "id", "index", "beforeId", "afterId")) return "invalid_operation"
+        if (!operation.hasOnlyExperienceFields("op", "id", "parentId", "index", "beforeId", "afterId")) return "invalid_operation"
         return place(operation, components[from], from)
     }
 
@@ -141,26 +173,65 @@ private class ExperiencePageEditor(
         component: ExperienceComponent,
         from: Int? = null,
     ): String? {
-        val to =
+        val parent = if (operation.has("parentId")) operation.opt("parentId") as? String ?: return "invalid_parent" else component.parentId
+        val parentId = parent.takeUnless { it == ExperienceLimits.ROOT }
+        if (parentId != null) validateParent(component, parentId)?.let { return it }
+        val siblings = components.filter { it.parentId == parentId && it.id != component.id }
+        val index =
             when {
-                operation.has("beforeId") || operation.has("afterId") -> operation.readAnchor(from) ?: return "invalid_anchor"
-                from != null -> operation.readIndex(components.lastIndex) ?: return "invalid_index"
-                operation.has("index") -> operation.readIndex(components.size) ?: return "invalid_index"
-                else -> components.size
+                operation.has("beforeId") || operation.has("afterId") -> operation.anchorIndex(siblings) ?: return "invalid_anchor"
+                operation.has("index") -> operation.readIndex(siblings.size) ?: return "invalid_index"
+                from != null && !operation.has("parentId") -> return "invalid_index"
+                else -> siblings.size
             }
+        val relocated = component.copy(parentId = parentId)
         if (from != null) components.removeAt(from)
-        components.add(to, component)
+        val nextSibling = siblings.getOrNull(index)
+        components.add(if (nextSibling == null) components.size else components.indexOf(nextSibling), relocated)
+        return normalize()
+    }
+
+    private fun validateParent(
+        component: ExperienceComponent,
+        parentId: String,
+    ): String? =
+        when {
+            !component.type.canNestOn(page) -> "invalid_placement"
+            components.none { it.id == parentId && it.isGroup } -> "invalid_parent"
+            parentId in descendantIds(component.id) -> "layout_cycle"
+            else -> null
+        }
+
+    private fun normalize(): String? {
+        val ordered = components.inTreeOrder() ?: return "layout_depth"
+        if (ordered !== components) {
+            components.clear()
+            components.addAll(ordered)
+        }
         return null
     }
 
-    private fun JSONObject.readAnchor(from: Int?): Int? {
+    private fun descendantIds(id: String): Set<String> {
+        val ids = mutableSetOf(id)
+        // The working list is in pre-order after every operation.
+        for (component in components) {
+            if (component.parentId in ids) ids.add(component.id)
+        }
+        return ids
+    }
+
+    private fun JSONObject.anchorIndex(siblings: List<ExperienceComponent>): Int? {
         val before = has("beforeId")
         if ((before && has("afterId")) || has("index")) return null
         val anchorId = opt(if (before) "beforeId" else "afterId") as? String ?: return null
-        val anchor = components.indexOfFirst { it.id == anchorId }
-        if (anchor < 0 || anchor == from) return null
-        val afterRemoval = if (from != null && from < anchor) anchor - 1 else anchor
-        return if (before) afterRemoval else afterRemoval + 1
+        val anchor = siblings.indexOfFirst { it.id == anchorId }
+        return if (anchor < 0) {
+            null
+        } else if (before) {
+            anchor
+        } else {
+            anchor + 1
+        }
     }
 
     private fun configure(
@@ -180,7 +251,45 @@ private class ExperiencePageEditor(
     ): String? {
         if (!operation.hasOnlyExperienceFields("op", "id", "type", "properties", "binding")) return "invalid_operation"
         val component = operation.newComponent(id) ?: return "invalid_operation"
-        return update(index, component)
+        if (!component.isGroup && components.any { it.parentId == id }) return "group_not_empty"
+        if (duplicateSlot(component)) return "duplicate_component"
+        return update(index, component.copy(parentId = components[index].parentId))
+    }
+
+    private fun duplicateSlot(component: ExperienceComponent): Boolean = page in nativeSlotPages && components.any { it.type == component.type && it.id != component.id }
+
+    private fun expand(
+        operation: JSONObject,
+        index: Int,
+    ): String? {
+        if (!operation.hasOnlyExperienceFields("op", "id")) return "invalid_operation"
+        val previous = components[index]
+        if (page != ExperiencePage.PLAYER || previous.type != "play_controls" || !catalog.isRenderable(page, previous)) return "invalid_placement"
+        val expanded = expandedPlayerControls(previous, layout)
+        val lyrics = stockLyricsTarget()
+        val total = components.size - 1 + expanded.size + if (lyrics == null) 0 else 1
+        if (total > page.componentLimit) return "layout_limit"
+        for (component in expanded) {
+            if (component.id != previous.id && !assignedIds.add(component.id)) return "duplicate_instance"
+            catalog.validationError(page, component)?.let { return it }
+        }
+        components.removeAt(index)
+        components.addAll(index, expanded)
+        if (lyrics != null) {
+            assignedIds.add(lyrics.id)
+            components.add(lyrics)
+        }
+        return normalize()
+    }
+
+    // The stock cover page toggles into lyrics without a layout instance; keep that destination on first expansion.
+    private fun stockLyricsTarget(): ExperienceComponent? {
+        if (page in layout.pages || !layout.hasControl("player_lyrics") || !layout.hasControl("player_lyrics_toggle") || !layout.hasControl("player_cover")) return null
+        if (components.none { it.type == "cover" } || components.any { it.type == "lyrics" }) return null
+        var id = "lyrics"
+        var suffix = 0
+        while (id in assignedIds) id = "lyrics_${++suffix}"
+        return ExperienceComponent(id, "lyrics")
     }
 
     private fun remove(
@@ -188,8 +297,9 @@ private class ExperiencePageEditor(
         index: Int,
     ): String? {
         if (!operation.hasOnlyExperienceFields("op", "id")) return "invalid_operation"
-        val removed = components.removeAt(index)
-        if (page == ExperiencePage.SHELL) assignedIds.remove(removed.id)
+        val removed = descendantIds(components[index].id)
+        components.removeAll { it.id in removed }
+        if (page == ExperiencePage.SHELL) assignedIds.removeAll(removed)
         return null
     }
 
@@ -228,7 +338,7 @@ private class ExperiencePageEditor(
     }
 
     private companion object {
-        val instanceOperations = setOf("move", "configure", "replace", "remove", "bind")
+        val instanceOperations = setOf("move", "configure", "replace", "remove", "bind", "expand")
         val assistantForbiddenOperations = setOf("replace", "remove", "bind")
     }
 }

@@ -931,7 +931,7 @@ private fun defaultExperienceComponents(
             listOf(ExperienceComponent("settings", "native_settings"))
         }
 
-        ExperiencePage.SHELL, ExperiencePage.OTHER -> {
+        else -> {
             emptyList()
         }
     }

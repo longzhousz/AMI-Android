@@ -8,12 +8,17 @@ internal enum class ExperiencePage {
     ALBUM,
     PLAYER,
     SETTINGS,
+    LISTENING,
+    ASSISTANT,
+    QUEUE,
+    TRACK_ROW,
+    SEARCH,
     OTHER,
     SHELL,
     ;
 
     val id: String get() = name.lowercase()
-    val editable: Boolean get() = this == LIBRARY || this == PLAYER || this == SHELL
+    val editable: Boolean get() = this != OTHER
     val componentLimit: Int get() = if (this == SHELL) ExperienceLimits.SHELL_COMPONENTS else ExperienceLimits.COMPONENTS_PER_PAGE
 }
 
@@ -22,7 +27,10 @@ internal data class ExperienceComponent(
     val type: String,
     val properties: Map<String, String> = emptyMap(),
     val binding: String? = null,
+    val parentId: String? = null,
 ) {
+    val isGroup: Boolean get() = type == "row" || type == "column"
+
     val contentSource: String?
         get() = properties["source"] ?: "local".takeIf { type == "album_shelf" || binding == "shuffle_local_favorites" }
 
@@ -32,6 +40,7 @@ internal data class ExperienceComponent(
             .put("type", type)
             .put("properties", JSONObject(properties))
             .put("binding", binding ?: JSONObject.NULL)
+            .apply { if (parentId != null) put("parentId", parentId) }
 }
 
 internal data class ExperienceLayout(
@@ -52,7 +61,7 @@ internal data class ExperienceLayout(
             ExperiencePage.FAVORITES -> hasControl("favorites_content")
             ExperiencePage.SETTINGS -> hasControl("settings_content")
             ExperiencePage.PLAYER -> hasControl("player_content")
-            ExperiencePage.ALBUM, ExperiencePage.SHELL, ExperiencePage.OTHER -> true
+            else -> true
         }
 }
 
@@ -79,10 +88,14 @@ internal data class ExperienceLayoutState(
 internal data class ExperienceOutcome(
     val code: String,
     val ok: Boolean,
+    val operationIndex: Int? = null,
+    val instanceId: String? = null,
 )
 
 internal object ExperienceLimits {
-    const val COMPONENTS_PER_PAGE = 12
+    const val ROOT = "\$root"
+    const val DEPTH = 4
+    const val COMPONENTS_PER_PAGE = 32
     const val SHELL_COMPONENTS = 64
     const val OPERATIONS = 24
     const val SAVED = 16
