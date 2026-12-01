@@ -12,9 +12,9 @@ AMI 的应用内助手支持查歌与选曲、播放与队列控制、按来源�
 
 `0.5.10-test` 的 `spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`、`assembleDebugAndroidTest` 和 `assembleAssistantTest` 已通过。JVM 235 项，API 36 新建测试模拟器 9 项定向仪器测试通过。原测试模拟器从 0.5.9-test 覆盖安装后保留首次安装时间，网易云显示已登录，QQ 音乐及 DeepSeek 的 Key 显示已加密保存。[账号和助手设置验收](../.trellis/tasks/archive/2026-12/12-01-ami-account-assistant-settings/verification.md)
 
-`0.5.9-test` 使用真实个人 Key 查回 QQ 音乐歌曲，并在官方页面验证所选的《Hotel California (Live On MTV, 1994)》起播。原生播放和个人曲库读取缺少授权，QQ 接入子任务以「无法完成」归档。[QQ 音乐验收](../.trellis/tasks/archive/2026-12/11-30-ami-qq-music-provider/verification.md) · [能力覆盖表](../.trellis/tasks/11-30-ami-agent-capabilities/coverage.md)
+`0.5.9-test` 使用真实个人 Key 查回 QQ 音乐歌曲，并在官方页面验证所选的《Hotel California (Live On MTV, 1994)》起播。原生播放和个人曲库读取缺少授权，QQ 接入子任务以「无法完成」归档。[QQ 音乐验收](../.trellis/tasks/archive/2026-12/11-30-ami-qq-music-provider/verification.md) · [能力覆盖表](../.trellis/tasks/archive/2026-12/11-30-ami-agent-capabilities/coverage.md)
 
-2026-12-01 在独立 API 36 模拟器上使用专用账号和真实 DeepSeek 对话验收网易云歌单。0.5.8-test 按第 2 首、第 1 首加入临时歌单，原生核对回执与独立远端读回一致，临时歌单已清理。建单、改名、加减歌曲、显式重排与删除确认另有上一版记录。[有序加歌回归](../.trellis/tasks/11-30-ami-agent-capabilities/verification.md#2026-12-01-指定加歌顺序回归) · [网易云初验](../.trellis/tasks/archive/2026-12/11-30-ami-netease-playlists/verification.md)
+2026-12-01 在独立 API 36 模拟器上使用专用账号和真实 DeepSeek 对话验收网易云歌单。0.5.8-test 按第 2 首、第 1 首加入临时歌单，原生核对回执与独立远端读回一致，临时歌单已清理。建单、改名、加减歌曲、显式重排与删除确认另有上一版记录。[有序加歌回归](../.trellis/tasks/archive/2026-12/11-30-ami-agent-capabilities/verification.md#2026-12-01-指定加歌顺序回归) · [网易云初验](../.trellis/tasks/archive/2026-12/11-30-ami-netease-playlists/verification.md)
 
 安装包为 `artifacts/AMI-Android-0.5.10-test-68.apk`，SHA-256 为 `845fe953afe19868307afa40a8f59a575f4f4cb78365c90ad7b6ca67fbd8c774`。签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
 

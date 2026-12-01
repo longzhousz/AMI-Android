@@ -1,5 +1,9 @@
 # AMI 助手全功能接入与组合操作
 
+## 结项
+
+2026-12-01 总任务验收后归档。能力覆盖清单与集成验收已记录，网易云指定顺序加歌经真实账号验证。7 个子任务均已归档，其中 QQ 音乐以「无法完成」结项，原生播放和个人曲库读取仍缺少授权。 [覆盖清单](coverage.md) · [验收记录](verification.md)
+
 ## 目标
 
 让 AMI 的用户操作可由 Agent 发起，并用可验证的组合动作扩展效率。
@@ -16,12 +20,12 @@
 
 ## 领取顺序
 
-1. [网易云自建歌单管理](../archive/2026-12/11-30-ami-netease-playlists/prd.md)
-2. [播放、队列、收藏与曲库动作接入](../archive/2026-11/11-30-ami-playback-library-tools/prd.md)
-3. [本地离线歌单](../archive/2026-11/11-30-ami-local-playlists/prd.md)
-4. [歌词、统计、存储与系统页面接入](../archive/2026-11/11-30-ami-library-system-tools/prd.md)
-5. [QQ 音乐真实来源接入（无法完成）](../archive/2026-12/11-30-ami-qq-music-provider/prd.md)
-6. [跨步骤整理与批量歌单操作](../archive/2026-11/11-30-ami-agent-workflows/prd.md)
-7. [账号与 AMI 助手设置](../archive/2026-12/12-01-ami-account-assistant-settings/prd.md)
+1. [网易云自建歌单管理](../11-30-ami-netease-playlists/prd.md)
+2. [播放、队列、收藏与曲库动作接入](../../2026-11/11-30-ami-playback-library-tools/prd.md)
+3. [本地离线歌单](../../2026-11/11-30-ami-local-playlists/prd.md)
+4. [歌词、统计、存储与系统页面接入](../../2026-11/11-30-ami-library-system-tools/prd.md)
+5. [QQ 音乐真实来源接入（无法完成）](../11-30-ami-qq-music-provider/prd.md)
+6. [跨步骤整理与批量歌单操作](../../2026-11/11-30-ami-agent-workflows/prd.md)
+7. [账号与 AMI 助手设置](../12-01-ami-account-assistant-settings/prd.md)
 
 优先领取网易云歌单。播放与曲库、本地歌单、其余系统入口、QQ 接入可分别评审。组合整理待一个可写歌单来源与统计读取就绪后集成。共用注册表和协议文件由合并方协调。
