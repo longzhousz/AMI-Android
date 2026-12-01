@@ -13,6 +13,7 @@
 - `ExperienceChatHost.context()` 在发送时同步捕获界面访问轮次、网易云会话、歌曲、可见批次和工具。页面的来源列表、模型的工具定义和 `ExperienceChatContext.tools` 的动作查找使用一次可见能力目录。工具层用捕获的导出名解析本轮请求。原生执行、已选对象和确认仍按实时状态核验。`prepareMutation` 支持取消读取，完成准备后由短提交校验并发布回执。
 - `ExperienceStateHolder` 持有只读 `state`，通过 `edit`、`save`、`activate`、`undo`、`cancelPreview` 更新。Compose 从该状态渲染默认与自定义组件。手动编辑调用 `ExperienceRuntime.editLayoutInUi(page, operations, revision, preview)`，模型通过 `edit_layout` 调用同一个校验器。原生按钮通过 `ExperienceRuntime.onButton` 执行当前绑定。
 - `ExperienceChatHolder` 在内存中持有一份未发送文字和选区，输入与发送均复核账号轮次。阅读锚点按对话标识和账号轮次恢复。面板收起结束当前访问并拒绝待确认请求，正在处理的对话通过原持有者发布回执。
+- `row` 和 `column` 的 `gap`、`sectionGap` 与 `surface` 取值由组件目录提供。相邻子组之间使用组间距，跨行时使用相同的垂直间距。手动属性菜单和助手提交共用校验与渲染解析。页面检查的 `measuredGroups` 返回本次页面实际测得的行数和组内间距，以及配置解析出的组间距和表面角色。
 - 对话浮层可能在测量过程中构建历史列表。使用 `requestScrollToItem` 在下一次布局定位新消息，避免同步测量重入。
 - `AmiApp` 根据 `AmiViewModel` 的全局设置渲染唯一的 AI 入口。`assistantButtonEnabled` 缺省为关闭。关闭时隐藏浮动入口及布局长按唤起，`LocalAssistantClearance` 归零。布局缺少设置时从应用外壳提供恢复入口。启用时按实测大小保留控件空间，入口位置独立于页面滚动和播放器动画。
 - 模型密钥、连接测试、AI 翻译和外部 Agent 配置集中于「设置 → AMI 助手」。网易云登录和 QQ 音乐个人 Key 集中于「设置 → 账号」。对话的密钥配置和原生登录快捷操作导航到对应设置页。

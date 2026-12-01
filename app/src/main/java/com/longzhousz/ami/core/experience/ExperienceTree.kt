@@ -6,8 +6,9 @@ internal fun String.canNestOn(page: ExperiencePage): Boolean = page in groupPage
 
 private val groupProperties =
     mapOf(
-        "gap" to ExperienceCatalog.Property("同组相邻成员的间距，依次为 4、8、12、24 dp。", "regular", listOf("tight", "compact", "regular", "section")),
-        "surface" to ExperienceCatalog.Property("组背景，卡片在嵌套时共享外层表面。", "plain", listOf("plain", "card")),
+        "gap" to ExperienceCatalog.Property("相邻成员或换行间距，依次为 4、8、12、16、24 dp。", ExperienceSpacing.Regular.id, ExperienceSpacing.groupOptions),
+        "sectionGap" to ExperienceCatalog.Property("两个相邻子组之间的间距。继承组内间距，或选择 16、24、32 dp。", "inherit", ExperienceSpacing.sectionOptions),
+        "surface" to ExperienceCatalog.Property("组背景角色。嵌套玻璃共享采样；card 保留原实色卡片。", ExperienceSurfaceRole.Plain.id, ExperienceSurfaceRole.options),
         "align" to ExperienceCatalog.Property("组内成员对齐位置。", "start", listOf("start", "center", "end")),
     )
 

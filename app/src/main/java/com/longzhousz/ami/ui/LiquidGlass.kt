@@ -191,13 +191,23 @@ internal class GlassLayer(
     role: ExperienceSurfaceRole = ExperienceSurfaceRole.Group,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    WithGlassSurface(modifier, shape, role) { surface -> Box(surface, content = content) }
+}
+
+/** Lets a layout retain its own measurement and parent data while sharing the surface with its children. */
+@Composable internal fun WithGlassSurface(
+    modifier: Modifier,
+    shape: CornerBasedShape,
+    role: ExperienceSurfaceRole,
+    content: @Composable (Modifier) -> Unit,
+) {
     val surface = modifier.liquidGlass(shape, role)
     val inside = role != ExperienceSurfaceRole.Plain || LocalInsideGlass.current
     CompositionLocalProvider(LocalInsideGlass provides inside, LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         if (role == ExperienceSurfaceRole.Group || role == ExperienceSurfaceRole.Panel) {
-            ReadableGlassContent { Box(surface, content = content) }
+            ReadableGlassContent { content(surface) }
         } else {
-            Box(surface, content = content)
+            content(surface)
         }
     }
 }

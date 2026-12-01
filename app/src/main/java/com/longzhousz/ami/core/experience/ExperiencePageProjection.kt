@@ -11,7 +11,6 @@ internal class ExperiencePageProjection(
     stock: List<ExperienceComponent>,
     private val stockOnly: Boolean,
     private val favoriteSource: String? = null,
-    private val favoriteSource: String? = null,
 ) {
     private val custom = layout.pages[page]?.takeUnless { stockOnly }
     private val customPlayer = if (page == ExperiencePage.PLAYER && !stockOnly) catalog.projectCustomPlayer(layout) else null
@@ -89,7 +88,7 @@ internal class ExperiencePageProjection(
     private fun fixedControls(): List<String> =
         buildList {
             if (page != ExperiencePage.OTHER) add("ami_assistant")
-            if (page == ExperiencePage.ASSISTANT) addAll(listOf("assistant_history", "assistant_composer", "assistant_manage", "assistant_close"))
+            if (page == ExperiencePage.ASSISTANT) addAll(listOf("assistant_history", "assistant_composer", "assistant_manage", "assistant_handle", "assistant_close"))
             if (page == ExperiencePage.LIBRARY && custom != null && layout.hasControl("open_native_library") && catalog.sourceIds.any(layout::showsSource)) {
                 add("open_native_library")
             }

@@ -22,6 +22,27 @@ class ExperiencePageSessionTest {
     private val initial = ExperienceLayoutState(ready = true, revision = 2)
 
     @Test
+    fun groupReportsUseTheVisibleSurfaceRouteAndRevisionAndRetainTheResolvedStyle() {
+        val row = ExperienceComponent("controls", "row", mapOf("gap" to "compact", "sectionGap" to "spacious", "surface" to "card"))
+        val snapshot = initial.copy(layout = ExperienceLayout(mapOf(player to listOf(row, cover.copy(parentId = row.id)))))
+        session.show(player, "player", stock, false, snapshot.revision)
+
+        fun measurements() = session.measuredGroups(session.project(snapshot), snapshot.revision)
+        session.reportGroupLayout(ExperiencePage.LIBRARY, snapshot.revision, row.id, 9, 12, "player")
+        session.reportGroupLayout(player, snapshot.revision - 1, row.id, 9, 12, "player")
+        session.reportGroupLayout(player, snapshot.revision, row.id, 9, 12, "other")
+        assertEquals(0, measurements().length())
+        session.reportGroupLayout(player, snapshot.revision, row.id, 2, 8, "player")
+        val measured = measurements().getJSONObject(row.id)
+        assertEquals(2, measured.getInt("lines"))
+        assertEquals(8, measured.getInt("gapDp"))
+        assertEquals(32, measured.getInt("sectionGapDp"))
+        assertEquals("solid", measured.getString("surface"))
+        session.show(player, "another-player-route", stock, false, snapshot.revision)
+        assertEquals(0, measurements().length())
+    }
+
+    @Test
     fun offscreenFirstEditsUseTheSameNativeViewModesAndRetainBothFavoriteSources() {
         val defaults = ExperiencePageDefaults(localAlbumShelf = false, lyricsVisible = true, favoriteSource = "local")
         val library = ExperiencePage.LIBRARY

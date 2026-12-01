@@ -443,15 +443,20 @@ fun AmiApp(
         }
         val statsVisible = settingsLayout.hasControl("settings_content") && settingsLayout.hasControl("settings_listening")
         val activeDestination = AppDestination(page, selectedAlbum?.key?.takeUnless { localAlbumInline })
-        val groupReport =
-            remember(experiencePage, experienceRoute, experience.revision) {
-                { id: String, lines: Int, gap: Int -> model.experienceRuntime.reportGroupLayout(experiencePage, experience.revision, id, lines, gap) }
+        val renderedRevision = experience.revision
+        val libraryGroupReport =
+            remember(experienceRoute, renderedRevision, pageDefaults) {
+                { id: String, lines: Int, gap: Int -> model.experienceRuntime.reportGroupLayout(ExperiencePage.LIBRARY, renderedRevision, id, lines, gap, experienceRoute) }
+            }
+        val playerGroupReport =
+            remember(renderedRevision, pageDefaults) {
+                { id: String, lines: Int, gap: Int -> model.experienceRuntime.reportGroupLayout(ExperiencePage.PLAYER, renderedRevision, id, lines, gap, ExperiencePage.PLAYER.id) }
             }
         CompositionLocalProvider(
             LocalGlassBackdrop provides contentBackdrop,
             LocalAssistantClearance provides clearance,
             LocalAssistantReturnFocus provides assistantFocus,
-            LocalExperienceGroupReport provides groupReport,
+            LocalExperienceGroupReport provides libraryGroupReport,
         ) {
             Box(Modifier.fillMaxSize()) {
                 GlassBackdropHost(contentBackdrop.capture(Modifier.fillMaxSize()), background = {
@@ -802,7 +807,7 @@ fun AmiApp(
                         }
                     }) { close, dragHandle ->
                         Box(playerBackdrop.capture(Modifier.fillMaxSize())) {
-                            CompositionLocalProvider(LocalVisualsActive provides !queue) {
+                            CompositionLocalProvider(LocalVisualsActive provides !queue, LocalExperienceGroupReport provides playerGroupReport) {
                                 PlayerScreen(
                                     current,
                                     model,

@@ -17,6 +17,7 @@ import com.longzhousz.ami.core.experience.ExperiencePageProjection
 import com.longzhousz.ami.core.experience.assistantLayoutDefaults
 import com.longzhousz.ami.core.experience.canNestOn
 import com.longzhousz.ami.core.experience.defaultPlayerExperienceComponents
+import com.longzhousz.ami.core.experience.groupStyle
 import com.longzhousz.ami.core.experience.hasOnlyExperienceFields
 import com.longzhousz.ami.core.experience.projectCustomPlayer
 import com.longzhousz.ami.core.experience.stockSurfaceComponents
@@ -83,7 +84,10 @@ internal class ExperienceRuntime(
         id: String,
         lines: Int,
         gap: Int,
-    ) = pageSession.reportGroupLayout(page, revision, id, lines, gap)
+        route: String? = null,
+    ) {
+        if (page != ExperiencePage.ASSISTANT || assistantVisible) pageSession.reportGroupLayout(page, revision, id, lines, gap, route)
+    }
 
     private val _management = MutableStateFlow(ExperienceManagementState())
     private val _openedAlbum = MutableStateFlow<ExperienceAlbum?>(null)
@@ -126,6 +130,7 @@ internal class ExperienceRuntime(
     fun setAssistantVisible(visible: Boolean) {
         if (visible == assistantVisible) return
         assistantVisible = visible
+        if (!visible) pageSession.clearAssistantMeasurements()
         assistantVisit++
     }
 
@@ -647,10 +652,15 @@ internal class ExperiencePageSession(
         id: String,
         lines: Int,
         gap: Int,
+        route: String? = null,
     ) {
-        if (displayedRevision == revision && (page == screen.page || page == ExperiencePage.ASSISTANT)) {
+        if (displayedRevision == revision && (page == ExperiencePage.ASSISTANT || (page == screen.page && route == screen.route))) {
             measured[page to id] = lines to gap
         }
+    }
+
+    fun clearAssistantMeasurements() {
+        measured.keys.removeAll { it.first == ExperiencePage.ASSISTANT }
     }
 
     fun measuredGroups(
@@ -661,7 +671,15 @@ internal class ExperiencePageSession(
             if (displayedRevision == revision) {
                 projection.displayedInstances.forEach { component ->
                     measured[projection.page to component.id]?.let { (lines, gap) ->
-                        put(component.id, JSONObject().put("lines", lines).put("gapDp", gap))
+                        val style = component.groupStyle
+                        put(
+                            component.id,
+                            JSONObject()
+                                .put("lines", lines)
+                                .put("gapDp", gap)
+                                .put("sectionGapDp", style.sectionGapDp)
+                                .put("surface", style.surface.id),
+                        )
                     }
                 }
             }

@@ -13,7 +13,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.*
 import org.json.JSONObject
 
@@ -157,7 +159,18 @@ private fun ComponentProperties(
             onEdit(layoutOperation("configure", node.id).put("properties", JSONObject().put(key, it)))
         }
         if (spec.options.isNotEmpty()) {
-            ChoiceMenu(propertyNames[key].orEmpty().ifEmpty { spec.description } + " · " + (optionNames[value] ?: value), spec.options.map { it to (optionNames[it] ?: it) }, enabled, set)
+            val name =
+                when (key) {
+                    "gap" -> stringResource(R.string.experience_group_gap)
+                    "sectionGap" -> stringResource(R.string.experience_section_gap)
+                    else -> propertyNames[key] ?: spec.description
+                }
+            ChoiceMenu(
+                "$name · ${componentOptionLabel(node, key, value)}",
+                spec.options.map { it to componentOptionLabel(node, key, it) },
+                enabled,
+                set,
+            )
         } else {
             var input by rememberSaveable(node.id, key, value) { mutableStateOf(value) }
             OutlinedTextField(input, { if (it.length <= ExperienceLimits.TEXT) input = it }, label = { Text(spec.description) }, singleLine = true)
@@ -171,18 +184,45 @@ private fun ComponentProperties(
     }
 }
 
-private val propertyNames = mapOf("gap" to "间距", "align" to "对齐", "surface" to "表面", "size" to "大小", "emphasis" to "强调", "artist" to "艺人", "source" to "来源", "cover" to "封面")
+@Composable
+private fun componentOptionLabel(
+    node: ExperienceComponent,
+    key: String,
+    value: String,
+): String {
+    if (!node.isGroup) return optionNames[value] ?: value
+    val name = groupOptionNames[value]?.let { stringResource(it) } ?: optionNames[value] ?: value
+    val dp =
+        when (key) {
+            "gap" -> ExperienceSpacing.groupGap(value)
+            "sectionGap" -> ExperienceSpacing.sectionGap(value, node.groupStyle.gapDp)
+            else -> return name
+        }
+    return stringResource(R.string.experience_group_spacing_value, name, dp)
+}
+
+private val groupOptionNames =
+    mapOf(
+        "tight" to R.string.experience_spacing_tight,
+        "section" to R.string.experience_spacing_section,
+        "spacious" to R.string.experience_spacing_spacious,
+        "inherit" to R.string.experience_spacing_inherit,
+        "floating" to R.string.experience_surface_floating,
+        "group" to R.string.experience_surface_group,
+        "panel" to R.string.experience_surface_panel,
+        "solid" to R.string.experience_surface_solid,
+        "card" to R.string.experience_surface_card,
+    )
+
+private val propertyNames = mapOf("align" to "对齐", "surface" to "表面", "size" to "大小", "emphasis" to "强调", "artist" to "艺人", "source" to "来源", "cover" to "封面")
 private val optionNames =
     mapOf(
-        "tight" to "紧密 · 4 dp",
         "compact" to "紧凑",
         "regular" to "常规",
-        "section" to "段落 · 24 dp",
         "start" to "起始",
         "center" to "居中",
         "end" to "末端",
         "plain" to "平面",
-        "card" to "卡片",
         "small" to "小",
         "medium" to "中",
         "large" to "大",
@@ -239,7 +279,7 @@ private fun ChoiceMenu(
     var open by remember { mutableStateOf(false) }
     Box {
         TextButton({ open = true }, enabled = enabled && items.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp)) { Text(label) }
-        DropdownMenu(open, { open = false }) {
+        GlassDropdownMenu(open, { open = false }) {
             for ((id, name) in items) {
                 DropdownMenuItem(text = { Text(name) }, onClick = {
                     open = false

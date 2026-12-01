@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="experience_group_gap">组内间距</string>
+    <string name="experience_section_gap">组间距</string>
+    <string name="experience_group_spacing_value">%1$s · %2$d dp</string>
+    <string name="experience_spacing_tight">紧密</string>
+    <string name="experience_spacing_section">段落</string>
+    <string name="experience_spacing_spacious">宽松</string>
+    <string name="experience_spacing_inherit">沿用组内间距</string>
+    <string name="experience_surface_floating">悬浮玻璃</string>
+    <string name="experience_surface_group">共享玻璃</string>
+    <string name="experience_surface_panel">文字面板</string>
+    <string name="experience_surface_solid">实色</string>
+    <string name="experience_surface_card">实色卡片</string>
+</resources>
