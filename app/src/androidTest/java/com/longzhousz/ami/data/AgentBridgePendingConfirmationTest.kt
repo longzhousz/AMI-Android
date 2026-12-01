@@ -7,9 +7,23 @@ import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.longzhousz.ami.AmiApplication
+import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.BridgeFixtureDocumentsProvider
+import com.longzhousz.ami.R
+import com.longzhousz.ami.ui.AmiApp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -20,11 +34,13 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -33,6 +49,53 @@ import java.util.concurrent.atomic.AtomicLong
 
 @RunWith(AndroidJUnit4::class)
 class AgentBridgePendingConfirmationTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun openAgentDialogShowsNewRequestsAndResumesForegroundDiscovery() =
+        withBridge(timeoutMillis = 30_000) { fixture ->
+            val owner = ViewModelStore()
+            val app = fixture.repository.context.applicationContext as AmiApplication
+            val model =
+                withContext(Dispatchers.Main) {
+                    AmiViewModel(
+                        app,
+                        { repo, catalog -> TranslationClient(repo, catalog) },
+                        repository = fixture.repository,
+                    ).also { owner.put("bridge-dialog", it) }
+                }
+            try {
+                compose.setContent { AmiApp(model, {}, {}, {}, {}, {}, initialPage = 2) }
+                compose.onNodeWithText("AMI 助手").performScrollTo().performClick()
+                val agentSettings = app.getString(R.string.settings_agent)
+                compose.onNodeWithText(agentSettings).performScrollTo().performClick()
+                val pendingLabel = "待确认 · 清除聆听统计"
+
+                fixture.request("foreground", action = "stats.clear")
+                compose.waitUntil(7_000) { compose.onAllNodesWithText(pendingLabel).fetchSemanticsNodes().isNotEmpty() }
+                compose
+                    .onNodeWithContentDescription("拒绝清除聆听统计")
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                    .performClick()
+                assertEquals(AgentProtocol.STATUS_CANCELLED, fixture.status("foreground"))
+                compose.waitUntil(5_000) { compose.onAllNodesWithText(pendingLabel).fetchSemanticsNodes().isEmpty() }
+
+                compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+                fixture.request("after-resume", action = "stats.clear")
+                compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+                compose.waitUntil(7_000) { compose.onAllNodesWithText(pendingLabel).fetchSemanticsNodes().isNotEmpty() }
+                compose
+                    .onNodeWithContentDescription("确认清除聆听统计")
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                    .performClick()
+                assertEquals(AgentProtocol.STATUS_SUCCESS, fixture.status("after-resume"))
+                compose.waitUntil(5_000) { compose.onAllNodesWithText(pendingLabel).fetchSemanticsNodes().isEmpty() }
+            } finally {
+                withContext(Dispatchers.Main) { owner.clear() }
+            }
+        }
+
     @Test fun subscribersSeeDiscoveryAndClaimAndASecondRequestCanStillBeDiscovered() =
         withBridge { fixture ->
             val bridge = fixture.bridge
@@ -110,67 +173,70 @@ class AgentBridgePendingConfirmationTest {
             assertTrue(bridge.pendingConfirmations.value.isEmpty())
         }
 
-    private fun withBridge(block: suspend CoroutineScope.(Fixture) -> Unit) =
-        runBlocking(Dispatchers.IO) {
-            val app = InstrumentationRegistry.getInstrumentation().targetContext
-            val name = "fixture-pending-${System.nanoTime()}"
-            val folder = File(BridgeFixtureDocumentsProvider.directory(app), name).apply { check(mkdirs()) }
-            val privateDir = File(app.cacheDir, "$name-private").apply { check(mkdirs()) }
-            val context =
-                object : ContextWrapper(app) {
-                    override fun getNoBackupFilesDir() = privateDir
+    private fun withBridge(
+        timeoutMillis: Long = 10_000,
+        block: suspend CoroutineScope.(Fixture) -> Unit,
+    ) = runBlocking(Dispatchers.IO) {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "fixture-pending-${System.nanoTime()}"
+        val folder = File(BridgeFixtureDocumentsProvider.directory(app), name).apply { check(mkdirs()) }
+        val privateDir = File(app.cacheDir, "$name-private").apply { check(mkdirs()) }
+        val context =
+            object : ContextWrapper(app) {
+                override fun getNoBackupFilesDir() = privateDir
 
-                    override fun getCacheDir() = privateDir
+                override fun getCacheDir() = privateDir
 
-                    override fun getFilesDir() = privateDir
+                override fun getFilesDir() = privateDir
 
-                    override fun getDatabasePath(name: String) = File(privateDir, name)
+                override fun getDatabasePath(name: String) = File(privateDir, name)
 
-                    override fun openOrCreateDatabase(
-                        name: String,
-                        mode: Int,
-                        factory: SQLiteDatabase.CursorFactory?,
-                        errorHandler: DatabaseErrorHandler?,
-                    ) = app.openOrCreateDatabase(getDatabasePath(name).path, mode, factory, errorHandler)
+                override fun openOrCreateDatabase(
+                    name: String,
+                    mode: Int,
+                    factory: SQLiteDatabase.CursorFactory?,
+                    errorHandler: DatabaseErrorHandler?,
+                ) = app.openOrCreateDatabase(getDatabasePath(name).path, mode, factory, errorHandler)
 
-                    override fun getSharedPreferences(
-                        name: String,
-                        mode: Int,
-                    ): SharedPreferences = app.getSharedPreferences(folder.name, mode)
+                override fun getSharedPreferences(
+                    name: String,
+                    mode: Int,
+                ): SharedPreferences = app.getSharedPreferences(folder.name, mode)
 
-                    override fun checkUriPermission(
-                        uri: Uri,
-                        pid: Int,
-                        uid: Int,
-                        modeFlags: Int,
-                    ): Int = if (uri.authority == BridgeFixtureDocumentsProvider.AUTHORITY) PackageManager.PERMISSION_GRANTED else super.checkUriPermission(uri, pid, uid, modeFlags)
-                }
-            val repository = LibraryRepository(context)
-            try {
-                val tree = DocumentsContract.buildTreeDocumentUri(BridgeFixtureDocumentsProvider.AUTHORITY, name)
-                repository.prefs
-                    .edit()
-                    .putString("bridgeFolder", tree.toString())
-                    .putBoolean("bridgeEnabled", true)
-                    .putBoolean("agentLibrary", true)
-                    .putBoolean("agentPlaylists", true)
-                    .putBoolean("agentStats", true)
-                    .apply()
-                val clock = AtomicLong(System.currentTimeMillis())
-                val bridge = AgentBridge(repository, clock::get)
-                bridge.describePlaylistDeletion = { "删除合成歌单" }
-                withTimeout(10_000) { block(Fixture(folder, bridge, clock, bridge.newToken())) }
-            } finally {
-                repository.scope.cancel()
-                repository.db.close()
-                app.deleteSharedPreferences(folder.name)
-                privateDir.deleteRecursively()
-                folder.deleteRecursively()
+                override fun checkUriPermission(
+                    uri: Uri,
+                    pid: Int,
+                    uid: Int,
+                    modeFlags: Int,
+                ): Int = if (uri.authority == BridgeFixtureDocumentsProvider.AUTHORITY) PackageManager.PERMISSION_GRANTED else super.checkUriPermission(uri, pid, uid, modeFlags)
             }
+        val repository = LibraryRepository(context)
+        try {
+            val tree = DocumentsContract.buildTreeDocumentUri(BridgeFixtureDocumentsProvider.AUTHORITY, name)
+            repository.prefs
+                .edit()
+                .putString("bridgeFolder", tree.toString())
+                .putBoolean("bridgeEnabled", true)
+                .putBoolean("agentLibrary", true)
+                .putBoolean("agentPlaylists", true)
+                .putBoolean("agentStats", true)
+                .apply()
+            val clock = AtomicLong(System.currentTimeMillis())
+            val bridge = AgentBridge(repository, clock::get)
+            bridge.describePlaylistDeletion = { "删除合成歌单" }
+            withTimeout(timeoutMillis) { block(Fixture(folder, repository, bridge, clock, bridge.newToken())) }
+        } finally {
+            repository.scope.cancel()
+            repository.db.close()
+            app.deleteSharedPreferences(folder.name)
+            privateDir.deleteRecursively()
+            folder.deleteRecursively()
         }
+    }
 
     private class Fixture(
         val folder: File,
+        val repository: LibraryRepository,
         val bridge: AgentBridge,
         val clock: AtomicLong,
         private val token: String,

@@ -1,7 +1,6 @@
 package com.longzhousz.ami
 
 import android.net.Uri
-import android.view.KeyEvent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.SideEffect
@@ -13,6 +12,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.ViewModelStore
+import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.core.Song
@@ -103,7 +103,8 @@ class AmiExperienceFlowTest {
 
     @Test
     fun repeatedRepliesKeepTheReadingAnchorThroughAppendPanelReopenAndRestore() {
-        val messages = (1L..30L).map { ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT, "合成回复 $it", id = it) }
+        val messages = (1L..80L).map { ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT, "合成回复 $it", id = it) }
+        val last = messages.last()
         val chat = mutableStateOf(ExperienceChatState(messages))
         val shown = mutableStateOf(true)
         val restoration = StateRestorationTester(compose)
@@ -115,20 +116,20 @@ class AmiExperienceFlowTest {
                 AmiTheme("light") { Surface { AssistantHistory(chat.value, Modifier.fillMaxSize(), state) } }
             }
         }
-        compose.onNodeWithTag("experience-message-30").assertIsDisplayed()
+        compose.onNodeWithTag("experience-message-${last.id}").assertIsDisplayed()
         compose.runOnIdle {
-            chat.value = chat.value.copy(messages = chat.value.messages + messages.last().copy(id = 31))
+            chat.value = chat.value.copy(messages = chat.value.messages + last.copy(id = last.id + 1))
         }
-        compose.onNodeWithTag("experience-message-31").assertIsDisplayed()
+        compose.onNodeWithTag("experience-message-${last.id + 1}").assertIsDisplayed()
 
         val history = compose.onNodeWithTag("experience-history")
         history.performScrollToIndex(8)
         history.performTouchInput { swipeUp(startY = height * .60f, endY = height * .53f, durationMillis = 600) }
+        compose.waitUntil(5_000) { !reading.position.atEnd }
         val anchor = compose.runOnIdle { reading.position }
-        check(!anchor.atEnd)
         repeat(2) { index ->
             compose.runOnIdle {
-                chat.value = chat.value.copy(messages = chat.value.messages + messages.last().copy(id = (32L + index)))
+                chat.value = chat.value.copy(messages = chat.value.messages + last.copy(id = last.id + 2 + index))
             }
             compose.onNodeWithText("查看新消息").assertIsDisplayed()
             compose.runOnIdle {
@@ -146,7 +147,7 @@ class AmiExperienceFlowTest {
             assertTrue(abs(anchor.offset - reading.position.offset) <= 1)
         }
         compose.onNodeWithText("查看新消息").performClick()
-        compose.onNodeWithTag("experience-message-33").assertIsDisplayed()
+        compose.onNodeWithTag("experience-message-${last.id + 3}").assertIsDisplayed()
         compose.onNodeWithText("查看新消息").assertDoesNotExist()
     }
 
@@ -250,6 +251,7 @@ class AmiExperienceFlowTest {
             compose.onNodeWithTag("settings-accounts").assertIsDisplayed()
             player.assertDoesNotExist()
             pressSystemBack()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("full-player").fetchSemanticsNodes().isNotEmpty() }
             player.assertIsDisplayed()
             assertEquals(songs.first().id, model.player.state.value.id)
 
@@ -259,6 +261,7 @@ class AmiExperienceFlowTest {
             compose.runOnIdle { model.player.clear() }
             compose.waitUntil(10_000) { model.playback.currentSong.value == null }
             pressSystemBack()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("settings-accounts").fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithTag("settings-accounts").assertDoesNotExist()
             player.assertDoesNotExist()
             openAssistant(model, ExperiencePage.LIBRARY)
@@ -280,14 +283,16 @@ class AmiExperienceFlowTest {
             compose.onNode(isDialog()).assertIsDisplayed()
 
             pressSystemBack()
+            compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
             compose.onNode(isDialog()).assertDoesNotExist()
             accounts.assertIsDisplayed()
             pressSystemBack()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("settings-storage").fetchSemanticsNodes().isNotEmpty() }
             storage.assertIsDisplayed()
         }
 
     private fun pressSystemBack() {
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        pressBack()
         compose.waitForIdle()
     }
 
