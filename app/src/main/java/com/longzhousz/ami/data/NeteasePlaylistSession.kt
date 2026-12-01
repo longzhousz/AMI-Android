@@ -68,7 +68,7 @@ internal class NeteasePlaylistSession(
         row.optString("id") == requestedId && row.optJSONObject("creator")?.optString("userId") == owner &&
             (!row.has("userId") || row.optString("userId") == owner) && row.optInt("specialType", -1) == 0 && !row.optBoolean("subscribed")
 
-    suspend fun details(snapshot: NeteasePlaylistSnapshot): PlaylistDetails = PlaylistDetails(snapshot.summary, checked { tracks(snapshot.trackIds.take(VISIBLE_TRACKS)) })
+    suspend fun details(snapshot: NeteasePlaylistSnapshot): PlaylistDetails = PlaylistDetails(snapshot.summary, checked { tracks(snapshot.trackIds.take(VISIBLE_TRACKS)) }, snapshot.trackIds)
 
     suspend fun createStaging(marker: String): String? {
         val response = post("playlist/create", JSONObject().put("name", marker).put("type", "NORMAL").put("privacy", "10"))

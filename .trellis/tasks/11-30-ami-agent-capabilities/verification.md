@@ -23,4 +23,12 @@
 
 2026-12-01 使用独立测试账号完成应用内助手的真实网易云歌单验收。核对同名、改名、加减曲目、重排、拒绝及确认删除。两个临时歌单已清理并从远端读回确认。[网易云实测记录](../archive/2026-12/11-30-ami-netease-playlists/verification.md)
 
+## 2026-12-01 指定加歌顺序回归
+
+- 新增 9 项有序写入夹具和 2 项助手回执用例，覆盖前插后纠正、重排后读取中断或顺序不符、原有曲目被并发调整、部分写入、取消、无效批次与 Bridge 权限。仅在核对到完整目标曲序后报告成功。
+- `spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`、`assembleDebugAndroidTest` 和 `assembleAssistantTest` 通过。JVM 228 项。API 36 模拟器 13 项定向仪器测试通过，覆盖助手对话、本地歌单界面和本地曲库迁移。
+- `0.5.8-test / 66` 安装包位于 `artifacts/AMI-Android-0.5.8-test-66.apk`，共 6,345,766 字节，SHA-256 为 `1ba5c5c385cbfeda31fa0c3c2e5f53ac209d74341c41df6f8879428540a00eb7`。与 `0.5.7-test / 65` 同包名、同签名，覆盖安装保留原首次安装时间。
+- 同一专用账号及真实 DeepSeek 会话中，按搜索结果第 2 首、第 1 首加入临时网易云歌单。原生回执与随后独立读取都显示《Hotel California》的 1999 Remaster、2013 Remaster。再次单独加入已收录的第 2 首，曲目数仍为 2。准备阶段另一个现场版本的单曲添加返回操作未完成，读回为空，其失败原因未确认。
+- 确认删除临时歌单后，再次读取远端自建歌单列表，临时歌单剩余 0 个。真实验证在专用模拟器完成。
+
 [逐项能力覆盖](coverage.md)

@@ -280,14 +280,16 @@ internal class ExperienceMusicHarness(
                 }
             }
 
-            "playlist_read" -> {
-                data.optJSONArray("tracks").rows { item, index ->
-                    "$index. ${item.optString("title")} · ${item.optString("artist")} · ${item.optString("album")}"
-                }
+            "playlist_read", "playlist_order_verified" -> {
+                val tracks =
+                    data.optJSONArray("tracks").rows { item, index ->
+                        "$index. ${item.optString("title")} · ${item.optString("artist")} · ${item.optString("album")}"
+                    }
+                if (code == "playlist_read") tracks else "${playlistLabel()}\n$tracks"
             }
 
-            "playlist_saved" -> {
-                "「${data.optString("name")}」 · ${data.optInt("count")} 首"
+            "playlist_saved", "playlist_order_unverified" -> {
+                playlistLabel()
             }
 
             "playlist_workflow_preview" -> {
@@ -335,6 +337,13 @@ internal class ExperienceMusicHarness(
                 ""
             }
         }
+
+    private fun PlaylistSession.Result.playlistLabel(): String =
+        data
+            .optString("name")
+            .takeIf(String::isNotBlank)
+            ?.let { "「$it」 · ${data.optInt("count")} 首" }
+            .orEmpty()
 
     private fun JSONArray?.rows(format: (JSONObject, Int) -> String): String = if (this == null) "" else (0 until length()).mapNotNull { index -> optJSONObject(index)?.let { format(it, index + 1) } }.joinToString("\n")
 

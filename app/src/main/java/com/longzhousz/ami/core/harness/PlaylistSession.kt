@@ -1,5 +1,7 @@
 package com.longzhousz.ami.core.harness
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -42,6 +44,7 @@ internal class PlaylistSession(
     )
 
     private val references = linkedMapOf<String, Reference>()
+    private val orderedEdits = Mutex()
     private var inspected: TrackList? = null
     private var search: Search? = null
 
@@ -68,6 +71,7 @@ internal class PlaylistSession(
         val command = args.opt("operation") as? String ?: return invalid()
         val source = args.opt("source") as? String ?: return invalid()
         if (!validArguments(command, args)) return invalid()
+        if (command == "add_ordered" && context.caller != HarnessCaller.Assistant) return Result(HarnessFailure.FORBIDDEN)
         if (!context.isCurrent()) return Result(HarnessFailure.STALE_CONTEXT)
         val ref = args.opt("ref") as? String
         val target = ref?.let { reference(context, source, it) }?.summary
@@ -77,6 +81,7 @@ internal class PlaylistSession(
             "search" -> search(context, source, args.getString("query"))
             "read" -> read(context, source, checkNotNull(ref), checkNotNull(target).id)
             "play" -> play(context, source, checkNotNull(ref), args, submit)
+            "add_ordered" -> orderedEdits.withLock { addOrdered(context, source, checkNotNull(ref), args) }
             else -> edit(context, source, args, command, ref, target)
         }
     }
@@ -145,9 +150,9 @@ internal class PlaylistSession(
         source: String,
         query: String,
     ): Result =
-        when (val result = kernel.execute(source, MusicOperations.Search, context, MusicSearch(query, 10))) {
+        when (val result = kernel.execute(source, MusicOperations.Search, context, MusicSearch(query, MAX_SEARCH_TRACKS))) {
             is HarnessResult.Complete -> {
-                val tracks = result.value.tracks.take(10)
+                val tracks = result.value.tracks.take(MAX_SEARCH_TRACKS)
                 val batch =
                     synchronized(this) {
                         UUID.randomUUID().toString().also { search = Search(context.scope, it, tracks, now() + TTL_MS) }
@@ -159,6 +164,102 @@ internal class PlaylistSession(
                 result.failure()
             }
         }
+
+    private suspend fun addOrdered(
+        context: HarnessContext,
+        source: String,
+        ref: String,
+        args: JSONObject,
+    ): Result {
+        val id = reference(context, source, ref)?.summary?.id ?: return Result(HarnessFailure.STALE_REFERENCE)
+        val request = context.requestId?.takeIf(String::isNotBlank) ?: return invalid()
+        val numbers = args.getJSONArray("numbers").selectionNumbers() ?: return invalid()
+        val selected = orderedSelection(context, source, args.getString("batchId"), numbers) ?: return Result(HarnessFailure.STALE_REFERENCE)
+        val trackIds = selected.mapTo(linkedSetOf()) { it.target.id }
+        val before = readOrder(context, source, id)
+        if (before !is HarnessResult.Complete) return orderReceipt(context, source, selected, reason = before.failureCode())
+        val remaining = before.value.trackIds.filterNot(trackIds::contains)
+        val expected = remaining + trackIds
+        if (expected.size > PlaylistOperations.MAX_TRACKS) {
+            return orderReceipt(context, source, selected, before.value, "playlist_order_limit")
+        }
+
+        val missing = trackIds - before.value.trackIds.toSet()
+        val addIssue = addMissing(context, source, id, request, missing)
+        val after = readOrder(context, source, id)
+        if (after !is HarnessResult.Complete) return orderReceipt(context, source, selected, reason = after.failureCode())
+        val current = after.value.trackIds
+        if (current == expected) return orderReceipt(context, source, selected, after.value)
+        if (current.filterNot(trackIds::contains) != remaining || !current.containsAll(trackIds)) {
+            return orderReceipt(context, source, selected, after.value, addIssue ?: "playlist_changed")
+        }
+
+        val change = PlaylistChange.Reorder(id, expected, expectedCurrentTrackIds = current)
+        val reordered = writeOrdered(context, source, request, change)
+        val verified = readOrder(context, source, id)
+        if (verified !is HarnessResult.Complete) return orderReceipt(context, source, selected, reason = verified.failureCode())
+        val issue = if (verified.value.trackIds == expected) null else (reordered as? HarnessResult.Failed)?.code ?: "playlist_order_mismatch"
+        return orderReceipt(context, source, selected, verified.value, issue)
+    }
+
+    private suspend fun readOrder(
+        context: HarnessContext,
+        source: String,
+        id: String,
+    ): HarnessResult<PlaylistDetails> {
+        val read = kernel.execute(source, PlaylistOperations.Read, context, id)
+        if (read !is HarnessResult.Complete) return read
+        val details = read.value
+        if (details.playlist.id != id || !details.tracks.validFor(source, context)) return HarnessResult.Failed(HarnessFailure.UNAVAILABLE_OBJECT)
+        val trackIds = details.trackIds
+        if (trackIds.size > PlaylistOperations.MAX_TRACKS) return HarnessResult.Failed("playlist_order_limit")
+        if (trackIds.size != details.playlist.count || trackIds.any(String::isBlank) || trackIds.toSet().size != trackIds.size) {
+            return HarnessResult.Failed("playlist_order_incomplete")
+        }
+        return read
+    }
+
+    private suspend fun addMissing(
+        context: HarnessContext,
+        source: String,
+        id: String,
+        request: String,
+        missing: Set<String>,
+    ): String? {
+        for (trackId in missing) {
+            val result = writeOrdered(context, source, request, PlaylistChange.Add(id, trackId))
+            if (result !is HarnessResult.Complete) return result.failureCode()
+        }
+        return null
+    }
+
+    private suspend fun writeOrdered(
+        context: HarnessContext,
+        source: String,
+        request: String,
+        change: PlaylistChange.Existing,
+    ): HarnessResult<PlaylistSummary> {
+        val identity = JSONArray(listOf("add_ordered", request, change.fingerprint())).toString()
+        val requestId = UUID.nameUUIDFromBytes(identity.toByteArray(Charsets.UTF_8)).toString()
+        return kernel.execute(source, PlaylistOperations.Edit, context.copy(requestId = requestId), change)
+    }
+
+    private fun orderReceipt(
+        context: HarnessContext,
+        source: String,
+        selected: List<MusicCandidate>,
+        details: PlaylistDetails? = null,
+        reason: String? = null,
+    ): Result {
+        if (!context.isCurrent()) return Result(HarnessFailure.STALE_CONTEXT)
+        val data = details?.playlist?.let { it.json(remember(context, source, it)) } ?: JSONObject()
+        if (reason == null) return Result("playlist_order_verified", data.put("tracks", trackRows(selected)))
+        if (details != null) {
+            val presentIds = details.trackIds.toSet()
+            data.put("presentCount", selected.count { it.target.id in presentIds })
+        }
+        return Result("playlist_order_unverified", data.put("reason", reason).put("requestedCount", selected.size))
+    }
 
     private suspend fun edit(
         context: HarnessContext,
@@ -251,6 +352,24 @@ internal class PlaylistSession(
                 null
             }
         }
+    }
+
+    private fun orderedSelection(
+        context: HarnessContext,
+        source: String,
+        batch: String,
+        numbers: List<Int>,
+    ): List<MusicCandidate>? {
+        val selected = numbers.map { context.resolveMusic(batch, it) ?: return null }
+        if (selected.any { !it.available || it.target.providerId != source || it.target.id.isBlank() }) return null
+        if (selected.distinctBy(MusicCandidate::target).size != selected.size || !kernel.canReferenceMusic(context, selected)) return null
+        return selected
+    }
+
+    private fun JSONArray.selectionNumbers(): List<Int>? {
+        if (length() !in 1..MAX_SEARCH_TRACKS) return null
+        val numbers = (0 until length()).map { index -> (opt(index) as? Int)?.takeIf { it in 1..MAX_SEARCH_TRACKS } ?: return null }
+        return numbers.takeIf { it.distinct().size == it.size }
     }
 
     private fun requestedOrder(
@@ -381,6 +500,7 @@ internal class PlaylistSession(
                 "read", "delete" -> mapOf("ref" to String::class)
                 "rename" -> mapOf("ref" to String::class, "name" to String::class)
                 "add" -> mapOf("ref" to String::class, "batchId" to String::class, "number" to Int::class)
+                "add_ordered" -> mapOf("ref" to String::class, "batchId" to String::class, "numbers" to JSONArray::class)
                 "remove", "play" -> mapOf("ref" to String::class, "trackBatch" to String::class, "number" to Int::class)
                 "reorder" -> mapOf("ref" to String::class, "trackBatch" to String::class, "order" to JSONArray::class)
                 else -> return false
@@ -416,7 +536,9 @@ internal class PlaylistSession(
     ) = size <= PlaylistOperations.MAX_TRACKS &&
         all { it.target.providerId == source && it.target.type == MusicOperations.TRACK_TYPE && it.target.account == context.account }
 
-    private fun HarnessResult<*>.failure() = Result((this as? HarnessResult.Failed)?.code ?: "tool_failed")
+    private fun HarnessResult<*>.failure() = Result(failureCode())
+
+    private fun HarnessResult<*>.failureCode() = (this as? HarnessResult.Failed)?.code ?: "tool_failed"
 
     private fun invalid() = Result(HarnessFailure.INVALID_ARGUMENTS)
 
@@ -424,5 +546,6 @@ internal class PlaylistSession(
 
     private companion object {
         const val TTL_MS = 15 * 60_000L
+        const val MAX_SEARCH_TRACKS = 10
     }
 }

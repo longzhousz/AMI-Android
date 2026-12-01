@@ -11,6 +11,7 @@ internal data class PlaylistSummary(
 internal data class PlaylistDetails(
     val playlist: PlaylistSummary,
     val tracks: List<MusicCandidate>,
+    val trackIds: List<String> = tracks.map { it.target.id },
 )
 
 internal sealed interface PlaylistChange {
@@ -40,6 +41,7 @@ internal sealed interface PlaylistChange {
     data class Reorder(
         override val id: String,
         val trackIds: List<String>,
+        val expectedCurrentTrackIds: List<String>? = null,
     ) : Existing
 
     data class Delete(
@@ -128,7 +130,11 @@ private fun PlaylistChange.valid(): Boolean {
 
         is PlaylistChange.Reorder -> {
             trackIds.size in 1..PlaylistOperations.MAX_TRACKS &&
-                trackIds.none(String::isBlank) && trackIds.distinct().size == trackIds.size
+                trackIds.none(String::isBlank) && trackIds.distinct().size == trackIds.size &&
+                (
+                    expectedCurrentTrackIds == null ||
+                        (expectedCurrentTrackIds.size == trackIds.size && expectedCurrentTrackIds.toSet() == trackIds.toSet())
+                )
         }
 
         is PlaylistChange.Delete -> {
@@ -143,11 +149,29 @@ internal fun PlaylistChange.fingerprint(): String =
     JSONArray()
         .apply {
             when (val change = this@fingerprint) {
-                is PlaylistChange.Create -> put("create").put(change.name)
-                is PlaylistChange.Rename -> put("rename").put(change.id).put(change.name)
-                is PlaylistChange.Add -> put("add").put(change.id).put(change.trackId)
-                is PlaylistChange.Remove -> put("remove").put(change.id).put(change.trackId)
-                is PlaylistChange.Reorder -> put("reorder").put(change.id).put(JSONArray(change.trackIds))
-                is PlaylistChange.Delete -> put("delete").put(change.id).put(change.expected?.name).put(change.expected?.count)
+                is PlaylistChange.Create -> {
+                    put("create").put(change.name)
+                }
+
+                is PlaylistChange.Rename -> {
+                    put("rename").put(change.id).put(change.name)
+                }
+
+                is PlaylistChange.Add -> {
+                    put("add").put(change.id).put(change.trackId)
+                }
+
+                is PlaylistChange.Remove -> {
+                    put("remove").put(change.id).put(change.trackId)
+                }
+
+                is PlaylistChange.Reorder -> {
+                    put("reorder").put(change.id).put(JSONArray(change.trackIds))
+                    change.expectedCurrentTrackIds?.let { put(JSONArray(it)) }
+                }
+
+                is PlaylistChange.Delete -> {
+                    put("delete").put(change.id).put(change.expected?.name).put(change.expected?.count)
+                }
             }
         }.toString()

@@ -66,6 +66,7 @@ import com.longzhousz.ami.ONLINE_PLAY_INTENT_REQUIRED
 import com.longzhousz.ami.ONLINE_PLAY_NUMBER_MISMATCH
 import com.longzhousz.ami.ONLINE_STALE_ACCOUNT
 import com.longzhousz.ami.ONLINE_STALE_RESULTS
+import com.longzhousz.ami.PLAYLIST_ORDER_REQUIRED
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayoutState
@@ -753,6 +754,9 @@ private fun nativeExperienceStatus(code: String): Int =
         "playlist_list" -> R.string.experience_playlist_list
         "playlist_read" -> R.string.experience_playlist_read
         "playlist_saved" -> R.string.experience_playlist_saved
+        "playlist_order_verified" -> R.string.experience_playlist_order_verified
+        "playlist_order_unverified" -> R.string.experience_playlist_order_unverified
+        PLAYLIST_ORDER_REQUIRED -> R.string.experience_playlist_order_required
         "playlist_deleted" -> R.string.experience_playlist_deleted
         "playlist_workflow_preview" -> R.string.experience_playlist_draft
         "playlist_workflow_complete" -> R.string.experience_playlist_workflow_complete

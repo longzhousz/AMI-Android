@@ -346,7 +346,8 @@ internal class ExperienceChatHolder(
         val tool = turn.tools[call.name]
         val terminalReceipt = tool?.terminalReceipt
         val parsed = tool?.let { parseArguments(call.arguments) }
-        val finishAfterResult = if (terminalReceipt != null) parsed?.remove(FINISH_AFTER_RESULT) else null
+        val orderedAdd = call.name == PLAYLIST_TOOL && parsed?.opt("operation") == "add_ordered"
+        val finishAfterResult = if (terminalReceipt != null || orderedAdd) parsed?.remove(FINISH_AFTER_RESULT) else null
         val arguments = parsed?.takeIf { finishAfterResult == null || finishAfterResult is Boolean }
         val signature = CallSignature(call.name, arguments?.structuralValue() ?: call.arguments)
         turn.callsById[call.id]?.let { previous ->
@@ -361,8 +362,9 @@ internal class ExperienceChatHolder(
                 tool.mutation -> turn.mutations.getOrPut(signature) { runMutation(turn, tool, arguments).payload() }
                 else -> runRead(turn, tool.name, arguments).payload()
             }
-        turn.finishAfterTools =
-            finishAfterResult == true && turn.standaloneTool && turn.receipts.singleOrNull()?.optString("code") == terminalReceipt
+        val receiptCode = turn.receipts.singleOrNull()?.optString("code")
+        val terminal = if (orderedAdd) receiptCode in PLAYLIST_ORDER_RECEIPTS else receiptCode == terminalReceipt
+        turn.finishAfterTools = finishAfterResult == true && turn.standaloneTool && terminal
         turn.callsById[call.id] = CallResult(signature, result)
         return result
     }
@@ -394,7 +396,14 @@ internal class ExperienceChatHolder(
     ): ExperienceChatReceipt {
         val name = tool.name
         if (confirmation != null) return ExperienceChatReceipt("requires_confirmation")
-        val refusal = turn.playbackRefusal(tool.nativeAction ?: name, arguments)
+        val playlistOperation = if (name == PLAYLIST_TOOL) arguments?.opt("operation") else null
+        if (playlistOperation == "add_ordered") turn.requiresOrderedPlaylistAdd = true
+        val refusal =
+            if (playlistOperation == "add" && turn.requiresOrderedPlaylistAdd) {
+                PLAYLIST_ORDER_REQUIRED
+            } else {
+                turn.playbackRefusal(tool.nativeAction ?: name, arguments)
+            }
         val commit =
             when {
                 refusal != null -> ({ ExperienceChatReceipt(refusal) })
@@ -405,6 +414,7 @@ internal class ExperienceChatHolder(
         if (tool.cancellable) {
             val receipt = nativeResult { commit() }
             checkTurn(turn)
+            if (playlistOperation == "add" || playlistOperation == "add_ordered") turn.nativeAnswer = true
             publishReceipt(turn, name, receipt)
             return receipt
         }
@@ -425,11 +435,11 @@ internal class ExperienceChatHolder(
         val results = receipt.searchResults
         receipt.confirmation?.let { approval ->
             if (!host.acceptsConfirmations(turn.origin)) {
-                turn.onlineReceipt = true
+                turn.nativeAnswer = true
                 scope.launch { publishConfirmation(turn.origin.accountSession, nativeResult { approval.finish(false) }) }
                 return
             }
-            turn.onlineReceipt = true
+            turn.nativeAnswer = true
             confirmation = turn.origin.accountSession to approval
             _state.update { it.copy(confirmationLabel = approval.label) }
         }
@@ -438,7 +448,7 @@ internal class ExperienceChatHolder(
                 turn.receipts.any { it.optString("tool") == name && it.optString("code") == receipt.code }
         turn.receipts += receipt.summary(name)
         if (name == ONLINE_SEARCH || results != null) {
-            turn.onlineReceipt = true
+            turn.nativeAnswer = true
             val message =
                 if (results == null) {
                     ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", receipt.code)
@@ -451,7 +461,7 @@ internal class ExperienceChatHolder(
                 current.copy(messages = if (repeatedSearchNotice) messages else messages + message)
             }
         } else {
-            if (name == ONLINE_PLAY) turn.onlineReceipt = true
+            if (name == ONLINE_PLAY) turn.nativeAnswer = true
             val detail = if (receipt.code == MUSIC_SOURCE_CANNOT_PLAY) receipt.selectionLabel() else receipt.detail
             append(
                 ExperienceChatMessage(
@@ -497,8 +507,8 @@ internal class ExperienceChatHolder(
         turn: Turn,
         content: String?,
     ) {
-        // Search rows and playback submission are authoritative. Do not render the model's paraphrase.
-        if (turn.onlineReceipt) return
+        // Native results include playlist readback. A model summary can claim more than the app verified.
+        if (turn.nativeAnswer) return
         val answer = content?.trim()?.takeIf(String::isNotEmpty) ?: throw ExperienceChatFailure(ExperienceChatCode.INVALID_RESPONSE)
         if (answer.length > MAX_REPLY_CHARS) limitReached()
         val receiptCodes = turn.receipts.map { it.getString("code") }
@@ -545,7 +555,8 @@ internal class ExperienceChatHolder(
         val callsById = mutableMapOf<String, CallResult>()
         val mutations = mutableMapOf<CallSignature, String>()
         val receipts = mutableListOf<JSONObject>()
-        var onlineReceipt = false
+        var nativeAnswer = false
+        var requiresOrderedPlaylistAdd = ORDERED_PLAYLIST_REQUEST.containsMatchIn(input)
         var searchedOnline = false
         var standaloneTool = false
         var hadNonSkillTool = false
@@ -631,6 +642,14 @@ internal class ExperienceChatHolder(
         const val MAX_INSTANCE_REFS = 24
         const val EXPERIENCE_SAVED = "experience_saved"
 
+        val PLAYLIST_ORDER_RECEIPTS = setOf("playlist_order_verified", "playlist_order_unverified")
+        val ORDERED_PLAYLIST_REQUEST =
+            Regex(
+                """按[^。！？!?\n]{0,32}(?:顺序|次序|曲序)|依次|先(?:添加|加入|加)[^。！？!?\n]{0,48}(?:再|然后)(?:添加|加入|加)|""" +
+                    """\bin (?:(?:this|that|the following|the specified) )?order\b|\b(?:add|append)\b[^.!?\n]{0,64}\bthen (?:add|append)\b""",
+                RegexOption.IGNORE_CASE,
+            )
+
         val CONFIRMED_MUTATION_CODES =
             setOf(
                 "layout_updated",
@@ -669,6 +688,9 @@ internal class ExperienceChatHolder(
             Use edit_layout for adding, moving, or binding a button. Leave the bound action for the user's future tap. Ask only if a missing decision affects the requested result.
             Use playback_action only when the user explicitly wants playback to change now. Use preview=true for requests to preview a layout.
             Use native tools and manage_playlist for their stated commands. Use the ref from the matching source in playlists or a native response.
+            For a specified order among songs to add, use manage_playlist with operation=add_ordered and all selected numbers in that order. Use one call for the entire ordered group.
+            playlist_order_verified confirms the order of the selected group at the end of the playlist. If the user specifies another position, use read, reorder and a fresh read to check their requested position.
+            playlist_saved for a single add confirms membership only. When playlist_order_unverified is returned, check the current state before any retry.
             Track numbers belong to the exact batch in the native response. Confirmations shown by AMI require a user tap. Never claim that a pending operation was applied.
             For music search and candidate playback, use the available online_search and online_play tools. Search and preview leave the playlist and player untouched.
             The musicSources data lists available sources by id and label. Use source when the user names one. If that source is unavailable, explain or ask before using another source.

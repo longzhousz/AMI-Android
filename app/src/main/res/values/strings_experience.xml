@@ -99,6 +99,9 @@
     <string name="experience_playlist_list">自建歌单</string>
     <string name="experience_playlist_read">歌单曲序</string>
     <string name="experience_playlist_saved">歌单已保存</string>
+    <string name="experience_playlist_order_verified">所选歌曲曲序已核对</string>
+    <string name="experience_playlist_order_unverified">指定曲序待核对</string>
+    <string name="experience_playlist_order_required">尚未按指定顺序添加</string>
     <string name="experience_playlist_deleted">歌单已删除</string>
     <string name="experience_playlist_draft">本周聆听歌单草稿</string>
     <string name="experience_playlist_workflow_complete">歌单整理完成</string>

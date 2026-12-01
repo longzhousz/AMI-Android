@@ -9,7 +9,7 @@
 | 当前队列读取、加入、替换、移除、移动、清空 | 队列工具使用显示快照、版本与序号；私人 FM 保留队列限制 | `queue.*`，另需编排／曲序授权 | Media3 队列断言，含重复媒体 ID 的位置 |
 | 本地与网易云红心 | 按歌曲候选或当前队列中的歌曲，读写对应来源 | `like.read`、`like.set`、`online.likes.read` | SQLite / 当前网易云会话，播放夹具核对来源与原生状态 |
 | 网易云个人曲库、专辑曲目、每日推荐、私人 FM、同步与取消 | 查询个人曲库，发现与启动分开，已有账户授权才显示相关工具 | `online.library.*`、`online.tracks.read`、`online.discover`、`online.likes.refresh`、`online.prepare.cancel` | OnlineStateHolder、云端夹具、原生 FM 会话 |
-| 网易云自建歌单写入 | `manage_playlist`，删除展示目标后确认 | `playlist.manage`、`playlist.delete`，写入另开「编辑自建歌单」 | 网易云当前会话和稳定歌单 ID。应用内真实服务验收通过；Bridge 有夹具覆盖 |
+| 网易云自建歌单写入 | `manage_playlist`，指定顺序的加歌在读回核对后报告结果，删除展示目标后确认 | `playlist.manage`、`playlist.delete`，写入另开「编辑自建歌单」 | 网易云当前会话和稳定歌单 ID。应用内实测核对指定曲序和远端清理，Bridge 有夹具覆盖 |
 | 离线歌单的建单、编辑、排序、播放与删除 | `manage_playlist`，也可在普通本地曲库打开「歌单」 | 本地 `playlist.manage`、`playlist.delete` | SQLite、原生播放器、旧库迁移与备份夹具 |
 | 本周聆听整理 | `weekly_playlist` 原生草稿、选版本、确认、续做 | 现有 `stats.report` 与歌单动作可逐项执行 | ListeningStatsStore 和对应歌单提供方，`PlaylistWorkflowTest` |
 | 统计周报、月报、年报及清除 | 可查本周，月／年／清除在「我的聆听」 | `stats.report`、确认后 `stats.clear` | ListeningStatsStore；其余应用内周期和清除留原生入口 |

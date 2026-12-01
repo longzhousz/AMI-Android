@@ -261,7 +261,7 @@ internal class LocalPlaylistStore(
             }
 
             is PlaylistChange.Reorder -> {
-                if (!reorder(sql, id, change.trackIds)) return invalid()
+                reorder(sql, change)?.let { return HarnessResult.Failed(it) }
             }
 
             is PlaylistChange.Delete -> {
@@ -310,21 +310,25 @@ internal class LocalPlaylistStore(
 
     private fun reorder(
         sql: SQLiteDatabase,
-        id: String,
-        trackIds: List<String>,
-    ): Boolean {
-        val members = sql.members(id)
-        val references = trackIds.map { members.resolve(it) ?: return false }
-        if (references.size != members.size || references.toSet().size != members.size) return false
+        change: PlaylistChange.Reorder,
+    ): String? {
+        val members = sql.members(change.id)
+        val references = change.trackIds.map { members.resolve(it) ?: return HarnessFailure.INVALID_ARGUMENTS }
+        if (references.size != members.size || references.toSet().size != members.size) return HarnessFailure.INVALID_ARGUMENTS
+        change.expectedCurrentTrackIds?.let { expected ->
+            val current = members.keys.toList()
+            if (references == current) return null
+            if (expected.map { members.resolve(it) } != current) return "playlist_changed"
+        }
         sql.compileStatement("UPDATE local_playlist_items SET position=? WHERE playlist_id=? AND reference=?").use { update ->
             references.forEachIndexed { index, reference ->
                 update.bindLong(1, index.toLong())
-                update.bindString(2, id)
+                update.bindString(2, change.id)
                 update.bindString(3, reference)
                 update.executeUpdateDelete()
             }
         }
-        return true
+        return null
     }
 
     private fun SQLiteDatabase.playlists(): List<PlaylistSummary> =

@@ -101,10 +101,15 @@ internal class NeteasePlaylistGateway(
         if (change is PlaylistChange.Delete && change.expected != null && change.expected != before.summary) {
             return HarnessResult.Failed(HarnessFailure.STALE_REFERENCE)
         }
-        if (change is PlaylistChange.Reorder && (change.trackIds.size != before.trackIds.size || change.trackIds.toSet() != before.trackIds.toSet())) {
-            return HarnessResult.Failed("playlist_order_mismatch")
-        }
         if (matches(before, change)) return HarnessResult.Complete(before.summary)
+        if (change is PlaylistChange.Reorder) {
+            if (change.trackIds.size != before.trackIds.size || change.trackIds.toSet() != before.trackIds.toSet()) {
+                return HarnessResult.Failed("playlist_order_mismatch")
+            }
+            if (change.expectedCurrentTrackIds != null && change.expectedCurrentTrackIds != before.trackIds) {
+                return HarnessResult.Failed("playlist_changed")
+            }
+        }
         if (expectedName != null && before.summary.name != expectedName) return unknown()
         try {
             tryNetwork { remote.submit(change) }

@@ -26,9 +26,9 @@
 | `playback_action` | `action` 仅接受登记的语义动作。即时重听捕获发送时的行首。界面按钮在点按时读取行首或本地收藏。`line_replayed` 回传 `positionMs` 和跳转时的 `playRequested`，播放或暂停状态保持。 |
 | `online_search` | `query` 为 1–100 字符，`limit` 为 1–10 的整数，缺省为 3。`source` 可选，使用 `musicSources` 中的来源 ID。非空时返回 `online_search_results` 和 `{batchId, tracks:[{number,title,artist,album,available}]}`，空时返回 `online_search_empty`。 |
 | `online_play` | `batchId` 必须匹配发送此轮时仍可见的候选批次，`number` 为从 1 开始的显示序号，且必须与用户明确说出的序号一致。没有候选时可省略批次以取得拒绝回执。准备阶段复查所选歌曲权限。提交阶段复查会话与批次。原生入口接收后回传 `online_play_submitted`，播放器状态负责汇报起播。 |
-
-模型可为独立的查歌或选曲调用设置 `finishAfterResult=true`。Kotlin 运行时在唯一实质操作成功、原生回执已发布时结束该轮，省去模型复述。空查、失败和包含其他工具的请求仍会继续原有循环。
 | `load_skill` | `name` 只接受 `find-and-play-music` 或 `edit-layout`。从 `assets/assistant-skills/<name>/SKILL.md` 读取工作流，返回 `skill_loaded`。 |
+
+模型可为独立的查歌、选曲或指定相对顺序的加歌调用设置 `finishAfterResult=true`。唯一实质操作发布原生结束回执后，Kotlin 运行时直接结束该轮。查歌与选曲的结束回执分别为 `online_search_results` 和 `online_play_submitted`。顺序加歌的结束回执为 `playlist_order_verified` 或 `playlist_order_unverified`，都直接展示原生的曲序核对状态。[歌单曲序契约](harness-kernel.md#自建歌单与组合整理)
 
 体验存为 `noBackupFilesDir/experiences.json`，使用 `AtomicFile`，最多 16 份。版本 `2` 保存原有页面、实例、属性、绑定、可选 `pages.shell` 和 `hiddenSources`。读取版本 `1` 时保留页面顺序与绑定，外壳和来源可见性取默认值。`pages.shell` 缺省时使用内置模板，显式空值只补上可用的 `ami_assistant`。草稿、预览、撤销快照和会话保留在内存。会话上下文与体验资料均使用最少的界面语义数据，密钥只用于 DeepSeek HTTPS 认证。
 

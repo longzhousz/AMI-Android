@@ -43,6 +43,11 @@ class NeteasePlaylistGatewayTest {
                 HarnessResult.Failed("playlist_order_mismatch"),
                 gateway.mutate(context, PlaylistChange.Reorder("2", listOf("33", "31"))),
             )
+            assertEquals(
+                HarnessResult.Failed("playlist_changed"),
+                gateway.mutate(context, PlaylistChange.Reorder("2", listOf("33", "32", "31"), expectedCurrentTrackIds = listOf("31", "32", "33"))),
+            )
+            assertEquals(listOf("32", "31", "33"), fixture.playlists.getValue("2").tracks)
             complete(gateway.mutate(context, PlaylistChange.Reorder("2", listOf("33", "32", "31"))))
             complete(gateway.mutate(context, PlaylistChange.Remove("2", "32")))
             val actual = complete(gateway.read(context, "2"))

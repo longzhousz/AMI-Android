@@ -10,6 +10,7 @@ import org.json.JSONObject
 internal const val ONLINE_SEARCH = "online_search"
 internal const val ONLINE_PLAY = "online_play"
 internal const val PLAYLIST_TOOL = "manage_playlist"
+internal const val PLAYLIST_ORDER_REQUIRED = "playlist_order_required"
 internal const val WEEKLY_PLAYLIST_TOOL = "weekly_playlist"
 internal const val ONLINE_STALE_ACCOUNT = "online_stale_account"
 internal const val ONLINE_STALE_RESULTS = "online_stale_results"
@@ -105,19 +106,29 @@ internal fun playlistTool(sources: List<String>) =
     ExperienceChatTool(
         PLAYLIST_TOOL,
         "管理指定来源的自建歌单。list 列出歌单，可用 offset 翻页；read 用 ref 读取有序歌曲。create 用 name；rename 用 ref 和 name。" +
-            "add 用 ref 以及同来源已展示歌曲的 batchId、number。remove/play 用 ref、read 返回的 trackBatch、number。" +
-            "reorder 用 ref、trackBatch 和全部从 1 开始的序号 order；delete 用 ref，等待用户点确认。只按本轮明确意图写入或播放。",
+            "add 用 ref 以及同来源已展示歌曲的 batchId、number，仅核对是否收录。用户指定所选歌曲的相对顺序时用 add_ordered，传 ref、batchId 和按指定顺序排列的 numbers，" +
+            "例如 [2,1]。原生会把所选歌曲作为一组追加，读回，必要时重排并再次核对。只需完成这一操作时可用 finishAfterResult=true。" +
+            "remove/play 用 ref、read 返回的 trackBatch、number。" +
+            "若用户指定在旧歌曲之间的位置，读回后用 reorder 移到对应位置，再用 read 核对。reorder 用 ref、trackBatch 和全部从 1 开始的序号 order。" +
+            "delete 用 ref，等待用户点确认。只按本轮明确意图写入或播放。",
         objectSchema(
             mapOf(
                 "source" to choices(*sources.toTypedArray()),
-                "operation" to choices("list", "read", "create", "rename", "add", "remove", "reorder", "delete", "play"),
+                "operation" to choices("list", "read", "create", "rename", "add", "add_ordered", "remove", "reorder", "delete", "play"),
                 "name" to type("string"),
                 "offset" to type("integer"),
                 "ref" to type("string"),
                 "batchId" to type("string"),
                 "number" to type("integer"),
+                "numbers" to
+                    type("array")
+                        .put("items", type("integer"))
+                        .put("minItems", 1)
+                        .put("maxItems", 10)
+                        .put("uniqueItems", true),
                 "trackBatch" to type("string"),
                 "order" to type("array").put("items", type("integer")),
+                FINISH_AFTER_RESULT to type("boolean"),
             ),
             "source",
             "operation",

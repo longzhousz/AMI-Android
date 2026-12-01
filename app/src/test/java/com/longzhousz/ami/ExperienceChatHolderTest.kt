@@ -29,6 +29,75 @@ private val experienceTools by lazy { layoutExperienceTools + musicSearchTool() 
 
 class ExperienceChatHolderTest {
     @Test
+    fun orderedPlaylistAdditionWaitsForNativeReadbackAndUsesItsReceipt() =
+        runBlocking {
+            val verifying = CompletableDeferred<Unit>()
+            val finishVerification = CompletableDeferred<Unit>()
+            val order = """{"source":"netease","operation":"add_ordered","ref":"playlist","batchId":"batch","numbers":[2,1]}"""
+            val host =
+                object : TestHost({ name, arguments, _ ->
+                    assertEquals(PLAYLIST_TOOL, name)
+                    assertEquals("add_ordered", arguments.getString("operation"))
+                    assertEquals("[2,1]", arguments.getJSONArray("numbers").toString())
+                    verifying.complete(Unit)
+                    finishVerification.await()
+                    ExperienceChatReceipt("playlist_order_verified", detail = "2 号版本、1 号版本")
+                }) {
+                    override val tools = listOf(playlistTool(listOf("netease")))
+                }
+            val single = """{"source":"netease","operation":"add","ref":"playlist","batchId":"batch","number":2}"""
+            val model =
+                ScriptedClient(
+                    calls(call("single", PLAYLIST_TOOL, single)),
+                    calls(call("ordered", PLAYLIST_TOOL, order), content = "已经加好。"),
+                    ExperienceChatReply("最终顺序为 1、2。"),
+                )
+            val holder = ExperienceChatHolder(this, model, { "fixture-key" }, host)
+
+            holder.send("把刚才的两首歌按 2、1 的顺序加入歌单")
+            withTimeout(5_000) { verifying.await() }
+            assertEquals(listOf(PLAYLIST_ORDER_REQUIRED), holder.receiptCodes())
+            assertTrue(holder.state.value.running)
+            finishVerification.complete(Unit)
+            holder.awaitIdle()
+
+            assertEquals(listOf(PLAYLIST_ORDER_REQUIRED, "playlist_order_verified"), holder.receiptCodes())
+            assertEquals(
+                "2 号版本、1 号版本",
+                holder.state.value.messages
+                    .last()
+                    .text,
+            )
+        }
+
+    @Test
+    fun orderVerificationFailureCanFinishWithTheNativeStatus() =
+        runBlocking {
+            val host =
+                object : TestHost({ _, arguments, _ ->
+                    assertFalse(arguments.has(FINISH_AFTER_RESULT))
+                    ExperienceChatReceipt("playlist_order_unverified")
+                }) {
+                    override val tools = listOf(playlistTool(listOf("netease")))
+                }
+            val order = """{"source":"netease","operation":"add_ordered","ref":"playlist","batchId":"batch","numbers":[1,2],"finishAfterResult":true}"""
+            val model = ScriptedClient(calls(call("ordered", PLAYLIST_TOOL, order)))
+            val holder = ExperienceChatHolder(this, model, { "fixture-key" }, host)
+
+            holder.send("依次加第 1 首和第 2 首")
+            holder.awaitIdle()
+
+            assertEquals(listOf("playlist_order_unverified"), holder.receiptCodes())
+            assertEquals(
+                "playlist_order_unverified",
+                holder.state.value.messages
+                    .last()
+                    .code,
+            )
+            assertEquals(1, model.requests.size)
+        }
+
+    @Test
     fun searchPresentsNativeOrderAndOnlyALaterTurnMaySubmitOneSelection() =
         runBlocking {
             val rows = listOf("合成现场甲", "合成现场乙", "合成现场丙").map { ExperienceTrackRow("晴天", it, "测试专辑", true) }
