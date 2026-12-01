@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.longzhousz.ami.core.experience.*
 import com.longzhousz.ami.ui.AmiTheme
+import com.longzhousz.ami.ui.EditorDrop
 import com.longzhousz.ami.ui.ExperienceGroup
 import com.longzhousz.ami.ui.GlassBackdropHost
 import com.longzhousz.ami.ui.LocalExperienceGroupReport
@@ -125,8 +128,10 @@ class ExperienceGroupPlacementTest {
         var layout by mutableStateOf(initial)
         compose.setContent {
             AmiTheme("light") {
-                LazyColumn {
-                    compositionEditor(page, layout.pages.getValue(page), catalog.editableTypes(page), ExperienceLayoutState(ready = true, layout = layout), null, true) { operation ->
+                val list = rememberLazyListState()
+                val drop = remember { mutableStateOf<EditorDrop?>(null) }
+                LazyColumn(state = list) {
+                    compositionEditor(page, layout.pages.getValue(page), catalog.editableTypes(page), ExperienceLayoutState(ready = true, layout = layout), null, list, drop, true) { operation ->
                         layout = (catalog.editLayout(layout, page, emptyList(), JSONArray().put(operation)) as ExperienceEdit.Applied).layout
                     }
                 }
