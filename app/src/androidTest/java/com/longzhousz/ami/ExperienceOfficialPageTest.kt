@@ -14,12 +14,17 @@ import com.longzhousz.ami.core.harness.HarnessResult
 import com.longzhousz.ami.core.harness.MusicCandidate
 import com.longzhousz.ami.core.harness.MusicOperations
 import com.longzhousz.ami.core.harness.MusicSearchPage
+import com.longzhousz.ami.data.ExperienceChatCall
+import com.longzhousz.ami.data.ExperienceChatClient
+import com.longzhousz.ami.data.ExperienceChatReply
 import com.longzhousz.ami.data.ExperienceStore
 import com.longzhousz.ami.data.QqMusicSongPage
 import com.longzhousz.ami.data.TranslationClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,10 +41,21 @@ class ExperienceOfficialPageTest {
             withContext(Dispatchers.Main) {
                 val app = PageLauncher(target)
                 val owner = ViewModelStore()
+                val query = JSONObject().put("query", "Same").put("source", SOURCE).toString()
+                val client =
+                    ExperienceChatClient { _, messages, _ ->
+                        if (messages.last().optString("role") == "tool") {
+                            ExperienceChatReply("找到了两个版本。")
+                        } else {
+                            ExperienceChatReply(toolCalls = listOf(ExperienceChatCall("search", ONLINE_SEARCH, query)))
+                        }
+                    }
                 val model =
                     AmiViewModel(
                         app,
                         { repository, catalog -> TranslationClient(repository, catalog) },
+                        experienceChatClient = client,
+                        readExperienceKey = { "official-page-fixture" },
                         experienceStore = ExperienceStore({ null }, { error("No experience write expected") }),
                         harnessProviders = listOf(officialPages()),
                         repository = target.repository,
@@ -54,16 +70,25 @@ class ExperienceOfficialPageTest {
                     assertFalse(SOURCE in origin.tools.getValue(PLAYLIST_TOOL).sourceChoices())
                     assertFalse(SOURCE in origin.tools[WEEKLY_PLAYLIST_TOOL]?.sourceChoices().orEmpty())
 
-                    val query = JSONObject().put("query", "Same").put("source", SOURCE)
-                    val receipt = runtime.execute(ONLINE_SEARCH, query, origin)
-                    val batch = checkNotNull(receipt.searchResults)
-                    assertEquals("online_search_results", receipt.code)
+                    model.experienceChat.send("查找 Same")
+                    val message =
+                        withTimeout(10_000) {
+                            model.experienceChat.state.first { !it.running && it.messages.any { row -> row.searchResults != null } }
+                                .messages.single { it.searchResults != null }
+                        }
+                    val batch = checkNotNull(message.searchResults)
+                    assertEquals("online_search_results", message.code)
+                    assertTrue(message.id > 0)
                     assertEquals(listOf("Studio", "Live"), batch.tracks.map(ExperienceTrackRow::album))
                     assertTrue(batch.tracks.all { it.canOpenInProvider && !it.available })
                     val originalQueue = model.player.state.value.queue
 
                     model.showMessage(null)
-                    model.openResultPage(batch.id, 2)
+                    model.openResultPage(message.id + 1, batch.id, 2)
+                    assertTrue(app.attempts.isEmpty())
+                    assertEquals(target.getString(R.string.experience_search_stale), model.message.value)
+                    model.showMessage(null)
+                    model.openResultPage(message.id, batch.id, 2)
                     val intent = app.attempts.single()
                     assertEquals(Intent.ACTION_VIEW, intent.action)
                     assertEquals("https://i2.y.qq.com/a/song/Live", intent.dataString)
@@ -71,11 +96,11 @@ class ExperienceOfficialPageTest {
                     assertNull(model.message.value)
 
                     app.canOpen = false
-                    model.openResultPage(batch.id, 1)
+                    model.openResultPage(message.id, batch.id, 1)
                     assertEquals(listOf("https://i2.y.qq.com/a/song/Live", "https://i2.y.qq.com/a/song/Studio"), app.attempts.map { it.dataString })
                     assertEquals(target.getString(R.string.experience_qq_music_open_failed), model.message.value)
 
-                    model.openResultPage(batch.id, 3)
+                    model.openResultPage(message.id, batch.id, 3)
                     assertEquals(2, app.attempts.size)
                     assertEquals(target.getString(R.string.experience_search_stale), model.message.value)
                     assertEquals(originalQueue, model.player.state.value.queue)

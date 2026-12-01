@@ -707,7 +707,9 @@ class ExperienceOnlineMusicNativeTest {
                                 .toString(),
                         )
                         withTimeout(5_000) {
-                            while (model.library.bridgePending.none { it.requestId == id }) {
+                            while (model.library.bridgePending.value
+                                    .none { it.requestId == id }
+                            ) {
                                 model.processBridge()
                                 val early = File(folder, "$id.result.json")
                                 if (early.length() > 0) {
@@ -720,6 +722,7 @@ class ExperienceOnlineMusicNativeTest {
                         assertEquals(
                             "删除歌单「同名测试歌单」 · 0 首 · ${ref.takeLast(6)}",
                             model.library.bridgePending
+                                .value
                                 .first { it.requestId == id }
                                 .label,
                         )

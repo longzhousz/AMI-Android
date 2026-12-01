@@ -255,26 +255,31 @@ class AmiViewModel internal constructor(
 
     internal suspend fun saveQqMusicKey(value: String): Boolean = qqMusicSkills?.saveKey(value) == true
 
-    internal fun openQqMusicSkillsPage() = openQqMusicPage("https://y.qq.com/n/ryqq_v2/qqmusic_skills")
+    internal fun openQqMusicSkillsPage() {
+        openQqMusicPage("https://y.qq.com/n/ryqq_v2/qqmusic_skills")
+    }
 
     internal fun openResultPage(
+        messageId: Long,
         batchId: String,
         number: Int,
     ) {
-        val page = experienceRuntime.resultPage(batchId, number)
+        val page = if (experienceChat.canOpenResultPage(messageId, batchId, number)) experienceRuntime.resultPage(batchId, number) else null
         if (page == null) {
             showMessage(getApplication<Application>().getString(R.string.experience_search_stale))
-        } else {
-            openQqMusicPage(page.url)
+        } else if (openQqMusicPage(page.url)) {
+            experienceChat.resultPageOpened()
         }
     }
 
-    private fun openQqMusicPage(url: String) {
+    private fun openQqMusicPage(url: String): Boolean {
         val app = getApplication<Application>()
-        try {
+        return try {
             app.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
         } catch (_: ActivityNotFoundException) {
             showMessage(app.getString(R.string.experience_qq_music_open_failed))
+            false
         }
     }
 

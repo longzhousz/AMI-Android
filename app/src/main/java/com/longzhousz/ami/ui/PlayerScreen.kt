@@ -42,6 +42,9 @@ import com.longzhousz.ami.core.durationLabel
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.ExperiencePlayerProjection
+import com.longzhousz.ami.core.experience.PlayerTransportTypes
+import com.longzhousz.ami.core.experience.playerTransportTypes
 import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.playback.PlayMode
 import com.longzhousz.ami.playback.PlaybackState
@@ -81,7 +84,7 @@ internal data class PlayerActions(
     onLyricFile: () -> Unit,
     dragHandle: Modifier = Modifier,
     lyricsPage: MutableState<Boolean> = rememberSaveable(song.id) { mutableStateOf(false) },
-    experienceComponents: List<ExperienceComponent>? = null,
+    customPlayer: ExperiencePlayerProjection? = null,
     onExperienceAction: (ExperienceComponent) -> Unit = {},
     onSelectComponent: ((ExperienceComponent) -> Unit)? = null,
     layout: ExperienceLayout = ExperienceLayout(),
@@ -101,8 +104,10 @@ internal data class PlayerActions(
         )
     val translation = lyrics.translation.takeIf { matched }
     val translating = matched && lyrics.translating
-    val lyricsVisible = layout.hasControl("player_lyrics") && experienceComponents?.none { it.type == "lyrics" } != true
-    val timelineVisible = layout.hasControl("player_timeline") && experienceComponents?.none { it.type == "play_controls" } != true
+    val lyricsVisible = customPlayer?.let { it.lyricsIndex >= 0 } ?: layout.hasControl("player_lyrics")
+    val timelineVisible =
+        layout.hasControl("player_timeline") &&
+            customPlayer?.instances?.none { it.renderable && it.component.type == "play_controls" } != true
     val clock = rememberPlaybackClock(model.player, playback, enabled = lyricsVisible || timelineVisible)
     val context = androidx.compose.ui.platform.LocalContext.current
     val diagnostics = model.cloud.playbackDiagnostics(song.id)
@@ -134,7 +139,7 @@ internal data class PlayerActions(
         lyricsReady = document != null,
         audioQuality = if (song.isCloudSong()) qualities[song.id]?.label ?: stringResource(R.string.player_quality_unknown) else song.format.ifBlank { stringResource(R.string.player_quality_unknown) },
         lyricsPage = lyricsPage,
-        experienceComponents = experienceComponents,
+        customPlayer = customPlayer,
         onExperienceAction = onExperienceAction,
         onSelectComponent = onSelectComponent,
         layout = layout,
@@ -165,7 +170,7 @@ internal val PlayerColors =
     lyricsReady: Boolean = true,
     audioQuality: String = stringResource(R.string.player_quality_unavailable),
     lyricsPage: MutableState<Boolean> = rememberSaveable(song.id) { mutableStateOf(false) },
-    experienceComponents: List<ExperienceComponent>? = null,
+    customPlayer: ExperiencePlayerProjection? = null,
     onExperienceAction: (ExperienceComponent) -> Unit = {},
     onSelectComponent: ((ExperienceComponent) -> Unit)? = null,
     layout: ExperienceLayout = ExperienceLayout(),
@@ -235,13 +240,9 @@ internal val PlayerColors =
             }
             Box(Modifier.fillMaxSize().padding(bottom = bottomEntrySpace)) {
                 when {
-                    !layout.showsPageContent(ExperiencePage.PLAYER) -> {
-                        Box(Modifier.fillMaxWidth().systemBarsPadding()) { header() }
-                    }
-
-                    experienceComponents != null -> {
+                    customPlayer != null -> {
                         ExperiencePlayerLayout(
-                            experienceComponents,
+                            customPlayer,
                             song,
                             duration,
                             onExperienceAction,
@@ -249,8 +250,11 @@ internal val PlayerColors =
                             lyrics,
                             onSelectComponent,
                             controls = { showLyrics, playButtonModifier -> controls(false, null, null, showLyrics, playButtonModifier) },
-                            layout = layout,
                         )
+                    }
+
+                    !layout.showsPageContent(ExperiencePage.PLAYER) -> {
+                        Box(Modifier.fillMaxWidth().systemBarsPadding()) { header() }
                     }
 
                     coverVisible && lyricsVisible -> {
@@ -490,20 +494,8 @@ private data class PlayerStage(
     }
 }
 
-private val PlayerTransportTypes = setOf("player_mode", "player_previous", "player_play", "player_next", "player_queue")
 private val PlayerTrackTypes = setOf("player_title", "player_favorite")
 private val PlayerToolTypes = setOf("player_lyrics_toggle", "player_translation")
-
-private fun ExperienceLayout.playerTransportTypes(): List<String> =
-    if (hasControl("player_transport")) {
-        shell.mapNotNull { component -> component.type.takeIf { it in PlayerTransportTypes } }
-    } else {
-        emptyList()
-    }
-
-internal fun ExperienceLayout.hasPlayerControls(lyricsToggleAvailable: Boolean): Boolean =
-    hasControl("player_title") || hasControl("player_favorite") || hasControl("player_timeline") || hasControl("player_translation") ||
-        (hasControl("player_lyrics_toggle") && lyricsToggleAvailable) || playerTransportTypes().isNotEmpty()
 
 private enum class PlayerControlSection { Track, Timeline, Transport, Tools }
 

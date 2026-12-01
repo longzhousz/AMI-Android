@@ -22,22 +22,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.isCloudSong
+import com.longzhousz.ami.data.AgentBridge
 import com.longzhousz.ami.data.AgentProtocol
 import com.longzhousz.ami.data.LibraryRepository
 import com.longzhousz.ami.data.ManualUpdateCheck
 import com.longzhousz.ami.data.OnlineAudioCache
 import com.longzhousz.ami.data.TranslationClient
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -64,6 +65,7 @@ internal fun SettingsScreen(
     layout: ExperienceLayout = ExperienceLayout(),
     initialSection: SettingsSection = SettingsSection.HOME,
     initialSectionRevision: Int = 0,
+    onExitAccountsShortcut: (() -> Unit)? = null,
 ) {
     val repo = model.repository
     val songs by repo.songs.collectAsStateWithLifecycle()
@@ -122,13 +124,20 @@ internal fun SettingsScreen(
             }
         }
     }
-    // Keep this callback active while a dialog closes, so a second back cannot escape Settings.
-    BackHandler(settingsVisible && selectedSection != SettingsSection.HOME) {
-        if (selectedDialog != null) dialog = null else section = SettingsSection.HOME
+    val exitShortcut = onExitAccountsShortcut.takeIf { selectedSection == SettingsSection.ACCOUNTS }
+
+    fun backFromSection() {
+        when {
+            selectedDialog != null -> dialog = null
+            exitShortcut != null -> exitShortcut()
+            else -> section = SettingsSection.HOME
+        }
     }
+    BackHandler(settingsVisible && selectedSection != SettingsSection.HOME, onBack = ::backFromSection)
     AnimatedContent(selectedSection, transitionSpec = { AmiMotion.page(targetState != SettingsSection.HOME) }, label = "settings-section") { current ->
         if (current != SettingsSection.HOME && !current.visibleIn(layout)) return@AnimatedContent
-        SettingsMenu(current, { section = SettingsSection.HOME }) {
+        val backLabel = if (current == SettingsSection.ACCOUNTS && exitShortcut != null) R.string.settings_back_source else R.string.settings_back
+        SettingsMenu(current, ::backFromSection, backLabel) {
             when (current) {
                 SettingsSection.HOME -> {
                     if (showHome) {
@@ -586,16 +595,7 @@ private fun QqMusicKeyDialog(
 ) {
     val enabled by model.bridgeEnabled.collectAsStateWithLifecycle()
     val permissions by model.bridgePermissions.collectAsStateWithLifecycle()
-    var pending by remember { mutableStateOf(model.library.bridgePending) }
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle) {
-        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-            while (true) {
-                pending = model.library.bridgePending
-                delay(1000)
-            }
-        }
-    }
+    val pending by model.library.bridgePending.collectAsStateWithLifecycle()
     var token by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     GlassAlertDialog(onDismiss, title = { Text(stringResource(R.string.settings_agent)) }, text = {
@@ -639,26 +639,44 @@ private fun QqMusicKeyDialog(
                 }
             }
             pending.forEach { request ->
-                Text("待确认：${request.action} · ${request.requestId}", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
-                request.label?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                Row {
-                    TextButton({
-                        scope.launch {
-                            model.confirmBridgePending(request.requestId, true)
-                            pending = model.library.bridgePending
-                        }
-                    }) { Text("确认") }
-                    TextButton({
-                        scope.launch {
-                            model.confirmBridgePending(request.requestId, false)
-                            pending = model.library.bridgePending
-                        }
-                    }) { Text("拒绝") }
+                key(request.requestId) {
+                    AgentPendingRow(request) { accept ->
+                        scope.launch { model.confirmBridgePending(request.requestId, accept) }
+                    }
                 }
             }
             Text("删除缓存、清除统计仍需确认；登录、文件夹授权、令牌、备份和 API Key 只能在这里操作。令牌不会出现在结果或日志中。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }, confirmButton = { TextButton(onDismiss) { Text(stringResource(R.string.common_done)) } })
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AgentPendingRow(
+    request: AgentBridge.PendingConfirmation,
+    onDecision: (Boolean) -> Unit,
+) {
+    val action =
+        when (request.action) {
+            "cache.cleanupApply" -> R.string.settings_agent_confirm_cache
+            "online.cache.cleanupApply" -> R.string.settings_agent_confirm_online_cache
+            "stats.clear" -> R.string.settings_agent_confirm_stats
+            "playlist.delete" -> R.string.settings_agent_confirm_playlist
+            else -> null
+        }?.let { stringResource(it) } ?: request.action
+    val objectName = request.label?.let { "$action · $it" } ?: action
+    Text(stringResource(R.string.settings_agent_pending, objectName), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
+    Text(request.requestId, style = MaterialTheme.typography.bodySmall)
+    FlowRow {
+        val confirm = stringResource(R.string.settings_agent_confirm_object, objectName)
+        val reject = stringResource(R.string.settings_agent_reject_object, objectName)
+        TextButton({ onDecision(true) }, Modifier.heightIn(min = 48.dp).semantics { contentDescription = confirm }) {
+            Text(stringResource(R.string.experience_confirm))
+        }
+        TextButton({ onDecision(false) }, Modifier.heightIn(min = 48.dp).semantics { contentDescription = reject }) {
+            Text(stringResource(R.string.settings_agent_reject))
+        }
+    }
 }
 
 @Composable private fun ChoiceDialog(

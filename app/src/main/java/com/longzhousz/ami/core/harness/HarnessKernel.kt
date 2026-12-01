@@ -156,6 +156,7 @@ internal class HarnessKernel(
     ) {
         val id = provider.id
         val canReference = provider.canReference
+        val recheckMusicAvailabilityOnCommit = provider.recheckMusicAvailabilityOnCommit
         val entries = provider.operations.map { HarnessCapability(id, provider.label, it.key) to it }
         val byKey = IdentityHashMap<HarnessKey<*, *>, HarnessOperation<*, *>>()
         val byModelName = mutableMapOf<String, HarnessOperation<*, *>>()

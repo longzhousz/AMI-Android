@@ -201,7 +201,7 @@ class LibraryStateHolder internal constructor(
     internal val contextForAgent get() = app
     private val _bridgePermissions = MutableStateFlow(permissionDefaults.mapValues { (key, default) -> repository.prefs.getBoolean(key, default) })
     val bridgePermissions = _bridgePermissions.asStateFlow()
-    val bridgePending get() = bridge.requestInfo().filter { it.state == AgentProtocol.STATUS_REQUIRES_CONFIRMATION }
+    internal val bridgePending get() = bridge.pendingConfirmations
 
     fun setBridgePermission(
         key: String,

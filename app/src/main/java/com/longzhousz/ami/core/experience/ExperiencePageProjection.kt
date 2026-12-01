@@ -12,8 +12,9 @@ internal class ExperiencePageProjection(
     private val stockOnly: Boolean,
 ) {
     private val custom = layout.pages[page]?.takeUnless { stockOnly }
+    private val customPlayer = if (page == ExperiencePage.PLAYER && !stockOnly) catalog.projectCustomPlayer(layout) else null
     val editable = page.editable && !stockOnly
-    val displayedInstances = (custom ?: stock).filter(::visible)
+    val displayedInstances = customPlayer?.instances?.map { it.component } ?: (custom ?: stock).filter(::visible)
     val editableInstances =
         when {
             !editable -> emptyList()
@@ -57,20 +58,13 @@ internal class ExperiencePageProjection(
         if (component.contentSource?.let(layout::showsSource) == false) return false
         return when (component.type) {
             "native_library", "native_favorites" -> catalog.sourceIds.any(layout::showsSource)
-            "native_album" -> albumControls.any(layout::hasControl)
+            "native_album" -> layout.showsAlbumDetail()
             "cover" -> layout.hasControl("player_cover")
             "lyrics" -> layout.hasControl("player_lyrics")
-            "play_controls" -> hasPlayerControls()
+            "play_controls" -> layout.hasPlayerControls(lyricsToggleAvailable = layout.hasControl("player_lyrics") && layout.hasControl("player_cover"))
             else -> true
         }
     }
-
-    private fun hasPlayerControls(): Boolean =
-        playerControls.any(layout::hasControl) ||
-            (layout.hasControl("player_lyrics_toggle") && layout.hasControl("player_lyrics") && hasLyricsToggleTarget()) ||
-            (layout.hasControl("player_transport") && playerTransport.any(layout::hasControl))
-
-    private fun hasLyricsToggleTarget(): Boolean = custom?.any { it.type == "lyrics" } ?: layout.hasControl("player_cover")
 
     private fun fixedControls(): List<String> =
         buildList {
@@ -81,10 +75,59 @@ internal class ExperiencePageProjection(
             if (page == ExperiencePage.LIBRARY && stockOnly && layout.hasControl("return_to_custom_library")) add("return_to_custom_library")
             if (page == ExperiencePage.PLAYER && (layout.hasControl("player_close") || layout.hasControl("player_more"))) add("player_header")
         }
-
-    private companion object {
-        val albumControls = setOf("album_content", "album_back", "album_cover", "album_metadata")
-        val playerControls = setOf("player_title", "player_timeline", "player_favorite", "player_translation")
-        val playerTransport = setOf("player_previous", "player_play", "player_next", "player_mode", "player_queue")
-    }
 }
+
+private val albumControls = setOf("album_content", "album_back", "album_cover", "album_metadata")
+
+internal fun ExperienceLayout.showsAlbumDetail(): Boolean = albumControls.any(::hasControl)
+
+internal class ExperiencePlayerProjection(
+    val instances: List<Instance>,
+) {
+    val lyricsIndex = instances.indexOfFirst { it.renderable && it.component.type == "lyrics" }
+
+    data class Instance(
+        val component: ExperienceComponent,
+        val renderable: Boolean,
+    )
+}
+
+internal fun ExperienceCatalog.projectCustomPlayer(layout: ExperienceLayout): ExperiencePlayerProjection? {
+    val page = ExperiencePage.PLAYER
+    val components = layout.pages[page] ?: return null
+    if (!layout.showsPageContent(page)) return ExperiencePlayerProjection(emptyList())
+
+    val candidates =
+        components
+            .filter { it.contentSource?.let(layout::showsSource) != false }
+            .map { ExperiencePlayerProjection.Instance(it, isRenderable(page, it)) }
+    val showCover = layout.hasControl("player_cover")
+    val showLyrics = layout.hasControl("player_lyrics")
+    val lyricsAvailable = showLyrics && candidates.any { it.renderable && it.component.type == "lyrics" }
+    val showControls = layout.hasPlayerControls(lyricsAvailable)
+    return ExperiencePlayerProjection(
+        candidates.filter { instance ->
+            when (instance.component.type) {
+                "cover" -> showCover
+                "lyrics" -> showLyrics
+                "play_controls" -> showControls
+                else -> true
+            }
+        },
+    )
+}
+
+private val playerControls = setOf("player_title", "player_timeline", "player_favorite", "player_translation")
+internal val PlayerTransportTypes = setOf("player_previous", "player_play", "player_next", "player_mode", "player_queue")
+
+internal fun ExperienceLayout.playerTransportTypes(): List<String> =
+    if (hasControl("player_transport")) {
+        shell.mapNotNull { component -> component.type.takeIf { it in PlayerTransportTypes } }
+    } else {
+        emptyList()
+    }
+
+private fun ExperienceLayout.hasPlayerControls(lyricsToggleAvailable: Boolean): Boolean =
+    playerControls.any(::hasControl) ||
+        (hasControl("player_lyrics_toggle") && lyricsToggleAvailable) ||
+        playerTransportTypes().isNotEmpty()

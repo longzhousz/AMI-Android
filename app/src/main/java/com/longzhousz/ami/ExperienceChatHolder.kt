@@ -29,6 +29,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.IOException
+import java.util.UUID
 
 internal data class ExperienceChatState(
     val messages: List<ExperienceChatMessage> = emptyList(),
@@ -42,6 +43,7 @@ internal data class ExperienceChatMessage(
     val code: String? = null,
     val searchResults: ExperienceTrackResults? = null,
     val accountSession: Long? = null,
+    val id: Long = 0,
 )
 
 internal enum class ExperienceChatMessageKind { USER, ASSISTANT, ASSISTANT_DETAIL, SEARCH_RESULTS, RECEIPT, STATUS }
@@ -118,7 +120,9 @@ internal class ExperienceChatHolder(
 ) {
     private val _state = MutableStateFlow(ExperienceChatState())
     val state: StateFlow<ExperienceChatState> = _state.asStateFlow()
+    val sessionId: String = UUID.randomUUID().toString()
 
+    private var nextMessageId = 0L
     private var job: Job? = null
     private var confirmation: Pair<Long, ExperienceApproval>? = null
     private var historyAccount: Long? = null
@@ -128,12 +132,13 @@ internal class ExperienceChatHolder(
         scope.launch {
             host.accountSessions.collect { session ->
                 if (confirmation?.first?.let { it != session } == true) finishConfirmation(false)
+                val accountChanged = identify(ExperienceChatMessage(ExperienceChatMessageKind.STATUS, "", ONLINE_STALE_ACCOUNT))
                 _state.update { current ->
                     val visible = current.messages.filter { it.accountSession == null || it.accountSession == session }
                     when {
                         visible.size == current.messages.size -> current
                         current.running -> current.copy(messages = visible)
-                        else -> current.copy(messages = visible + ExperienceChatMessage(ExperienceChatMessageKind.STATUS, "", ONLINE_STALE_ACCOUNT))
+                        else -> current.copy(messages = visible + accountChanged)
                     }
                 }
             }
@@ -168,7 +173,7 @@ internal class ExperienceChatHolder(
 
     @MainThread
     fun cancel() {
-        job?.cancel()
+        job?.cancel(UserStoppedChat())
         finishConfirmation(false)
     }
 
@@ -188,7 +193,12 @@ internal class ExperienceChatHolder(
                 try {
                     publishConfirmation(account, nativeResult { approval.finish(true) })
                 } catch (cancelled: CancellationException) {
-                    approval.interrupted?.invoke()?.let { publishConfirmation(account, it) }
+                    val interrupted = approval.interrupted?.invoke()
+                    if (interrupted != null) {
+                        publishConfirmation(account, interrupted)
+                    } else if (cancelled is UserStoppedChat) {
+                        status("chat_cancelled")
+                    }
                     throw cancelled
                 }
             }
@@ -199,6 +209,25 @@ internal class ExperienceChatHolder(
         }
         pending.start()
     }
+
+    @MainThread
+    fun canOpenResultPage(
+        messageId: Long,
+        batchId: String,
+        number: Int,
+    ): Boolean =
+        _state.value.messages.any { message ->
+            val results = message.searchResults ?: return@any false
+            message.id == messageId && message.accountSession?.let(host::isAccountCurrent) == true &&
+                results.id == batchId && results.tracks.getOrNull(number - 1)?.canOpenInProvider == true
+        }
+
+    @MainThread
+    fun resultPageOpened() {
+        append(ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", "qq_music_page_opened"))
+    }
+
+    private class UserStoppedChat : CancellationException()
 
     private fun publishConfirmation(
         account: Long,
@@ -245,6 +274,7 @@ internal class ExperienceChatHolder(
         try {
             runtime.run(exchange(turn, loadKey()))
         } catch (cancelled: CancellationException) {
+            if (cancelled is UserStoppedChat && turn.receipts.isEmpty()) status("chat_cancelled")
             throw cancelled
         } catch (failure: ExperienceChatFailure) {
             currentCoroutineContext().ensureActive()
@@ -464,10 +494,11 @@ internal class ExperienceChatHolder(
                 } else {
                     ExperienceChatMessage(ExperienceChatMessageKind.SEARCH_RESULTS, "", receipt.code, results, turn.origin.accountSession)
                 }
+            val newMessage = message.takeUnless { repeatedSearchNotice }?.let(::identify)
             _state.update { current ->
                 val messages =
                     if (receipt.code == ExperienceChatCode.INVALID_ARGUMENTS) current.messages else current.messages.filterNot { it.kind == ExperienceChatMessageKind.SEARCH_RESULTS }
-                current.copy(messages = if (repeatedSearchNotice) messages else messages + message)
+                current.copy(messages = if (newMessage == null) messages else messages + newMessage)
             }
         } else {
             if (name == ONLINE_PLAY) turn.nativeAnswer = true
@@ -531,7 +562,7 @@ internal class ExperienceChatHolder(
             buildList {
                 if (receiptCodes.isEmpty()) add(ExperienceChatMessage(ExperienceChatMessageKind.STATUS, "", ExperienceChatCode.NO_OPERATION))
                 add(ExperienceChatMessage(kind, answer))
-            }
+            }.map(::identify)
         turn.answer = answer
         _state.update { it.copy(messages = it.messages + messages) }
     }
@@ -540,18 +571,23 @@ internal class ExperienceChatHolder(
         input: String,
         running: Boolean,
     ) {
+        val userMessage = identify(ExperienceChatMessage(ExperienceChatMessageKind.USER, input))
         _state.update { current ->
             val userMessages = current.messages.indices.filter { current.messages[it].kind == ExperienceChatMessageKind.USER }
             val start = userMessages.takeLast(MAX_VISIBLE_TURNS - 1).firstOrNull() ?: 0
-            current.copy(messages = current.messages.drop(start) + ExperienceChatMessage(ExperienceChatMessageKind.USER, input), running = running)
+            current.copy(messages = current.messages.drop(start) + userMessage, running = running)
         }
     }
 
     private fun status(code: String) = append(ExperienceChatMessage(ExperienceChatMessageKind.STATUS, "", code))
 
     private fun append(message: ExperienceChatMessage) {
-        _state.update { it.copy(messages = it.messages + message) }
+        val identified = identify(message)
+        _state.update { it.copy(messages = it.messages + identified) }
     }
+
+    // The holder publishes messages on its main scope. Assign the key before the StateFlow update can retry.
+    private fun identify(message: ExperienceChatMessage) = message.copy(id = ++nextMessageId)
 
     private class Turn(
         private val input: String,

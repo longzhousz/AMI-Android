@@ -53,6 +53,7 @@ import com.longzhousz.ami.NeteaseLoginActivity
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.*
 import com.longzhousz.ami.core.experience.ExperienceLayout
+import com.longzhousz.ami.core.experience.showsAlbumDetail
 import com.longzhousz.ami.data.CloudMusic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -182,13 +183,14 @@ internal fun OnlineLibraryContent(
         }
     val discoveryAvailable = discoverItems.isNotEmpty()
     val globalSearchAvailable = "discover_search" in discoverItems
+    val albumDetailAvailable = layout.showsAlbumDetail()
     val albumSession =
         remember(cloud, openedAlbum, openedAlbumSession) {
             // Callers without an explicit session can only open a card from the live snapshot.
             openedAlbumSession ?: session.takeIf { openedAlbum != null && state.experienceNeteaseAlbums(it).any { card -> card === openedAlbum } }
         }
     val requestedAlbum =
-        if (openedAlbum != null && !favorites && configured && cloud.direct && albumSession == session) {
+        if (albumDetailAvailable && openedAlbum != null && !favorites && configured && cloud.direct && albumSession == session) {
             state.experienceNeteaseAlbums(session).firstOrNull { it.key == openedAlbum.key }
         } else {
             null
@@ -212,8 +214,11 @@ internal fun OnlineLibraryContent(
     var discoveryMenu by remember(session) { mutableStateOf(false) }
     val sortMenu = remember(session) { mutableStateOf(false) }
     var selectedKey by key(cloud, session) { rememberSaveable { mutableStateOf<String?>(null) } }
-    var selectedVisit by remember(session) { mutableIntStateOf(0) }
-    val selected = if (configured) requestedAlbum ?: libraryState.library.collections.firstOrNull { it.key == selectedKey } else null
+    var selectedVisit by key(cloud, session) { rememberSaveable { mutableIntStateOf(0) } }
+    val selected = if (configured && albumDetailAvailable) requestedAlbum ?: libraryState.library.collections.firstOrNull { it.key == selectedKey } else null
+    LaunchedEffect(albumDetailAvailable) {
+        if (!albumDetailAvailable) selectedKey = null
+    }
     LaunchedEffect(searchActive, session, selected?.key) {
         if (searchActive) onDetailChanged(selected?.key)
     }
@@ -244,13 +249,9 @@ internal fun OnlineLibraryContent(
     val searchFocus = remember { FocusRequester() }
     val personalFocus = remember { FocusRequester() }
     val shelf = key(cloud, session) { rememberLazyGridState() }
-    // Details intentionally do not restore scrolling when the same album is opened again.
-    val list =
-        if (!favorites && selected != null && !searching) {
-            remember(session, key, selectedVisit) { LazyListState() }
-        } else {
-            key(session, key) { rememberLazyListState() }
-        }
+    // A new selection resets scrolling, while a covered detail keeps its existing visit and position.
+    val detailVisit = selectedVisit.takeIf { !favorites && selected != null && !searching }
+    val list = key(session, key, detailVisit) { rememberLazyListState() }
     val visibleCards by remember(shelf) {
         derivedStateOf {
             shelf.layoutInfo.visibleItemsInfo
@@ -296,7 +297,7 @@ internal fun OnlineLibraryContent(
     }
 
     fun select(card: CloudPlaylist) {
-        if (!searchActive || cloud.likes.value.session != session || !cloud.configured.value) return
+        if (!albumDetailAvailable || !searchActive || cloud.likes.value.session != session || !cloud.configured.value) return
         selectedVisit++
         selectedKey = card.key
         offset = 0

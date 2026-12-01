@@ -44,6 +44,7 @@ internal enum class SettingsSection(
 internal fun SettingsMenu(
     section: SettingsSection,
     onBack: () -> Unit,
+    @StringRes backLabel: Int = R.string.settings_back,
     content: LazyListScope.() -> Unit,
 ) {
     val clearance = LocalAssistantClearance.current
@@ -58,7 +59,7 @@ internal fun SettingsMenu(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ActionIcon(Icons.Rounded.ArrowBack, stringResource(R.string.settings_back), onBack)
+                ActionIcon(Icons.Rounded.ArrowBack, stringResource(backLabel), onBack)
                 Text(stringResource(section.title), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
             }
         }
