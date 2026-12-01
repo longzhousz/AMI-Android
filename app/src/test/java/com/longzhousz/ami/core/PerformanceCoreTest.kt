@@ -48,6 +48,16 @@ class PerformanceCoreTest {
         assertTrue(PlaybackSnapshot(listOf("missing"), 0, 100).restore(emptyList()).first.isEmpty())
     }
 
+    @Test fun restoreUsesEachOnlineOccurrencesOwnMetadataAndDuration() {
+        val early = Song("netease:101", "ami-cloud://song/101", folder = "qa", title = "First", duration = 2_000)
+        val late = early.copy(title = "Second", duration = 5_000)
+        val local = Song("local", "file:///unused", folder = "qa", title = "Local")
+        val snapshot = PlaybackSnapshot(listOf(early.id, local.id, late.id), 0, 3_000)
+
+        assertEquals(listOf(early, local, late) to (0 to 1_999L), snapshot.restore(listOf(local), listOf(early, late)))
+        assertEquals(2 to 3_000L, snapshot.copy(index = 2).restore(listOf(local), listOf(early, late)).second)
+    }
+
     @Test fun restoreBoundsCorruptIndicesAndPositions() {
         val a = Song("a", "a", folder = "f", title = "A", duration = 3000)
         assertEquals(0 to 0L, PlaybackSnapshot(listOf("a"), -99, -10).restore(listOf(a)).second)

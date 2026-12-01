@@ -3,7 +3,6 @@ package com.longzhousz.ami.data
 import android.content.SharedPreferences
 import android.database.sqlite.SQLiteException
 import com.longzhousz.ami.core.PlaybackSnapshot
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,70 +26,116 @@ class PlaybackStore(
     private val legacy: SharedPreferences,
     scope: CoroutineScope,
 ) {
-    private val updates = MutableStateFlow<PlaybackSnapshot?>(null)
+    // Distinct event identity lets the next real checkpoint retry even an equal failed snapshot.
+    private class Update(
+        val snapshot: PlaybackSnapshot,
+        val online: OnlineQueue?,
+    )
+
+    private val updates = MutableStateFlow<Update?>(null)
     private val lock = Mutex()
     private var loaded = false
-    private var saved: PlaybackSnapshot? = null
+    private var saved: StoredPlayback? = null
+    private var savedOnline: OnlineQueue? = null
 
     init {
         scope.launch(Dispatchers.IO) {
-            updates.filterNotNull().collect { snapshot ->
+            updates.filterNotNull().collect { update ->
                 lock.withLock {
-                    if (!loaded) {
-                        saved = db.playbackSnapshot()
-                        loaded = true
-                    }
-                    if (saved != snapshot) {
-                        try {
-                            db.savePlayback(snapshot, queueChanged = saved?.queue != snapshot.queue)
-                            val previous = saved
-                            saved = snapshot
-                            val modeChanged = previous?.repeat != snapshot.repeat || previous?.shuffle != snapshot.shuffle
-                            if (legacy.contains("queue") || modeChanged) {
-                                legacy
-                                    .edit()
-                                    .remove("queue")
-                                    .remove("queueIndex")
-                                    .remove("position")
-                                    .putInt("repeat", snapshot.repeat)
-                                    .putBoolean("shuffle", snapshot.shuffle)
-                                    .apply()
-                            }
-                        } catch (
-                            cancelled: CancellationException,
-                        ) {
-                            throw cancelled
-                        } catch (_: SQLiteException) {
-                            // Keep the latest in memory; the next real checkpoint retries.
-                        }
+                    try {
+                        persist(update)
+                    } catch (_: SQLiteException) {
+                        // The transaction left the last complete checkpoint in place.
                     }
                 }
             }
         }
     }
 
-    fun publish(snapshot: PlaybackSnapshot) {
-        updates.value = snapshot
+    fun publish(snapshot: PlaybackSnapshot) = publish(snapshot, null)
+
+    internal fun publish(
+        snapshot: PlaybackSnapshot,
+        online: OnlineQueue?,
+    ) {
+        updates.value = Update(snapshot, online)
     }
 
-    suspend fun load(): PlaybackSnapshot =
+    private fun persist(update: Update) {
+        val online = update.online
+        if (online?.owner?.active == false) return
+        if (!loaded) {
+            saved = db.playbackCheckpoint()
+            loaded = true
+        }
+        val previous = saved
+        val previousPayload = previous?.onlinePayload
+        val candidate =
+            when {
+                online != null && online !== savedOnline -> {
+                    try {
+                        online.encode()
+                    } catch (_: IllegalArgumentException) {
+                        // An invalid online candidate cannot replace a complete checkpoint.
+                        return
+                    }
+                }
+
+                online == null && previousPayload?.isEmpty() != true -> {
+                    byteArrayOf()
+                }
+
+                else -> {
+                    null
+                }
+            }
+        val changedPayload = candidate?.takeUnless { previousPayload?.contentEquals(it) == true }
+
+        // Account changes revoke their owner before acquiring this writer lock to clear the row.
+        if (online?.owner?.active == false) return
+        val snapshot = update.snapshot
+        val previousSnapshot = previous?.snapshot
+        if (previousSnapshot != snapshot || changedPayload != null) {
+            db.savePlayback(snapshot, queueChanged = previousSnapshot?.queue != snapshot.queue, onlinePayload = changedPayload)
+            saved = StoredPlayback(snapshot, changedPayload ?: previousPayload)
+            if (previousSnapshot == null || previousSnapshot.repeat != snapshot.repeat || previousSnapshot.shuffle != snapshot.shuffle) {
+                legacy
+                    .edit()
+                    .putInt("repeat", snapshot.repeat)
+                    .putBoolean("shuffle", snapshot.shuffle)
+                    .apply()
+            }
+        }
+        savedOnline = online
+    }
+
+    internal suspend fun clearOnlineQueue() =
         withContext(Dispatchers.IO) {
             lock.withLock {
-                if (!loaded) {
-                    saved = db.playbackSnapshot()
-                    loaded = true
-                }
-                if (updates.value == null) {
-                    val previous = saved ?: legacySnapshot()
-                    updates.compareAndSet(null, previous)
-                }
-                updates.value!!
+                db.clearPlaybackOnlinePayload()
+                saved = saved?.copy(onlinePayload = byteArrayOf())
+                savedOnline = null
             }
         }
 
     internal suspend fun loadCheckpoint(): StoredPlayback =
         withContext(Dispatchers.IO) {
-            lock.withLock { db.playbackCheckpoint() ?: StoredPlayback(legacySnapshot(), db.playbackOnlinePayload()) }
+            lock.withLock {
+                val persisted = db.playbackCheckpoint()
+                if (persisted == null) {
+                    StoredPlayback(legacySnapshot(), if (db.hasPlaybackOnlineRow()) byteArrayOf() else null)
+                } else {
+                    if (persisted.onlinePayload != null && legacy.contains("queue")) {
+                        legacy
+                            .edit()
+                            .remove("queue")
+                            .remove("queueIndex")
+                            .remove("position")
+                            .apply()
+                    }
+                    persisted
+                }
+            }
         }
 
     private fun legacySnapshot(): PlaybackSnapshot {

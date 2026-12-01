@@ -375,7 +375,7 @@ class LibraryDatabase(
 
     private fun SQLiteDatabase.readPlaybackCheckpoint(): StoredPlayback? = readPlaybackSnapshot()?.let { StoredPlayback(it, readPlaybackOnlinePayload()) }
 
-    @Synchronized internal fun playbackOnlinePayload(): ByteArray? = readableDatabase.readPlaybackOnlinePayload()
+    @Synchronized internal fun hasPlaybackOnlineRow(): Boolean = readableDatabase.rawQuery("SELECT 1 FROM playback_online_queue WHERE singleton=1", null).use { it.moveToFirst() }
 
     private fun SQLiteDatabase.readPlaybackOnlinePayload(): ByteArray? {
         val size =
@@ -405,6 +405,7 @@ class LibraryDatabase(
     @Synchronized fun savePlayback(
         snapshot: PlaybackSnapshot,
         queueChanged: Boolean,
+        onlinePayload: ByteArray? = null,
     ) = transaction {
         if (queueChanged) {
             writableDatabase.delete("playback_queue", null, null)
@@ -417,11 +418,24 @@ class LibraryDatabase(
                 }
             }
         }
+        if (onlinePayload != null) {
+            writableDatabase.execSQL(
+                "INSERT OR REPLACE INTO playback_online_queue(singleton,payload) VALUES (1,?)",
+                arrayOf(onlinePayload),
+            )
+        }
         writableDatabase.execSQL(
             "INSERT OR REPLACE INTO playback_checkpoint(singleton,queue_index,position_ms,repeat_mode,shuffle) VALUES (1,?,?,?,?)",
             arrayOf<Any>(snapshot.index, snapshot.position.coerceAtLeast(0), snapshot.repeat, if (snapshot.shuffle) 1 else 0),
         )
         Unit
+    }
+
+    @Synchronized internal fun clearPlaybackOnlinePayload() {
+        writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO playback_online_queue(singleton,payload) SELECT 1,X'' " +
+                "WHERE NOT EXISTS (SELECT 1 FROM playback_online_queue WHERE singleton=1 AND typeof(payload)='blob' AND length(payload)=0)",
+        )
     }
 
     @Synchronized fun upsert(song: Song) =

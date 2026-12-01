@@ -2,7 +2,6 @@ package com.longzhousz.ami.data
 
 import android.content.Context
 import android.database.sqlite.SQLiteException
-import android.util.AtomicFile
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.core.CloudTrack
@@ -20,6 +19,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,7 +48,6 @@ class QueueRecoveryInterruptionTest {
         )
     private val fullA = Recovery(a.snapshot, a.snapshot.queue, listOf(local.title, xA.title, y.title, xA.title), 3 to 1250L, a.radio)
     private val fullB = Recovery(b.snapshot, b.snapshot.queue, listOf(z.title, xB.title, local.title), 1 to 2400L, b.radio)
-    private val mixed = Recovery(a.snapshot, listOf(local.id, xB.song().id, xB.song().id), listOf(local.title, xB.title, xB.title), 2 to 1250L, b.radio)
 
     @Test fun cancellationBeforePreparationPreservesA() =
         scenario {
@@ -56,44 +56,46 @@ class QueueRecoveryInterruptionTest {
             assertEquals(fullA, coldRead())
         }
 
-    @Test fun partialMetadataWriteFailurePreservesA() =
+    @Test fun preparationRejectsMetadataAboveTheEntryOrByteLimit() =
         scenario {
-            failPartialMetadataWrite()
+            val tooMany = b.copy(tracks = List(1001) { track((10_000 + it).toString(), "Excess track") })
+            val longTitle = "长".repeat(800)
+            val tooLarge = b.copy(tracks = List(1000) { track((10_000 + it).toString(), longTitle) })
+            assertTrue(runCatching { prepare(tooMany) }.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(runCatching { prepare(tooLarge) }.exceptionOrNull() is IllegalArgumentException)
             assertEquals(a.snapshot, adopted)
             assertEquals(fullA, coldRead())
         }
 
-    @Test fun cancellationAfterPreparationLeavesTheOldCheckpointWithNewMetadata() =
+    @Test fun cancellationAfterPreparationPreservesTheEntireOldCheckpoint() =
         scenario {
             cancelRequest(afterPreparing = true)
             assertEquals(a.snapshot, adopted)
-            assertEquals(mixed, coldRead())
+            assertEquals(fullA, coldRead())
         }
 
-    @Test fun rejectionAfterPreparationLeavesTheOldCheckpointWithNewMetadata() =
+    @Test fun rejectionAfterPreparationPreservesTheEntireOldCheckpoint() =
         scenario {
-            prepare(b)
-            assertFalse(deliver(b, accepted = false))
+            val prepared = prepare(b)
+            assertFalse(deliver(b, prepared, accepted = false))
             assertEquals(a.snapshot, adopted)
-            assertEquals(mixed, coldRead())
+            assertEquals(fullA, coldRead())
         }
 
-    @Test fun adoptionBeforeCommitLeavesTheOldCheckpointWithNewMetadata() =
+    @Test fun adoptionBeforeCommitPreservesTheEntireOldCheckpoint() =
         scenario {
-            prepare(b)
-            assertTrue(deliver(b))
+            assertTrue(deliver(b, prepare(b)))
             assertEquals(b.snapshot, adopted)
-            assertEquals(mixed, coldRead())
+            assertEquals(fullA, coldRead())
         }
 
     @Test fun sqliteRollsBackQueueRowsAndRetriesTheWholeCheckpoint() =
         scenario {
-            prepare(b)
-            assertTrue(deliver(b))
+            assertTrue(deliver(b, prepare(b)))
             setCheckpointFailure(true)
             assertTrue(runCatching { commit() }.exceptionOrNull() is SQLiteException)
             assertEquals(b.snapshot, adopted)
-            assertEquals(mixed, coldRead())
+            assertEquals(fullA, coldRead())
             setCheckpointFailure(false)
             commit()
             assertEquals(fullB, coldRead())
@@ -101,20 +103,69 @@ class QueueRecoveryInterruptionTest {
 
     @Test fun adoptionAndCommitRestoreBOnEveryColdRead() =
         scenario {
-            prepare(b)
-            assertTrue(deliver(b))
+            assertTrue(deliver(b, prepare(b)))
             commit()
             assertEquals(b.snapshot, adopted)
             repeat(2) { assertEquals(fullB, coldRead()) }
         }
 
-    @Test fun identicalOrderDoesNotPreventPrematureFmReplacement() =
+    @Test fun identicalOrderCommitsOnlyTheAdoptedFmIdentity() =
         scenario {
             val sameOrder = a.copy(radio = b.radio)
-            prepare(sameOrder)
-            assertFalse(deliver(sameOrder, accepted = false))
+            val prepared = prepare(sameOrder)
+            assertFalse(deliver(sameOrder, prepared, accepted = false))
             assertEquals(a.snapshot, adopted)
+            assertEquals(fullA, coldRead())
+            assertTrue(deliver(sameOrder, prepared))
+            assertEquals(fullA, coldRead())
+            commit()
             assertEquals(fullA.copy(radio = b.radio), coldRead())
+        }
+
+    @Test fun latePreparationAndFmResponseCannotOverwriteTheAdoptedQueue() =
+        scenario {
+            val oldFm = checkNotNull(activeOnline)
+            assertNotNull(prepareLateRadioAddition(oldFm))
+            val c =
+                b.copy(
+                    tracks = listOf(z, xA),
+                    snapshot = b.snapshot.copy(index = 0, position = 420L),
+                    radio = "32345678-1234-1234-1234-123456789abc",
+                )
+            assertTrue(deliver(c, prepare(c)))
+            val lateB = prepare(b)
+            assertFalse(deliver(b, lateB, accepted = false))
+            assertNull(prepareLateRadioAddition(oldFm))
+            assertEquals(c.radio, activeOnline?.radio)
+            assertEquals(fullA, coldRead())
+            commit()
+            val fullC = Recovery(c.snapshot, c.snapshot.queue, listOf(z.title, xA.title, local.title), 0 to 420L, c.radio)
+            assertEquals(fullC, coldRead())
+        }
+
+    @Test fun accountChangeRejectsAnOldPreparationAndKeepsTheLocalItem() =
+        scenario {
+            val pendingB = prepare(b)
+            switchAccounts()
+            assertFalse(pendingB.owner.active)
+            assertFalse(deliver(b, pendingB))
+            assertNull(activeOnline)
+            val localOnly = Recovery(a.snapshot, listOf(local.id), listOf(local.title), 0 to 0L, null)
+            assertEquals(localOnly, coldRead())
+        }
+
+    @Test fun legacyQueueIsReadUntilTheNewCheckpointCanBeReopened() =
+        scenario {
+            useLegacyMetadata(prepare(a))
+            assertEquals(fullA, coldRead())
+            assertTrue(hasLegacyMetadata())
+            assertTrue(deliver(b, prepare(b)))
+            assertEquals(fullA, coldRead())
+            commit()
+            assertTrue(hasLegacyMetadata())
+            assertEquals(fullB, coldRead())
+            assertFalse(hasLegacyMetadata())
+            assertEquals(fullB, coldRead())
         }
 
     private fun scenario(test: suspend Fixture.() -> Unit) =
@@ -139,58 +190,70 @@ class QueueRecoveryInterruptionTest {
         private val queueFile: File,
     ) {
         private val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+        private var account = "fixture-account"
         private val writer = cloud()
+        private var adoptedOnline: OnlineQueue? = null
+        val activeOnline get() = writer.activeQueue
         var adopted: PlaybackSnapshot? = null
             private set
 
-        private fun cloud() = CloudMusic(context, true, NeteaseTransport(), queuePath = queueFile, accountKeyOverride = { "fixture-account" })
+        private fun cloud() = CloudMusic(context, true, NeteaseTransport(), queuePath = queueFile, accountKeyOverride = { account })
 
         suspend fun seed() {
             LibraryDatabase(context, name).use { it.upsert(local) }
-            prepare(a)
-            deliver(a)
+            check(deliver(a, prepare(a)))
             commit()
         }
 
-        suspend fun prepare(selection: Selection) = writer.rememberQueue(selection.tracks, selection.radio)
+        suspend fun prepare(selection: Selection) = writer.prepareQueue(selection.tracks, selection.radio)
+
+        suspend fun prepareLateRadioAddition(previous: OnlineQueue) = writer.prepareRadioAddition(previous, previous.songs.map(Song::id), listOf(z))
+
+        suspend fun switchAccounts() {
+            account = "different-fixture-account"
+            prepare(b)
+        }
 
         // The controller acceptance boundary is injected. Storage and restoration below are real.
         fun deliver(
             selection: Selection,
+            online: OnlineQueue,
             accepted: Boolean = true,
         ): Boolean {
-            if (accepted) adopted = selection.snapshot
-            return accepted
+            if (!accepted) return false
+            adoptedOnline = writer.adoptQueue(online.origin, online.tracks) ?: return false
+            adopted = selection.snapshot
+            return true
         }
 
         fun commit() {
             val snapshot = checkNotNull(adopted)
-            LibraryDatabase(context, name).use { db -> db.savePlayback(snapshot, queueChanged = db.playbackSnapshot()?.queue != snapshot.queue) }
+            val metadata = checkNotNull(adoptedOnline).encode()
+            LibraryDatabase(context, name).use { db ->
+                db.savePlayback(snapshot, queueChanged = db.playbackSnapshot()?.queue != snapshot.queue, onlinePayload = metadata)
+            }
         }
+
+        fun useLegacyMetadata(online: OnlineQueue) {
+            queueFile.writeBytes(online.encode())
+            LibraryDatabase(context, name).use { db -> db.writableDatabase.delete("playback_online_queue", null, null) }
+        }
+
+        fun hasLegacyMetadata() = queueFile.isFile
 
         suspend fun cancelRequest(afterPreparing: Boolean) =
             coroutineScope {
                 val request =
                     launch {
-                        if (afterPreparing) prepare(b)
+                        val preparedBeforeCancellation = if (afterPreparing) prepare(b) else null
                         currentCoroutineContext().cancel()
-                        if (!afterPreparing) prepare(b)
+                        val prepared = preparedBeforeCancellation ?: prepare(b)
                         currentCoroutineContext().ensureActive()
-                        deliver(b)
+                        deliver(b, prepared)
                     }
                 request.join()
                 assertTrue(request.isCancelled)
             }
-
-        fun failPartialMetadataWrite() {
-            val file = AtomicFile(queueFile)
-            val output = file.startWrite()
-            try {
-                output.write('{'.code)
-            } finally {
-                file.failWrite(output)
-            }
-        }
 
         fun setCheckpointFailure(enabled: Boolean) {
             LibraryDatabase(context, name).use { db ->
@@ -209,10 +272,11 @@ class QueueRecoveryInterruptionTest {
                 val job = SupervisorJob()
                 try {
                     val reopenedCloud = cloud()
-                    val checkpoint = PlaybackStore(db, prefs, CoroutineScope(job + Dispatchers.IO)).load()
-                    val songs = db.playbackSongs(checkpoint.queue) + reopenedCloud.restore(checkpoint.queue)
+                    val (checkpoint, payload) = PlaybackStore(db, prefs, CoroutineScope(job + Dispatchers.IO)).loadCheckpoint()
+                    val online = reopenedCloud.recoverQueue(checkpoint.queue, payload)
+                    val songs = db.playbackSongs(checkpoint.queue) + online?.songs.orEmpty()
                     val (restored, location) = checkpoint.restore(songs)
-                    Recovery(checkpoint, restored.map(Song::id), restored.map(Song::title), location, reopenedCloud.radio.value)
+                    Recovery(checkpoint, restored.map(Song::id), restored.map(Song::title), location, online?.radio)
                 } finally {
                     job.cancelAndJoin()
                 }

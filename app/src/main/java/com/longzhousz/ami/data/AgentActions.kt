@@ -40,6 +40,11 @@ internal class AgentActions(
     private val repository get() = library.repository
     private val player get() = playback.player
 
+    private data class QueueAddition(
+        val song: Song,
+        val origin: OnlineQueueOrigin? = null,
+    )
+
     internal fun playbackSnapshot() = player.state.value
 
     internal fun liveQueueMatches(ids: List<String>) = player.queueMatches(ids)
@@ -86,20 +91,24 @@ internal class AgentActions(
         val snapshot = player.state.value
         val revision = snapshot.queueRevision
         val size = snapshot.queue.size
+        val currentOnline = repository.cloud.activeQueue
         if (!snapshot.connected) return HarnessResult.Failed("playback_unavailable")
         if (inPrivateFm()) return HarnessResult.Failed("private_fm_queue_locked")
         if (size >= 1000 || (index != null && index !in 0..size)) return HarnessResult.Failed(HarnessFailure.INVALID_ARGUMENTS)
-        val songId = prepareCandidateAddition(context, candidate, snapshot.queue) ?: return HarnessResult.Failed(HarnessFailure.UNAVAILABLE_OBJECT)
+        val prepared = prepareCandidateAddition(context, candidate, snapshot.queue) ?: return HarnessResult.Failed(HarnessFailure.UNAVAILABLE_OBJECT)
         return withContext(Dispatchers.Main.immediate) {
             ensureActive()
             if (!context.isCurrent()) return@withContext HarnessResult.Failed(HarnessFailure.STALE_CONTEXT)
-            if (!referenceCurrent() || revision != player.state.value.queueRevision || !liveQueueMatches(snapshot.queue)) {
+            if (!referenceCurrent() || revision != player.state.value.queueRevision || !liveQueueMatches(snapshot.queue) ||
+                currentOnline !== repository.cloud.activeQueue
+            ) {
                 return@withContext HarnessResult.Failed(HarnessFailure.STALE_REFERENCE)
             }
             if (inPrivateFm()) return@withContext HarnessResult.Failed("private_fm_queue_locked")
-            val song = readableSong(songId) ?: return@withContext HarnessResult.Failed(HarnessFailure.UNAVAILABLE_OBJECT)
-            val add = { addQueueSongs(listOf(song), index ?: size) }
-            if (song.id.startsWith("netease:")) repository.cloud.withAgentAccount(context.account, add) else add()
+            val song = if (prepared.origin == null) readableSong(prepared.song.id) else prepared.song
+            if (song == null) return@withContext HarnessResult.Failed(HarnessFailure.UNAVAILABLE_OBJECT)
+            val add = { addQueueSongs(listOf(song), index ?: size, prepared.origin) }
+            if (prepared.origin != null) repository.cloud.withAgentAccount(context.account, add) else add()
             HarnessResult.Submitted(JSONObject())
         }
     }
@@ -108,7 +117,7 @@ internal class AgentActions(
         context: HarnessContext,
         candidate: MusicCandidate,
         existingIds: List<String>,
-    ): String? {
+    ): QueueAddition? {
         if (!candidate.available) return null
         return when (candidate.target.providerId) {
             NETEASE_HARNESS_SOURCE -> {
@@ -118,14 +127,15 @@ internal class AgentActions(
                 currentCoroutineContext().ensureActive()
                 if (!context.isCurrent()) return null
                 val cloudIds = existingIds.filter { it.startsWith("netease:") }
-                if (cloud.rememberAgentQueueAddition(cloudIds, track, context.account)) "netease:${track.id}" else null
+                val prepared = cloud.prepareAgentQueueAddition(cloudIds, track, context.account) ?: return null
+                QueueAddition(prepared.songs.single(), prepared.origin)
             }
 
             LOCAL_HARNESS_SOURCE -> {
                 val song = readableSong(candidate.target.id) ?: return null
                 withContext(Dispatchers.IO) {
                     val access = LocalMediaAccess(repository.context)
-                    song.id.takeIf { access.canRead(song.sourceUri) && access.canOpen(song.uri) }
+                    song.takeIf { access.canRead(it.sourceUri) && access.canOpen(it.uri) }?.let { QueueAddition(it) }
                 }
             }
 
@@ -144,18 +154,19 @@ internal class AgentActions(
         val playable =
             tracks.take(10).firstOrNull { cloud.verifyAgentTrack(it, context.account) }
                 ?: return HarnessResult.Failed(HarnessFailure.UNAVAILABLE_OBJECT)
+        val radio =
+            if (kind == "fm") {
+                java.util.UUID
+                    .randomUUID()
+                    .toString()
+            } else {
+                null
+            }
+        val selection = cloud.preparePlayback(tracks, tracks.indexOf(playable), radio, context.account)
         return withContext(Dispatchers.Main.immediate) {
             ensureActive()
             if (!context.isCurrent()) return@withContext HarnessResult.Failed(HarnessFailure.STALE_CONTEXT)
-            val radio =
-                if (kind == "fm") {
-                    java.util.UUID
-                        .randomUUID()
-                        .toString()
-                } else {
-                    null
-                }
-            val submission = library.submitAgentDiscovery(tracks, tracks.indexOf(playable), context.account, radio)
+            val submission = library.submitAgentDiscovery(selection, context.account)
             if (submission == com.longzhousz.ami.OnlinePlaySubmission.Submitted) {
                 HarnessResult.Submitted(JSONObject().put("kind", kind))
             } else {
@@ -298,7 +309,8 @@ internal class AgentActions(
     private fun addQueueSongs(
         songs: List<Song>,
         index: Int,
-    ) = playback.actForAgent("queue.add") { player.add(songs, index) }
+        origin: OnlineQueueOrigin? = null,
+    ) = playback.actForAgent("queue.add") { player.add(songs, index, origin) }
 
     private fun queueRemove(payload: JSONObject): AgentBridge.ActionResult {
         check(repository.cloud.radio.value == null) { "私人 FM 队列不可编排" }

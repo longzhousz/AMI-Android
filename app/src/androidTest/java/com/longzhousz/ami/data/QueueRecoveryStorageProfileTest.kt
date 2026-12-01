@@ -32,6 +32,7 @@ class QueueRecoveryStorageProfileTest {
                         val checkpoint = selection.snapshot.copy(position = 1250L)
                         val advanced = position(checkpoint)
                         val recovered = coldRead(checkpoint)
+                        assertEquals("Replacement writes no metadata file", 0, replaced.fileWrites)
                         assertEquals("Position writes one checkpoint row", 1L, advanced.rows)
                         assertEquals("Position writes no metadata file", 0, advanced.fileWrites)
                         if (turn >= WARM_UP) {
@@ -94,14 +95,17 @@ class QueueRecoveryStorageProfileTest {
 
         suspend fun replace(selection: Selection) =
             measureWrite {
-                writer.rememberQueue(selection.tracks)
-                // The fixture adopts this exact queue before saving the service's checkpoint.
-                db.savePlayback(selection.snapshot, queueChanged = true)
+                val prepared = writer.prepareQueue(selection.tracks)
+                val adopted = checkNotNull(writer.adoptQueue(prepared.origin, prepared.tracks))
+                val payload = adopted.encode()
+                db.savePlayback(selection.snapshot, queueChanged = true, onlinePayload = payload)
+                payload.size.toLong()
             }
 
         suspend fun position(checkpoint: PlaybackSnapshot) =
             measureWrite {
                 db.savePlayback(checkpoint, queueChanged = false)
+                0L
             }
 
         suspend fun coldRead(expected: PlaybackSnapshot): Long {
@@ -109,8 +113,9 @@ class QueueRecoveryStorageProfileTest {
             db.close()
             db = LibraryDatabase(context, name)
             val reader = cloud()
-            val checkpoint = checkNotNull(db.playbackSnapshot())
-            val (songs, selected) = checkpoint.restore(db.playbackSongs(checkpoint.queue) + reader.restore(checkpoint.queue))
+            val (checkpoint, payload) = checkNotNull(db.playbackCheckpoint())
+            val online = checkNotNull(reader.recoverQueue(checkpoint.queue, payload))
+            val (songs, selected) = checkpoint.restore(db.playbackSongs(checkpoint.queue) + online.songs)
             val micros = (SystemClock.elapsedRealtimeNanos() - start) / 1000
             assertEquals(expected, checkpoint)
             assertEquals(expected.queue, songs.map { it.id })
@@ -119,18 +124,18 @@ class QueueRecoveryStorageProfileTest {
             return micros
         }
 
-        private suspend fun measureWrite(write: suspend () -> Unit): WriteSample {
+        private suspend fun measureWrite(write: suspend () -> Long): WriteSample {
             val beforeRows = changes()
             val beforeFile = fileVersion()
             val start = SystemClock.elapsedRealtimeNanos()
-            write()
+            val sqlitePayloadBytes = write()
             val micros = (SystemClock.elapsedRealtimeNanos() - start) / 1000
             val newFile = fileVersion()?.takeUnless { it == beforeFile }
             val fileWrites = if (newFile == null) 0 else 1
             val fileBytes = newFile?.bytes ?: 0L
             if (newFile != null) footprint.atomicWrite((beforeFile?.bytes ?: 0L) + fileBytes)
             footprint.sample()
-            return WriteSample(micros, changes() - beforeRows, fileWrites, fileBytes, sqlitePayloadBytes = 0L)
+            return WriteSample(micros, changes() - beforeRows, fileWrites, fileBytes, sqlitePayloadBytes)
         }
 
         private fun changes(): Long =

@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -18,6 +19,7 @@ import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionError
 import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.longzhousz.ami.AmiApplication
 import com.longzhousz.ami.MainActivity
@@ -29,6 +31,8 @@ import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.balancedShuffle
 import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.core.listeningTrack
+import com.longzhousz.ami.data.OnlineQueue
+import com.longzhousz.ami.data.StaleOnlineAccount
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -103,6 +107,8 @@ class PlaybackService : MediaLibraryService() {
     private var restored = false
     private val restoration = CompletableDeferred<Unit>()
     private var queue: List<String> = emptyList()
+    private var playlistTouched = false
+    private var onlineQueue: OnlineQueue? = null
     private var shuffledQueue: List<String>? = null
     private var shuffleFirst = -1
     private val recentTracks = ArrayDeque<String>()
@@ -116,6 +122,21 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var radio: RadioQueue
     private val callback =
         object : MediaLibrarySession.Callback {
+            override fun onAddMediaItems(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                mediaItems: List<MediaItem>,
+            ): ListenableFuture<List<MediaItem>> {
+                if (controller.uid != applicationInfo.uid) return super.onAddMediaItems(session, controller, mediaItems)
+                val verified =
+                    mediaItems.map { item ->
+                        val origin = item.queueOriginHint() ?: return@map item
+                        if (!repository.cloud.canSubmitQueue(origin)) return Futures.immediateFailedFuture(StaleOnlineAccount())
+                        item.withQueueOrigin(origin)
+                    }
+                return super.onAddMediaItems(session, controller, verified)
+            }
+
             @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
             override fun onPlaybackResumption(
                 session: MediaSession,
@@ -259,10 +280,18 @@ class PlaybackService : MediaLibraryService() {
                     shuffleModeEnabled = mode.shuffle
                 }
         radio = RadioQueue(repository.cloud, player, scope)
-        sessionPlayer = FadingPausePlayer(player, onPauseRequested = { checkpoint() })
+        sessionPlayer = FadingPausePlayer(player, onPlaylistSet = { playlistTouched = true }, onPauseRequested = { checkpoint() })
+        val sessionCommands =
+            object : ForwardingPlayer(sessionPlayer) {
+                override fun clearMediaItems() {
+                    // An explicit clear still supersedes recovery when the underlying timeline is empty.
+                    playlistTouched = true
+                    super.clearMediaItems()
+                }
+            }
         session =
             MediaLibrarySession
-                .Builder(this, sessionPlayer, callback)
+                .Builder(this, sessionCommands, callback)
                 .setSessionActivity(
                     PendingIntent.getActivity(
                         this,
@@ -344,8 +373,8 @@ class PlaybackService : MediaLibraryService() {
                     reason: Int,
                 ) {
                     if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
-                        val ids = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
-                        if (ids != queue) queue = ids
+                        playlistTouched = true
+                        readTimeline()
                     }
                 }
 
@@ -382,27 +411,60 @@ class PlaybackService : MediaLibraryService() {
             .edit()
             .remove("sleepAt")
             .apply()
-        scope.launch {
-            val snapshot = repository.playback.load()
-            val songs = withContext(Dispatchers.IO) { repository.db.playbackSongs(snapshot.queue) + repository.cloud.restore(snapshot.queue) }
-            // Commands received while disk restoration ran take precedence over the old queue.
-            if (player.mediaItemCount == 0) {
-                val (items, location) = snapshot.restore(songs)
-                val mode = PlayMode.from(snapshot.shuffle, snapshot.repeat.coerceIn(Player.REPEAT_MODE_OFF, Player.REPEAT_MODE_ALL))
-                player.repeatMode = mode.repeat
-                player.shuffleModeEnabled = mode.shuffle
-                if (items.isNotEmpty()) {
-                    player.setMediaItems(items.map { it.mediaItem() }, location.first, location.second)
-                    if (!items[location.first].isCloudSong() && !repository.prefs.getBoolean("phoneFollowing", false)) player.prepare()
-                }
-            }
-            restored = true
-            repository.scope.launch { repository.cloud.maintainAudioCache() }
-            checkpoint()
-            updatePositionJob()
-            restoration.complete(Unit)
-            session?.notifyChildrenChanged(recentRoot, if (player.currentMediaItem == null) 0 else 1, null)
+        scope.launch { restoreQueue() }
+    }
+
+    private fun readTimeline() {
+        val items = (0 until player.mediaItemCount).map(player::getMediaItemAt)
+        val ids = items.map { it.mediaId }
+        if (ids != queue) queue = ids
+        val previousRadio = onlineQueue?.radio
+        onlineQueue = items.adoptOnlineQueue(repository.cloud)
+        if (onlineQueue?.radio != null && onlineQueue?.radio != previousRadio) {
+            player.repeatMode = Player.REPEAT_MODE_OFF
+            player.shuffleModeEnabled = false
         }
+    }
+
+    private suspend fun restoreQueue() {
+        val checkpoint = repository.playback.loadCheckpoint()
+        val snapshot = checkpoint.snapshot
+        val (local, online) =
+            withContext(Dispatchers.IO) {
+                repository.db.playbackSongs(snapshot.queue) to repository.cloud.recoverQueue(snapshot.queue, checkpoint.onlinePayload)
+            }
+        // A playlist command applied during disk IO takes precedence, even an explicit clear.
+        if (!playlistTouched) {
+            val currentOnline = online?.takeIf { repository.cloud.isQueueOriginCurrent(it.origin) }
+            val onlineSongs = currentOnline?.songs.orEmpty()
+            val (items, location) =
+                if (checkpoint.onlinePayload == null) {
+                    snapshot.restore(local + onlineSongs)
+                } else {
+                    snapshot.restore(local, onlineSongs)
+                }
+            if (items.isNotEmpty()) {
+                val media =
+                    items.map { song ->
+                        if (song.isCloudSong() && currentOnline != null) {
+                            song.onlineMediaItem(currentOnline.origin).withQueueOrigin(currentOnline.origin)
+                        } else {
+                            song.mediaItem()
+                        }
+                    }
+                player.setMediaItems(media, location.first, location.second)
+                if (!items[location.first].isCloudSong() && !repository.prefs.getBoolean("phoneFollowing", false)) player.prepare()
+            }
+            player.repeatMode = snapshot.repeat.coerceIn(Player.REPEAT_MODE_OFF, Player.REPEAT_MODE_ALL)
+            player.shuffleModeEnabled = snapshot.shuffle
+        }
+        if (player.mediaItemCount == 0) readTimeline()
+        restored = true
+        repository.scope.launch { repository.cloud.maintainAudioCache() }
+        checkpoint()
+        updatePositionJob()
+        restoration.complete(Unit)
+        session?.notifyChildrenChanged(recentRoot, if (player.currentMediaItem == null) 0 else 1, null)
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -473,6 +535,7 @@ class PlaybackService : MediaLibraryService() {
         val position = if (queue.isEmpty() || player.playbackState == Player.STATE_ENDED) 0 else player.currentPosition.coerceAtLeast(0)
         repository.playback.publish(
             PlaybackSnapshot(queue, player.currentMediaItemIndex.coerceAtLeast(0), position, player.repeatMode, player.shuffleModeEnabled),
+            onlineQueue,
         )
     }
 

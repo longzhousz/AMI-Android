@@ -8,7 +8,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import com.longzhousz.ami.core.CloudTrack
+import com.longzhousz.ami.core.PlaybackSnapshot
 import com.longzhousz.ami.data.CloudMusic
+import com.longzhousz.ami.data.LibraryDatabase
+import com.longzhousz.ami.data.adoptFixtureQueue
 import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.CloudMusicContent
 import kotlinx.coroutines.Dispatchers
@@ -131,16 +134,27 @@ class CloudMusicTest {
         runBlocking(Dispatchers.IO) {
             cloud.connect(backend.address)
             val tracks = cloud.tracks("C".repeat(32)).tracks
-            cloud.rememberQueue(tracks.filter { it.available })
+            val queue = cloud.adoptFixtureQueue(tracks.filter { it.available })
             val song = tracks.first().song()
             assertTrue(cloud.lyrics(song).original.contains("晚风"))
             assertEquals("https://iot202.music.126.net/fixture.mp3?token=temporary", cloud.resolve(song.uri))
             val count = backend.requests.size
-            val restored = CloudMusic(context, direct = false).restore(listOf(song.id))
-            assertEquals(listOf(song.id), restored.map { it.id })
-            assertEquals(song.uri, restored.single().uri)
+            val database = "qa-proxy-queue-${System.nanoTime()}.db"
+            try {
+                val snapshot = PlaybackSnapshot(listOf(song.id))
+                LibraryDatabase(context, database).use { it.savePlayback(snapshot, queueChanged = true, onlinePayload = queue.encode()) }
+                val stored = LibraryDatabase(context, database).use { checkNotNull(it.playbackCheckpoint()) }
+                val payload = checkNotNull(stored.onlinePayload)
+                val restarted = CloudMusic(context, direct = false)
+                val recovered = checkNotNull(restarted.recoverQueue(stored.snapshot.queue, payload))
+                val restored = stored.snapshot.restore(recovered.songs).first
+                assertEquals(listOf(song.id), restored.map { it.id })
+                assertEquals(song.uri, restored.single().uri)
+                assertFalse(payload.decodeToString().contains("temporary"))
+            } finally {
+                context.deleteDatabase(database)
+            }
             assertEquals(count, backend.requests.size)
-            assertFalse(File(context.noBackupFilesDir, "netease-queue.json").readText().contains("temporary"))
             assertFalse(File(context.noBackupFilesDir, "netease-connection.enc").readBytes().toString(Charsets.ISO_8859_1).contains("A".repeat(43)))
         }
 

@@ -12,6 +12,7 @@ import com.longzhousz.ami.data.AgentProtocol
 import com.longzhousz.ami.data.AppDiagnostics
 import com.longzhousz.ami.data.LibraryRepository
 import com.longzhousz.ami.data.LyricImporter
+import com.longzhousz.ami.data.OnlineQueueSelection
 import com.longzhousz.ami.data.PersonalDataBackup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -267,11 +268,9 @@ class LibraryStateHolder internal constructor(
     internal suspend fun cancelBridgeCloudPreparation() = withContext(Dispatchers.Main.immediate) { online.cancelCloudPreparation() }
 
     internal fun submitAgentDiscovery(
-        tracks: List<com.longzhousz.ami.core.CloudTrack>,
-        index: Int,
+        selection: OnlineQueueSelection,
         session: Long,
-        radioToken: String?,
-    ) = online.submitCloud(tracks, index, session, radioToken)
+    ) = online.submitCloud(selection, session)
 
     internal fun cancelBridgeTranslation() = playback.cancelTranslation()
 
