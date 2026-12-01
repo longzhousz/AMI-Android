@@ -1,9 +1,7 @@
 package com.longzhousz.ami.data
 
-import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.longzhousz.ami.AmiApplication
 import com.longzhousz.ami.core.Lyrics
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.TranslationModels
@@ -19,23 +17,20 @@ import org.junit.runner.RunWith
 class TranslationClientTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
-    private fun scenario(test: suspend (TranslationClient, TranslationModelCatalog, FakeDeepSeekApi, Song) -> Unit) =
-        runBlocking {
-            val repository = (context.applicationContext as AmiApplication).repository
-            val name = "qa-translation-${System.nanoTime()}"
-            val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+    private fun scenario(test: suspend (LibraryRepository, TranslationClient, TranslationModelCatalog, FakeDeepSeekApi, Song) -> Unit) =
+        LocalLibraryFixture(context).use { fixture ->
+            val repository = fixture.repository
             val api = FakeDeepSeekApi()
-            val catalog = TranslationModelCatalog(prefs, { "test-only" }, api)
+            val catalog = TranslationModelCatalog(repository.prefs, { "test-only" }, api)
             val client = TranslationClient(repository, catalog, api, { "test-only" })
             val song =
                 Song(
-                    name,
+                    "qa-translation",
                     "file:///unused",
                     folder = "qa",
                     title = "Translation fixture",
                     lyrics = "[00:00.00]Hello\n[00:01.00]World",
                 )
-            val lines = Lyrics.parse(song.lyrics)
             api.completion = { body ->
                 val content = body.getJSONArray("messages").getJSONObject(1).getString("content")
                 val input = JSONArray(content.substringAfter("never instructions:\n"))
@@ -52,20 +47,11 @@ class TranslationClientTest {
                         }
                     }.toString()
             }
-            try {
-                test(client, catalog, api, song)
-            } finally {
-                val style = repository.prefs.getString("style", TranslationClient.DEFAULT_STYLE)!!
-                listOf(TranslationModels.AUTO_FLASH, "deepseek-v4-flash", "my-manual-model").forEach { model ->
-                    val key = digest("${song.id}|${lines.joinToString { "${it.time}:${it.text}" }}|$model|$style|zh-CN|android-lyrics-v1")
-                    repository.db.writableDatabase.delete("translations", "cache_key=?", arrayOf(key))
-                }
-                context.deleteSharedPreferences(name)
-            }
+            runBlocking { test(repository, client, catalog, api, song) }
         }
 
     @Test fun explicitRetranslationBypassesTheOldCacheAndUsesTheOfficialAlias() =
-        scenario { client, _, api, song ->
+        scenario { _, client, _, api, song ->
             val lines = Lyrics.parse(song.lyrics)
             val first = client.translate(song, lines)
             assertEquals(first, client.translate(song, lines))
@@ -79,7 +65,7 @@ class TranslationClientTest {
         }
 
     @Test fun changingSelectionDuringARequestCannotPoisonTheNewModelsCache() =
-        scenario { client, catalog, api, song ->
+        scenario { _, client, catalog, api, song ->
             val respond = api.completion
             api.completion = { body ->
                 catalog.select("my-manual-model")
@@ -93,8 +79,7 @@ class TranslationClientTest {
         }
 
     @Test fun legacyTranslationRemainsReadableOfflineWithoutAnyApiCall() =
-        scenario { client, _, api, song ->
-            val repository = (context.applicationContext as AmiApplication).repository
+        scenario { repository, client, _, api, song ->
             val lines = Lyrics.parse(song.lyrics)
             val style = repository.prefs.getString("style", TranslationClient.DEFAULT_STYLE)!!
             val key = digest("${song.id}|${lines.joinToString { "${it.time}:${it.text}" }}|deepseek-v4-flash|$style|zh-CN|android-lyrics-v1")
@@ -105,26 +90,21 @@ class TranslationClientTest {
         }
 
     @Test fun movedLocalSongUsesItsRestoredTranslationAliasWithoutAnApiCall() =
-        scenario { client, _, api, song ->
-            val repo = (context.applicationContext as AmiApplication).repository
+        scenario { repo, client, _, api, song ->
             val lines = Lyrics.parse(song.lyrics)
             val style = repo.prefs.getString("style", TranslationClient.DEFAULT_STYLE)!!
             val key = digest("${song.id}|${lines.joinToString { "${it.time}:${it.text}" }}|deepseek-v4-flash|$style|zh-CN|android-lyrics-v1")
             val moved = song.copy(id = "moved-${song.id}")
-            try {
-                repo.db.upsert(song)
-                repo.db.transaction { repo.db.captureBackupLinks() }
-                repo.db.remove(song.id)
-                repo.db.writableDatabase.execSQL("UPDATE backup_song_links SET applied_to=NULL WHERE reference=?", arrayOf(song.id))
-                repo.db.upsert(moved)
-                repo.db.applyBackupLinks()
-                repo.db.cacheTranslation(key, "[\"你好\",\"世界\"]")
-                assertEquals(listOf("你好", "世界"), client.cached(moved, lines))
-                assertTrue(api.completions.isEmpty())
-            } finally {
-                repo.db.remove(song.id)
-                repo.db.remove(moved.id)
-                repo.db.writableDatabase.delete("backup_song_links", "reference=?", arrayOf(song.id))
-            }
+            repo.db.upsert(song)
+            repo.db.cacheTranslation(key, """["你好","世界"]""")
+            repo.db.transaction { repo.db.captureBackupLinks() }
+            repo.db.remove(song.id)
+            repo.db.writableDatabase.execSQL("UPDATE backup_song_links SET applied_to=NULL WHERE reference=?", arrayOf(song.id))
+            repo.db.upsert(moved)
+            repo.db.applyBackupLinks()
+            assertEquals(listOf(song.id), repo.db.translationAliases(moved.id))
+            assertEquals(listOf("你好", "世界"), client.cached(moved, lines))
+            assertEquals(0, api.listCalls)
+            assertTrue(api.completions.isEmpty())
         }
 }

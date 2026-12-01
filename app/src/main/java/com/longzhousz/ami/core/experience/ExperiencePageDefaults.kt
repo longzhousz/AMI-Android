@@ -22,7 +22,7 @@ internal data class ExperiencePageDefaults(
             }
 
             ExperiencePage.PLAYER -> {
-                defaultPlayerExperienceComponents(lyricsVisible)
+                defaultPlayerExperienceComponents(layout.hasControl("player_lyrics") && (lyricsVisible || !layout.hasControl("player_cover")))
             }
 
             ExperiencePage.ASSISTANT -> {

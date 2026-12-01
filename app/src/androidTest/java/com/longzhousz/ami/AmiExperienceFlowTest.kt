@@ -961,6 +961,205 @@ class AmiExperienceFlowTest {
     }
 
     @Test
+    fun stockFavoriteMovesAfterPlayFromTheSameTouchSelectionInChatAndManualEditing() {
+        val writes = AtomicInteger()
+        val client =
+            ExperienceChatClient { _, messages, _ ->
+                if (messages.last().optString("role") == "tool") {
+                    ExperienceChatReply("已预览。")
+                } else {
+                    val page = JSONObject(messages.first().getString("content").substringAfter("Current AMI page data:\n"))
+                    val args = moveSelectedAfterPlay(page.getString("selectedInstanceId"), page.getLong("visit"), page.getLong("revision"))
+                    ExperienceChatReply(toolCalls = listOf(ExperienceChatCall("move-selected", "edit_layout", args.toString())))
+                }
+            }
+        withModel(client, beforeExperienceWrite = { writes.incrementAndGet() }) { model, songs ->
+            val player = ExperiencePage.PLAYER
+            val original = model.experiences.state.value
+            assertNull(original.layout.pages[player])
+            showStockPlayer(model, songs)
+            val heart = compose.onNodeWithContentDescription("加入喜欢")
+
+            fun selectFavorite() {
+                heart.assertIsDisplayed().performTouchInput { longClick() }
+                compose.onNodeWithTag("experience-panel").assertIsDisplayed()
+                assertEquals("controls.favorite", compose.runOnIdle { model.experienceRuntime.context().selectedInstanceId })
+                assertEquals(
+                    "favorite_toggle",
+                    model.experienceRuntime.selectedComponent.value
+                        ?.type,
+                )
+                compose.onNodeWithTag("experience-adjust-selected").assertIsDisplayed()
+                assertFixturePlayback(model, songs)
+            }
+
+            selectFavorite()
+            compose.closeAssistant()
+            assertNull(model.experienceRuntime.selectedComponent.value)
+            assertEquals(original, model.experiences.state.value)
+            assertEquals(0, writes.get())
+            selectFavorite()
+            send(model, "把这个放到播放键右侧，先预览")
+            val preview = model.experiences.state.value
+            assertTrue(preview.previewing)
+            assertEquals(original.revision + 1, preview.revision)
+            val transport =
+                preview.layout.pages
+                    .getValue(player)
+                    .filter { it.parentId == "controls.transport" }
+                    .map { it.id }
+            assertEquals(listOf("controls.play", "controls.favorite"), transport.windowed(2).single { it.first() == "controls.play" })
+            compose.closeAssistant()
+            assertFavoriteRightOfPlay()
+            assertFixturePlayback(model, songs)
+
+            openAssistant(model, player)
+            compose.onNodeWithTag("experience-cancel-preview").performClick()
+            compose.waitUntil(10_000) { model.experiences.state.value.layout == original.layout }
+            compose.closeAssistant()
+            compose.onNodeWithTag("experience-player-layout").assertDoesNotExist()
+            assertEquals(0, writes.get())
+
+            val beforeManual = model.experiences.state.value.revision
+            selectFavorite()
+            compose.onNodeWithTag("experience-adjust-selected").performClick()
+            compose.onNodeWithText("移到组件之后").performScrollTo().performClick()
+            compose.onNodeWithTag("choose-controls.play").performScrollTo().performClick()
+            compose.waitUntil(10_000) { model.experiences.state.value.previewing }
+            val manual = model.experiences.state.value
+            assertEquals(beforeManual + 1, manual.revision)
+            assertEquals(preview.layout, manual.layout)
+            compose.closeAssistant()
+            assertFavoriteRightOfPlay()
+            assertFixturePlayback(model, songs)
+            assertEquals(0, writes.get())
+
+            openAssistant(model, player)
+            compose.onNodeWithTag("experience-quick-save").performClick()
+            compose.onNodeWithTag("experience-save-name").performTextReplacement("原生喜欢右移")
+            compose.onNodeWithTag("experience-save-confirm").performClick()
+            compose.waitUntil(10_000) { !model.experiences.state.value.hasUnsavedChanges }
+            assertEquals(
+                manual.layout,
+                model.experiences.state.value.saved
+                    .single()
+                    .layout,
+            )
+            assertEquals(1, writes.get())
+            compose.onNodeWithTag("experience-manage").performClick()
+            compose.onNodeWithTag("experience-undo").performClick()
+            compose.waitUntil(10_000) { model.experiences.state.value.layout == original.layout }
+            compose.closeAssistant()
+            compose.onNodeWithTag("experience-player-layout").assertDoesNotExist()
+            heart.assertIsDisplayed()
+            assertFixturePlayback(model, songs)
+        }
+    }
+
+    @Test
+    fun offlineStockSelectionOpensTheManualMenuAndAnOldTurnCannotEditTheNextSong() {
+        val writes = AtomicInteger()
+        val client = ExperienceChatClient { _, _, _ -> error("Offline selection called the model") }
+        withModel(client, beforeExperienceWrite = { writes.incrementAndGet() }, keyAvailable = false) { model, songs ->
+            showStockPlayer(model, songs, index = 1)
+            compose.runOnIdle { model.player.pause() }
+            compose.waitUntil(10_000) { !model.player.state.value.playing }
+            val initial = model.experiences.state.value
+            val heart = compose.onNodeWithContentDescription("加入喜欢")
+            heart.performSemanticsAction(SemanticsActions.OnLongClick) { assertTrue(it()) }
+            compose.onNodeWithTag("experience-panel").assertIsDisplayed()
+            assertEquals("controls.favorite", compose.runOnIdle { model.experienceRuntime.context().selectedInstanceId })
+            compose.onNodeWithTag("experience-adjust-selected").assertIsEnabled().performClick()
+            compose.onNodeWithText("移到组件之后").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("完成").performClick()
+            compose.closeAssistant()
+            assertEquals(initial, model.experiences.state.value)
+            assertFixturePlayback(model, songs, index = 1, playing = false)
+
+            heart.performTouchInput { longClick() }
+            val old = compose.runOnIdle { model.experienceRuntime.context() }
+            assertEquals("controls.favorite", old.selectedInstanceId)
+            compose.runOnIdle { model.player.jump(2) }
+            compose.waitUntil(10_000) { model.player.state.value.id == songs[2].id && model.experienceRuntime.selectedComponent.value == null }
+            compose.onNodeWithTag("experience-adjust-selected").assertDoesNotExist()
+            val args = moveSelectedAfterPlay(checkNotNull(old.selectedInstanceId), old.pageVisit, initial.revision)
+            val stale = runBlocking { withContext(Dispatchers.Main) { model.experienceRuntime.execute("edit_layout", args, old) } }
+            assertEquals("stale_page", stale.code)
+            assertEquals(initial, model.experiences.state.value)
+            assertFixturePlayback(model, songs, index = 2)
+            assertEquals(0, writes.get())
+        }
+    }
+
+    private fun moveSelectedAfterPlay(
+        selectedId: String,
+        visit: Long,
+        revision: Long,
+    ): JSONObject {
+        val move =
+            JSONObject()
+                .put("op", "move")
+                .put("id", selectedId)
+                .put("parentId", "controls.transport")
+                .put("afterId", "controls.play")
+        return JSONObject()
+            .put("visit", visit)
+            .put("revision", revision)
+            .put("preview", true)
+            .put("operations", JSONArray().put(move))
+    }
+
+    private fun showStockPlayer(
+        model: AmiViewModel,
+        songs: List<Song>,
+        index: Int = 0,
+    ) {
+        compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+        compose.waitUntil(10_000) { model.player.state.value.connected }
+        compose.runOnIdle { model.play(songs, index) }
+        compose.waitUntil(10_000) { model.player.state.value.playing && model.player.state.value.id == songs[index].id }
+        compose.runOnIdle { model.player.mode(PlayMode.One) }
+        compose.onNodeWithTag("mini-player").performClick()
+        compose.onNodeWithTag("full-player").assertIsDisplayed()
+        compose.onNodeWithTag("experience-player-layout").assertDoesNotExist()
+    }
+
+    private fun assertFavoriteRightOfPlay() {
+        compose.onNodeWithTag("experience-player-layout").performScrollToNode(hasContentDescription("加入喜欢"))
+        val heart =
+            compose
+                .onNodeWithContentDescription("加入喜欢")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val play =
+            compose
+                .onNodeWithContentDescription("暂停")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        assertEquals(play.center.y, heart.center.y, 1f)
+        assertTrue(heart.left >= play.right)
+    }
+
+    private fun assertFixturePlayback(
+        model: AmiViewModel,
+        songs: List<Song>,
+        index: Int = 0,
+        playing: Boolean = true,
+    ) {
+        val playback = model.player.state.value
+        assertEquals(songs.map { it.id }, playback.queue)
+        assertEquals(songs[index].id, playback.id)
+        assertEquals(playing, playback.playing)
+        assertFalse(
+            model.repository.library.value.songsById
+                .getValue(songs[index].id)
+                .favorite,
+        )
+    }
+
+    @Test
     fun manualAndAssistantMoveTheSameFavoriteWhileTheLegacyExperienceKeepsPlaying() {
         val legacy = """{"version":2,"activeId":"commuter","saved":[{"id":"commuter","name":"通勤","pages":{"player":[{"id":"controls","type":"play_controls","properties":{}}]},"hiddenSources":["netease"]}]}""".toByteArray()
         val file = File.createTempFile("experience-layout-", ".json", InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)

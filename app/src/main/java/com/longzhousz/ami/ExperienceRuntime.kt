@@ -14,17 +14,20 @@ import com.longzhousz.ami.core.experience.ExperienceOutcome
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.experience.ExperiencePageDefaults
 import com.longzhousz.ami.core.experience.ExperiencePageProjection
+import com.longzhousz.ami.core.experience.PlayerLeaf
 import com.longzhousz.ami.core.experience.assistantLayoutDefaults
 import com.longzhousz.ami.core.experience.canNestOn
 import com.longzhousz.ami.core.experience.defaultPlayerExperienceComponents
 import com.longzhousz.ami.core.experience.groupStyle
 import com.longzhousz.ami.core.experience.hasOnlyExperienceFields
+import com.longzhousz.ami.core.experience.nativePlayerLeaf
 import com.longzhousz.ami.core.experience.projectCustomPlayer
 import com.longzhousz.ami.core.experience.stockSurfaceComponents
 import com.longzhousz.ami.core.harness.HarnessCapability
 import com.longzhousz.ami.core.harness.HarnessFailure
 import com.longzhousz.ami.core.harness.MusicOperations
 import com.longzhousz.ami.core.harness.PlaylistOperations
+import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.data.ExperienceChatFailure
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +80,7 @@ internal class ExperienceRuntime(
     ) = pageSession.project(snapshot, page)
 
     val presentedPage: ExperiencePage get() = pageSession.presentedPage
+    val presentedVisit: Long get() = pageSession.visit
 
     fun reportGroupLayout(
         page: ExperiencePage,
@@ -113,15 +117,31 @@ internal class ExperienceRuntime(
         revision: Long = store.state.value.revision,
         defaults: ExperiencePageDefaults = ExperiencePageDefaults(),
     ) {
-        pageSession.show(page, route, stock, stockOnly, revision, defaults)
+        pageSession.show(page, route, stock, stockOnly, revision, defaults, playerAccess(page))
         pageSession.reconcileSelection(store.state.value)
+    }
+
+    private fun playerAccess(page: ExperiencePage): PlayerEditAccess? {
+        if (page != ExperiencePage.PLAYER) return null
+        val song =
+            model.playback.currentSong.value
+                ?.takeIf { it.id == model.player.state.value.id } ?: return null
+        val cloudSong = song.isCloudSong()
+        if (!store.state.value.layout
+                .showsSource(if (cloudSong) "netease" else "local")
+        ) {
+            return null
+        }
+        val likes = model.cloud.likes.value
+        val favorite = !cloudSong || (model.cloud.direct && likes.ready && song.neteaseId !in likes.pending)
+        return PlayerEditAccess(song.id, model.player.mediaRevision, likes.session, favorite, model.assistantEnabled.value)
     }
 
     @MainThread
     fun selectComponent(
         page: ExperiencePage,
         component: ExperienceComponent,
-    ): Boolean = pageSession.selectComponent(page, component, store.state.value)
+    ): Boolean = model.assistantEnabled.value && pageSession.playerCurrent(playerAccess(presentedPage)) && pageSession.selectComponent(page, component, store.state.value)
 
     @MainThread
     fun clearSelection() = pageSession.clearSelection()
@@ -369,18 +389,18 @@ internal class ExperienceRuntime(
         operations: JSONArray,
         revision: Long,
         preview: Boolean = false,
+        expectedVisit: Long = presentedVisit,
     ) {
         val snapshot = store.state.value
         val projection = editorPage(page, snapshot)
-        val baseline = projection.editableInstances
-        val visit = pageSession.visit
+        val baseline = projection.baselineFor(operations)
         val accountSession = model.cloud.likes.value.session
         submitManagement(if (page == ExperiencePage.SHELL) "edit_shell" else "edit_layout", revision) {
             when {
                 store.state.value.revision != revision -> ExperienceOutcome("stale_revision", false)
-                !current(visit, accountSession) -> ExperienceOutcome("stale_page", false)
+                !current(expectedVisit, accountSession) || !layoutTargetCurrent(projection.virtualSelectionId) -> ExperienceOutcome("stale_page", false)
                 !projection.editable -> ExperienceOutcome("page_read_only", false)
-                else -> applyLayoutEdits(page, baseline, revision, operations, preview) { current(visit, accountSession) }
+                else -> applyLayoutEdits(page, baseline, revision, operations, preview) { current(expectedVisit, accountSession) && layoutTargetCurrent(projection.virtualSelectionId) }
             }
         }
     }
@@ -414,7 +434,11 @@ internal class ExperienceRuntime(
     private fun toolOriginCurrent(
         name: String,
         origin: ExperienceChatContext,
-    ): Boolean = current(origin) && (name !in layoutToolNames || assistantPageCurrent(origin))
+    ): Boolean = current(origin) && (name !in layoutToolNames || (assistantPageCurrent(origin) && layoutTargetCurrent(origin.nativeSelectionId)))
+
+    private val ExperienceChatContext.nativeSelectionId: String? get() = selectedInstanceId.takeIf { info.optBoolean("nativeSelection") }
+
+    private fun layoutTargetCurrent(selected: String?): Boolean = selected == null || (selected == pageSession.selectedComponent.value?.id && pageSession.playerCurrent(playerAccess(presentedPage)))
 
     private fun current(origin: ExperienceChatContext) = current(origin.pageVisit, origin.accountSession)
 
@@ -525,9 +549,9 @@ internal class ExperienceRuntime(
         if (visit != origin.pageVisit) return ExperienceOutcome("stale_page", false).receipt(origin, area = page)
         if (revision != snapshot.revision) return ExperienceOutcome("stale_revision", false).receipt(origin, area = page)
         if (!projection.editable) return ExperienceOutcome("page_read_only", false).receipt(origin, area = page)
-        val baseline = projection.editableInstances
-        val outcome = applyLayoutEdits(page, baseline, revision, operations, preview) { current(origin) && assistantPageCurrent(origin) }
-        return outcome.receipt(origin, operations, page, baseline)
+        val baseline = projection.baselineFor(operations)
+        val outcome = applyLayoutEdits(page, baseline, revision, operations, preview) { toolOriginCurrent("edit_layout", origin) }
+        return outcome.receipt(origin, operations, page, projection.editableInstances)
     }
 
     private suspend fun applyLayoutEdits(
@@ -571,7 +595,7 @@ internal class ExperienceRuntime(
                     null
                 }
             }
-        return manageLayout(operation, target, revision) { current(origin) && assistantPageCurrent(origin) }.receipt(origin)
+        return manageLayout(operation, target, revision) { toolOriginCurrent("manage_experience", origin) }.receipt(origin)
     }
 
     private suspend fun manageLayout(
@@ -654,6 +678,15 @@ internal class ExperienceRuntime(
     }
 }
 
+/** Local-only identity and permissions used to invalidate an edit during a track or account change. */
+internal data class PlayerEditAccess(
+    val songId: String,
+    val mediaRevision: Long,
+    val account: Long,
+    val canFavorite: Boolean,
+    val assistantEnabled: Boolean,
+)
+
 /** Tracks the presented page and resolves a selected id against the latest layout. */
 internal class ExperiencePageSession(
     private val catalog: ExperienceCatalog,
@@ -661,6 +694,9 @@ internal class ExperiencePageSession(
     private var screen = Screen(ExperiencePage.OTHER, "", emptyList(), false)
     private var defaults = ExperiencePageDefaults()
     val presentedPage: ExperiencePage get() = screen.page
+
+    fun playerCurrent(access: PlayerEditAccess?): Boolean = screen.playerAccess == access
+
     private var displayedRevision: Long? = null
     private val measured = mutableMapOf<Pair<ExperiencePage, String>, Pair<Int, Int>>()
 
@@ -717,22 +753,25 @@ internal class ExperiencePageSession(
         stockOnly: Boolean,
         revision: Long,
         defaults: ExperiencePageDefaults = ExperiencePageDefaults(),
+        playerAccess: PlayerEditAccess? = null,
     ) {
-        val current = Screen(page, route, stock, stockOnly)
-        val newVisit = current != screen || defaults != this.defaults
+        val current = Screen(page, route, stock, stockOnly, playerAccess)
+        val invalidatePlayerSelection = selection?.nativeRevision != null && current.playerAccess != screen.playerAccess
+        val newVisit = current.copy(playerAccess = screen.playerAccess) != screen || defaults != this.defaults || invalidatePlayerSelection
         if (newVisit || displayedRevision != revision) measured.clear()
         if (newVisit) {
             this.defaults = defaults
-            screen = current
             visit++
             clearSelection()
         }
+        screen = current
         displayedRevision = revision
     }
 
     fun project(
         snapshot: ExperienceLayoutState,
         page: ExperiencePage = screen.page,
+        virtualSelection: String? = selection?.takeIf { it.nativeRevision == snapshot.revision }?.id,
     ): ExperiencePageProjection {
         val here = page == screen.page
         return ExperiencePageProjection(
@@ -742,6 +781,7 @@ internal class ExperiencePageSession(
             if (here) screen.stock else defaults.stock(page, snapshot.layout),
             here && screen.stockOnly,
             defaults.favoriteSource,
+            virtualSelection.takeIf { here && page == ExperiencePage.PLAYER && page !in snapshot.layout.pages },
         )
     }
 
@@ -751,9 +791,16 @@ internal class ExperiencePageSession(
         snapshot: ExperienceLayoutState,
     ): Boolean {
         if (page != screen.page || snapshot.revision != displayedRevision || !snapshot.ready || snapshot.readOnly) return false
-        val instance = project(snapshot).selectableInstance(component.id) ?: return false
+        val nativeLeaf = PlayerLeaf.of(component.type)?.takeIf { page == ExperiencePage.PLAYER && page !in snapshot.layout.pages }
+        if (nativeLeaf != null) {
+            val access = screen.playerAccess ?: return false
+            if (!access.assistantEnabled || (nativeLeaf == PlayerLeaf.Favorite && !access.canFavorite)) return false
+            if (snapshot.layout.nativePlayerLeaf(nativeLeaf) != component) return false
+        }
+        val projection = project(snapshot, page, component.id.takeIf { nativeLeaf != null })
+        val instance = projection.selectableInstance(component.id) ?: return false
         if (instance != component) return false
-        selection = Selection(instance.id, visit)
+        selection = Selection(instance.id, visit, snapshot.revision.takeIf { nativeLeaf != null })
         _selectedComponent.value = instance
         return true
     }
@@ -783,11 +830,13 @@ internal class ExperiencePageSession(
         val route: String,
         val stock: List<ExperienceComponent>,
         val stockOnly: Boolean,
+        val playerAccess: PlayerEditAccess? = null,
     )
 
     private data class Selection(
         val id: String,
         val visit: Long,
+        val nativeRevision: Long?,
     )
 }
 

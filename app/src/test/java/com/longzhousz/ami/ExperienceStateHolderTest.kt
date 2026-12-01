@@ -5,6 +5,9 @@ import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceDocument
 import com.longzhousz.ami.core.experience.ExperienceOutcome
 import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.PlayerLeaf
+import com.longzhousz.ami.core.experience.defaultPlayerExperienceComponents
+import com.longzhousz.ami.core.experience.nativePlayerLeaf
 import com.longzhousz.ami.data.ExperienceStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +35,69 @@ class ExperienceStateHolderTest {
     private val library = ExperiencePage.LIBRARY
     private val player = ExperiencePage.PLAYER
     private val baseline = listOf(ExperienceComponent("shelf", "album_shelf", mapOf("source" to "local", "cover" to "compact")))
+
+    @Test(timeout = 10000)
+    fun firstEditFromTheNativePlayerIsOneUndoableAtomicOperationAndOnlySaveSurvivesRestart() =
+        runBlocking {
+            val disk = Disk()
+            val catalog = ExperienceCatalog()
+            val holder = open(disk, catalog)
+            val session = ExperiencePageSession(catalog)
+            val defaults = defaultPlayerExperienceComponents(false)
+            val access = PlayerEditAccess("track", 1, 1, canFavorite = true, assistantEnabled = true)
+
+            fun show() = session.show(player, "player", defaults, false, holder.revision(), playerAccess = access)
+
+            fun select() {
+                show()
+                val favorite =
+                    requireNotNull(
+                        holder.state.value.layout
+                            .nativePlayerLeaf(PlayerLeaf.Favorite),
+                    )
+                assertTrue(session.selectComponent(player, favorite, holder.state.value))
+            }
+            val move = """{"op":"move","id":"controls.favorite","parentId":"controls.transport","afterId":"controls.play"}"""
+
+            suspend fun edit(
+                ops: String,
+                preview: Boolean,
+            ): ExperienceOutcome {
+                val operations = JSONArray(ops)
+                val baseline = session.project(holder.state.value).baselineFor(operations)
+                return holder.edit(player, baseline, holder.revision(), operations, preview)
+            }
+            val initial = holder.state.value
+            select()
+            assertEquals(initial, holder.state.value)
+            val bad = """[$move,{"op":"configure","id":"controls.transport","properties":{"gap":"invalid"}}]"""
+            assertEquals(ExperienceOutcome("invalid_properties", false, 1, "controls.transport"), edit(bad, true))
+            assertEquals(initial, holder.state.value)
+            assertTrue(edit("[$move]", true).ok)
+            assertEquals(initial.revision + 1, holder.revision())
+            val previewed = holder.state.value.layout
+            val transport =
+                previewed.pages
+                    .getValue(player)
+                    .filter { it.parentId == "controls.transport" }
+                    .map { it.id }
+            assertEquals("controls.favorite", transport[transport.indexOf("controls.play") + 1])
+            assertEquals(initial.layout, open(disk).state.value.layout)
+            assertTrue(holder.cancelPreview(holder.revision()).ok)
+            assertEquals(initial.layout, holder.state.value.layout)
+            assertNull(session.reconcileSelection(holder.state.value))
+            assertEquals(0, disk.attempts.get())
+
+            select()
+            assertTrue(edit("[$move]", false).ok)
+            assertTrue(holder.undo(holder.revision()).ok)
+            assertEquals(initial.layout, holder.state.value.layout)
+            select()
+            assertTrue(edit("[$move]", false).ok)
+            assertTrue(holder.save("原生调位", holder.revision()).ok)
+            assertEquals(previewed, open(disk).state.value.layout)
+            assertEquals(1, disk.attempts.get())
+        }
 
     @Test(timeout = 10000)
     fun badEditsAndAStaleGuardKeepTheStateAndRevision() =

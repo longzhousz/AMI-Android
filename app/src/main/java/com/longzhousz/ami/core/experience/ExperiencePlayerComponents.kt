@@ -27,6 +27,8 @@ internal enum class PlayerLeaf(
     }
 }
 
+internal val nativePlayerSelectionLeaves = setOf(PlayerLeaf.Previous, PlayerLeaf.Play, PlayerLeaf.Next, PlayerLeaf.Favorite)
+
 internal val playerLeafComponents =
     PlayerLeaf.entries.map { leaf ->
         ExperienceCatalog.ComponentType(
@@ -52,8 +54,11 @@ internal fun ExperienceLayout.showsPlayerLeaf(component: ExperienceComponent): B
 internal fun expandedPlayerControls(
     component: ExperienceComponent,
     layout: ExperienceLayout,
+    occupiedIds: Set<String> = emptySet(),
 ): List<ExperienceComponent> {
-    fun childId(suffix: String) = "${component.id.take(39 - suffix.length)}.$suffix"
+    val allocated = occupiedIds.toMutableSet()
+
+    fun childId(suffix: String) = allocated.allocatePlayerId("${component.id.take(39 - suffix.length)}.$suffix")
 
     val shellOrder = (layout.shell + experienceControlDefaults).map(ExperienceComponent::type).distinct()
     val byShell = PlayerLeaf.entries.groupBy(PlayerLeaf::shellControl)
@@ -155,3 +160,28 @@ internal fun defaultPlayerExperienceComponents(lyricsVisible: Boolean): List<Exp
         if (lyricsVisible) add(ExperienceComponent(id = "lyrics", type = "lyrics"))
         add(ExperienceComponent(id = "controls", type = "play_controls"))
     }
+
+private fun MutableSet<String>.allocatePlayerId(base: String): String {
+    if (add(base)) return base
+    var number = 1
+    while (true) {
+        val suffix = "_${number++}"
+        val candidate = base.take(40 - suffix.length) + suffix
+        if (add(candidate)) return candidate
+    }
+}
+
+/** An older named layout may already use a stock id on another page. Keep those existing instances intact. */
+internal fun ExperienceLayout.playerStockIds(stock: List<ExperienceComponent>): List<ExperienceComponent> {
+    val occupied = componentIdsOutside(this, ExperiencePage.PLAYER)
+    return if (stock.none { it.id in occupied }) stock else stock.map { it.copy(id = occupied.allocatePlayerId(it.id)) }
+}
+
+internal fun ExperienceLayout.nativePlayerLeaf(leaf: PlayerLeaf): ExperienceComponent? {
+    if (leaf !in nativePlayerSelectionLeaves || ExperiencePage.PLAYER in pages || !showsPageContent(ExperiencePage.PLAYER) || !hasControl(leaf.shellControl)) return null
+    val stock = playerStockIds(defaultPlayerExperienceComponents(false))
+    val controls = stock.single { it.type == "play_controls" }
+    val occupied = componentIdsOutside(this, ExperiencePage.PLAYER)
+    stock.mapTo(occupied, ExperienceComponent::id)
+    return expandedPlayerControls(controls, this, occupied).firstOrNull { it.type == leaf.type && showsPlayerLeaf(it) }
+}
