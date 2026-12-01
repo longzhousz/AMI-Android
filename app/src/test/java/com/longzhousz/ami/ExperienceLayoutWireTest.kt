@@ -85,5 +85,35 @@ class ExperienceLayoutWireTest {
         assertNotNull(full.modelPageInfo(12_000).optJSONArray("editableInstances"))
     }
 
+    @Test fun oversizedMutationIndexRetainsTheRejectedInstanceAndItsLegalDestinations() {
+        val page = ExperiencePage.LIBRARY
+        val items =
+            buildList {
+                add(ExperienceComponent("shelf", "album_shelf"))
+                repeat(ExperienceLimits.COMPONENTS_PER_PAGE - 1) { add(ExperienceComponent("shortcut$it", "action_button")) }
+            }
+        val layout = ExperienceLayout(mapOf(page to items))
+        val full =
+            ExperiencePageProjection(catalog, page, layout, emptyList(), false)
+                .describe()
+                .put("operationIndex", 3)
+                .put("instanceId", "shelf")
+                .put("validAreas", JSONArray().put(page.id))
+                .put("validParentIds", JSONArray().put(ExperienceLimits.ROOT))
+        val budget = 384
+        assertTrue(full.modelPageInfo(budget).toString().length > budget)
+        val payload = ExperienceChatReceipt("invalid_placement", full).modelPayload(budget)
+        assertTrue(payload.length <= budget)
+        val envelope = JSONObject(payload)
+        assertEquals("invalid_placement", envelope.getString("code"))
+        val header = envelope.getJSONObject("body")
+        assertEquals("inspect_page", header.getString("layoutDetail"))
+        assertFalse(header.has("editableInstances"))
+        assertEquals(3, header.getInt("operationIndex"))
+        assertEquals("shelf", header.getString("instanceId"))
+        assertEquals(full.getJSONArray("validAreas").toString(), header.getJSONArray("validAreas").toString())
+        assertEquals(full.getJSONArray("validParentIds").toString(), header.getJSONArray("validParentIds").toString())
+    }
+
     private fun JSONArray.types(): List<String> = (0 until length()).map { getJSONObject(it).getString("type") }
 }

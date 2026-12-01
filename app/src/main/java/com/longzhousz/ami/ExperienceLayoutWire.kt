@@ -118,7 +118,7 @@ private fun JSONObject.layoutReceiptHeader(): JSONObject =
         "operationIndex",
         "instanceId",
         "validAreas",
-        "validParents",
+        "validParentIds",
         "addedInstanceIds",
         "changedInstanceIds",
     ).put("layoutDetail", "inspect_page")
