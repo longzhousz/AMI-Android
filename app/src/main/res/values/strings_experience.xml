@@ -22,6 +22,7 @@
     <string name="settings_agent_confirm_object">确认%1$s</string>
     <string name="settings_agent_reject_object">拒绝%1$s</string>
     <string name="settings_agent_reject">拒绝</string>
+    <string name="settings_back_source">返回上一页</string>
     <string name="experience_set_key">设置 DeepSeek API Key</string>
     <string name="experience_default">默认体验</string>
     <string name="experience_draft">当前有待保存的修改</string>

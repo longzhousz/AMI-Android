@@ -58,7 +58,7 @@ internal class ExperiencePageProjection(
         if (component.contentSource?.let(layout::showsSource) == false) return false
         return when (component.type) {
             "native_library", "native_favorites" -> catalog.sourceIds.any(layout::showsSource)
-            "native_album" -> albumControls.any(layout::hasControl)
+            "native_album" -> layout.showsAlbumDetail()
             "cover" -> layout.hasControl("player_cover")
             "lyrics" -> layout.hasControl("player_lyrics")
             "play_controls" -> layout.hasPlayerControls(lyricsToggleAvailable = layout.hasControl("player_lyrics") && layout.hasControl("player_cover"))
@@ -75,11 +75,11 @@ internal class ExperiencePageProjection(
             if (page == ExperiencePage.LIBRARY && stockOnly && layout.hasControl("return_to_custom_library")) add("return_to_custom_library")
             if (page == ExperiencePage.PLAYER && (layout.hasControl("player_close") || layout.hasControl("player_more"))) add("player_header")
         }
-
-    private companion object {
-        val albumControls = setOf("album_content", "album_back", "album_cover", "album_metadata")
-    }
 }
+
+private val albumControls = setOf("album_content", "album_back", "album_cover", "album_metadata")
+
+internal fun ExperienceLayout.showsAlbumDetail(): Boolean = albumControls.any(::hasControl)
 
 internal class ExperiencePlayerProjection(
     val instances: List<Instance>,

@@ -2,6 +2,7 @@ package com.longzhousz.ami
 
 import android.app.Application
 import androidx.annotation.MainThread
+import com.longzhousz.ami.core.CloudPlaylist
 import com.longzhousz.ami.core.ListeningPeriod
 import com.longzhousz.ami.core.ListeningScale
 import com.longzhousz.ami.core.experience.ExperienceCatalog
@@ -37,6 +38,12 @@ internal data class ExperienceManagementState(
     val outcome: ExperienceOutcome? = null,
 )
 
+internal data class ExperienceAlbum(
+    val album: CloudPlaylist,
+    val session: Long,
+    val experienceId: String?,
+)
+
 /** The in-app assistant has its own tool allowlist. The external bridge keeps its own caller permissions. */
 internal class ExperienceRuntime(
     private val model: AmiViewModel,
@@ -54,9 +61,11 @@ internal class ExperienceRuntime(
         }, accountCurrent = ::isAccountCurrent)
     private val pageSession = ExperiencePageSession(catalog)
     private val _management = MutableStateFlow(ExperienceManagementState())
+    private val _openedAlbum = MutableStateFlow<ExperienceAlbum?>(null)
     private var assistantVisit = 0L
     private var assistantVisible = false
     val management = _management.asStateFlow()
+    val openedAlbum = _openedAlbum.asStateFlow()
     val selectedComponent: StateFlow<ExperienceComponent?> = pageSession.selectedComponent
     val sourceIds: List<String> get() = catalog.sourceIds
     val sourceNames: Map<String, String> get() = catalog.sourceNames
@@ -93,7 +102,23 @@ internal class ExperienceRuntime(
         assistantVisit++
     }
 
-    override fun acceptsConfirmations(origin: ExperienceChatContext): Boolean = assistantVisible && origin.assistantVisit == assistantVisit
+    fun hasAssistantVisit(visit: Long): Boolean = assistantVisible && visit == assistantVisit
+
+    override fun acceptsConfirmations(origin: ExperienceChatContext): Boolean = hasAssistantVisit(origin.assistantVisit)
+
+    @MainThread
+    fun openAlbum(
+        album: CloudPlaylist,
+        session: Long,
+        experienceId: String?,
+    ) {
+        if (isAccountCurrent(session) && store.state.value.activeId == experienceId) _openedAlbum.value = ExperienceAlbum(album, session, experienceId)
+    }
+
+    @MainThread
+    fun closeAlbum() {
+        _openedAlbum.value = null
+    }
 
     override fun context(): ExperienceChatContext {
         val snapshot = store.state.value

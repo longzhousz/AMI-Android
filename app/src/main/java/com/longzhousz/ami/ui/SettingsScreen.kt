@@ -65,6 +65,7 @@ internal fun SettingsScreen(
     layout: ExperienceLayout = ExperienceLayout(),
     initialSection: SettingsSection = SettingsSection.HOME,
     initialSectionRevision: Int = 0,
+    onExitAccountsShortcut: (() -> Unit)? = null,
 ) {
     val repo = model.repository
     val songs by repo.songs.collectAsStateWithLifecycle()
@@ -123,13 +124,20 @@ internal fun SettingsScreen(
             }
         }
     }
-    // Keep this callback active while a dialog closes, so a second back cannot escape Settings.
-    BackHandler(settingsVisible && selectedSection != SettingsSection.HOME) {
-        if (selectedDialog != null) dialog = null else section = SettingsSection.HOME
+    val exitShortcut = onExitAccountsShortcut.takeIf { selectedSection == SettingsSection.ACCOUNTS }
+
+    fun backFromSection() {
+        when {
+            selectedDialog != null -> dialog = null
+            exitShortcut != null -> exitShortcut()
+            else -> section = SettingsSection.HOME
+        }
     }
+    BackHandler(settingsVisible && selectedSection != SettingsSection.HOME, onBack = ::backFromSection)
     AnimatedContent(selectedSection, transitionSpec = { AmiMotion.page(targetState != SettingsSection.HOME) }, label = "settings-section") { current ->
         if (current != SettingsSection.HOME && !current.visibleIn(layout)) return@AnimatedContent
-        SettingsMenu(current, { section = SettingsSection.HOME }) {
+        val backLabel = if (current == SettingsSection.ACCOUNTS && exitShortcut != null) R.string.settings_back_source else R.string.settings_back
+        SettingsMenu(current, ::backFromSection, backLabel) {
             when (current) {
                 SettingsSection.HOME -> {
                     if (showHome) {

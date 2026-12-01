@@ -73,6 +73,7 @@ internal fun LocalLibraryScreen(
     sourceSelector: (@Composable () -> Unit)? = null,
     layout: ExperienceLayout = ExperienceLayout(),
     playlists: LocalPlaylistStore? = null,
+    albumList: LazyListState? = null,
 ) {
     var visit by rememberSaveable { mutableIntStateOf(0) }
     val localVisible = layout.showsSource("local")
@@ -151,6 +152,7 @@ internal fun LocalLibraryScreen(
                     coverModifier = if (shareCover) libraryCoverTransition(album.key, visibility) else Modifier,
                     active = sceneActive,
                     layout = layout,
+                    albumList = albumList,
                 )
             }
         }
@@ -211,6 +213,7 @@ internal fun LocalAlbumDetail(
     coverModifier: Modifier = Modifier,
     active: Boolean = true,
     layout: ExperienceLayout = ExperienceLayout(),
+    albumList: LazyListState? = null,
 ) {
     if (!layout.showsSource("local")) return
     val showTracks = layout.hasControl("album_content")
@@ -222,7 +225,7 @@ internal fun LocalAlbumDetail(
         album.artist,
         album.songs.size,
         remember(album.songs) { album.duration },
-        listState = remember(album.key) { LazyListState() },
+        listState = remember(album.key) { albumList ?: LazyListState() },
         bottomInset,
         onBack,
         modifier = modifier,

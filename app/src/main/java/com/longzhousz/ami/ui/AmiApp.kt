@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -38,13 +39,14 @@ import com.longzhousz.ami.AmiApplication
 import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.ExperienceSystemDestination
 import com.longzhousz.ami.R
-import com.longzhousz.ami.core.CloudPlaylist
+import com.longzhousz.ami.core.Album
 import com.longzhousz.ami.core.ListeningScale
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.EXPERIENCE_ASSISTANT
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.showsAlbumDetail
 import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.core.showLocalFavorites
 import com.longzhousz.ami.playback.PlaybackState
@@ -55,11 +57,6 @@ import kotlinx.coroutines.delay
 private data class AppDestination(
     val page: Int,
     val albumKey: String?,
-)
-
-private data class ExperienceAlbum(
-    val album: CloudPlaylist,
-    val session: Long,
 )
 
 private val loadingExperienceLayout = ExperienceLayout(mapOf(ExperiencePage.SHELL to emptyList()))
@@ -91,12 +88,11 @@ fun AmiApp(
     var assistantRequested by rememberSaveable { mutableStateOf(false) }
     val assistantOpen = assistantEnabled && assistantRequested
     val assistantReading = rememberAssistantReadingState(model.experienceChat.sessionId)
-    var settingsReturnPage by rememberSaveable { mutableStateOf<Int?>(null) }
-    var settingsReturnToPlayer by rememberSaveable { mutableStateOf(false) }
-    var settingsShortcut by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
-    var settingsShortcutRevision by rememberSaveable { mutableIntStateOf(0) }
+    var settingsVisit by rememberSaveable(stateSaver = SettingsVisit.Saver) { mutableStateOf<SettingsVisit?>(null) }
+    val settingsShortcut = settingsVisit?.section
     var settingsRecoveryOpen by rememberSaveable { mutableStateOf(false) }
-    var originalLibrary by rememberSaveable { mutableStateOf(false) }
+    val hasLibraryLayout = ExperiencePage.LIBRARY in layout.pages
+    var originalLibrary by rememberSaveable(experience.activeId, hasLibraryLayout) { mutableStateOf(false) }
     var favoritesSource by rememberSaveable { mutableStateOf<String?>(null) }
     val hasLocalMusic = library.songs.isNotEmpty()
     val sourceSwitchVisible = localVisible && neteaseVisible && layout.hasControl("source_switch")
@@ -122,13 +118,20 @@ fun AmiApp(
         var librarySource by rememberSaveable { mutableStateOf("local") }
         val localSelected = localVisible && (!neteaseVisible || (hasLocalMusic && librarySource == "local"))
         var albumKey by rememberSaveable { mutableStateOf<String?>(null) }
+        val localAlbumList = key(albumKey) { rememberLazyListState() }
         var stockOnlineDetail by remember { mutableStateOf<String?>(null) }
         var stockLocalAlbums by remember { mutableStateOf(true) }
-        var experienceAlbum by remember { mutableStateOf<ExperienceAlbum?>(null) }
+        val experienceAlbum by model.experienceRuntime.openedAlbum.collectAsStateWithLifecycle()
         var queueRequested by rememberSaveable { mutableStateOf(false) }
         var removeRequest by remember { mutableStateOf<Song?>(null) }
         var miniBounds by remember { mutableStateOf<Rect?>(null) }
         val pageState = rememberSaveableStateHolder()
+        val onlineDetailStateKey = "experience-online-detail"
+
+        fun closeExperienceAlbum() {
+            model.experienceRuntime.closeAlbum()
+            pageState.removeState(onlineDetailStateKey)
+        }
         val selectedSong by model.playback.currentSong.collectAsStateWithLifecycle()
         val current = selectedSong?.takeIf { if (it.isCloudSong()) neteaseVisible else localVisible }
         val queueAvailable = layout.showsPageContent(ExperiencePage.PLAYER) && layout.hasControl("player_transport") && layout.hasControl("player_queue") && current != null
@@ -165,8 +168,13 @@ fun AmiApp(
                 }
             }
         val customPlayer = remember(layout) { model.experienceRuntime.projectCustomPlayer(layout) }
-        val onlineAlbum = experienceAlbum?.takeIf { neteaseVisible && customLibrary != null && cloudConfigured && it.session == onlineLikes.session }
-        val hasLibraryLayout = layout.pages[ExperiencePage.LIBRARY] != null
+        val albumDetailAvailable = layout.showsAlbumDetail()
+        val openLocalAlbum: (Album) -> Unit = { if (albumDetailAvailable) albumKey = it.key }
+        val onlineShelf = customLibrary?.any { it.type == "album_shelf" && it.contentSource == "netease" } == true
+        val onlineAlbum =
+            experienceAlbum?.takeIf {
+                albumDetailAvailable && neteaseVisible && onlineShelf && cloudConfigured && it.session == onlineLikes.session && it.experienceId == experience.activeId
+            }
         val atOriginalLibrary = page == 0 && originalLibrary && hasLibraryLayout
         val showCustomReturn = atOriginalLibrary && layout.hasControl("return_to_custom_library")
         val assistant = if (assistantEnabled) layout.shell.first { it.type == EXPERIENCE_ASSISTANT } else null
@@ -181,11 +189,11 @@ fun AmiApp(
         var localFavoritesRefresh by rememberSaveable { mutableIntStateOf(0) }
         var onlineLibraryRefresh by rememberSaveable { mutableIntStateOf(0) }
         var onlineFavoritesRefresh by rememberSaveable { mutableIntStateOf(0) }
-        val settingsCoveringContent = settingsReturnPage != null && (page == 2 || page == 6)
-        val selectedAlbum = albumsByKey[albumKey].takeIf { localVisible && !settingsCoveringContent }
+        val settingsCoveringContent = settingsVisit != null && (page == 2 || page == 6)
+        val selectedAlbum = albumsByKey[albumKey].takeIf { albumDetailAvailable && localVisible && !settingsCoveringContent }
         val localAlbumInline = (page == 0 && localSelected && customLibrary == null) || (page == 1 && localFavoritesSelected)
         val showingStockOnlineLibrary = page == 0 && neteaseVisible && !localSelected && customLibrary == null && cloudConfigured
-        val onlineDetail = onlineAlbum?.album?.key ?: stockOnlineDetail?.takeIf { showingStockOnlineLibrary }
+        val onlineDetail = onlineAlbum?.album?.key ?: stockOnlineDetail?.takeIf { albumDetailAvailable && showingStockOnlineLibrary }
         val experiencePage = assistantPage(fullPlayer && current != null, selectedAlbum != null || (page == 0 && onlineDetail != null), page)
         val experienceRoute =
             when (experiencePage) {
@@ -217,19 +225,15 @@ fun AmiApp(
                 revision = experience.revision,
             )
         }
-        LaunchedEffect(localVisible, neteaseVisible) {
-            if (!localVisible) albumKey = null
-            if (!neteaseVisible) {
-                stockOnlineDetail = null
-                experienceAlbum = null
-            }
+        LaunchedEffect(experience.ready, localVisible, neteaseVisible, albumDetailAvailable) {
+            if (!experience.ready) return@LaunchedEffect
+            if (!localVisible || !albumDetailAvailable) albumKey = null
+            if (!neteaseVisible || !albumDetailAvailable) stockOnlineDetail = null
         }
-        LaunchedEffect(experience.activeId, hasLibraryLayout) {
-            originalLibrary = false
-            experienceAlbum = null
+        LaunchedEffect(experience.ready, experienceAlbum, onlineAlbum) {
+            if (experience.ready && experienceAlbum != null && onlineAlbum == null) closeExperienceAlbum()
         }
-        LaunchedEffect(onlineLikes.session, cloudConfigured) {
-            if (experienceAlbum?.session != onlineLikes.session || !cloudConfigured) experienceAlbum = null
+        LaunchedEffect(cloudConfigured) {
             if (!cloudConfigured) stockOnlineDetail = null
         }
         val bridgeAlbum by model.bridgeAlbum.collectAsStateWithLifecycle()
@@ -251,7 +255,7 @@ fun AmiApp(
         }
         LaunchedEffect(bridgeAlbum) {
             bridgeAlbum?.let {
-                if (localVisible) albumKey = it
+                if (localVisible && albumDetailAvailable) albumKey = it
                 model.consumeBridgeAlbum(it)
             }
         }
@@ -305,6 +309,7 @@ fun AmiApp(
 
         fun closeAssistant() {
             model.experienceRuntime.clearSelection()
+            model.experienceRuntime.setAssistantVisible(false)
             assistantRequested = false
         }
 
@@ -348,33 +353,48 @@ fun AmiApp(
 
         fun navigate(index: Int) {
             if (index != 2) {
-                settingsReturnPage = null
-                settingsReturnToPlayer = false
-                settingsShortcut = null
+                settingsVisit = null
                 settingsRecoveryOpen = false
             }
             page = index
             albumKey = null
-            experienceAlbum = null
+            closeExperienceAlbum()
             originalLibrary = false
             focus.clearFocus()
         }
 
-        fun openSettingsShortcut(section: SettingsSection) {
-            if (settingsReturnPage == null) {
-                settingsReturnPage = page
-                settingsReturnToPlayer = fullPlayer
-            }
-            pageState.removeState(section.name)
-            settingsShortcut = section
-            settingsShortcutRevision++
+        fun openSettingsVisit(section: SettingsSection? = null) {
+            val source = settingsVisit ?: SettingsVisit(page, returnToPlayer = playerBackdrop != null)
+            settingsVisit =
+                if (section == null) {
+                    source
+                } else {
+                    pageState.removeState(section.name)
+                    source.open(section)
+                }
             queueRequested = false
             fullPlayer = false
             page = 2
             focus.clearFocus()
         }
 
-        val openAccounts = { openSettingsShortcut(SettingsSection.ACCOUNTS) }
+        fun returnFromSettings() {
+            val visit = settingsVisit ?: return
+            settingsVisit = null
+            settingsRecoveryOpen = false
+            val destination = visit.returnPage(layout, configuredTabs)
+            if (destination == visit.sourcePage) {
+                if (!loading && albumKey?.let(albumsByKey::containsKey) == false) albumKey = null
+                page = destination
+                focus.clearFocus()
+            } else {
+                navigate(destination)
+            }
+            queueRequested = false
+            fullPlayer = visit.restorePlayer(layout, songAvailable = current != null)
+        }
+
+        val openAccounts = { openSettingsVisit(SettingsSection.ACCOUNTS) }
 
         fun refreshTab(index: Int) {
             navigate(index)
@@ -383,22 +403,14 @@ fun AmiApp(
                 1 -> if (localFavoritesSelected) localFavoritesRefresh++ else onlineFavoritesRefresh++
             }
         }
-        val keepSettingsOpen = page == 2 && (settingsReturnPage != null || recoverSettings || settingsRecoveryOpen)
+        val keepSettingsOpen = page == 2 && (settingsVisit != null || recoverSettings || settingsRecoveryOpen)
         LaunchedEffect(experience.ready, configuredTabs, page, layout, keepSettingsOpen) {
             if (experience.ready && !keepSettingsOpen) {
                 val next = appPageAfterLayoutChange(layout, configuredTabs, page)
                 if (next != page) navigate(next)
             }
         }
-        BackHandler(settingsReturnPage != null && page == 2 && !fullPlayer && !queue) {
-            val previous = settingsReturnPage ?: return@BackHandler
-            settingsReturnPage = null
-            settingsShortcut = null
-            settingsRecoveryOpen = false
-            page = previous
-            fullPlayer = settingsReturnToPlayer && current != null
-            settingsReturnToPlayer = false
-        }
+        BackHandler(settingsVisit != null && page == 2 && !fullPlayer && !queue, onBack = ::returnFromSettings)
         AssistantSystemNavigation(
             model,
             assistantOpen,
@@ -406,21 +418,21 @@ fun AmiApp(
             onCloseAssistant = ::closeAssistant,
             onOpenAccounts = openAccounts,
             onUpdate = {
-                openSettingsShortcut(SettingsSection.HOME)
+                openSettingsVisit(SettingsSection.HOME)
                 model.getApplication<AmiApplication>().updates.checkManually()
             },
         )
         val openAssistant = {
             if (settingsRecoveryOpen && settingsShortcut == null) {
                 settingsRecoveryOpen = false
-                settingsReturnPage = null
+                settingsVisit = null
             }
             model.experienceRuntime.clearSelection()
             focus.clearFocus()
             assistantRequested = true
         }
         val statsVisible = settingsLayout.hasControl("settings_content") && settingsLayout.hasControl("settings_listening")
-        val activeDestination = AppDestination(page, if (localAlbumInline || !localVisible || settingsCoveringContent) null else albumKey)
+        val activeDestination = AppDestination(page, selectedAlbum?.key?.takeUnless { localAlbumInline })
         CompositionLocalProvider(LocalGlassBackdrop provides contentBackdrop, LocalAssistantClearance provides clearance) {
             Box(Modifier.fillMaxSize()) {
                 GlassBackdropHost(contentBackdrop.capture(Modifier.fillMaxSize()), background = {
@@ -469,7 +481,7 @@ fun AmiApp(
                                             }
 
                                             album != null -> {
-                                                val active = destination.albumKey == albumKey
+                                                val active = destination == activeDestination
                                                 GlassBackdropHost(Modifier.fillMaxSize(), background = {
                                                     if (layout.hasControl("album_cover")) PlayerBackdrop(album.cover) else GlassCanvas()
                                                 }) {
@@ -485,6 +497,7 @@ fun AmiApp(
                                                         modifier = if (active) Modifier else Modifier.clearAndSetSemantics {},
                                                         active = active,
                                                         layout = layout,
+                                                        albumList = localAlbumList,
                                                     )
                                                 }
                                             }
@@ -506,7 +519,8 @@ fun AmiApp(
                                                                 settingsVisible = page == 2 && !fullPlayer && !queue && selectedAlbum == null && remove == null && !assistantOpen,
                                                                 layout = settingsLayout,
                                                                 initialSection = settingsShortcut ?: SettingsSection.HOME,
-                                                                initialSectionRevision = if (settingsShortcut == null) 0 else settingsShortcutRevision,
+                                                                initialSectionRevision = settingsVisit?.revision ?: 0,
+                                                                onExitAccountsShortcut = if (settingsShortcut == SettingsSection.ACCOUNTS) ::returnFromSettings else null,
                                                             )
                                                         }
                                                     }
@@ -546,7 +560,7 @@ fun AmiApp(
                                                         onCloud = { favoritesSource = "cloud" },
                                                         onRefresh = ::refreshLocalLibrary,
                                                         refreshRequest = localFavoritesRefresh,
-                                                        onAlbum = { albumKey = it.key },
+                                                        onAlbum = openLocalAlbum,
                                                         onBack = { albumKey = null },
                                                         onPlay = { list, index -> model.play(list, index) },
                                                         onFavorite = model::favorite,
@@ -556,23 +570,26 @@ fun AmiApp(
                                                         showSourceSwitch = sourceSwitchVisible && cloudConfigured,
                                                         active = destination.page == page,
                                                         layout = layout,
+                                                        albumList = localAlbumList,
                                                     )
                                                 }
                                             }
 
                                             destination.page == 0 && customLibrary != null -> {
                                                 if (onlineAlbum != null) {
-                                                    OnlineLibraryScreen(
-                                                        model,
-                                                        favorites = false,
-                                                        onLogin = openAccounts,
-                                                        bottomInset = floatingInset,
-                                                        active = page == 0,
-                                                        openedAlbum = onlineAlbum.album,
-                                                        openedAlbumSession = onlineAlbum.session,
-                                                        onCloseOpenedAlbum = { experienceAlbum = null },
-                                                        layout = layout,
-                                                    )
+                                                    pageState.SaveableStateProvider(onlineDetailStateKey) {
+                                                        OnlineLibraryScreen(
+                                                            model,
+                                                            favorites = false,
+                                                            onLogin = openAccounts,
+                                                            bottomInset = floatingInset,
+                                                            active = page == 0,
+                                                            openedAlbum = onlineAlbum.album,
+                                                            openedAlbumSession = onlineAlbum.session,
+                                                            onCloseOpenedAlbum = ::closeExperienceAlbum,
+                                                            layout = layout,
+                                                        )
+                                                    }
                                                 } else {
                                                     pageState.SaveableStateProvider("experience-library") {
                                                         ExperienceLibraryScreen(
@@ -581,8 +598,8 @@ fun AmiApp(
                                                             floatingInset,
                                                             active = page == 0,
                                                             refreshRequest = localLibraryRefresh + onlineLibraryRefresh,
-                                                            onLocalAlbum = { albumKey = it.key },
-                                                            onNeteaseAlbum = { card -> experienceAlbum = ExperienceAlbum(card, onlineLikes.session) },
+                                                            onLocalAlbum = openLocalAlbum,
+                                                            onNeteaseAlbum = { if (albumDetailAvailable) model.experienceRuntime.openAlbum(it, onlineLikes.session, experience.activeId) },
                                                             onAction = { pressExperienceButton(ExperiencePage.LIBRARY, it) },
                                                             onSelectComponent = selectForAssistant(ExperiencePage.LIBRARY),
                                                             onDefaultLibrary = { originalLibrary = true },
@@ -620,7 +637,7 @@ fun AmiApp(
                                                         onCloud = { librarySource = "cloud" },
                                                         onRefresh = ::refreshLocalLibrary,
                                                         refreshRequest = localLibraryRefresh,
-                                                        onAlbum = { albumKey = it.key },
+                                                        onAlbum = openLocalAlbum,
                                                         onBack = { albumKey = null },
                                                         onPlay = { list, index -> model.play(list, index) },
                                                         onFavorite = model::favorite,
@@ -630,6 +647,7 @@ fun AmiApp(
                                                         showSourceSwitch = sourceSwitchVisible,
                                                         onPresentation = { stockLocalAlbums = it },
                                                         layout = layout,
+                                                        albumList = localAlbumList,
                                                     )
                                                 }
                                             }
@@ -735,8 +753,11 @@ fun AmiApp(
                         if (showMiniPlayer && tabs.isNotEmpty()) Spacer(Modifier.height(8.dp))
                         if (tabs.isNotEmpty()) {
                             AppNavigation(tabs, page, onNavigate = { index ->
-                                if (index == 2 && recoverSettings && page != 2 && settingsReturnPage == null) settingsReturnPage = page
-                                navigate(index)
+                                when {
+                                    index == 2 && page == 2 && settingsVisit != null -> Unit
+                                    index == 2 && recoverSettings && page != 2 -> openSettingsVisit()
+                                    else -> navigate(index)
+                                }
                             }, onRefresh = ::refreshTab)
                         }
                     }
@@ -824,7 +845,7 @@ fun AmiApp(
                                     assistantReading,
                                     onOpenSettings = {
                                         closeAssistant()
-                                        openSettingsShortcut(SettingsSection.ASSISTANT)
+                                        openSettingsVisit(SettingsSection.ASSISTANT)
                                     },
                                     onDismiss = ::closeAssistant,
                                 )
@@ -846,12 +867,13 @@ private fun AssistantSystemNavigation(
     onOpenAccounts: () -> Unit,
     onUpdate: () -> Unit,
 ) {
-    val system = model.experienceRuntime.system
+    val runtime = model.experienceRuntime
+    val system = runtime.system
     val request by system.navigation.collectAsStateWithLifecycle()
     val restore = rememberRestoreBackup(model)
     LaunchedEffect(request) {
         val launch = request ?: return@LaunchedEffect
-        if (!system.consumeNavigation(launch) || !assistantOpen) return@LaunchedEffect
+        if (!system.consumeNavigation(launch) || !assistantOpen || !runtime.hasAssistantVisit(launch.assistantVisit)) return@LaunchedEffect
         onCloseAssistant()
         when (launch.destination) {
             ExperienceSystemDestination.Login -> onOpenAccounts()

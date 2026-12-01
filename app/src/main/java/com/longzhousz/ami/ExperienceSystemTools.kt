@@ -30,6 +30,7 @@ internal enum class ExperienceSystemDestination(
 internal data class ExperienceSystemLaunch(
     val destination: ExperienceSystemDestination,
     val session: Long,
+    val assistantVisit: Long,
     private val requestId: UUID = UUID.randomUUID(),
 )
 
@@ -228,7 +229,7 @@ internal class ExperienceSystemTools(
         if (destination == ExperienceSystemDestination.BackupRestore && (model.library.backupBusy.value || repository.importState.value.running)) {
             return ExperienceChatReceipt("system_navigation_unavailable")
         }
-        requested.value = ExperienceSystemLaunch(destination, origin.accountSession)
+        requested.value = ExperienceSystemLaunch(destination, origin.accountSession, origin.assistantVisit)
         return ExperienceChatReceipt(
             "system_navigation_requested",
             JSONObject().put("destination", destination.id),

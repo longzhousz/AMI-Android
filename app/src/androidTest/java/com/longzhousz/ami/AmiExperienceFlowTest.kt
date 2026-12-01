@@ -1,6 +1,7 @@
 package com.longzhousz.ami
 
 import android.net.Uri
+import android.view.KeyEvent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.SideEffect
@@ -197,6 +198,98 @@ class AmiExperienceFlowTest {
             compose.onNodeWithText("当前构建不支持应用内更新").assertIsDisplayed()
             compose.onNodeWithText("备份与恢复").assertDoesNotExist()
         }
+
+    @Test
+    fun accountShortcutReturnsToTheSameAlbumAfterSavedStateRestoration() =
+        withModel(SystemNavigationModel("login")) { model, songs ->
+            val revision = model.experiences.state.value.revision
+            val addShelf = JSONArray("""[{"op":"add","id":"shelf","type":"album_shelf","properties":{"source":"local"}}]""")
+            assertTrue(runBlocking { model.experiences.edit(ExperiencePage.LIBRARY, emptyList(), revision, addShelf, preview = false).ok })
+            val album =
+                model.repository.library.value.albums
+                    .first { it.songs.any { song -> song.id == songs.first().id } }
+            val restoration = StateRestorationTester(compose)
+            restoration.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            compose.onNodeWithTag("experience-component:shelf:album:${album.key}").performClick()
+            val tracks = compose.onNodeWithTag("local-album-tracks")
+            tracks.assertIsDisplayed()
+            openAssistant(model, ExperiencePage.ALBUM)
+            send(model, "打开网易云账号设置")
+            compose.onNodeWithTag("experience-panel").assertDoesNotExist()
+            compose.onNodeWithTag("settings-accounts").assertIsDisplayed()
+
+            restoration.emulateSavedInstanceStateRestore()
+            compose.onNodeWithTag("settings-accounts").assertIsDisplayed()
+            compose.onNodeWithContentDescription("返回上一页").performClick()
+            tracks.assertIsDisplayed()
+            tracks.performScrollToNode(hasText(songs.first().title))
+            compose.onNodeWithText(songs.first().title).assertIsDisplayed()
+            openAssistant(model, ExperiencePage.ALBUM)
+            send(model, "再打开账号设置")
+            compose.onNodeWithTag("settings-accounts").assertIsDisplayed()
+            val shell = model.experiences.state.value
+            val removal = JSONArray(listOf("album_cover", "album_content", "album_metadata", "album_back").map { JSONObject().put("op", "remove").put("id", it) })
+            assertTrue(runBlocking { model.experiences.edit(ExperiencePage.SHELL, shell.layout.shell, shell.revision, removal, preview = false).ok })
+            compose.onNodeWithContentDescription("返回上一页").performClick()
+            tracks.assertDoesNotExist()
+            compose.onNodeWithTag("experience-component:shelf:album:${album.key}").assertIsDisplayed()
+        }
+
+    @Test
+    fun systemBackRestoresThePlayerOnlyWhileACurrentSongIsAvailable() =
+        withModel(SystemNavigationModel("login")) { model, songs ->
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            compose.waitUntil(10_000) { model.player.state.value.connected }
+            compose.runOnIdle { model.play(songs) }
+            compose.waitUntil(10_000) { model.player.state.value.id == songs.first().id }
+            compose.onNodeWithTag("mini-player").performClick()
+            val player = compose.onNodeWithTag("full-player")
+            player.assertIsDisplayed()
+            openAssistant(model, ExperiencePage.PLAYER)
+            send(model, "打开账号设置")
+            compose.onNodeWithTag("settings-accounts").assertIsDisplayed()
+            player.assertDoesNotExist()
+            pressSystemBack()
+            player.assertIsDisplayed()
+            assertEquals(songs.first().id, model.player.state.value.id)
+
+            openAssistant(model, ExperiencePage.PLAYER)
+            send(model, "再次打开账号设置")
+            compose.onNodeWithTag("settings-accounts").assertIsDisplayed()
+            compose.runOnIdle { model.player.clear() }
+            compose.waitUntil(10_000) { model.playback.currentSong.value == null }
+            pressSystemBack()
+            compose.onNodeWithTag("settings-accounts").assertDoesNotExist()
+            player.assertDoesNotExist()
+            openAssistant(model, ExperiencePage.LIBRARY)
+            compose.closeAssistant()
+        }
+
+    @Test
+    fun accountsDialogBackStaysInSettingsBeforeReturningToTheSourceSection() =
+        withModel(SystemNavigationModel("login")) { model, _ ->
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}, initialPage = 2) }
+            compose.onNodeWithText("存储与数据").performClick()
+            val storage = compose.onNodeWithTag("settings-storage")
+            storage.assertIsDisplayed()
+            openAssistant(model, ExperiencePage.SETTINGS)
+            send(model, "打开账号设置")
+            val accounts = compose.onNodeWithTag("settings-accounts")
+            accounts.assertIsDisplayed()
+            compose.onNodeWithText("网易云账号").performClick()
+            compose.onNode(isDialog()).assertIsDisplayed()
+
+            pressSystemBack()
+            compose.onNode(isDialog()).assertDoesNotExist()
+            accounts.assertIsDisplayed()
+            pressSystemBack()
+            storage.assertIsDisplayed()
+        }
+
+    private fun pressSystemBack() {
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.waitForIdle()
+    }
 
     @Test
     fun assistantPlaybackCommandsAndFavoritesReachNativeState() =
