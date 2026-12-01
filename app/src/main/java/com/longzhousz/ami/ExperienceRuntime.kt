@@ -214,17 +214,14 @@ internal class ExperienceRuntime(
             return if (staleAssistantPage(origin)) ExperienceChatReceipt("stale_page") else result
         }
         if (name == LOAD_SKILL) return loadSkill(arguments)
-        if (!current(origin)) return ExperienceChatReceipt("stale_page")
-        if (name in layoutToolNames && !assistantPageCurrent(origin)) return ExperienceChatReceipt("stale_page")
+        if (!toolOriginCurrent(name, origin)) return ExperienceChatReceipt("stale_page")
         return when (name) {
             "get_capabilities" -> {
                 capabilities(arguments, origin)
             }
 
             "inspect_page" -> {
-                if (!arguments.hasOnlyExperienceFields("area")) return invalidArguments()
-                val area = arguments.editArea() ?: return invalidArguments()
-                ExperienceChatReceipt("page", pageInfo(origin, area))
+                inspectPage(arguments, origin)
             }
 
             "edit_layout" -> {
@@ -252,6 +249,18 @@ internal class ExperienceRuntime(
                 harness.executeNative(name, arguments, origin) { assistantPageCurrent(origin) }
             }
         }
+    }
+
+    private fun inspectPage(
+        arguments: JSONObject,
+        origin: ExperienceChatContext,
+    ): ExperienceChatReceipt {
+        if (!arguments.hasOnlyExperienceFields("area", "instanceId")) return invalidArguments()
+        val area = arguments.editArea() ?: return invalidArguments()
+        val info = pageInfo(origin, area)
+        if (!arguments.has("instanceId")) return ExperienceChatReceipt("page", info)
+        val id = (arguments.opt("instanceId") as? String)?.takeIf(ExperienceLimits::acceptsId) ?: return invalidArguments()
+        return inspectExperienceInstance(info, id)
     }
 
     private suspend fun executePlaylist(
@@ -397,6 +406,11 @@ internal class ExperienceRuntime(
         }
     }
 
+    private fun toolOriginCurrent(
+        name: String,
+        origin: ExperienceChatContext,
+    ): Boolean = current(origin) && (name !in layoutToolNames || assistantPageCurrent(origin))
+
     private fun current(origin: ExperienceChatContext) = current(origin.pageVisit, origin.accountSession)
 
     private fun assistantPageCurrent(origin: ExperienceChatContext) = origin.pageVisit == pageSession.visit && origin.assistantVisit == assistantVisit
@@ -464,7 +478,11 @@ internal class ExperienceRuntime(
         arguments: JSONObject,
         origin: ExperienceChatContext,
     ): ExperienceChatReceipt {
-        if (arguments.length() != 0) return invalidArguments()
+        if (!arguments.hasOnlyExperienceFields("area", "offset")) return invalidArguments()
+        val area = if (arguments.has("area")) arguments.editArea() ?: return invalidArguments() else null
+        val offset = if (arguments.has("offset")) arguments.integer("offset") ?: return invalidArguments() else 0L
+        if (offset !in 0L..Int.MAX_VALUE.toLong() || (area == null && arguments.has("offset"))) return invalidArguments()
+        val described = catalog.describe(area).catalogWindow(area, offset.toInt()) ?: return invalidArguments()
         val local = model.repository
         val online = model.cloud
         val favorites =
@@ -484,7 +502,7 @@ internal class ExperienceRuntime(
                 .put("neteaseLikesReady", online.direct && online.configured.value && online.likes.value.ready)
                 .put("currentTrack", model.player.state.value.id != null)
                 .put("currentLyricLine", music.lineAtRequest() != null)
-        return ExperienceChatReceipt("catalog", catalog.describe().put("availability", available).put("musicSources", origin.capabilities.musicSources()))
+        return ExperienceChatReceipt("catalog", described.put("availability", available).put("musicSources", origin.capabilities.musicSources()))
     }
 
     private suspend fun edit(

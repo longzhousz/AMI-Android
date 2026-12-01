@@ -249,7 +249,7 @@ internal class ExperienceChatHolder(
         val code =
             try {
                 val origin = visibleContext(host.context())
-                return Turn(input, origin, origin.info.toString())
+                return Turn(input, origin, origin.info.modelPageInfo(MAX_RESULT_CHARS).toString())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: ExperienceChatFailure) {
@@ -771,15 +771,12 @@ internal class ExperienceChatHolder(
                 .put("type", "function")
                 .put("function", JSONObject().put("name", name).put("description", description).put("parameters", parameters))
 
-        fun ExperienceChatReceipt.payload(): String {
-            val message = JSONObject().put("code", code).put("body", body).toString()
-            return if (message.length <= MAX_RESULT_CHARS) message else JSONObject().put("code", code).put("bodyOmitted", true).toString()
-        }
+        fun ExperienceChatReceipt.payload(): String = modelPayload(MAX_RESULT_CHARS)
 
         fun ExperienceChatReceipt.summary(name: String): JSONObject =
             JSONObject().put("tool", name).put("code", code).apply {
                 (body.opt("page") as? String)?.takeIf { it.length <= 128 }?.let { put("page", it) }
-                if (body.opt("area") == "shell") put("area", "shell")
+                (body.opt("area") as? String)?.let { put("area", it) }
                 (body.opt("visit") as? Number)?.let { put("visit", it) }
                 (body.opt("revision") as? Number)?.let { put("revision", it) }
                 (body.opt("instanceId") as? String)?.takeIf { it.length <= 128 }?.let { put("instanceId", it) }
