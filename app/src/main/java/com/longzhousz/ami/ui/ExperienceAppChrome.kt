@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.view.ViewConfiguration
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,6 +18,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -31,6 +36,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
+import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
 
 internal enum class AppNavigationTab(
     val type: String,
@@ -72,10 +78,10 @@ internal fun AppNavigation(
     var lastNavTap by remember { mutableLongStateOf(0L) }
     val selectedPage = page.coerceAtMost(AppNavigationTab.SETTINGS.ordinal)
     val activeIndex = tabs.indexOfFirst { it.ordinal == selectedPage }
-    GlassSurface(shape = RoundedCornerShape(32.dp), prominent = true) {
+    GlassSurface(shape = RoundedCornerShape(32.dp), role = ExperienceSurfaceRole.Group) {
         if (activeIndex >= 0) {
             val indicator by animateDpAsState(8.dp + 60.dp * activeIndex, spring(dampingRatio = .78f, stiffness = 450f), label = "glass-tab")
-            Box(Modifier.offset(x = indicator, y = 4.dp).size(52.dp).liquidGlass(CircleShape))
+            Box(Modifier.offset(x = indicator, y = 4.dp).size(52.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape))
         }
         Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             tabs.forEach { tab ->
@@ -103,7 +109,7 @@ internal fun AppNavigation(
                             }
                         },
                 ) {
-                    Icon(tab.icon, tab.label, tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(tab.icon, tab.label, tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -180,6 +186,15 @@ internal fun assistantClearance(
     }
 }
 
+/** Only currently composed targets are registered, keyed by page and instance across moves. */
+internal class AssistantReturnFocus {
+    val targets = mutableMapOf<String, FocusRequester>()
+    var origin: String? = null
+    var pending by mutableStateOf(false)
+}
+
+internal val LocalAssistantReturnFocus = staticCompositionLocalOf<AssistantReturnFocus?> { null }
+
 @Composable
 internal fun BoxScope.FloatingExperienceEntry(
     assistant: ExperienceComponent,
@@ -196,6 +211,16 @@ internal fun BoxScope.FloatingExperienceEntry(
             bottom = if (anchor.bottom) 12.dp else 0.dp,
         ),
     ) {
-        ExperienceEntry(onOpen, Modifier.onSizeChanged(onSizeChanged), assistant)
+        val entry = remember { FocusRequester() }
+        val focus = LocalAssistantReturnFocus.current
+        if (focus != null && focus.pending && LocalWindowInfo.current.isWindowFocused) {
+            LaunchedEffect(focus, entry) {
+                val target = focus.origin?.let(focus.targets::get)
+                if (target?.requestFocus(FocusDirection.Enter) != true) entry.requestFocus(FocusDirection.Enter)
+                focus.origin = null
+                focus.pending = false
+            }
+        }
+        ExperienceEntry(onOpen, Modifier.onSizeChanged(onSizeChanged).focusRequester(entry).focusProperties { canFocus = true }, assistant)
     }
 }

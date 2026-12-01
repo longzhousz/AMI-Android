@@ -21,6 +21,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
 import com.longzhousz.ami.ui.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -84,7 +85,7 @@ class LiquidGlassTest {
                                 .padding(32.dp)
                                 .fillMaxWidth()
                                 .height(100.dp),
-                            prominent = true,
+                            role = ExperienceSurfaceRole.Group,
                         ) {
                             Text("AMI", Modifier.align(Alignment.Center))
                         }
@@ -129,7 +130,7 @@ class LiquidGlassTest {
                     }
                 }) {
                     Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                        GlassSurface(Modifier.size(260.dp, 120.dp).testTag("optical-panel"), prominent = true) {
+                        GlassSurface(Modifier.size(260.dp, 120.dp).testTag("optical-panel"), role = ExperienceSurfaceRole.Group) {
                             Text("AMI · 液态玻璃", Modifier.align(Alignment.Center))
                         }
                         Spacer(Modifier.height(24.dp))

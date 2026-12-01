@@ -284,6 +284,39 @@ class ExperienceChatHolderTest {
         }
 
     @Test
+    fun accountChangeClearsTheDraftAndRejectsLateInputFromThePreviousSession() =
+        runBlocking {
+            val sessions = MutableStateFlow(81L)
+            val host =
+                object : TestHost() {
+                    override val accountSessions = sessions
+
+                    override fun isAccountCurrent(session: Long) = sessions.value == session
+                }
+            val client = ScriptedClient()
+            val scope = CoroutineScope(coroutineContext + Job(coroutineContext[Job]))
+            try {
+                val holder = ExperienceChatHolder(scope, client, { "fixture-key" }, host)
+                holder.updateDraft(81L, "原账号草稿", 4, 1)
+                assertEquals(ExperienceChatDraft(81L, "原账号草稿", 4, 1), holder.draft.value)
+                sessions.value = 82L
+                withTimeout(5_000) { holder.draft.first { it == null } }
+                holder.updateDraft(82L, "新草稿", 1, 1)
+                holder.updateDraft(81L, "旧输入框迟到的编辑", 0, 0)
+                holder.updateDraft(81L, "", 0, 0)
+                holder.sendDraft(81L)
+                assertEquals(ExperienceChatDraft(82L, "新草稿", 1, 1), holder.draft.value)
+                assertTrue(
+                    holder.state.value.messages
+                        .none { it.kind == ExperienceChatMessageKind.USER },
+                )
+                assertTrue(client.requests.isEmpty())
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
     fun accountChangesRemoveResultsAndDiscardLateCandidateResponses() =
         runBlocking {
             val sessions = MutableStateFlow(81L)

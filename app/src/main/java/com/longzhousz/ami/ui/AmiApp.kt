@@ -46,6 +46,7 @@ import com.longzhousz.ami.core.experience.EXPERIENCE_ASSISTANT
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
 import com.longzhousz.ami.core.experience.showsAlbumDetail
 import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.core.showLocalFavorites
@@ -87,7 +88,6 @@ fun AmiApp(
     val neteaseVisible = layout.showsSource("netease")
     var assistantRequested by rememberSaveable { mutableStateOf(false) }
     val assistantOpen = assistantEnabled && assistantRequested
-    val assistantReading = rememberAssistantReadingState(model.experienceChat.sessionId)
     var settingsVisit by rememberSaveable(stateSaver = SettingsVisit.Saver) { mutableStateOf<SettingsVisit?>(null) }
     val settingsShortcut = settingsVisit?.section
     var settingsRecoveryOpen by rememberSaveable { mutableStateOf(false) }
@@ -107,7 +107,9 @@ fun AmiApp(
         navigationBarImmersive = (immersiveFavorites && darkTheme) || (fullPlayer && playerOverNavigationBar),
     ) {
         val focus = LocalFocusManager.current
+        val assistantFocus = remember { AssistantReturnFocus() }
         val onlineLikes by model.cloud.likes.collectAsStateWithLifecycle()
+        val assistantReading = rememberAssistantReadingState("${model.experienceChat.sessionId}:${onlineLikes.session}")
         val albumOrder by model.online.albumOrder.collectAsStateWithLifecycle()
         val playback by model.player.state.collectAsStateWithLifecycle()
         val selection by model.playerSelection.collectAsStateWithLifecycle()
@@ -301,13 +303,16 @@ fun AmiApp(
             if (!assistantEnabled) return null
             return { component ->
                 if (model.experienceRuntime.selectComponent(page, component)) {
+                    assistantFocus.pending = false
                     focus.clearFocus()
                     assistantRequested = true
                 }
             }
         }
 
-        fun closeAssistant() {
+        fun closeAssistant(restoreFocus: Boolean = false) {
+            assistantFocus.pending = restoreFocus
+            if (!restoreFocus) assistantFocus.origin = null
             model.experienceRuntime.clearSelection()
             model.experienceRuntime.setAssistantVisible(false)
             assistantRequested = false
@@ -415,7 +420,7 @@ fun AmiApp(
             model,
             assistantOpen,
             onImport,
-            onCloseAssistant = ::closeAssistant,
+            onCloseAssistant = { closeAssistant() },
             onOpenAccounts = openAccounts,
             onUpdate = {
                 openSettingsVisit(SettingsSection.HOME)
@@ -423,6 +428,8 @@ fun AmiApp(
             },
         )
         val openAssistant = {
+            assistantFocus.origin = null
+            assistantFocus.pending = false
             if (settingsRecoveryOpen && settingsShortcut == null) {
                 settingsRecoveryOpen = false
                 settingsVisit = null
@@ -433,7 +440,11 @@ fun AmiApp(
         }
         val statsVisible = settingsLayout.hasControl("settings_content") && settingsLayout.hasControl("settings_listening")
         val activeDestination = AppDestination(page, selectedAlbum?.key?.takeUnless { localAlbumInline })
-        CompositionLocalProvider(LocalGlassBackdrop provides contentBackdrop, LocalAssistantClearance provides clearance) {
+        CompositionLocalProvider(
+            LocalGlassBackdrop provides contentBackdrop,
+            LocalAssistantClearance provides clearance,
+            LocalAssistantReturnFocus provides assistantFocus,
+        ) {
             Box(Modifier.fillMaxSize()) {
                 GlassBackdropHost(contentBackdrop.capture(Modifier.fillMaxSize()), background = {
                     MaterialTheme(colorScheme = floatingColors) { GlassCanvas() }
@@ -843,11 +854,12 @@ fun AmiApp(
                                 ExperienceAssistantPanel(
                                     model,
                                     assistantReading,
+                                    onlineLikes.session,
                                     onOpenSettings = {
                                         closeAssistant()
                                         openSettingsVisit(SettingsSection.ASSISTANT)
                                     },
-                                    onDismiss = ::closeAssistant,
+                                    onDismiss = { closeAssistant(restoreFocus = true) },
                                 )
                             }
                         }
@@ -959,7 +971,7 @@ private fun defaultExperienceComponents(
             .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onOpen),
         shape = RoundedCornerShape(20.dp),
-        prominent = true,
+        role = ExperienceSurfaceRole.Group,
     ) {
         Column {
             Row(Modifier.padding(start = 9.dp, top = 7.dp, bottom = 7.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically) {

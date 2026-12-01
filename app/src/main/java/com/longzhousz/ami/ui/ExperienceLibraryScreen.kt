@@ -308,7 +308,7 @@ private fun LazyGridScope.experienceShelfHeading(
 ) {
     item(key = instance, span = { GridItemSpan(maxLineSpan) }) {
         Box(
-            Modifier.testTag(instance).selectExperienceComponent(R.string.experience_library_select_component, onSelect).semantics { heading() },
+            Modifier.testTag(instance).selectExperienceComponent(R.string.experience_library_select_component, onSelect, instance).semantics { heading() },
             contentAlignment = Alignment.CenterStart,
         ) {
             Text(stringResource(label), style = MaterialTheme.typography.titleMedium)
@@ -344,7 +344,7 @@ private fun LazyGridScope.experienceLibraryItem(
             ExperienceActionButton(
                 component,
                 { onAction(component) },
-                target.fillMaxWidth().selectExperienceComponent(R.string.experience_library_select_component, onSelect),
+                target.fillMaxWidth().selectExperienceComponent(R.string.experience_library_select_component, onSelect, instance, hasControlFocus = true),
                 enabled = active,
             )
         } else {

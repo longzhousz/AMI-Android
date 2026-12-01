@@ -32,6 +32,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.longzhousz.ami.core.*
+import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
 import com.longzhousz.ami.data.ListeningStatsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -92,34 +93,33 @@ fun ListeningStatsScreen(
     CompositionLocalProvider(SeenCharts provides seen) {
         Column(Modifier.fillMaxSize().testTag("listening-screen")) {
             ListeningToolbar(onBack) { dialog = it }
-            Row(
-                Modifier
-                    .padding(horizontal = 24.dp)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .liquidGlass(RoundedCornerShape(24.dp)),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            GlassSurface(
+                Modifier.padding(horizontal = 24.dp).fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                role = ExperienceSurfaceRole.Group,
             ) {
-                ListeningScale.entries.forEach { value ->
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .padding(4.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(if (value == scale) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                            .selectable(value == scale, role = Role.Tab, onClick = {
-                                scaleName = value.name
-                                onScaleChanged(value)
-                            })
-                            .padding(vertical = 10.dp)
-                            .testTag("listening-${value.name}"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            value.label,
-                            color = if (value == scale) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = if (value == scale) FontWeight.Bold else FontWeight.Normal,
-                        )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ListeningScale.entries.forEach { value ->
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .padding(4.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(if (value == scale) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                                .selectable(value == scale, role = Role.Tab, onClick = {
+                                    scaleName = value.name
+                                    onScaleChanged(value)
+                                })
+                                .padding(vertical = 10.dp)
+                                .testTag("listening-${value.name}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                value.label,
+                                color = if (value == scale) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (value == scale) FontWeight.Bold else FontWeight.Normal,
+                            )
+                        }
                     }
                 }
             }
@@ -219,25 +219,27 @@ private fun ListeningDatePicker(
                     override fun isSelectableDate(utcTimeMillis: Long): Boolean = Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneOffset.UTC).toLocalDate() in first..today
                 },
         )
-    DatePickerDialog(
-        onDismiss,
-        modifier = Modifier.liquidGlass(RoundedCornerShape(28.dp), prominent = true),
-        colors = DatePickerDefaults.colors(containerColor = Color.Transparent),
-        confirmButton = {
-            TextButton({
-                picker.selectedDateMillis?.let { onDate(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
-                onDismiss()
-            }, enabled = picker.selectedDateMillis != null) { Text("查看") }
-        },
-        dismissButton = { TextButton(onDismiss) { Text("取消") } },
-    ) {
-        DatePicker(
-            picker,
-            title = { Text("选择日期", Modifier.padding(24.dp)) },
-            headline = null,
-            showModeToggle = false,
+    WindowGlassPanel(RoundedCornerShape(28.dp)) { panel ->
+        DatePickerDialog(
+            onDismiss,
+            modifier = panel,
             colors = DatePickerDefaults.colors(containerColor = Color.Transparent),
-        )
+            confirmButton = {
+                TextButton({
+                    picker.selectedDateMillis?.let { onDate(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
+                    onDismiss()
+                }, enabled = picker.selectedDateMillis != null) { Text("查看") }
+            },
+            dismissButton = { TextButton(onDismiss) { Text("取消") } },
+        ) {
+            DatePicker(
+                picker,
+                title = { Text("选择日期", Modifier.padding(24.dp)) },
+                headline = null,
+                showModeToggle = false,
+                colors = DatePickerDefaults.colors(containerColor = Color.Transparent),
+            )
+        }
     }
 }
 
@@ -441,7 +443,7 @@ private fun ListeningReportList(
 }
 
 @Composable private fun ListeningOverview(report: ListeningReport) {
-    GlassSurface(shape = RoundedCornerShape(28.dp), prominent = true, modifier = Modifier.fillMaxWidth().testTag("listening-overview")) {
+    GlassSurface(shape = RoundedCornerShape(28.dp), role = ExperienceSurfaceRole.Group, modifier = Modifier.fillMaxWidth().testTag("listening-overview")) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(
                 "${when (report.period.scale) {

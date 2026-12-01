@@ -37,6 +37,13 @@ internal data class ExperienceChatState(
     val confirmationLabel: String? = null,
 )
 
+internal data class ExperienceChatDraft(
+    val accountSession: Long,
+    val text: String,
+    val selectionStart: Int,
+    val selectionEnd: Int,
+)
+
 internal data class ExperienceChatMessage(
     val kind: ExperienceChatMessageKind,
     val text: String,
@@ -120,6 +127,8 @@ internal class ExperienceChatHolder(
 ) {
     private val _state = MutableStateFlow(ExperienceChatState())
     val state: StateFlow<ExperienceChatState> = _state.asStateFlow()
+    private val _draft = MutableStateFlow<ExperienceChatDraft?>(null)
+    val draft = _draft.asStateFlow()
     val sessionId: String = UUID.randomUUID().toString()
 
     private var nextMessageId = 0L
@@ -131,6 +140,7 @@ internal class ExperienceChatHolder(
     init {
         scope.launch {
             host.accountSessions.collect { session ->
+                _draft.update { it?.takeIf { draft -> host.isAccountCurrent(draft.accountSession) } }
                 if (confirmation?.first?.let { it != session } == true) finishConfirmation(false)
                 val accountChanged = identify(ExperienceChatMessage(ExperienceChatMessageKind.STATUS, "", ONLINE_STALE_ACCOUNT))
                 _state.update { current ->
@@ -146,6 +156,24 @@ internal class ExperienceChatHolder(
     }
 
     @MainThread
+    fun updateDraft(
+        accountSession: Long,
+        text: String,
+        selectionStart: Int,
+        selectionEnd: Int,
+    ) {
+        if (!host.isAccountCurrent(accountSession) || text.length > 1200) return
+        _draft.value =
+            if (text.isEmpty()) null else ExperienceChatDraft(accountSession, text, selectionStart.coerceIn(0, text.length), selectionEnd.coerceIn(0, text.length))
+    }
+
+    @MainThread
+    fun sendDraft(accountSession: Long) {
+        val input = _draft.value ?: return
+        if (input.accountSession == accountSession && host.isAccountCurrent(accountSession)) send(input.text)
+    }
+
+    @MainThread
     fun send(text: String) {
         if (_state.value.running || confirmation != null || !scope.isActive) return
         val input = text.trim()
@@ -156,6 +184,7 @@ internal class ExperienceChatHolder(
             return
         }
         val turn = captureTurn(input) ?: return
+        _draft.update { it?.takeUnless { draft -> draft.accountSession == turn.origin.accountSession && draft.text == text } }
         if (historyAccount != turn.origin.accountSession) {
             history.clear()
             historyAccount = turn.origin.accountSession

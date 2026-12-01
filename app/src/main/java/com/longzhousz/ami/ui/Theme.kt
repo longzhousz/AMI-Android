@@ -30,7 +30,7 @@ private val Light =
         surfaceContainerLow = Color.White,
         surfaceContainerHigh = Color(0xFFE6EAF4),
         onSurface = Color(0xFF1B2234),
-        onSurfaceVariant = Color(0xFF727B90),
+        onSurfaceVariant = Color(0xFF60697C),
         outlineVariant = Color(0xFFE0E5F0),
     )
 private val DarkBackground = Color(0xFF0A0E1C)
