@@ -15,6 +15,12 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
+/** A null payload marks old storage. Empty bytes explicitly clear online metadata. */
+internal data class StoredPlayback(
+    val snapshot: PlaybackSnapshot,
+    val onlinePayload: ByteArray? = null,
+)
+
 /** One writer per app process; position updates never rewrite the stored queue or settings. */
 class PlaybackStore(
     private val db: LibraryDatabase,
@@ -75,28 +81,34 @@ class PlaybackStore(
                     loaded = true
                 }
                 if (updates.value == null) {
-                    val previous =
-                        saved ?: run {
-                            val queue =
-                                runCatching {
-                                    val text = legacy.getString("queue", "[]")!!
-                                    require(text.length <= 8_000_000)
-                                    JSONArray(text).let { a ->
-                                        require(a.length() <= 100_000)
-                                        (0 until a.length()).map { a.getString(it) }
-                                    }
-                                }.getOrDefault(emptyList())
-                            PlaybackSnapshot(
-                                queue,
-                                legacy.getInt("queueIndex", 0),
-                                legacy.getLong("position", 0),
-                                legacy.getInt("repeat", 2),
-                                legacy.getBoolean("shuffle", false),
-                            )
-                        }
+                    val previous = saved ?: legacySnapshot()
                     updates.compareAndSet(null, previous)
                 }
                 updates.value!!
             }
         }
+
+    internal suspend fun loadCheckpoint(): StoredPlayback =
+        withContext(Dispatchers.IO) {
+            lock.withLock { db.playbackCheckpoint() ?: StoredPlayback(legacySnapshot(), db.playbackOnlinePayload()) }
+        }
+
+    private fun legacySnapshot(): PlaybackSnapshot {
+        val queue =
+            runCatching {
+                val text = legacy.getString("queue", "[]")!!
+                require(text.length <= 8_000_000)
+                JSONArray(text).let { array ->
+                    require(array.length() <= 100_000)
+                    (0 until array.length()).map { array.getString(it) }
+                }
+            }.getOrDefault(emptyList())
+        return PlaybackSnapshot(
+            queue,
+            legacy.getInt("queueIndex", 0),
+            legacy.getLong("position", 0),
+            legacy.getInt("repeat", 2),
+            legacy.getBoolean("shuffle", false),
+        )
+    }
 }

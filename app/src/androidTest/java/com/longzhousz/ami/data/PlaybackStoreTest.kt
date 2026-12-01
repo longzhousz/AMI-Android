@@ -103,6 +103,55 @@ class PlaybackStoreTest {
             }
         }
 
+    @Test fun versionSevenReadPreservesTheCheckpointAndLeavesTheOldMetadataEligible() =
+        scenario { db, prefs, store ->
+            val name = java.io.File(db.readableDatabase.path).name
+            db.close()
+            val expected = PlaybackSnapshot(listOf("a", "netease:1", "a"), 2, 1200, 1, true)
+            legacyLibrary(context, name, 7) { old ->
+                createListeningTables(old)
+                createBackupLinks(old)
+                createLocalPlaylistTables(old)
+                expected.queue.forEachIndexed { index, id ->
+                    old.execSQL("INSERT INTO playback_queue VALUES (?,?)", arrayOf(index, id))
+                }
+                old.execSQL("INSERT INTO playback_checkpoint VALUES (1,2,1200,1,1)")
+            }
+            prefs.edit().putString("queue", "[\"old-preference\"]").commit()
+
+            val loaded = store.loadCheckpoint()
+            assertEquals(expected, loaded.snapshot)
+            assertNull(loaded.onlinePayload)
+            assertTrue(prefs.contains("queue"))
+            assertEquals(8, db.readableDatabase.version)
+        }
+
+    @Test fun coldReadAcceptsPayloadAtTheByteLimitAndBoundsMalformedStorage() =
+        scenario { db, _, _ ->
+            val checkpoint = PlaybackSnapshot(listOf("netease:1"), 0, 1200, 1, true)
+            db.savePlayback(checkpoint, queueChanged = true)
+            val payload = ByteArray(ONLINE_QUEUE_BYTE_LIMIT) { (it % 173).toByte() }
+            db.writableDatabase.execSQL("INSERT INTO playback_online_queue VALUES (1,?)", arrayOf(payload))
+
+            assertArrayEquals(payload, db.playbackCheckpoint()!!.onlinePayload)
+
+            // Simulate an invalid stored row that bypassed the table check.
+            db.transaction {
+                db.writableDatabase.execSQL("PRAGMA ignore_check_constraints=ON")
+                try {
+                    db.writableDatabase.execSQL(
+                        "UPDATE playback_online_queue SET payload=zeroblob(?) WHERE singleton=1",
+                        arrayOf(ONLINE_QUEUE_BYTE_LIMIT + 1),
+                    )
+                } finally {
+                    db.writableDatabase.execSQL("PRAGMA ignore_check_constraints=OFF")
+                }
+            }
+            val loaded = db.playbackCheckpoint()!!
+            assertEquals(checkpoint, loaded.snapshot)
+            assertArrayEquals(byteArrayOf(), loaded.onlinePayload)
+        }
+
     @Test fun versionTwoUpgradePreservesSongsFavoritesAndTranslations() =
         scenario { db, _, _ ->
             val path = db.readableDatabase.path
@@ -119,7 +168,7 @@ class PlaybackStoreTest {
             assertEquals("[\"保留译文\"]", db.translation("translation"))
             assertTrue(db.scanRecords().isEmpty())
             assertNull(db.playbackSnapshot())
-            assertEquals(7, db.readableDatabase.version)
+            assertEquals(8, db.readableDatabase.version)
             assertEquals(path, db.readableDatabase.path)
         }
 }
