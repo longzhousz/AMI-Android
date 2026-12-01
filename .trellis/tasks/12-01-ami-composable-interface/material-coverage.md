@@ -1,6 +1,6 @@
 # 三批应用表面的材质核查
 
-规划基线为 `90427fa`（`0.5.11-test / 69`）。集成分支 `codex/ami-composable-integration` 使用 `0.5.12-test / 70`，包含布局分支至 `76c43cb` 的改动。下表记录源码中绘制角色和业务归属。设备上的前后截图、真实绘制对比度与帧时序待协调窗口采样。
+规划基线为 `90427fa`（`0.5.11-test / 69`）。本表记录绘制角色、业务归属和静态检查阶段的结论。`0.5.12-test / 70` 的最终布局已合入至 `b2ee4d2`，构建结果、像素读数和前后图见[集成验收](verification-integration.md)。
 
 | 批次与入口 | 表面绘制与动作归属 | 验收重点 |
 | --- | --- | --- |
@@ -74,6 +74,6 @@ adb -s "$AMI_TEST_SERIAL" install -r app/build/outputs/apk/androidTest/debug/app
 adb -s "$AMI_TEST_SERIAL" shell am instrument -w -e class "$classes" com.longzhousz.ami.test/com.longzhousz.ami.RecoverySeedInstrumentation
 ```
 
-本次集成已用 JDK 21、Kotlin 2.2.21 和 JUnit 4.13.2 独立编译 `core/experience` 的 12 个生产文件，并运行该包全部 24 项测试。其中组样式 2 项、布局 12 项、表面插槽 2 项、布局树 8 项。相对规划基线变更的 61 个 Kotlin 文件通过独立 ktlint 1.8.0，44 个生产 Kotlin 文件通过独立 detekt 1.23.8（仓库配置及基线）。3 个变更 XML、28 个文档相对链接及 Git 空白检查通过。完整工程编译、其余 JVM 用例和上述仪器用例交由协调窗口串行执行。
+本次集成已用 JDK 21、Kotlin 2.2.21 和 JUnit 4.13.2 独立编译 `core/experience` 的 12 个生产文件，并运行该包全部 24 项测试。其中组样式 2 项、布局 12 项、表面插槽 2 项、布局树 8 项。相对规划基线变更的 61 个 Kotlin 文件通过独立 ktlint 1.8.0，44 个生产 Kotlin 文件通过独立 detekt 1.23.8（仓库配置及基线）。3 个变更 XML、28 个文档相对链接及 Git 空白检查通过。其后完整工程编译、JVM 和仪器结果以[最终集成记录](verification-integration.md)为准。
 
-模拟器仍需采集播放器、曲库和助手的基线与候选图；覆盖横屏 200% 字号与键盘、关闭系统动画时的收起及恢复。授权真机另测完整 TalkBack 操作、预测返回及相同刷新率下的帧数、超时帧占比、P95 和轮次波动。
+模拟器矩阵包括播放器、曲库和助手的基线与候选图，横屏 200% 字号与键盘，以及关闭动画后的收起与恢复。真机矩阵还包括完整 TalkBack 操作、预测返回及相同刷新率下的帧数、超时帧占比、P95 和轮次波动。
