@@ -2,6 +2,7 @@ package com.longzhousz.ami.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -12,15 +13,40 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.longzhousz.ami.R
 import com.longzhousz.ami.core.CloudTrack
+import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.experience.ExperienceComponent
 
 /** A single orderly mosaic, fading into the page. Only the already-loaded prefix is requested. */
-@Composable internal fun FavoritesHero(tracks: List<CloudTrack>) {
+@Composable internal fun FavoritesHero(
+    tracks: List<CloudTrack>,
+    showHeading: Boolean = true,
+) {
+    FavoritesArtwork(tracks.map { FavoriteCover(it.id.toString(), it.cover, it.title) }, showHeading)
+}
+
+@Composable internal fun LocalFavoriteArtwork(songs: List<Song>) {
+    FavoritesArtwork(songs.take(30).map { FavoriteCover(it.id, it.cover, it.title) }, false)
+}
+
+private data class FavoriteCover(
+    val id: String,
+    val cover: String?,
+    val title: String,
+)
+
+@Composable
+private fun FavoritesArtwork(
+    tracks: List<FavoriteCover>,
+    showHeading: Boolean,
+) {
     val base = MaterialTheme.colorScheme.background
     val dark = MaterialTheme.colorScheme.isDark
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("favorites-hero")) {
@@ -63,14 +89,32 @@ import com.longzhousz.ami.core.CloudTrack
                     ),
                 )
             }
-            Text(
-                "我喜欢",
-                Modifier.align(Alignment.BottomStart).padding(start = 24.dp, bottom = 26.dp),
-                fontSize = 32.sp,
-                lineHeight = 40.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (dark) Color.White else MaterialTheme.colorScheme.onBackground,
-            )
+            if (showHeading) {
+                Text(
+                    "我喜欢",
+                    Modifier.align(Alignment.BottomStart).padding(start = 24.dp, bottom = 26.dp),
+                    fontSize = 32.sp,
+                    lineHeight = 40.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (dark) Color.White else MaterialTheme.colorScheme.onBackground,
+                )
+            }
+        }
+    }
+}
+
+internal fun LazyListScope.favoriteSlots(
+    slots: List<ExperienceComponent>,
+    heading: String,
+    artwork: @Composable () -> Unit,
+    tracks: LazyListScope.() -> Unit,
+) {
+    slots.forEach { slot ->
+        when (slot.type) {
+            "favorite_artwork" -> item(key = "favorite-slot:${slot.id}") { artwork() }
+            "favorite_heading" -> item(key = "favorite-slot:${slot.id}") { Text(heading, Modifier.padding(24.dp), style = MaterialTheme.typography.headlineMedium) }
+            "favorite_songs" -> tracks()
+            else -> item(key = "favorite-slot:${slot.id}") { Text(stringResource(R.string.experience_library_component_unavailable)) }
         }
     }
 }

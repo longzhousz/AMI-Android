@@ -6,18 +6,35 @@ internal data class ExperiencePageDefaults(
     val lyricsVisible: Boolean = false,
     val favoriteSource: String? = null,
 ) {
-    fun stock(page: ExperiencePage, layout: ExperienceLayout): List<ExperienceComponent> =
+    fun stock(
+        page: ExperiencePage,
+        layout: ExperienceLayout,
+    ): List<ExperienceComponent> =
         when (page) {
-            ExperiencePage.LIBRARY -> listOf(
-                if (localAlbumShelf) {
-                    ExperienceComponent("albums", "album_shelf", mapOf("source" to "local", "cover" to "compact"))
-                } else {
-                    ExperienceComponent("library", "native_library")
-                },
-            )
-            ExperiencePage.PLAYER -> defaultPlayerExperienceComponents(lyricsVisible)
-            ExperiencePage.ASSISTANT -> assistantLayoutDefaults
-            ExperiencePage.SHELL -> layout.shell
-            else -> layout.stockSurfaceComponents(page)
+            ExperiencePage.LIBRARY -> {
+                listOf(
+                    if (localAlbumShelf) {
+                        ExperienceComponent("albums", "album_shelf", mapOf("source" to "local", "cover" to "compact"))
+                    } else {
+                        ExperienceComponent("library", "native_library")
+                    },
+                )
+            }
+
+            ExperiencePage.PLAYER -> {
+                defaultPlayerExperienceComponents(lyricsVisible)
+            }
+
+            ExperiencePage.ASSISTANT -> {
+                assistantLayoutDefaults
+            }
+
+            ExperiencePage.SHELL -> {
+                layout.shell
+            }
+
+            else -> {
+                layout.stockSurfaceComponents(page)
+            }
         }
 }

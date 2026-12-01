@@ -11,7 +11,6 @@ internal class ExperiencePageProjection(
     stock: List<ExperienceComponent>,
     private val stockOnly: Boolean,
     private val favoriteSource: String? = null,
-    private val favoriteSource: String? = null,
 ) {
     private val custom = layout.pages[page]?.takeUnless { stockOnly }
     private val customPlayer = if (page == ExperiencePage.PLAYER && !stockOnly) catalog.projectCustomPlayer(layout) else null

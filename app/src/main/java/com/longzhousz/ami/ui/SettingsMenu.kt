@@ -23,6 +23,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.ExperienceLayout
+import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.surfaceSlots
 
 internal enum class SettingsSection(
     @StringRes val title: Int,
@@ -93,6 +95,10 @@ internal fun SettingsHome(
             SettingsGroup {
                 group.forEach { type ->
                     when (type) {
+                        "unavailable" -> {
+                            Text(stringResource(R.string.experience_library_component_unavailable), Modifier.padding(16.dp))
+                        }
+
                         "settings_account" -> {
                             SettingRow(Icons.Rounded.PersonOutline, stringResource(R.string.settings_account_section), { onSection(SettingsSection.ACCOUNTS) })
                         }
@@ -149,11 +155,14 @@ private val SettingsHomeGroups =
     )
 
 private fun ExperienceLayout.settingsHomeGroups(showAccounts: Boolean): List<List<String>> {
-    val entries = shell.map { it.type }.toMutableList()
-    entries.add(entries.indexOf("settings_account") + 1, ASSISTANT_SETTINGS)
+    val entries = surfaceSlots(ExperiencePage.SETTINGS).map { it.type.replaceFirst("section_", "settings_") }
     val groups = mutableListOf<MutableList<String>>()
     for (type in entries) {
-        val group = SettingsHomeGroups[type] ?: continue
+        val group = SettingsHomeGroups[type]
+        if (group == null) {
+            groups.add(mutableListOf("unavailable"))
+            continue
+        }
         if (type == "settings_account" && !showAccounts) continue
         if (type == "settings_local" && !showsSource("local")) continue
         val previous = groups.lastOrNull()

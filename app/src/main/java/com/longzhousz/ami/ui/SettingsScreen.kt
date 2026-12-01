@@ -66,6 +66,7 @@ internal fun SettingsScreen(
     initialSection: SettingsSection = SettingsSection.HOME,
     initialSectionRevision: Int = 0,
     onExitAccountsShortcut: (() -> Unit)? = null,
+    onManageExperience: () -> Unit = {},
 ) {
     val repo = model.repository
     val songs by repo.songs.collectAsStateWithLifecycle()
@@ -141,6 +142,11 @@ internal fun SettingsScreen(
             when (current) {
                 SettingsSection.HOME -> {
                     if (showHome) {
+                        item {
+                            SettingsGroup {
+                                SettingRow(Icons.Rounded.EditNote, stringResource(R.string.experience_manage), onManageExperience)
+                            }
+                        }
                         item {
                             SettingsHome(
                                 showAccounts,

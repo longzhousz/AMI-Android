@@ -54,15 +54,19 @@ internal val surfaceComponentTypes =
         }
     } + ExperienceCatalog.ComponentType("shelf_filter", "按专辑名或艺人筛选本页所有专辑架。", setOf(ExperiencePage.LIBRARY))
 
-private val stockSlots = slotNames.mapValues { (_, slots) ->
-    slots.keys.filterNot { it == "search_count" }.map { type ->
-        if (type == "favorite_artwork") ExperienceComponent(type, type, mapOf("scope" to "netease")) else ExperienceComponent(type, type)
+private val stockSlots =
+    slotNames.mapValues { (_, slots) ->
+        slots.keys.filterNot { it == "search_count" }.map { type ->
+            if (type == "favorite_artwork") ExperienceComponent(type, type, mapOf("scope" to "netease")) else ExperienceComponent(type, type)
+        }
     }
-}
 
 internal fun defaultSurfaceComponents(page: ExperiencePage): List<ExperienceComponent> = stockSlots[page].orEmpty()
 
-internal fun showsFavoriteSlot(component: ExperienceComponent, source: String?): Boolean {
+internal fun showsFavoriteSlot(
+    component: ExperienceComponent,
+    source: String?,
+): Boolean {
     if (component.type != "favorite_artwork" || source == null) return true
     val scope = component.properties["scope"] ?: "netease"
     return scope == "all" || scope == source
@@ -80,7 +84,7 @@ internal fun ExperienceLayout.showsSurfaceSlot(
         "favorite_heading", "favorite_songs" -> hasControl("favorites_content")
         "section_local" -> showsSource("local") && hasControl("settings_local")
         "section_assistant" -> hasControl("settings_content")
-        else -> page != ExperiencePage.SETTINGS || !component.type.startsWith("section_") || hasControl("settings_" + component.type.removePrefix("section_"))
+        else -> page != ExperiencePage.SETTINGS || component.type !in slotNames[page].orEmpty() || hasControl("settings_" + component.type.removePrefix("section_"))
     }
 
 internal fun ExperienceLayout.stockSurfaceComponents(page: ExperiencePage): List<ExperienceComponent> {
@@ -92,8 +96,27 @@ internal fun ExperienceLayout.stockSurfaceComponents(page: ExperiencePage): List
     return entries
 }
 
-internal fun ExperienceLayout.surfaceSlots(page: ExperiencePage, favoriteSource: String? = null): List<ExperienceComponent> =
-    (pages[page] ?: stockSurfaceComponents(page)).filter { showsSurfaceSlot(page, it) && showsFavoriteSlot(it, favoriteSource) }
+private val nativeCatalog by lazy { ExperienceCatalog() }
 
-internal fun ExperienceLayout.showsSlot(page: ExperiencePage, type: String, favoriteSource: String? = null): Boolean =
-    (pages[page] ?: stockSurfaceComponents(page)).any { it.type == type && showsSurfaceSlot(page, it) && showsFavoriteSlot(it, favoriteSource) }
+internal fun ExperienceLayout.surfaceSlots(
+    page: ExperiencePage,
+    favoriteSource: String? = null,
+): List<ExperienceComponent> {
+    if (favoriteSource != null && !showsSource(favoriteSource)) return emptyList()
+    val saved = pages[page] ?: return stockSurfaceComponents(page).filter { showsSurfaceSlot(page, it) && showsFavoriteSlot(it, favoriteSource) }
+    return saved.mapNotNull { component ->
+        when {
+            !nativeCatalog.isRenderable(page, component) -> component.copy(type = "unavailable")
+            showsSurfaceSlot(page, component) && showsFavoriteSlot(component, favoriteSource) -> component
+            else -> null
+        }
+    }
+}
+
+internal fun ExperienceLayout.showsSlot(
+    page: ExperiencePage,
+    type: String,
+    favoriteSource: String? = null,
+): Boolean = surfaceSlots(page, favoriteSource).any { it.type == type }
+
+internal fun ExperienceLayout.searchSlots(active: Boolean = true): List<ExperienceComponent>? = if (active && ExperiencePage.SEARCH in pages) surfaceSlots(ExperiencePage.SEARCH) else null

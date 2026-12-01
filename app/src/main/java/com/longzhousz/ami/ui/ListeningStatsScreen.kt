@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,7 +32,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.longzhousz.ami.R
 import com.longzhousz.ami.core.*
+import com.longzhousz.ami.core.experience.ExperienceLayout
+import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.surfaceSlots
 import com.longzhousz.ami.data.ListeningStatsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -42,11 +47,12 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ListeningStatsScreen(
+internal fun ListeningStatsScreen(
     store: ListeningStatsStore,
     onBack: () -> Unit,
     initialScale: ListeningScale = ListeningScale.MONTH,
     onScaleChanged: (ListeningScale) -> Unit = {},
+    layout: ExperienceLayout = ExperienceLayout(),
 ) {
     var scaleName by rememberSaveable { mutableStateOf(initialScale.name) }
     var anchor by rememberSaveable { mutableLongStateOf(LocalDate.now().toEpochDay()) }
@@ -124,7 +130,7 @@ fun ListeningStatsScreen(
                 }
             }
             ListeningPeriodToolbar(period, report?.firstDay, today, ::movePeriod) { dates = true }
-            ListeningReportList(visible, scale, list, loading, error, { refresh++ }, { title, summary -> detail = title to summary }, Modifier.weight(1f))
+            ListeningReportList(visible, scale, list, loading, error, { refresh++ }, { title, summary -> detail = title to summary }, Modifier.weight(1f), layout)
         }
     }
     if (dates) {
@@ -286,7 +292,9 @@ private fun ListeningReportList(
     onRefresh: () -> Unit,
     onDetail: (String, String) -> Unit,
     modifier: Modifier,
+    layout: ExperienceLayout,
 ) {
+    val slots = layout.surfaceSlots(ExperiencePage.LISTENING)
     PullToRefreshBox(loading && visible != null, onRefresh, modifier) {
         LazyColumn(
             state = list,
@@ -307,8 +315,8 @@ private fun ListeningReportList(
                     GlassSurface(Modifier.fillMaxWidth().height(230.dp), shape = RoundedCornerShape(28.dp)) {}
                 }
             } else {
-                item(key = "overview") { ListeningOverview(visible) }
                 if (visible.totalMillis == 0L) {
+                    if (slots.any { it.type == "report_overview" }) item(key = "overview") { ListeningOverview(visible) }
                     item {
                         Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Icon(Icons.Rounded.GraphicEq, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
@@ -317,104 +325,9 @@ private fun ListeningReportList(
                         }
                     }
                 } else {
-                    item(key = "trend") {
-                        ReportCard("01", "音乐的起伏", "${if (scale == ListeningScale.YEAR) "每个月" else "每一天"}，留给音乐的时间", visible, "trend") { progress ->
-                            val bars =
-                                remember(visible) {
-                                    if (scale == ListeningScale.YEAR) {
-                                        visible.days.groupBy { it.date.monthValue }.map { (month, days) ->
-                                            ListeningBar("${month}月", days.sumOf { it.millis }, days.any { it.recorded })
-                                        }
-                                    } else {
-                                        visible.days.map {
-                                            ListeningBar(
-                                                if (scale ==
-                                                    ListeningScale.WEEK
-                                                ) {
-                                                    listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")[it.date.dayOfWeek.value - 1]
-                                                } else {
-                                                    "${it.date.dayOfMonth}日"
-                                                },
-                                                it.millis,
-                                                it.recorded,
-                                            )
-                                        }
-                                    }
-                                }
-                            ListeningBars(bars, progress)
-                        }
+                    slots.forEach { slot ->
+                        item(key = "report-slot:${slot.id}") { ReportSlot(slot.type, visible, scale, onDetail) }
                     }
-                    item(key = "calendar") { ReportCard("02", "听过的日子", "颜色越深，音乐停留得越久", visible, "calendar") { ListeningCalendar(visible, it) } }
-                    item(key = "songs") {
-                        ReportCard("03", "反复相伴的歌", "累计听得最久的十首", visible, "songs") { progress ->
-                            visible.topSongs.forEachIndexed { index, row ->
-                                ListeningSongRank(row, index, visible.totalMillis, visible.topSongs.first().millis, progress) {
-                                    onDetail(row.title, "${row.subtitle}\n${listeningTimeLabel(row.millis)} · 本期 ${shareLabel(row.millis, visible.totalMillis)}")
-                                }
-                            }
-                        }
-                    }
-                    item(key = "artists") {
-                        ReportCard("04", "耳朵偏爱的声音", "歌手的聆听时长占比", visible, "artists") { progress ->
-                            ArtistDistribution(visible, progress)
-                        }
-                    }
-                    item(key = "albums") {
-                        ReportCard("05", "常驻的唱片", "陪伴时间最长的六张专辑", visible, "albums") { progress ->
-                            visible.albums.chunked(2).forEach { rows ->
-                                Row(Modifier.fillMaxWidth().padding(bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                    rows.forEach { row ->
-                                        Column(
-                                            Modifier.weight(1f).clickable {
-                                                onDetail(
-                                                    row.title,
-                                                    "${row.subtitle}\n${listeningTimeLabel(
-                                                        row.millis,
-                                                    )} · 本期 ${shareLabel(row.millis, visible.totalMillis)}",
-                                                )
-                                            },
-                                        ) {
-                                            Cover(row.cover, row.title, Modifier.fillMaxWidth().aspectRatio(1f))
-                                            Text(
-                                                row.title,
-                                                Modifier.padding(top = 8.dp),
-                                                style = MaterialTheme.typography.titleSmall,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                listeningTimeLabel(row.millis),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                            RankLine(row.millis, visible.totalMillis, progress)
-                                        }
-                                    }
-                                    if (rows.size == 1) Spacer(Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                    item(key = "hours") { ReportCard("06", "音乐里的作息", "一周七天，二十四小时", visible, "hours") { ListeningHours(visible.hours, it) } }
-                    item(key = "discovery") {
-                        ReportCard("07", "初遇，也重逢", "新遇到的声音，与熟悉的旋律", visible, "discovery") { progress ->
-                            val portions =
-                                remember(visible) { listeningPercentages(listOf(visible.newMillis, visible.totalMillis - visible.newMillis)) }
-                            ListeningShare(visible.newMillis, visible.totalMillis, progress)
-                            Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Column {
-                                    Text(percentLabel(portions[0]), style = MaterialTheme.typography.headlineMedium)
-                                    Text("本期初遇", style = MaterialTheme.typography.bodySmall)
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(percentLabel(portions[1]), style = MaterialTheme.typography.headlineMedium)
-                                    Text("以前听过", style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                            ChartSelection("“初遇”指首次在 AMI 留下收听记录，并非歌曲发行时间。")
-                        }
-                    }
-                    item(key = "insight") { ListeningInsight(visible) }
                 }
                 item(key = "footnote") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -439,6 +352,131 @@ private fun ListeningReportList(
         }
     }
 }
+
+@Composable
+private fun ReportSlot(
+    type: String,
+    visible: ListeningReport,
+    scale: ListeningScale,
+    onDetail: (String, String) -> Unit,
+) {
+    when (type) {
+        "report_overview" -> {
+            ListeningOverview(visible)
+        }
+
+        "report_trend" -> {
+            ReportCard("01", "音乐的起伏", "${if (scale == ListeningScale.YEAR) "每个月" else "每一天"}，留给音乐的时间", visible, "trend") { progress ->
+                val bars = remember(visible, scale) { reportBars(visible, scale) }
+                ListeningBars(bars, progress)
+            }
+        }
+
+        "report_calendar" -> {
+            ReportCard("02", "听过的日子", "颜色越深，音乐停留得越久", visible, "calendar") { ListeningCalendar(visible, it) }
+        }
+
+        "report_songs" -> {
+            ReportCard("03", "反复相伴的歌", "累计听得最久的十首", visible, "songs") { progress ->
+                visible.topSongs.forEachIndexed { index, row ->
+                    ListeningSongRank(row, index, visible.totalMillis, visible.topSongs.first().millis, progress) {
+                        onDetail(row.title, "${row.subtitle}\n${listeningTimeLabel(row.millis)} · 本期 ${shareLabel(row.millis, visible.totalMillis)}")
+                    }
+                }
+            }
+        }
+
+        "report_artists" -> {
+            ReportCard("04", "耳朵偏爱的声音", "歌手的聆听时长占比", visible, "artists") { progress ->
+                ArtistDistribution(visible, progress)
+            }
+        }
+
+        "report_albums" -> {
+            ReportCard("05", "常驻的唱片", "陪伴时间最长的六张专辑", visible, "albums") { progress ->
+                visible.albums.chunked(2).forEach { rows ->
+                    Row(Modifier.fillMaxWidth().padding(bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        rows.forEach { row ->
+                            Column(
+                                Modifier.weight(1f).clickable {
+                                    onDetail(
+                                        row.title,
+                                        "${row.subtitle}\n${listeningTimeLabel(
+                                            row.millis,
+                                        )} · 本期 ${shareLabel(row.millis, visible.totalMillis)}",
+                                    )
+                                },
+                            ) {
+                                Cover(row.cover, row.title, Modifier.fillMaxWidth().aspectRatio(1f))
+                                Text(
+                                    row.title,
+                                    Modifier.padding(top = 8.dp),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    listeningTimeLabel(row.millis),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                RankLine(row.millis, visible.totalMillis, progress)
+                            }
+                        }
+                        if (rows.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        "report_hours" -> {
+            ReportCard("06", "音乐里的作息", "一周七天，二十四小时", visible, "hours") { ListeningHours(visible.hours, it) }
+        }
+
+        "report_discovery" -> {
+            ReportCard("07", "初遇，也重逢", "新遇到的声音，与熟悉的旋律", visible, "discovery") { progress ->
+                val portions =
+                    remember(visible) { listeningPercentages(listOf(visible.newMillis, visible.totalMillis - visible.newMillis)) }
+                ListeningShare(visible.newMillis, visible.totalMillis, progress)
+                Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column {
+                        Text(percentLabel(portions[0]), style = MaterialTheme.typography.headlineMedium)
+                        Text("本期初遇", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(percentLabel(portions[1]), style = MaterialTheme.typography.headlineMedium)
+                        Text("以前听过", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                ChartSelection("“初遇”指首次在 AMI 留下收听记录，并非歌曲发行时间。")
+            }
+        }
+
+        "report_insight" -> {
+            ListeningInsight(visible)
+        }
+
+        else -> {
+            Text(stringResource(R.string.experience_library_component_unavailable))
+        }
+    }
+}
+
+private fun reportBars(
+    visible: ListeningReport,
+    scale: ListeningScale,
+): List<ListeningBar> =
+    if (scale == ListeningScale.YEAR) {
+        visible.days.groupBy { it.date.monthValue }.map { (month, days) ->
+            ListeningBar("${month}月", days.sumOf { it.millis }, days.any { it.recorded })
+        }
+    } else {
+        val weekdays = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+        visible.days.map { day ->
+            val label = if (scale == ListeningScale.WEEK) weekdays[day.date.dayOfWeek.value - 1] else "${day.date.dayOfMonth}日"
+            ListeningBar(label, day.millis, day.recorded)
+        }
+    }
 
 @Composable private fun ListeningOverview(report: ListeningReport) {
     GlassSurface(shape = RoundedCornerShape(28.dp), prominent = true, modifier = Modifier.fillMaxWidth().testTag("listening-overview")) {
