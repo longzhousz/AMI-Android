@@ -19,7 +19,7 @@ internal const val NETEASE_HARNESS_SOURCE = "netease"
 
 internal fun neteaseHarnessProvider(
     cloud: CloudMusic,
-    submit: (List<CloudTrack>, Int, Long) -> OnlinePlaySubmission,
+    submit: (OnlineQueueSelection, Long) -> OnlinePlaySubmission,
 ): HarnessProvider {
     val provider = NeteaseMusicOperations(cloud, submit)
     return HarnessProvider(
@@ -52,7 +52,7 @@ internal fun CloudTrack.harnessCandidate(account: Long) =
 
 private class NeteaseMusicOperations(
     private val cloud: CloudMusic,
-    private val submit: (List<CloudTrack>, Int, Long) -> OnlinePlaySubmission,
+    private val submit: (OnlineQueueSelection, Long) -> OnlinePlaySubmission,
 ) {
     suspend fun search(
         context: HarnessContext,
@@ -99,22 +99,24 @@ private class NeteaseMusicOperations(
                 }
             val track = tracks.getOrNull(selection.index) ?: return HarnessResult.Failed("online_invalid_number")
             if (!cloud.verifyAgentTrack(track, context.account)) return HarnessResult.Failed("online_track_unavailable")
-            HarnessResult.Complete(MusicCommit { submitPlay(tracks, selection.index, context.account) })
+            val queue = cloud.preparePlayback(tracks, selection.index, session = context.account)
+            HarnessResult.Complete(MusicCommit { submitPlay(queue, context.account) })
         } catch (_: StaleOnlineAccount) {
             HarnessResult.Failed("online_stale_account")
         } catch (_: NeteaseLoginExpired) {
             HarnessResult.Failed("online_login_required")
+        } catch (_: IllegalArgumentException) {
+            HarnessResult.Failed("online_track_unavailable")
         }
     }
 
     private fun submitPlay(
-        tracks: List<CloudTrack>,
-        index: Int,
+        selection: OnlineQueueSelection,
         session: Long,
     ): HarnessResult<Unit> =
         try {
             cloud.withAgentAccount(session) {
-                val submission = submit(tracks, index, session)
+                val submission = submit(selection, session)
                 if (submission == OnlinePlaySubmission.Submitted) HarnessResult.Submitted(Unit) else HarnessResult.Failed(submission.code)
             }
         } catch (_: StaleOnlineAccount) {

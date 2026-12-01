@@ -8,10 +8,17 @@ data class PlaybackSnapshot(
     val repeat: Int = 2,
     val shuffle: Boolean = false,
 ) {
-    /** Preserve the selected occurrence when a missing song before it is removed. */
-    fun restore(songs: List<Song>): Pair<List<Song>, Pair<Int, Long>> {
+    /** Preserve the selected occurrence and the online metadata stored for that occurrence. */
+    fun restore(
+        songs: List<Song>,
+        orderedOnlineSongs: List<Song> = emptyList(),
+    ): Pair<List<Song>, Pair<Int, Long>> {
         val byId = songs.associateBy { it.id }
-        val available = queue.mapIndexedNotNull { original, id -> byId[id]?.let { original to it } }
+        val online = orderedOnlineSongs.groupBy(Song::id).mapValues { (_, occurrences) -> ArrayDeque(occurrences) }
+        val available =
+            queue.mapIndexedNotNull { original, id ->
+                (online[id]?.removeFirstOrNull() ?: byId[id])?.let { original to it }
+            }
         if (available.isEmpty()) return emptyList<Song>() to (0 to 0L)
         val savedIndex = index.coerceIn(queue.indices)
         val restored = available.indexOfFirst { it.first == savedIndex }

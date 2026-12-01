@@ -9,11 +9,13 @@ import com.longzhousz.ami.core.*
 import com.longzhousz.ami.core.harness.PlaylistSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -83,30 +85,47 @@ class CloudMusic internal constructor(
 
     private val secret = SecretStore(context, "netease-connection")
     private val queueFile = AtomicFile(queuePath)
-    private val queueLock = Mutex()
+    private val legacyQueueLock = Mutex()
+    private var queueAccountRevision = 0L
+    private var queueOwner: OnlineQueueOwner? = null
+    internal var clearPlaybackOnlineQueue: suspend () -> Unit = {}
     private val closer = Dispatchers.IO.limitedParallelism(1)
     val configured = MutableStateFlow(if (direct) account.configured() else secret.configured())
-    val catalog = MutableStateFlow<Map<String, Song>>(emptyMap())
+    private val queueCatalog = MutableStateFlow<Map<String, Song>>(emptyMap())
+    val catalog = queueCatalog.asStateFlow()
     val likes get() = account.likes.state
     val likesRevision = MutableStateFlow(0L)
-    val radio = MutableStateFlow<String?>(null)
-    private var queueTracks: List<CloudTrack> = emptyList()
-    private var catalogAccount: String? = null
-
-    fun stopRadio() {
-        radio.value = null
-    }
+    private val queueRadio = MutableStateFlow<String?>(null)
+    val radio = queueRadio.asStateFlow()
+    private val adoptedQueue = MutableStateFlow<OnlineQueue?>(null)
+    internal val playbackQueue = adoptedQueue.asStateFlow()
+    internal val activeQueue get() = adoptedQueue.value
 
     /** SHA-256 of the signed-in uid; null when this build or session has no NetEase account. */
-    private fun currentAccountKey(): String? = accountKeyOverride?.invoke() ?: if (direct) runCatching { account.accountKey() }.getOrNull() else null
+    private fun currentAccountKey(): String? =
+        if (accountKeyOverride != null) {
+            accountKeyOverride.invoke()
+        } else if (direct) {
+            runCatching { account.accountKey() }.getOrNull()
+        } else {
+            null
+        }
 
     private suspend fun clearQueue() =
-        queueLock.withLock {
-            queueFile.delete()
-            queueTracks = emptyList()
-            catalog.value = emptyMap()
-            catalogAccount = null
-            radio.value = null
+        withContext(Dispatchers.IO) {
+            synchronized(agentAccountLock) {
+                queueAccountRevision++
+                queueOwner?.revoke()
+                queueOwner = null
+                publishQueue(null, emptyMap())
+            }
+            legacyQueueLock.withLock { queueFile.delete() }
+            try {
+                clearPlaybackOnlineQueue()
+            } catch (failure: SQLiteException) {
+                // The revoked owner cannot write again. Cold recovery also verifies the account.
+                AppDiagnostics.errors.record(ErrorCode.ONLINE_QUEUE, failure)
+            }
         }
 
     val audioQuality = MutableStateFlow<Map<String, AudioQuality>>(emptyMap())
@@ -241,7 +260,7 @@ class CloudMusic internal constructor(
     suspend fun toggleLike(song: Song) {
         val session = likes.value.session
         val track =
-            withContext(Dispatchers.IO) { queueLock.withLock { queueTracks.firstOrNull { "netease:${it.id}" == song.id } } }
+            activeQueue?.takeIf { isQueueOriginCurrent(it.origin) }?.tracks?.firstOrNull { "netease:${it.id}" == song.id }
                 ?: error("歌曲资料尚未就绪，请重试")
         toggleLike(track, session)
     }
@@ -285,12 +304,22 @@ class CloudMusic internal constructor(
     suspend fun login(cookies: String): String =
         changeAccount {
             check(direct)
-            stopRadio()
-            val nickname = account.login(cookies)
-            clearQueue()
+            val previousSession = likes.value.session
+            val nickname =
+                try {
+                    account.login(cookies)
+                } finally {
+                    if (likes.value.session != previousSession) {
+                        // Credentials already committed. Revoke the old queue even if the login screen closed.
+                        withContext(NonCancellable) {
+                            clearQueue()
+                            clearPages()
+                            configured.value = true
+                        }
+                    }
+                }
+            currentCoroutineContext().ensureActive()
             runCatching { cacheAccount() }
-            clearPages()
-            configured.value = true
             nickname
         }
 
@@ -328,7 +357,6 @@ class CloudMusic internal constructor(
 
     suspend fun disconnect() =
         changeAccount {
-            stopRadio()
             clearQueue()
             if (direct) {
                 synchronized(authLock) {
@@ -610,184 +638,199 @@ class CloudMusic internal constructor(
         )
     }
 
-    suspend fun rememberQueue(
+    internal suspend fun preparePlayback(
         tracks: List<CloudTrack>,
+        index: Int,
         radioToken: String? = null,
-    ) = storeQueue(tracks, radioToken, requireAccount = false)
+        session: Long? = null,
+    ): OnlineQueueSelection =
+        withContext(Dispatchers.IO) {
+            require(tracks[index].available)
+            val selectedIndex = tracks.subList(0, index).count(CloudTrack::available)
+            val available = tracks.filter(CloudTrack::available)
+            val start = (selectedIndex - ONLINE_QUEUE_TRACK_LIMIT / 2).coerceIn(0, (available.size - ONLINE_QUEUE_TRACK_LIMIT).coerceAtLeast(0))
+            val queue = prepareQueue(available.drop(start).take(ONLINE_QUEUE_TRACK_LIMIT), radioToken, session)
+            OnlineQueueSelection(queue, selectedIndex - start)
+        }
 
-    internal suspend fun rememberAgentQueue(
+    internal suspend fun prepareQueue(
         tracks: List<CloudTrack>,
-        session: Long,
         radioToken: String? = null,
-    ) = accountChanges.withLock {
-        requireAgentAccount(session)
-        storeQueue(tracks, radioToken, requireAccount = true)
+        session: Long? = null,
+    ): OnlineQueue =
+        withContext(Dispatchers.IO) {
+            val owner = readQueueOwner(session) ?: throw NeteaseLoginExpired()
+            OnlineQueue(owner, radioToken, tracks.toList()).also { it.encode() }
+        }
+
+    private fun readQueueOwner(session: Long? = null): OnlineQueueOwner? {
+        val (revision, accountSession) =
+            synchronized(agentAccountLock) {
+                if (changingAccount) throw StaleOnlineAccount()
+                if (session != null) requireAgentAccount(session)
+                queueAccountRevision to likes.value.session
+            }
+        val accountKey = currentAccountKey()
+        return synchronized(agentAccountLock) {
+            if (changingAccount || queueAccountRevision != revision || likes.value.session != accountSession) throw StaleOnlineAccount()
+            val previous = queueOwner
+            if (previous != null && (previous.account != accountKey || previous.session != accountSession)) {
+                previous.revoke()
+                queueOwner = null
+                publishQueue(null, emptyMap())
+            }
+            if (direct && accountKey == null) return@synchronized null
+            queueOwner ?: OnlineQueueOwner(accountKey, accountSession).also { queueOwner = it }
+        }
     }
 
-    /** Preserve metadata for existing cloud items while preparing one new queue item. */
-    internal suspend fun rememberAgentQueueAddition(
+    /** Already verified timeline items remain current until the account transition commits. */
+    internal fun isQueueOriginCurrent(origin: OnlineQueueOrigin): Boolean =
+        synchronized(agentAccountLock) {
+            currentQueueOwner(origin) != null
+        }
+
+    internal fun canSubmitQueue(origin: OnlineQueueOrigin): Boolean =
+        synchronized(agentAccountLock) {
+            !changingAccount && currentQueueOwner(origin) != null
+        }
+
+    /** Invoked for the player's adopted timeline, after Media3 validates the caller. */
+    internal fun adoptQueue(
+        origin: OnlineQueueOrigin?,
+        tracks: List<CloudTrack>,
+    ): OnlineQueue? {
+        val owner = synchronized(agentAccountLock) { currentQueueOwner(origin) }
+        val existing = activeQueue
+        val adopted =
+            if (owner != null && tracks.isNotEmpty()) {
+                existing?.takeIf { it.origin == origin && it.tracks == tracks } ?: OnlineQueue(owner, origin?.radio, tracks)
+            } else {
+                null
+            }
+        val songs =
+            adopted
+                ?.takeUnless { it === existing }
+                ?.songs
+                ?.associateBy(Song::id)
+                .orEmpty()
+        return synchronized(agentAccountLock) {
+            val current = adopted?.takeIf { currentQueueOwner(it.origin) === it.owner }
+            if (current !== activeQueue) publishQueue(current, songs.takeIf { current != null }.orEmpty())
+            current
+        }
+    }
+
+    // Caller holds agentAccountLock.
+    private fun currentQueueOwner(origin: OnlineQueueOrigin?): OnlineQueueOwner? = queueOwner?.takeIf { it.active && it.token == origin?.token && it.session == likes.value.session }
+
+    private fun publishQueue(
+        queue: OnlineQueue?,
+        songs: Map<String, Song>,
+    ) {
+        queueCatalog.value = songs
+        queueRadio.value = queue?.radio
+        adoptedQueue.value = queue
+    }
+
+    /** Validate the entire prospective metadata footprint without publishing the new song. */
+    internal suspend fun prepareAgentQueueAddition(
         currentIds: List<String>,
         track: CloudTrack,
         session: Long,
-    ): Boolean =
-        accountChanges.withLock {
-            requireAgentAccount(session)
-            withContext(Dispatchers.IO) {
-                queueLock.withLock {
-                    val owner = currentAccountKey() ?: throw NeteaseLoginExpired()
-                    if (radio.value != null || (catalogAccount != owner && currentIds.isNotEmpty())) return@withContext false
-                    val byId = queueTracks.takeIf { catalogAccount == owner }.orEmpty().associateBy { "netease:${it.id}" }
-                    val occupied = currentIds.distinct().map { byId[it] ?: return@withContext false }
-                    val required = (occupied + track).distinctBy(CloudTrack::id)
-                    if (required.size > 1000) return@withContext false
-                    val upcoming = (required.asSequence() + byId.values.asSequence()).distinctBy(CloudTrack::id).take(1000).toList()
-                    ensureActive()
-                    writeQueue(upcoming, radioToken = null, accountKey = owner)
-                    true
-                }
-            }
+    ): OnlineQueue? =
+        withContext(Dispatchers.IO) {
+            val owner = readQueueOwner(session) ?: throw NeteaseLoginExpired()
+            val current = activeQueue
+            if (current?.radio != null || (currentIds.isNotEmpty() && current?.owner !== owner)) return@withContext null
+            if (current?.songs.orEmpty().map(Song::id) != currentIds) return@withContext null
+            val occupied = current?.tracks.orEmpty()
+            OnlineQueue(owner, null, occupied + track).encode()
+            OnlineQueue(owner, null, listOf(track))
         }
 
-    private suspend fun storeQueue(
-        tracks: List<CloudTrack>,
-        radioToken: String?,
-        requireAccount: Boolean,
-    ) = withContext(Dispatchers.IO) {
-        require(tracks.size in 1..1000)
-        queueLock.withLock {
-            val accountKey = currentAccountKey()
-            if (requireAccount && accountKey == null) throw NeteaseLoginExpired()
-            ensureActive()
-            writeQueue(tracks, radioToken, accountKey)
-        }
-    }
-
-    /** Called under queueLock on IO. Queue and its radio identity are committed together. */
-    private fun writeQueue(
-        tracks: List<CloudTrack>,
-        radioToken: String?,
-        accountKey: String? = currentAccountKey(),
-    ) {
-        val rows =
-            JSONArray().apply {
-                tracks.forEach { track ->
-                    put(
-                        JSONObject()
-                            .put("id", track.id)
-                            .put("originalId", track.originalId)
-                            .put("title", track.title)
-                            .put("artist", track.artist)
-                            .put("album", track.album)
-                            .put("duration", track.duration)
-                            .put("cover", track.cover)
-                            .put("available", track.available)
-                            .put("primaryArtistId", track.primaryArtistId)
-                            .put("primaryArtistName", track.primaryArtistName)
-                            .put("albumId", track.albumId),
-                    )
-                }
-            }
-        val saved =
-            JSONObject()
-                .put("tracks", rows)
-                .put("radio", radioToken)
-                .put("account", accountKey)
-                .put("radioAccount", if (radioToken == null) null else accountKey)
-        val bytes = saved.toString().toByteArray(Charsets.UTF_8)
-        require(bytes.size <= 2_000_000) { "播放队列过大，请减少载入的曲目" }
-        val output = queueFile.startWrite()
-        try {
-            output.write(bytes)
-            queueFile.finishWrite(output)
-        } catch (error: Exception) {
-            queueFile.failWrite(output)
-            throw error
-        }
-        queueTracks = tracks
-        catalog.value = tracks.map { it.song() }.associateBy { it.id }
-        catalogAccount = accountKey
-        radio.value = radioToken
-    }
-
-    suspend fun appendRadio(
-        token: String,
+    internal suspend fun prepareRadioAddition(
+        current: OnlineQueue,
         ids: List<String>,
         candidates: List<CloudTrack>,
-    ): List<Song> =
+    ): OnlineQueue? =
         withContext(Dispatchers.IO) {
-            queueLock.withLock {
-                ensureActive()
-                if (radio.value != token || ids.size >= 1000) return@withLock emptyList()
-                val byId = queueTracks.associateBy { "netease:${it.id}" }
-                val existing = ids.map { byId[it] ?: return@withLock emptyList() }
-                val seen = ids.toHashSet()
-                val added = candidates.filter { it.available && "netease:${it.id}" !in seen }.distinctBy { it.id }.take(1000 - existing.size)
-                if (added.isNotEmpty()) writeQueue(existing + added, token)
-                added.map { it.song() }
+            if (current !== activeQueue || !canSubmitQueue(current.origin) || ids.size >= ONLINE_QUEUE_TRACK_LIMIT) return@withContext null
+            if (current.songs.map(Song::id) != ids) return@withContext null
+            val existing = current.tracks
+            val seen = ids.toHashSet()
+            val added = candidates.filter { it.available && "netease:${it.id}" !in seen }.distinctBy(CloudTrack::id).take(ONLINE_QUEUE_TRACK_LIMIT - existing.size)
+            if (added.isEmpty()) return@withContext null
+            OnlineQueue(current.owner, current.radio, existing + added).encode()
+            OnlineQueue(current.owner, current.radio, added)
+        }
+
+    /** A new-format row always wins, including a tombstone or an unreadable payload. */
+    internal suspend fun recoverQueue(
+        ids: List<String>,
+        onlinePayload: ByteArray?,
+    ): OnlineQueue? =
+        withContext(Dispatchers.IO) {
+            if (ids.none { it.startsWith("netease:") }) {
+                if (onlinePayload != null) legacyQueueLock.withLock { queueFile.delete() }
+                return@withContext null
+            }
+            try {
+                // A failed login leaves the previous account and its durable queue usable.
+                accountChanges.withLock {
+                    val owner = readQueueOwner()
+                    if (owner == null) {
+                        legacyQueueLock.withLock { queueFile.delete() }
+                        return@withLock null
+                    }
+                    val bytes = onlinePayload ?: readLegacyQueue() ?: return@withLock null
+                    val recovered = decodeQueue(owner, bytes)
+                    if (onlinePayload != null && (recovered != null || onlinePayload.isEmpty())) {
+                        legacyQueueLock.withLock { queueFile.delete() }
+                    }
+                    recovered?.takeIf { isQueueOriginCurrent(it.origin) }
+                }
+            } catch (_: StaleOnlineAccount) {
+                null
             }
         }
 
-    suspend fun restore(ids: List<String>): List<Song> =
-        withContext(Dispatchers.IO) {
-            if (ids.none { it.startsWith("netease:") }) return@withContext emptyList()
-            queueLock.withLock {
-                loadSavedQueue()
-                ids.mapNotNull { catalog.value[it] }
+    private suspend fun readLegacyQueue(): ByteArray? =
+        legacyQueueLock.withLock {
+            try {
+                queueFile.openRead().use { it.readNBytes(ONLINE_QUEUE_BYTE_LIMIT + 1) }.takeIf { it.size <= ONLINE_QUEUE_BYTE_LIMIT }
+            } catch (_: java.io.IOException) {
+                null
             }
         }
 
-    /** Called under queueLock; an account mismatch must never expose another queue. */
-    private fun loadSavedQueue() {
-        val current = currentAccountKey()
-        if (catalog.value.isNotEmpty() && catalogAccount != current) {
-            // The process outlived an account change; its cached queue is stale.
-            queueFile.delete()
-            queueTracks = emptyList()
-            catalog.value = emptyMap()
-            catalogAccount = null
-            radio.value = null
-        }
-        if (catalog.value.isNotEmpty() || !queueFile.baseFile.exists()) return
-        runCatching {
-            require(queueFile.baseFile.length() <= 2_000_000)
-            val text = queueFile.openRead().bufferedReader().use { it.readText() }
+    private suspend fun decodeQueue(
+        owner: OnlineQueueOwner,
+        bytes: ByteArray,
+    ): OnlineQueue? {
+        if (bytes.isEmpty() || bytes.size > ONLINE_QUEUE_BYTE_LIMIT) return null
+        return try {
+            val text = bytes.toString(Charsets.UTF_8)
             val root = text.takeIf { it.trimStart().startsWith('{') }?.let(::JSONObject)
             val savedAccount = root?.optString("account").orEmpty().takeIf { it.isNotBlank() }
-            val savedRadioAccount = root?.optString("radioAccount").orEmpty().takeIf { it.isNotBlank() }
-            val sameAccount =
-                when {
-                    !direct -> savedAccount == null
-
-                    current == null -> false
-
-                    // Legacy FM queues proved their owner through radioAccount.
-                    else -> savedAccount == current || (savedAccount == null && savedRadioAccount == current)
-                }
+            val radioAccount = root?.optString("radioAccount").orEmpty().takeIf { it.isNotBlank() }
+            val sameAccount = if (direct) owner.account == (savedAccount ?: radioAccount) else savedAccount == null
             if (!sameAccount) {
-                // Another account's metadata is useless here; local tracks restore without it.
-                queueFile.delete()
-                queueTracks = emptyList()
-                catalog.value = emptyMap()
-                catalogAccount = null
-                radio.value = null
-                return@runCatching
+                if (isQueueOriginCurrent(OnlineQueueOrigin(owner.token, null))) legacyQueueLock.withLock { queueFile.delete() }
+                return null
             }
             val rows = root?.getJSONArray("tracks") ?: JSONArray(text)
-            require(rows.length() <= 1000)
-            queueTracks =
-                (0 until rows.length()).map { row ->
-                    val track = track(rows.getJSONObject(row))
-                    synchronized(this) {
-                        track.albumId?.let { albumId -> track.cover?.let { albumCovers[albumId] = it } }
-                        track.copy(cover = track.cover ?: track.albumId?.let { albumCovers[it] })
-                    }
-                }
-            catalog.value = queueTracks.map { it.song() }.associateBy { it.id }
-            catalogAccount = current
-            radio.value =
+            require(rows.length() in 1..ONLINE_QUEUE_TRACK_LIMIT)
+            val tracks = (0 until rows.length()).map { row -> track(rows.getJSONObject(row)) }
+            val radioToken =
                 root?.optString("radio")?.takeIf {
-                    it.matches(Regex("[a-f0-9-]{36}")) && current != null && root.optString("radioAccount") == current
+                    it.matches(Regex("[a-f0-9-]{36}")) && owner.account != null && radioAccount == owner.account
                 }
+            OnlineQueue(owner, radioToken, tracks)
+        } catch (_: org.json.JSONException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
         }
     }
 

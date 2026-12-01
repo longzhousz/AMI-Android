@@ -4,12 +4,17 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.os.Build
+import android.os.ParcelFileDescriptor
 import com.longzhousz.ami.core.LocalLyrics
 import com.longzhousz.ami.core.PlaybackSnapshot
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.SongLyrics
 import com.longzhousz.ami.core.digest
 import org.json.JSONArray
+import java.io.IOException
+
+internal const val ONLINE_QUEUE_BYTE_LIMIT = 2_000_000
 
 data class ScanRecord(
     val key: String,
@@ -31,7 +36,7 @@ data class InheritedSongData(
 class LibraryDatabase(
     context: Context,
     name: String = "ami.sqlite3",
-) : SQLiteOpenHelper(context, name, null, 7) {
+) : SQLiteOpenHelper(context, name, null, 8) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
@@ -58,6 +63,7 @@ class LibraryDatabase(
         createListeningTables(db)
         createBackupLinks(db)
         createLocalPlaylistTables(db)
+        createPlaybackOnlineQueueTable(db)
     }
 
     override fun onUpgrade(
@@ -76,6 +82,14 @@ class LibraryDatabase(
         if (oldVersion == 5) migrateListeningOrigins(db)
         if (oldVersion < 6) createBackupLinks(db)
         if (oldVersion < 7) createLocalPlaylistTables(db)
+        if (oldVersion < 8) createPlaybackOnlineQueueTable(db)
+    }
+
+    private fun createPlaybackOnlineQueueTable(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE playback_online_queue (singleton INTEGER PRIMARY KEY CHECK(singleton=1), payload BLOB NOT NULL " +
+                "CHECK(typeof(payload)='blob' AND length(payload)<=$ONLINE_QUEUE_BYTE_LIMIT))",
+        )
     }
 
     private fun createPerformanceTables(db: SQLiteDatabase) {
@@ -333,16 +347,65 @@ class LibraryDatabase(
             }
         }
 
-    @Synchronized fun playbackSnapshot(): PlaybackSnapshot? =
-        readableDatabase.rawQuery("SELECT queue_index,position_ms,repeat_mode,shuffle FROM playback_checkpoint WHERE singleton=1", null).use { c ->
+    @Synchronized fun playbackSnapshot(): PlaybackSnapshot? = readableDatabase.readPlaybackSnapshot()
+
+    private fun SQLiteDatabase.readPlaybackSnapshot(): PlaybackSnapshot? =
+        rawQuery("SELECT queue_index,position_ms,repeat_mode,shuffle FROM playback_checkpoint WHERE singleton=1", null).use { c ->
             if (!c.moveToFirst()) return@use null
-            val queue = readableDatabase.rawQuery("SELECT song_id FROM playback_queue ORDER BY position", null).use { q -> buildList { while (q.moveToNext()) add(q.getString(0)) } }
+            val queue = rawQuery("SELECT song_id FROM playback_queue ORDER BY position", null).use { q -> buildList { while (q.moveToNext()) add(q.getString(0)) } }
             PlaybackSnapshot(queue, c.getInt(0), c.getLong(1), c.getInt(2), c.getInt(3) != 0)
         }
+
+    /** Read all three parts from the same SQLite snapshot. */
+    @Synchronized internal fun playbackCheckpoint(): StoredPlayback? {
+        val db = readableDatabase
+        if (Build.VERSION.SDK_INT >= 35) {
+            db.beginTransactionReadOnly()
+        } else if (!db.isReadOnly) {
+            db.beginTransactionNonExclusive()
+        } else {
+            return db.readPlaybackCheckpoint()
+        }
+        try {
+            return db.readPlaybackCheckpoint()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun SQLiteDatabase.readPlaybackCheckpoint(): StoredPlayback? = readPlaybackSnapshot()?.let { StoredPlayback(it, readPlaybackOnlinePayload()) }
+
+    @Synchronized internal fun hasPlaybackOnlineRow(): Boolean = readableDatabase.rawQuery("SELECT 1 FROM playback_online_queue WHERE singleton=1", null).use { it.moveToFirst() }
+
+    private fun SQLiteDatabase.readPlaybackOnlinePayload(): ByteArray? {
+        val size =
+            rawQuery(
+                "SELECT CASE WHEN typeof(payload)='blob' AND length(payload)<=$ONLINE_QUEUE_BYTE_LIMIT THEN length(payload) ELSE 0 END " +
+                    "FROM playback_online_queue WHERE singleton=1",
+                null,
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else return null }
+        if (size == 0) return byteArrayOf()
+        // A near-limit payload must fit independently of the device's CursorWindow configuration.
+        val descriptor =
+            compileStatement(
+                "SELECT payload FROM playback_online_queue WHERE singleton=1 AND length(payload)=?",
+            ).use { statement ->
+                statement.bindLong(1, size.toLong())
+                statement.simpleQueryForBlobFileDescriptor()
+            } ?: return byteArrayOf()
+        return try {
+            ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
+                input.readNBytes(size).takeIf { it.size == size } ?: byteArrayOf()
+            }
+        } catch (_: IOException) {
+            byteArrayOf()
+        }
+    }
 
     @Synchronized fun savePlayback(
         snapshot: PlaybackSnapshot,
         queueChanged: Boolean,
+        onlinePayload: ByteArray? = null,
     ) = transaction {
         if (queueChanged) {
             writableDatabase.delete("playback_queue", null, null)
@@ -355,11 +418,24 @@ class LibraryDatabase(
                 }
             }
         }
+        if (onlinePayload != null) {
+            writableDatabase.execSQL(
+                "INSERT OR REPLACE INTO playback_online_queue(singleton,payload) VALUES (1,?)",
+                arrayOf(onlinePayload),
+            )
+        }
         writableDatabase.execSQL(
             "INSERT OR REPLACE INTO playback_checkpoint(singleton,queue_index,position_ms,repeat_mode,shuffle) VALUES (1,?,?,?,?)",
             arrayOf<Any>(snapshot.index, snapshot.position.coerceAtLeast(0), snapshot.repeat, if (snapshot.shuffle) 1 else 0),
         )
         Unit
+    }
+
+    @Synchronized internal fun clearPlaybackOnlinePayload() {
+        writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO playback_online_queue(singleton,payload) SELECT 1,X'' " +
+                "WHERE NOT EXISTS (SELECT 1 FROM playback_online_queue WHERE singleton=1 AND typeof(payload)='blob' AND length(payload)=0)",
+        )
     }
 
     @Synchronized fun upsert(song: Song) =

@@ -3,6 +3,7 @@ package com.longzhousz.ami.data
 import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.longzhousz.ami.core.CloudTrack
 import com.longzhousz.ami.core.PlaybackSnapshot
 import com.longzhousz.ami.core.Song
 import kotlinx.coroutines.*
@@ -56,6 +57,7 @@ class PlaybackStoreTest {
             store.publish(next)
             saved(db, next)
             assertEquals("Only the checkpoint row should change", 1L, changes(db) - before)
+            assertArrayEquals(byteArrayOf(), db.playbackCheckpoint()!!.onlinePayload)
             val after = changes(db)
             repeat(8) { store.publish(next) }
             delay(100)
@@ -75,13 +77,29 @@ class PlaybackStoreTest {
                 .putBoolean("shuffle", true)
                 .commit()
             val expected = PlaybackSnapshot(listOf("a", "b"), 1, 1200, 1, true)
-            assertEquals(expected, store.load())
+            val legacy = store.loadCheckpoint()
+            assertEquals(expected, legacy.snapshot)
+            assertNull(legacy.onlinePayload)
+            assertNull(db.playbackSnapshot())
+            store.publish(legacy.snapshot)
             saved(db, expected)
             val changed = expected.copy(repeat = 0, shuffle = false)
             store.publish(changed)
             saved(db, changed)
             withTimeout(20000) { while (prefs.getInt("repeat", -1) != 0 || prefs.getBoolean("shuffle", true)) delay(10) }
-            assertFalse(prefs.contains("queue"))
+            assertTrue(prefs.contains("queue"))
+            val restart = SupervisorJob()
+            try {
+                val name = java.io.File(db.readableDatabase.path).name
+                LibraryDatabase(context, name).use { reopened ->
+                    val loaded = PlaybackStore(reopened, prefs, CoroutineScope(restart + Dispatchers.IO)).loadCheckpoint()
+                    assertEquals(changed, loaded.snapshot)
+                    assertArrayEquals(byteArrayOf(), loaded.onlinePayload)
+                    assertFalse(prefs.contains("queue"))
+                }
+            } finally {
+                restart.cancelAndJoin()
+            }
         }
 
     @Test fun clearingQueueCannotResurrectLegacyDataOnRestart() =
@@ -97,10 +115,109 @@ class PlaybackStoreTest {
             val restart = SupervisorJob()
             try {
                 val reopened = PlaybackStore(db, prefs, CoroutineScope(restart + Dispatchers.IO))
-                assertEquals(empty, reopened.load())
+                val loaded = reopened.loadCheckpoint()
+                assertEquals(empty, loaded.snapshot)
+                assertArrayEquals(byteArrayOf(), loaded.onlinePayload)
             } finally {
                 restart.cancelAndJoin()
             }
+        }
+
+    @Test fun accountClearWithOnlyLegacyPreferencesDisablesOnlineFallback() =
+        scenario { db, prefs, store ->
+            prefs.edit().putString("queue", "[\"a\",\"netease:1\"]").commit()
+
+            store.clearOnlineQueue()
+            val loaded = store.loadCheckpoint()
+
+            assertEquals(listOf("a", "netease:1"), loaded.snapshot.queue)
+            assertArrayEquals(byteArrayOf(), loaded.onlinePayload)
+            assertNull(db.playbackSnapshot())
+            assertTrue(prefs.contains("queue"))
+        }
+
+    @Test fun failedOnlineTransactionRetriesAnIdenticalNextEvent() =
+        scenario { db, _, store ->
+            val owner = OnlineQueueOwner("test-account")
+            val track = CloudTrack("1", "1", "A", "", "", 10_000, null, true)
+            val first = PlaybackSnapshot(listOf(track.song().id), 0, 1200)
+            val metadataA = OnlineQueue(owner, null, listOf(track))
+            val next = first.copy(position = 2400)
+            val metadataB = OnlineQueue(owner, null, listOf(track.copy(title = "B")))
+
+            store.publish(first, metadataA)
+            saved(db, first)
+            val before = changes(db)
+            db.writableDatabase.execSQL(
+                "CREATE TRIGGER qa_fail_checkpoint BEFORE INSERT ON playback_checkpoint BEGIN SELECT RAISE(ABORT,'fixture'); END",
+            )
+
+            store.publish(next, metadataB)
+            // SQLite reports the attempted BLOB change in total_changes even when the checkpoint rolls back.
+            withTimeout(20000) { while (changes(db) == before) delay(10) }
+            assertEquals(first, db.playbackSnapshot())
+            assertArrayEquals(metadataA.encode(), db.playbackCheckpoint()!!.onlinePayload)
+            db.writableDatabase.execSQL("DROP TRIGGER qa_fail_checkpoint")
+
+            store.publish(next, metadataB)
+            saved(db, next)
+            assertArrayEquals(metadataB.encode(), db.playbackCheckpoint()!!.onlinePayload)
+
+            val after = changes(db)
+            val advanced = next.copy(position = 5000)
+            store.publish(advanced, metadataB)
+            saved(db, advanced)
+            assertEquals(1L, changes(db) - after)
+            assertArrayEquals(metadataB.encode(), db.playbackCheckpoint()!!.onlinePayload)
+        }
+
+    @Test fun versionSevenReadPreservesTheCheckpointAndLeavesTheOldMetadataEligible() =
+        scenario { db, prefs, store ->
+            val name = java.io.File(db.readableDatabase.path).name
+            db.close()
+            val expected = PlaybackSnapshot(listOf("a", "netease:1", "a"), 2, 1200, 1, true)
+            legacyLibrary(context, name, 7) { old ->
+                createListeningTables(old)
+                createBackupLinks(old)
+                createLocalPlaylistTables(old)
+                expected.queue.forEachIndexed { index, id ->
+                    old.execSQL("INSERT INTO playback_queue VALUES (?,?)", arrayOf<Any>(index, id))
+                }
+                old.execSQL("INSERT INTO playback_checkpoint VALUES (1,2,1200,1,1)")
+            }
+            prefs.edit().putString("queue", "[\"old-preference\"]").commit()
+
+            val loaded = store.loadCheckpoint()
+            assertEquals(expected, loaded.snapshot)
+            assertNull(loaded.onlinePayload)
+            assertTrue(prefs.contains("queue"))
+            assertEquals(8, db.readableDatabase.version)
+        }
+
+    @Test fun coldReadAcceptsPayloadAtTheByteLimitAndBoundsMalformedStorage() =
+        scenario { db, _, _ ->
+            val checkpoint = PlaybackSnapshot(listOf("netease:1"), 0, 1200, 1, true)
+            db.savePlayback(checkpoint, queueChanged = true)
+            val payload = ByteArray(ONLINE_QUEUE_BYTE_LIMIT) { (it % 173).toByte() }
+            db.writableDatabase.execSQL("INSERT INTO playback_online_queue VALUES (1,?)", arrayOf(payload))
+
+            assertArrayEquals(payload, db.playbackCheckpoint()!!.onlinePayload)
+
+            // Simulate an invalid stored row that bypassed the table check.
+            db.transaction {
+                db.writableDatabase.execSQL("PRAGMA ignore_check_constraints=ON")
+                try {
+                    db.writableDatabase.execSQL(
+                        "UPDATE playback_online_queue SET payload=zeroblob(?) WHERE singleton=1",
+                        arrayOf(ONLINE_QUEUE_BYTE_LIMIT + 1),
+                    )
+                } finally {
+                    db.writableDatabase.execSQL("PRAGMA ignore_check_constraints=OFF")
+                }
+            }
+            val loaded = db.playbackCheckpoint()!!
+            assertEquals(checkpoint, loaded.snapshot)
+            assertArrayEquals(byteArrayOf(), loaded.onlinePayload)
         }
 
     @Test fun versionTwoUpgradePreservesSongsFavoritesAndTranslations() =
@@ -119,7 +236,7 @@ class PlaybackStoreTest {
             assertEquals("[\"保留译文\"]", db.translation("translation"))
             assertTrue(db.scanRecords().isEmpty())
             assertNull(db.playbackSnapshot())
-            assertEquals(7, db.readableDatabase.version)
+            assertEquals(8, db.readableDatabase.version)
             assertEquals(path, db.readableDatabase.path)
         }
 }

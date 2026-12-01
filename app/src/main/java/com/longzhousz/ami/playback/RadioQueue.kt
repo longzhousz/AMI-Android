@@ -2,6 +2,8 @@ package com.longzhousz.ami.playback
 
 import androidx.media3.common.Player
 import com.longzhousz.ami.data.CloudMusic
+import com.longzhousz.ami.data.ONLINE_QUEUE_TRACK_LIMIT
+import com.longzhousz.ami.data.OnlineQueue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -18,7 +20,8 @@ internal class RadioQueue(
     private var attempted: String? = null
 
     fun update() {
-        val token = cloud.radio.value
+        val queue = cloud.activeQueue
+        val token = queue?.radio
         if (token != session) {
             job?.cancel()
             job = null
@@ -34,7 +37,7 @@ internal class RadioQueue(
             return
         }
         val count = player.mediaItemCount
-        if (token == null || count == 0 || count >= 1000 || player.playerError != null ||
+        if (queue == null || token == null || count == 0 || count >= ONLINE_QUEUE_TRACK_LIMIT || player.playerError != null ||
             player.playbackState == Player.STATE_BUFFERING || player.repeatMode == Player.REPEAT_MODE_ONE ||
             player.currentMediaItemIndex < count - 2 || job?.isActive == true
         ) {
@@ -49,11 +52,11 @@ internal class RadioQueue(
             scope.launch {
                 try {
                     val fresh = cloud.discovery("fm")
-                    if (!matches(token, expected)) return@launch
-                    val added = cloud.appendRadio(token, expected, fresh)
-                    if (!matches(token, expected) || added.isEmpty()) return@launch
+                    if (!matches(queue, expected)) return@launch
+                    val added = cloud.prepareRadioAddition(queue, expected, fresh) ?: return@launch
+                    if (!matches(queue, expected)) return@launch
                     val ended = player.playbackState == Player.STATE_ENDED
-                    player.addMediaItems(added.map { it.mediaItem() })
+                    player.addMediaItems(added.songs.map { it.onlineMediaItem(added.origin).withQueueOrigin(added.origin) })
                     if (ended && player.playWhenReady) {
                         player.seekToNextMediaItem()
                         player.prepare()
@@ -69,9 +72,9 @@ internal class RadioQueue(
     }
 
     private fun matches(
-        token: String,
+        queue: OnlineQueue,
         ids: List<String>,
     ): Boolean =
-        cloud.radio.value == token &&
+        cloud.activeQueue === queue && cloud.canSubmitQueue(queue.origin) &&
             player.mediaItemCount == ids.size && ids.indices.all { player.getMediaItemAt(it).mediaId == ids[it] }
 }

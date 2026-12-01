@@ -215,7 +215,6 @@ class AmiViewModel internal constructor(
 
     private fun prepareLocalPlayback() {
         online.cancelCloudPreparation()
-        cloud.stopRadio()
         repository.prefs
             .edit()
             .putBoolean("phoneFollowing", false)

@@ -10,10 +10,10 @@
 
 | 存储 | 实现 | 文件 | 用途 |
 | --- | --- | --- | --- |
-| 曲库库 | `LibraryDatabase : SQLiteOpenHelper`，版本 7（`LibraryDatabase.kt:31-34`） | 默认 `ami.sqlite3` | 曲库、歌词、扫描缓存、播放队列、译文、操作日志、听歌统计、备份链接、本地歌单 |
+| 曲库库 | `LibraryDatabase : SQLiteOpenHelper`，版本 8 | 默认 `ami.sqlite3` | 曲库、歌词、扫描缓存、播放队列、译文、操作日志、听歌统计、备份链接、本地歌单 |
 | 在线音频库 | `OnlineAudioCache : SQLiteOpenHelper`，版本 1（`OnlineAudioCache.kt:18-24`） | `noBackupFilesDir/online-audio.db`；音频在 `cacheDir/online-audio` | 可重建的在线缓存元数据、账号 scope、收听与淘汰时间 |
 | 恢复暂存库 | `SQLiteDatabase.openOrCreateDatabase`（`PersonalDataBackup.kt:108-109`） | `cacheDir/ami-restore-*.db` | 单次恢复的流式解析、校验与合并；结束必删 |
-| 在线队列元数据 | JSON 文件，不是 SQLite | `noBackupFilesDir/netease-queue.json`（`data/CloudMusic.kt:34`） | 云歌元数据与账号标识 |
+| 旧在线队列 | 兼容读取的 JSON | `noBackupFilesDir/netease-queue.json` | schema 7 及更早版本的在线曲目和账号归属 |
 | 在线封面 | 文件缓存 | `cacheDir/OnlineArtwork`（`OnlineArtworkCache.kt:33`） | 按需下载的封面字节；按小时节流清理，超过 7 天删除（`OnlineArtworkCache.kt:197-211`） |
 | 偏好 | SharedPreferences `ami` | 应用私有 | 根目录授权、主题、风格、缓存上限、统计周期、翻译模型、Agent 授权、旧播放队列回退与 repeat/shuffle 兼容 |
 | 凭据 | `SecretStore`（Android Keystore AES-GCM，`SecretStore.kt:12-15`） | `noBackupFilesDir/<name>.enc` | 网易云会话（`netease-account`/`netease-connection`）、DeepSeek Key（`deepseek`）、Agent 令牌（`agent-bridge`）；密文排除备份，AES 密钥不出 Keystore |
@@ -21,7 +21,7 @@
 - `ListeningStatsStore`、`PlaybackStore`、`LyricStore` 都没有自己的 SQLiteOpenHelper，全部复用 `LibraryRepository.db`（`LibraryRepository.kt:38-50`）；新增功能也走这个实例，避免多连接绕过 `@Synchronized` 与事务。
 - `OnlineAudioCache` 是唯一的第二个 SQLiteOpenHelper，只存可重新下载的内容；`switchAccount()` 会清空它（`OnlineAudioCache.kt:66-82`），其 `onUpgrade` 目前为空（`OnlineAudioCache.kt:52-56`），改 schema 必须先加版本分支。原因：在线副本可重建，曲库不可。
 - `PersonalDataBackup` 的暂存库只服务于一次恢复，`RestoreData.close()` 负责关闭并删除（`PersonalDataBackup.kt:290-293`）；不要把它变成长驻的第二数据库。原因：恢复暂存只是本次解析产物。
-- `PlaybackStore` 只在数据库没有检查点时读取一次旧 `SharedPreferences` 队列并迁移（`PlaybackStore.kt:78-96`）；此后队列与位置只写 `playback_queue`/`playback_checkpoint`，旧偏好仍保留 `repeat`/`shuffle` 镜像，并在旧队列存在或模式变化时更新（`PlaybackStore.kt:43-51`，`PlaybackService.kt:257` 启动时仍读这两个键）。原因：旧队列只迁移一次；播放模式仍有偏好兼容路径。
+- 播放检查点以 SQLite 为首选，旧 `SharedPreferences` 队列只在缺少 SQLite 快照时读取。新的检查点经重读后再清理旧队列键。`repeat` 和 `shuffle` 仍在模式变化时镜像到偏好。
 
 ## Schema and Naming
 
@@ -39,6 +39,7 @@
 | `translations` | 按缓存键保存的译文 | `cache_key` 主键；只由显式翻译或备份导入写入 |
 | `playback_queue` | 当前活动队列及顺序 | `position` 主键；可含 `netease:`；故意无外键 |
 | `playback_checkpoint` | 当前索引、位置、循环、随机 | `singleton=1` 单行 |
+| `playback_online_queue` | 已采用的在线曲目、账号归属和 FM | `singleton=1` 单行，BLOB 最多 2,000,000 字节，空 BLOB 表示已清除 |
 | `actions` | 用户／Agent 操作审计 | 只保留最近 200 条（`LibraryDatabase.kt:569`） |
 | `backup_song_links` | 备份匹配指纹、待应用收藏与歌词 | `reference` 主键；`applied_to` 标记已应用 |
 | `local_playlists`、`local_playlist_items` | 本地歌单、顺序、删除记录 | 歌单 UUID。成员持有备份关联，源曲目缺失时保持顺序 |
@@ -54,7 +55,7 @@
 
 ## Migrations
 
-- 当前版本 7。`onUpgrade` 主要是 `if (oldVersion < N)` 增量分支：2 歌词列、3 性能表、4 懒加载歌词、5 统计表、5→6 统计来源、6 备份链接、7 本地歌单。唯一不是 `<` 判定的是 `if (oldVersion == 5) migrateListeningOrigins(db)`（`LibraryDatabase.kt:62-77`）。从 4 直接升到 6 或 7 时，`<5` 建出的统计表已带 `origin INTEGER NOT NULL DEFAULT 1`，不会再执行来源迁移。
+- 当前版本 8。`onUpgrade` 增量增加歌词列、性能表、懒加载歌词、统计表、备份链接、本地歌单和在线播放检查点。唯一不是 `<` 判定的是 `if (oldVersion == 5) migrateListeningOrigins(db)`（`LibraryDatabase.kt:62-77`）。从 4 直接升到 6 或 7 时，`<5` 建出的统计表已带 `origin INTEGER NOT NULL DEFAULT 1`，不会再执行来源迁移。
 - 新 schema 变更必须提升版本并追加新分支，不改已发布分支；已安装用户只会执行自己缺少的那些分支。原因：版本分支是单向的，改写旧分支不会在已安装设备重跑。
 - 迁移以 `ALTER TABLE ADD COLUMN`、`CREATE TABLE`、`CREATE INDEX` 为主；搬移数据只做 `INSERT ... SELECT`/`UPDATE`，不删用户表。原因：每一步都必须能在旧数据上原地完成。
 - 对已有表用 `ALTER TABLE ADD COLUMN` 新增 NOT NULL 列必须给默认值（如 `has_lyrics INTEGER NOT NULL DEFAULT 0`，`LibraryDatabase.kt:93`）；新建表的 NOT NULL 列不需要。原因：旧数据必须可继续读出。
@@ -75,13 +76,35 @@
 - 文件、SAF、网络读取必须在写事务外完成；`LyricImporter` 先读内容再开事务，注释明确“内容提供者和 JSON 解码不得持有数据库写锁”（`LyricImporter.kt:77-90`）。
 - 异常时不要吞掉后继续写：`CancellationException` 必须重新抛出；只在异步写边界捕获 `SQLiteException`，保留内存最新值等下次检查点重试（`PlaybackStore.kt:53-59`）。
 
-### 本地收藏与快照发布
+## 本地收藏与快照发布
 
 `LibraryRepository.favorite(song)` 由 `LibraryDatabase.toggleFavorite(id)` 读取当前值并切换。显式的 `setFavorite(id, favorite)` 以 `LibraryDatabase.favorite(id, value)` 的返回值确认行存在，再用 `LibrarySnapshot.withFavorite` 更新快照。两条路径在后台与 `reload()` 共用同一个 Repository 监视器，锁顺序为 Repository → Database。扫描和备份在释放各自的 DB 事务后调用 `reload()`。
 
 未请求加载时只写 SQLite。重复设值复用相同快照，更新收藏无需查全库。DB 抛错或找不到行时跳过发布。进入临界区后检查取消，写入成功后完成发布再由调用方观察取消。歌曲、专辑与收藏筛选从同一个主快照派生。只消费歌曲列表的旧订阅可以使用兼容流。
 
 `FavoriteUpdateTest` 用暂停点交错显式设值、切换和 reload，检查 SQLite、两份只读流、专辑和收藏筛选。把 SQL 写入与快照派生放在同一个同步段，才能避免较早读取的快照覆盖较新结果。
+
+## 播放队列检查点
+
+**范围**。此契约适用于播放服务采用队列、位置更新、账号清理和应用冷启动。
+
+**数据入口**。`PlaybackStore.publish(snapshot, online)` 由采用时间线的服务调用。`LibraryDatabase.savePlayback(snapshot, queueChanged, onlinePayload)` 在同一个 SQLite 事务内更新需要改动的队列行、在线 BLOB 和位置行。`loadCheckpoint()` 得到同一个数据库快照内的数据。
+
+**账号约束**。提交前核对当前账号轮次。MediaSession 只为本应用 UID 的在线媒体条目绑定服务可读标记，账号摘要保留在 AMI 私有存储。退出或成功重新登录先撤销旧标记，再由同一个 Store 串行清除 BLOB。服务主线程只采用媒体条目和发布内存快照，编码与读写用 IO 调度。
+
+| 输入或故障 | 结果 |
+| --- | --- |
+| 新队列准备完成，控制器拒绝或服务尚未采用 | 上一份完整检查点仍可冷读 |
+| 服务已采用，写事务失败 | 继续播放已采用队列，下一个真实检查点重试 |
+| SQLite 有新格式行，但负载空、损坏、超限或账号不匹配 | 只恢复可用的本地条目 |
+| SQLite 没有在线行 | 兼容读取旧 `netease-queue.json` 并核对 `account` 或旧 `radioAccount` |
+| 新格式成功重读 | 回收旧文件与旧队列偏好，空检查点也进入本分支 |
+
+**用例**。A 已提交后准备 B，在事务前可恢复 A。B 完整提交后可恢复 B。纯进度触发一个位置行写入，在线元数据沿用同一个对象。坏负载和跨账号输入按表中的降级处理。
+
+**断言**。`QueueRecoveryInterruptionTest` 使用新对象验证失败、提交、旧格式与账号边界。`PlaybackStoreTest` 对比 SQLite 行数并验证相同位置事件可以重试事务。`QueueRecoveryMediaSessionTest` 使用真实服务重建验证恢复和清空。
+
+**调用纪律**。准备在线曲目只生成候选元数据。服务的实际时间线是唯一的发布入口，同一检查点内的三个部分共用一次事务。
 
 ## Query Patterns
 
@@ -100,7 +123,7 @@
 2. **`songs` 只由本地路径写**：扫描、本地收藏、曲序、删除、备份链接。云端歌单和红心在对应账号的服务端读写，在线缓存用自身的索引。
 3. **重扫保留用户字段**：`upsert` 的 UPDATE 不含 `favorite`、`user_order`、`imported_at`，手动歌词在 `lyric_overrides` 不被覆盖（`LibraryDatabase.kt:383-387`）。原因：扫描只刷新文件元数据，不重置用户数据。
 4. **删歌前先迁移 CUE 数据**：`song_lyrics`/`lyric_overrides` 级联删除（`LibraryDatabase.kt:89`、`:95`），CUE 接管必须在同一事务里先继承再删来源行（`LibraryScanner.kt:150-156`、`LibraryDatabase.kt:457-471`）。原因：避免收藏、手排曲序和手动歌词随整轨消失。
-5. **在线路径不落曲库表**：`data/CloudMusic`/`OnlineStateHolder` 不访问 `repository.db`；云歌队列元数据只进 `netease-queue.json`，封面字节只进 `cacheDir/OnlineArtwork`；`playback_queue` 无账号列，恢复时由 `CloudMusic.loadSavedQueue()` 按当前账号过滤在线元数据、`PlaybackSnapshot.restore()` 按 ID 合并顺序。原因：换账号不能把上一账号的歌单写进本地库。
+5. **在线曲目与本地库分开存储**。云歌队列元数据进 `playback_online_queue`，封面字节进 `cacheDir/OnlineArtwork`。`CloudMusic.recoverQueue()` 按当前账号读取在线元数据，`PlaybackSnapshot.restore()` 按出现次序合并在线项和本地项。
 6. **队列表不建外键**：`playback_queue.song_id` 可能指向仅存在于云端的 `netease:` ID，因此不能加 `REFERENCES songs(id)`，也不能假设每个 ID 都能在 `songs` 查到。原因：恢复时本地缺失项应丢弃而不是让事务失败。
 7. **统计独立于曲库**：`listening_*` 不挂 `songs` 外键，`music_key` 可为 `netease:<id>` 或 `local:<digest>`（`ListeningStats.kt:83-84`），来源 UUID 区分安装。计时用 `SystemClock.elapsedRealtime()` 累计实际播放时长，`System.currentTimeMillis()` + `ZoneId.systemDefault()` 只决定当时本地日期/小时桶；暂停、换歌、结束时提交小批事务。备份合并同来源同日期同维度取较大值、不同来源求和；`clear()` 删除全部 `listening_*` 后必须插入新的随机来源 UUID。原因：删歌、清缓存、换账号不能让年报丢历史，墙钟或歌曲时长会把统计改成错误口径。
 8. **备份只合并不覆盖**：只读写白名单表；合并用 `MAX(millis, excluded.millis)`、`favorite=MAX(favorite,?)`、`user_order=COALESCE(...)`（`BackupMerge.kt:55`、`BackupSongLinks.kt:114`）。原因：重复导入和多设备合并必须单调，旧备份不能降低已记录值。
@@ -111,7 +134,6 @@
 
 ## Known Debt
 
-- R4：`playbackSongs()`（`LibraryDatabase.kt:295-306`）没有取 `netease_id` 和 `album_artist`，冷启动从本地队列恢复后，同一首 NCM 的 `listeningTrack().key` 可能从 `netease:<id>` 退化为 `local:<digest>`，专辑聚合 key 也会变化。改播放恢复或统计链路时一并补齐字段，并加“恢复后 key/albumKey 与正常播放一致”的测试；修好前不要声称恢复路径已一致。
 - R5：排序、删除和手动歌词关联与扫描仍可能交错。扫描与备份持有 `importLock`，收藏写入与重载发布共用 Repository 监视器。
 
 ## Forbidden Patterns
@@ -195,13 +217,14 @@ override fun onUpgrade(
     if (oldVersion == 5) migrateListeningOrigins(db)
     if (oldVersion < 6) createBackupLinks(db)
     if (oldVersion < 7) createLocalPlaylistTables(db)
+    if (oldVersion < 8) createPlaybackOnlineQueueTable(db)
 }
 ```
 
 ## References
 
 - [本地导入与在线账号：数据边界与代码地图](../../../docs/LOCAL_IMPORT_CLOUD_MAP.md) — 第 8 节不变量、第 12 节检查清单
-- [个人数据备份与恢复](../../../docs/DATA_BACKUP.md) — schema 7、白名单与合并规则
+- [个人数据备份与恢复](../../../docs/DATA_BACKUP.md) — schema 8、白名单与合并规则
 - [状态、检查与诊断](../../../docs/ENGINEERING.md) — 私密诊断与静态检查
 - [本地构建与真机调试](../../../docs/LOCAL_DEVELOPMENT.md) — 工具链、测试边界、备份迁移
 - [产品约束与行为文档](../../../docs/PRODUCT_CONSTRAINTS.md)

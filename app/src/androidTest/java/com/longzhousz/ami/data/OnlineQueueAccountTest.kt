@@ -30,13 +30,15 @@ class OnlineQueueAccountTest {
         runBlocking(Dispatchers.IO) {
             val queueFile = File(context.cacheDir, "qa-online-queue-${System.nanoTime()}.json")
             try {
-                CloudMusic(
-                    context,
-                    true,
-                    NeteaseTransport(),
-                    queuePath = queueFile,
-                    accountKeyOverride = { "account-a" },
-                ).rememberQueue(listOf(track("101", "A one"), track("102", "A two")))
+                val accountA =
+                    CloudMusic(
+                        context,
+                        true,
+                        NeteaseTransport(),
+                        queuePath = queueFile,
+                        accountKeyOverride = { "account-a" },
+                    )
+                queueFile.writeBytes(accountA.prepareQueue(listOf(track("101", "A one"), track("102", "A two"))).encode())
                 assertTrue(queueFile.isFile)
 
                 val localOne = Song("qa-local-one", "file:///unused-1", folder = "qa", title = "Local one")
@@ -56,7 +58,7 @@ class OnlineQueueAccountTest {
                         queuePath = queueFile,
                         accountKeyOverride = { "account-b" },
                     )
-                assertTrue("Account A's online tracks must not return", accountB.restore(snapshot.queue).isEmpty())
+                assertNull("Account A's online tracks must be rejected", accountB.recoverQueue(snapshot.queue, null))
                 assertFalse("Account A's queue metadata must be discarded", queueFile.exists())
 
                 val (songs, location) = snapshot.restore(listOf(localOne, localTwo))
@@ -83,10 +85,14 @@ class OnlineQueueAccountTest {
                         queuePath = queueFile,
                         accountKeyOverride = { account },
                     )
-                cloud.rememberQueue(listOf(track("101", "A one")))
-                assertEquals(listOf("netease:101"), cloud.restore(listOf("netease:101")).map { it.id })
+                val adopted = cloud.adoptFixtureQueue(listOf(track("101", "A one")))
+                val ids = listOf("netease:101")
+                val payload = adopted.encode()
+                assertEquals(ids.toSet(), cloud.catalog.value.keys)
                 account = "account-b"
-                assertTrue(cloud.restore(listOf("netease:101")).isEmpty())
+                assertNull(cloud.recoverQueue(ids, payload))
+                assertFalse(adopted.owner.active)
+                assertNull(cloud.adoptQueue(adopted.origin, adopted.tracks))
                 assertTrue(cloud.catalog.value.isEmpty())
             } finally {
                 queueFile.delete()
@@ -98,14 +104,16 @@ class OnlineQueueAccountTest {
             val queueFile = File(context.cacheDir, "qa-online-queue-${System.nanoTime()}.json")
             val token = "12345678-1234-1234-1234-123456789abc"
             try {
-                CloudMusic(
-                    context,
-                    true,
-                    NeteaseTransport(),
-                    queuePath = queueFile,
-                    accountKeyOverride = { "account-a" },
-                ).rememberQueue(listOf(track("101", "A one")), token)
-                val legacy = JSONObject(queueFile.readText()).apply { remove("account") }
+                val writer =
+                    CloudMusic(
+                        context,
+                        true,
+                        NeteaseTransport(),
+                        queuePath = queueFile,
+                        accountKeyOverride = { "account-a" },
+                    )
+                val prepared = writer.prepareQueue(listOf(track("101", "A one")), token)
+                val legacy = JSONObject(prepared.encode().decodeToString()).apply { remove("account") }
                 queueFile.writeText(legacy.toString())
 
                 val restarted =
@@ -116,8 +124,10 @@ class OnlineQueueAccountTest {
                         queuePath = queueFile,
                         accountKeyOverride = { "account-a" },
                     )
-                assertEquals(listOf("netease:101"), restarted.restore(listOf("netease:101")).map { it.id })
-                assertEquals("A legacy FM queue proves its owner through radioAccount", token, restarted.radio.value)
+                val recovered = checkNotNull(restarted.recoverQueue(listOf("netease:101"), null))
+                assertEquals(listOf("netease:101"), recovered.songs.map { it.id })
+                assertEquals("A legacy FM queue proves its owner through radioAccount", token, recovered.radio)
+                assertTrue(queueFile.exists())
             } finally {
                 queueFile.delete()
             }
@@ -136,7 +146,8 @@ class OnlineQueueAccountTest {
                     accountKeyOverride = { "account-a" },
                 )
             try {
-                cloud.rememberQueue(listOf(track("101", "A one")), token)
+                val adopted = cloud.adoptFixtureQueue(listOf(track("101", "A one")), token)
+                queueFile.writeBytes(adopted.encode())
                 assertTrue(queueFile.isFile)
                 assertTrue(cloud.catalog.value.isNotEmpty())
                 assertEquals(token, cloud.radio.value)
@@ -144,6 +155,7 @@ class OnlineQueueAccountTest {
                 cloud.disconnect()
 
                 assertFalse("Signing out must delete the queue metadata", queueFile.exists())
+                assertFalse(adopted.owner.active)
                 assertTrue(cloud.catalog.value.isEmpty())
                 assertNull(cloud.radio.value)
             } finally {
@@ -151,17 +163,21 @@ class OnlineQueueAccountTest {
             }
         }
 
-    @Test fun theSameAccountStillRestoresItsOnlineQueue() =
+    @Test fun theSameAccountRestoresTheCommittedQueueAndRetiresLegacyMetadata() =
         runBlocking(Dispatchers.IO) {
             val queueFile = File(context.cacheDir, "qa-online-queue-${System.nanoTime()}.json")
             try {
-                CloudMusic(
-                    context,
-                    true,
-                    NeteaseTransport(),
-                    queuePath = queueFile,
-                    accountKeyOverride = { "account-a" },
-                ).rememberQueue(listOf(track("101", "A one"), track("102", "A two")))
+                val writer =
+                    CloudMusic(
+                        context,
+                        true,
+                        NeteaseTransport(),
+                        queuePath = queueFile,
+                        accountKeyOverride = { "account-a" },
+                    )
+                val ids = listOf("netease:101", "netease:102")
+                val committed = writer.prepareQueue(listOf(track("101", "Committed one"), track("102", "Committed two"))).encode()
+                queueFile.writeBytes(writer.prepareQueue(listOf(track("101", "Legacy one"), track("102", "Legacy two"))).encode())
 
                 val restarted =
                     CloudMusic(
@@ -171,11 +187,13 @@ class OnlineQueueAccountTest {
                         queuePath = queueFile,
                         accountKeyOverride = { "account-a" },
                     )
-                assertEquals(
-                    listOf("netease:101", "netease:102"),
-                    restarted.restore(listOf("netease:101", "netease:102")).map { it.id },
-                )
-                assertTrue("A matching queue stays available for the next restore", queueFile.exists())
+                val legacy = checkNotNull(restarted.recoverQueue(ids, null))
+                assertEquals(listOf("Legacy one", "Legacy two"), legacy.songs.map { it.title })
+                assertTrue("A legacy read may be retried before the new checkpoint commits", queueFile.exists())
+                val recovered = checkNotNull(restarted.recoverQueue(ids, committed))
+                assertEquals(ids, recovered.songs.map { it.id })
+                assertEquals(listOf("Committed one", "Committed two"), recovered.songs.map { it.title })
+                assertFalse("A readable committed payload retires the legacy file", queueFile.exists())
             } finally {
                 queueFile.delete()
             }

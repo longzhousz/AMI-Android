@@ -15,6 +15,7 @@ import kotlin.math.cos
 internal class FadingPausePlayer(
     private val audio: Player,
     private val onPauseRequested: () -> Unit = {},
+    private val onPlaylistSet: () -> Unit = {},
 ) : ForwardingSimpleBasePlayer(audio) {
     private class Fade(
         val volume: Float,
@@ -101,6 +102,7 @@ internal class FadingPausePlayer(
         startPositionMs: Long,
     ): ListenableFuture<*> {
         finish(pause = true)
+        onPlaylistSet()
         return super.handleSetMediaItems(mediaItems, startIndex, startPositionMs)
     }
 

@@ -7,7 +7,12 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.longzhousz.ami.AmiApplication
 import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.isCloudSong
+import com.longzhousz.ami.data.ONLINE_QUEUE_TRACK_LIMIT
+import com.longzhousz.ami.data.OnlineQueueOrigin
+import com.longzhousz.ami.data.OnlineQueueSelection
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -59,7 +64,9 @@ class PlayerConnection(
     val state = _state.asStateFlow()
     private val future = MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync()
     private var controller: MediaController? = null
+    private val cloud get() = (context.applicationContext as AmiApplication).repository.cloud
     private var queue: List<String> = emptyList()
+    private var queueItems: List<MediaItem> = emptyList()
     internal var mediaRevision = 0L
         private set
     private var queueRevision = 0L
@@ -86,13 +93,14 @@ class PlayerConnection(
     private fun update(updateQueue: Boolean = false) {
         val c = controller ?: return
         if (updateQueue) {
-            val ids = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }
-            if (ids != queue) {
-                queue = ids
+            val items = (0 until c.mediaItemCount).map(c::getMediaItemAt)
+            val ids = items.map { it.mediaId }
+            if (ids != queue || items.indices.any { !items[it].matchesQueueItem(queueItems[it]) }) {
+                queueItems = items
+                if (ids != queue) queue = ids
                 queueRevision++
             }
         }
-        val cloud = (context.applicationContext as com.longzhousz.ami.AmiApplication).repository.cloud
         val recovering = c.currentMediaItem?.mediaId?.let { cloud.recoveringAudio == it } == true
         val playRequested = c.playWhenReady && c.playbackState != Player.STATE_ENDED && (c.playerError == null || recovering)
         _state.value =
@@ -123,12 +131,13 @@ class PlayerConnection(
     fun play(
         songs: List<Song>,
         index: Int = 0,
-        radio: Boolean = false,
-    ) = playQueue(songs, index, radio, null)
+    ) = playQueue(songs, index, null)
+
+    internal fun play(selection: OnlineQueueSelection) = playQueue(selection.queue.songs, selection.index, null, selection.queue.origin)
 
     internal fun canStartPlayback(): Boolean =
         controller?.let {
-            it.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) &&
+            it.isConnected && it.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) &&
                 it.isCommandAvailable(Player.COMMAND_PREPARE) &&
                 it.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)
         } == true
@@ -143,23 +152,22 @@ class PlayerConnection(
     internal fun shuffle(
         songs: List<Song>,
         index: Int,
-    ) = playQueue(songs, index, radio = false, requestedMode = PlayMode.Shuffle)
+    ) = playQueue(songs, index, requestedMode = PlayMode.Shuffle)
 
     private fun playQueue(
         songs: List<Song>,
         index: Int,
-        radio: Boolean,
         requestedMode: PlayMode?,
+        preparedOrigin: OnlineQueueOrigin? = null,
     ) {
         val c = controller ?: error("播放服务正在连接，请稍后再试")
+        check(canStartPlayback())
         require(songs.isNotEmpty() && index in songs.indices)
-        if (radio) {
-            c.repeatMode = Player.REPEAT_MODE_OFF
-            c.shuffleModeEnabled = false
-        }
-        val items = songs.map { it.mediaItem() }
+        require(songs.count(Song::isCloudSong) <= ONLINE_QUEUE_TRACK_LIMIT)
+        val origin = preparedOrigin ?: cloud.activeQueue?.origin
+        val items = songs.map { playerItem(it, origin) }
         val sameQueue =
-            !radio && c.playbackState != Player.STATE_IDLE && c.playerError == null &&
+            preparedOrigin?.radio == null && c.playbackState != Player.STATE_IDLE && c.playerError == null &&
                 c.isCommandAvailable(Player.COMMAND_GET_TIMELINE) &&
                 c.isCommandAvailable(Player.COMMAND_SEEK_TO_MEDIA_ITEM) &&
                 c.mediaItemCount == items.size &&
@@ -174,6 +182,17 @@ class PlayerConnection(
         if (requestedMode != null) mode(requestedMode)
         c.play()
     }
+
+    private fun playerItem(
+        song: Song,
+        origin: OnlineQueueOrigin?,
+    ): MediaItem =
+        if (song.isCloudSong()) {
+            check(origin != null && cloud.canSubmitQueue(origin))
+            song.onlineMediaItem(origin)
+        } else {
+            song.mediaItem()
+        }
 
     fun toggle() {
         controller?.let {
@@ -292,31 +311,40 @@ class PlayerConnection(
         }
     }
 
-    fun add(
+    internal fun add(
         songs: List<Song>,
         index: Int,
+        preparedOrigin: OnlineQueueOrigin? = null,
     ) {
         val c = controller ?: error("播放服务正在连接，请稍后再试")
+        check(c.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS))
         require(songs.isNotEmpty() && index in 0..c.mediaItemCount)
-        c.addMediaItems(index, songs.map { it.mediaItem() })
+        val added = songs.count(Song::isCloudSong)
+        if (added > 0) {
+            val present = (0 until c.mediaItemCount).count { c.getMediaItemAt(it).mediaId.startsWith("netease:") }
+            require(present + added <= ONLINE_QUEUE_TRACK_LIMIT)
+        }
+        val origin = preparedOrigin ?: cloud.activeQueue?.origin
+        c.addMediaItems(index, songs.map { playerItem(it, origin) })
     }
 
     fun clear() {
-        controller?.clearMediaItems()
+        val c = controller ?: error("播放服务正在连接，请稍后再试")
+        check(c.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS))
+        c.clearMediaItems()
     }
 
     fun reorder(ids: List<String>) {
         val c = controller ?: error("播放服务正在连接，请稍后再试")
+        check(c.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS))
         val items = (0 until c.mediaItemCount).map { c.getMediaItemAt(it) }
-        require(ids.size == items.size && ids.toSet() == items.map { it.mediaId }.toSet())
+        require(ids.size == items.size)
+        val occurrences = items.withIndex().groupBy { it.value.mediaId }.mapValues { (_, matches) -> ArrayDeque(matches) }
+        val reordered = ids.map { requireNotNull(occurrences[it]?.removeFirstOrNull()) }
         val playing = c.playWhenReady
-        val index =
-            c.currentMediaItem
-                ?.mediaId
-                ?.let(ids::indexOf)
-                ?.takeIf { it >= 0 } ?: 0
+        val index = reordered.indexOfFirst { it.index == c.currentMediaItemIndex }.coerceAtLeast(0)
         val position = c.currentPosition
-        c.setMediaItems(ids.map { id -> items.first { it.mediaId == id } }, index, position)
+        c.setMediaItems(reordered.map { it.value }, index, position)
         c.prepare()
         if (playing) c.play()
     }
@@ -328,7 +356,10 @@ class PlayerConnection(
 }
 
 private fun MediaItem.matchesQueueItem(other: MediaItem): Boolean {
-    if (this != other) return false
+    if (this === other) return true
+    val item = if (adoptedQueueOrigin() != null) buildUpon().setTag(null).build() else this
+    val comparison = if (other.adoptedQueueOrigin() != null) other.buildUpon().setTag(null).build() else other
+    if (item != comparison) return false
     // Compare the listening identifiers separately from MediaItem equality.
     val extras = mediaMetadata.extras ?: return other.mediaMetadata.extras == null
     val otherExtras = other.mediaMetadata.extras ?: return false

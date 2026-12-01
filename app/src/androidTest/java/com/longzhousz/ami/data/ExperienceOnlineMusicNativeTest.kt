@@ -14,7 +14,7 @@ import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.BridgeFixtureDocumentsProvider
 import com.longzhousz.ami.ExperienceMusicHarness
 import com.longzhousz.ami.OnlinePlaySubmission
-import com.longzhousz.ami.core.CloudTrack
+import com.longzhousz.ami.core.PlaybackSnapshot
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.harness.HarnessCaller
 import com.longzhousz.ami.core.harness.HarnessContext
@@ -25,6 +25,7 @@ import com.longzhousz.ami.core.harness.MusicOperations
 import com.longzhousz.ami.core.harness.MusicSearch
 import com.longzhousz.ami.core.harness.MusicSelection
 import com.longzhousz.ami.playback.PlaybackState
+import com.longzhousz.ami.stopPreviousPlaybackSession
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -42,6 +43,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -114,8 +116,8 @@ class ExperienceOnlineMusicNativeTest {
                     val cloud = fixture.cloud
                     val submittedIds = mutableListOf<String>()
                     val provider =
-                        neteaseHarnessProvider(cloud) { tracks, index, _ ->
-                            submittedIds += tracks[index].id
+                        neteaseHarnessProvider(cloud) { selection, _ ->
+                            submittedIds += selection.queue.tracks[selection.index].id
                             OnlinePlaySubmission.Submitted
                         }
                     val kernel = HarnessKernel(listOf(provider))
@@ -146,13 +148,15 @@ class ExperienceOnlineMusicNativeTest {
                     assertEquals(listOf("102", "102"), fixture.audioReads.toList())
 
                     val priorTrack = cloud.searchForAgent("晴天", session = session).tracks.first()
-                    cloud.rememberQueue(listOf(priorTrack), radioToken = "fixture-radio")
-                    val priorQueue = fixture.savedQueue()
+                    val prior = cloud.adoptFixtureQueue(listOf(priorTrack), radioToken = "fixture-radio")
+                    fixture.persistQueue(prior)
+                    val priorQueue = checkNotNull(fixture.savedQueue())
 
                     suspend fun refuseSelection() {
                         assertEquals("online_track_unavailable", assistant.preparePlay(play, session, batch.id).invoke().code)
                         assertEquals(AgentProtocol.STATUS_FAILED, bridge.execute("online.play", bridgeQueue).status)
                         assertEquals(priorQueue, fixture.savedQueue())
+                        assertSame(prior, cloud.activeQueue)
                         assertEquals(setOf("netease:101"), cloud.catalog.value.keys)
                         assertEquals("fixture-radio", cloud.radio.value)
                     }
@@ -189,7 +193,7 @@ class ExperienceOnlineMusicNativeTest {
         runBlocking {
             Fixture().use { fixture ->
                 fixture.signIn(42)
-                val online = musicHarness(fixture.cloud) { _, _, _ -> error("No playback was requested") }
+                val online = musicHarness(fixture.cloud) { _, _ -> error("No playback was requested") }
                 val session = fixture.cloud.likes.value.session
                 val gate = Gate().also { fixture.slowSearch = it }
                 val first = async { online.search(args("慢"), session) }
@@ -230,7 +234,7 @@ class ExperienceOnlineMusicNativeTest {
             Fixture().use { fixture ->
                 fixture.signIn(42)
                 val cloud = fixture.cloud
-                val online = musicHarness(cloud) { _, _, _ -> error("Stale account submitted playback") }
+                val online = musicHarness(cloud) { _, _ -> error("Stale account submitted playback") }
                 val originalSession = cloud.likes.value.session
                 val batch = checkNotNull(online.search(args("晴天"), originalSession).searchResults)
                 val play = selection(batch.id, 2)
@@ -252,7 +256,7 @@ class ExperienceOnlineMusicNativeTest {
                     assertNull(online.currentBatch(originalSession))
                     assertNull(online.currentBatch(cloud.likes.value.session))
                     val fresh = cloud.searchForAgent("晴天", session = cloud.likes.value.session)
-                    val refusal = runCatching { cloud.rememberAgentQueue(fresh.tracks, originalSession) }.exceptionOrNull()
+                    val refusal = runCatching { cloud.prepareQueue(fresh.tracks, session = originalSession) }.exceptionOrNull()
                     assertTrue(refusal is StaleOnlineAccount)
                     assertFalse(fixture.queueExists())
                     assertTrue(cloud.catalog.value.isEmpty())
@@ -270,8 +274,8 @@ class ExperienceOnlineMusicNativeTest {
                 val session = fixture.cloud.likes.value.session
                 val selectedIds = mutableListOf<String>()
                 val online =
-                    musicHarness(fixture.cloud) { tracks, index, _ ->
-                        selectedIds += tracks[index].id
+                    musicHarness(fixture.cloud) { selection, _ ->
+                        selectedIds += selection.queue.tracks[selection.index].id
                         OnlinePlaySubmission.Submitted
                     }
                 val batch = checkNotNull(online.search(args("晴天"), session).searchResults)
@@ -298,7 +302,7 @@ class ExperienceOnlineMusicNativeTest {
             Fixture().use { fixture ->
                 fixture.signIn(42)
                 val session = fixture.cloud.likes.value.session
-                val online = musicHarness(fixture.cloud) { _, _, _ -> error("Cancelled action submitted playback") }
+                val online = musicHarness(fixture.cloud) { _, _ -> error("Cancelled action submitted playback") }
                 val batch = checkNotNull(online.search(args("晴天"), session).searchResults)
                 val gate = Gate().also { fixture.slowAudio = it }
                 val action = async { online.preparePlay(selection(batch.id, 2), session, batch.id).invoke() }
@@ -321,7 +325,7 @@ class ExperienceOnlineMusicNativeTest {
                 fixture.audio = Audio.Trial
                 val cloud = fixture.cloud
                 val session = cloud.likes.value.session
-                val online = musicHarness(cloud) { _, _, _ -> error("Stale audio check submitted playback") }
+                val online = musicHarness(cloud) { _, _ -> error("Stale audio check submitted playback") }
                 val batch = checkNotNull(online.search(args("晴天"), session).searchResults)
                 val gate = Gate().also { fixture.slowAudio = it }
                 val action = async { online.preparePlay(selection(batch.id, 2), session, batch.id).invoke() }
@@ -340,7 +344,7 @@ class ExperienceOnlineMusicNativeTest {
 
     @Test fun authenticatedSafRequestsUseTheSameSearchAndNativePlayOperations() =
         runBlocking {
-            Fixture().use { fixture ->
+            withPlaybackFixture { fixture ->
                 fixture.signIn(42)
                 val owner = ViewModelStore()
                 val model =
@@ -387,6 +391,9 @@ class ExperienceOnlineMusicNativeTest {
                     val play = safRequest(model, folder, "play", "online.play", token, queue)
                     assertEquals(AgentProtocol.STATUS_SUCCESS, play.getString("status"))
                     withTimeout(5_000) { model.player.state.first { it.id == "netease:102" } }
+                    withTimeout(5_000) {
+                        fixture.cloud.playbackQueue.first { it?.songs?.map { song -> song.id } == listOf("netease:101", "netease:102") }
+                    }
                     assertEquals(listOf("102"), fixture.audioReads.toList())
 
                     val duplicate = safRequest(model, folder, "play", "online.play", token, queue)
@@ -403,9 +410,27 @@ class ExperienceOnlineMusicNativeTest {
             }
         }
 
+    private suspend fun withPlaybackFixture(
+        fixture: Fixture = Fixture(),
+        test: suspend (Fixture) -> Unit,
+    ) = fixture.use {
+        stopPreviousPlaybackSession()
+        val previous = fixture.app.assistantHarnessRepository
+        fixture.app.assistantHarnessRepository = fixture.repository
+        try {
+            test(fixture)
+        } finally {
+            try {
+                stopPreviousPlaybackSession()
+            } finally {
+                fixture.app.assistantHarnessRepository = previous
+            }
+        }
+    }
+
     @Test fun assistantAndSafPauseSeekAndJumpKeepTheirOwnPayloadAndQueueOrdinals() =
         runBlocking {
-            Fixture(checkReadGrant = { uri -> uri.authority == BridgeFixtureDocumentsProvider.AUTHORITY }).use { fixture ->
+            withPlaybackFixture(Fixture(checkReadGrant = { uri -> uri.authority == BridgeFixtureDocumentsProvider.AUTHORITY })) { fixture ->
                 val songs = fixture.localPlayerSongs()
                 val owner = ViewModelStore()
                 val model =
@@ -844,7 +869,7 @@ class ExperienceOnlineMusicNativeTest {
 
     private fun musicHarness(
         cloud: CloudMusic,
-        submit: (List<CloudTrack>, Int, Long) -> OnlinePlaySubmission,
+        submit: (OnlineQueueSelection, Long) -> OnlinePlaySubmission,
     ) = ExperienceMusicHarness(HarnessKernel(listOf(neteaseHarnessProvider(cloud, submit)))) { cloud.likes.value.session == it }
 
     private fun selection(
@@ -941,9 +966,18 @@ class ExperienceOnlineMusicNativeTest {
 
         suspend fun signIn(uid: Int) = cloud.login("MUSIC_U=synthetic-$uid; __csrf=synthetic")
 
-        fun queueExists() = context.noBackupFilesDir.resolve("netease-queue.json").exists()
+        suspend fun persistQueue(queue: OnlineQueue) =
+            withContext(Dispatchers.IO) {
+                repository.db.savePlayback(PlaybackSnapshot(queue.songs.map(Song::id)), queueChanged = true, onlinePayload = queue.encode())
+            }
 
-        fun savedQueue() = context.noBackupFilesDir.resolve("netease-queue.json").readText()
+        suspend fun queueExists() = savedQueue() != null || context.noBackupFilesDir.resolve("netease-queue.json").exists()
+
+        suspend fun savedQueue() =
+            withContext(Dispatchers.IO) {
+                val payload = repository.db.playbackCheckpoint()?.onlinePayload
+                payload?.takeIf { it.isNotEmpty() }?.decodeToString()
+            }
 
         suspend fun localPlayerSongs(): List<Song> =
             withContext(Dispatchers.IO) {

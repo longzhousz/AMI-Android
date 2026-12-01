@@ -15,6 +15,7 @@ import com.longzhousz.ami.data.ExperienceChatCode
 import com.longzhousz.ami.data.LibraryRepository
 import com.longzhousz.ami.data.NeteaseLoginExpired
 import com.longzhousz.ami.data.NeteasePlaylistEdit
+import com.longzhousz.ami.data.OnlineQueueSelection
 import com.longzhousz.ami.data.StaleOnlineAccount
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +24,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -36,8 +38,6 @@ internal enum class OnlinePlaySubmission(
     Submitted("online_play_submitted"),
     LoginRequired("online_login_required"),
     StaleAccount(ONLINE_STALE_ACCOUNT),
-    InvalidNumber("online_invalid_number"),
-    TrackUnavailable("online_track_unavailable"),
     PlayerUnavailable(ExperienceChatCode.TOOL_FAILED),
 }
 
@@ -261,33 +261,19 @@ class OnlineStateHolder internal constructor(
         launchCloudPlayback(tracks, index)
     }
 
-    /** Accept an authorized selection for queue preparation on the application's playback entry point. */
+    /** Submit a prepared selection to the controller while its authorization still holds. */
     @MainThread
     internal fun submitCloud(
-        tracks: List<CloudTrack>,
-        index: Int,
+        selection: OnlineQueueSelection,
         session: Long,
-        radioToken: String? = null,
     ): OnlinePlaySubmission =
         try {
             cloud.withAgentAccount(session) {
-                when {
-                    index !in tracks.indices -> {
-                        OnlinePlaySubmission.InvalidNumber
-                    }
-
-                    !tracks[index].available -> {
-                        OnlinePlaySubmission.TrackUnavailable
-                    }
-
-                    !player.state.value.connected || !scope.isActive -> {
-                        OnlinePlaySubmission.PlayerUnavailable
-                    }
-
-                    else -> {
-                        launchCloudPlayback(tracks.toList(), index, session, radioToken)
-                        OnlinePlaySubmission.Submitted
-                    }
+                if (!scope.isActive || !player.canStartPlayback()) {
+                    OnlinePlaySubmission.PlayerUnavailable
+                } else {
+                    cancelCloudPreparation()
+                    if (playPrepared(selection)) OnlinePlaySubmission.Submitted else OnlinePlaySubmission.PlayerUnavailable
                 }
             }
         } catch (_: StaleOnlineAccount) {
@@ -299,18 +285,17 @@ class OnlineStateHolder internal constructor(
     private fun launchCloudPlayback(
         tracks: List<CloudTrack>,
         index: Int,
-        session: Long? = null,
-        radioToken: String? = null,
     ) {
-        repository.prefs
-            .edit()
-            .putBoolean("phoneFollowing", false)
-            .apply()
+        val session =
+            cloud.likes.value.session
+                .takeIf { cloud.direct }
         cancelCloudPreparation()
         cloudPlayJob =
             scope.launch {
                 try {
-                    startCloudQueue(tracks, index, radioToken, session)
+                    val selection = cloud.preparePlayback(tracks, index, session = session)
+                    ensureActive()
+                    playPrepared(selection)
                 } catch (
                     cancelled: CancellationException,
                 ) {
@@ -329,6 +314,9 @@ class OnlineStateHolder internal constructor(
         onReady: () -> Unit,
     ) {
         if (kind !in setOf("fm", "daily") || !cloud.configured.value) return
+        val session =
+            cloud.likes.value.session
+                .takeIf { cloud.direct }
         cancelCloudPreparation()
         _discovering.value = true
         cloudPlayJob =
@@ -337,12 +325,8 @@ class OnlineStateHolder internal constructor(
                     val tracks = cloud.discovery(kind)
                     check(tracks.isNotEmpty()) { "暂时没有可播放的推荐歌曲" }
                     ensureActive()
-                    repository.prefs
-                        .edit()
-                        .putBoolean("phoneFollowing", false)
-                        .apply()
-                    val chosen =
-                        startCloudQueue(
+                    val selection =
+                        cloud.preparePlayback(
                             tracks,
                             0,
                             if (kind == "fm") {
@@ -352,14 +336,19 @@ class OnlineStateHolder internal constructor(
                             } else {
                                 null
                             },
+                            session = session,
                         )
-                    check(withTimeoutOrNull(5000) { player.state.first { it.id == chosen } } != null)
+                    ensureActive()
+                    if (!playPrepared(selection)) return@launch
+                    check(withTimeoutOrNull(5000) { observeDiscovery(selection) } != null)
                     ensureActive()
                     onReady()
                 } catch (
                     cancelled: CancellationException,
                 ) {
                     throw cancelled
+                } catch (_: StaleOnlineAccount) {
+                    // An account change invalidated the recommendation before submission.
                 } catch (
                     failure: Exception,
                 ) {
@@ -371,25 +360,21 @@ class OnlineStateHolder internal constructor(
             }
     }
 
-    private suspend fun startCloudQueue(
-        tracks: List<CloudTrack>,
-        index: Int,
-        radioToken: String? = null,
-        session: Long? = null,
-    ): String {
-        val chosen = tracks[index]
-        check(chosen.available)
-        val selectedIndex = tracks.subList(0, index).count { it.available }
-        val available = tracks.filter { it.available }
-        val start = (selectedIndex - 500).coerceIn(0, (available.size - 1000).coerceAtLeast(0))
-        val queue = available.drop(start).take(1000)
-        if (session == null) cloud.rememberQueue(queue, radioToken) else cloud.rememberAgentQueue(queue, session, radioToken)
-        currentCoroutineContext().ensureActive()
-        val songs = queue.map { it.song() }
-        val play = { playback.act("player.play") { player.play(songs, selectedIndex - start, radioToken != null) } }
-        if (session == null) play() else cloud.withAgentAccount(session, play)
-        return "netease:${chosen.id}"
-    }
+    private fun playPrepared(selection: OnlineQueueSelection): Boolean =
+        playback.tryAction("player.play") {
+            player.play(selection)
+            repository.prefs
+                .edit()
+                .putBoolean("phoneFollowing", false)
+                .apply()
+            true
+        }
+
+    private suspend fun observeDiscovery(selection: OnlineQueueSelection): Boolean =
+        combine(player.state, cloud.playbackQueue) { playback, adopted ->
+            playback.id == selection.queue.songs[selection.index].id && playback.currentIndex == selection.index &&
+                adopted != null && adopted.origin == selection.queue.origin && adopted.tracks == selection.queue.tracks
+        }.first { it }
 
     fun refreshCloudLikes(force: Boolean = false) {
         if (!cloud.direct || !cloud.configured.value || (cloud.likes.value.ready && !force)) return

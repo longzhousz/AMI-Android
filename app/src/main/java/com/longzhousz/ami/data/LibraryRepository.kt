@@ -37,7 +37,7 @@ class LibraryRepository internal constructor(
     constructor(context: Context) : this(context, cloudFactory = { CloudMusic(it) })
 
     internal val onlineCache by lazy { OnlineAudioCache(context, budget = { audioCacheLimit.value }) }
-    private val cloudHolder = lazy { cloudFactory(context) }
+    private val cloudHolder = lazy { cloudFactory(context).also { it.clearPlaybackOnlineQueue = playback::clearOnlineQueue } }
     val cloud by cloudHolder
 
     fun trimCloud() {

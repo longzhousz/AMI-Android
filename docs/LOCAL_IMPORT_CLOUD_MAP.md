@@ -47,8 +47,7 @@ LibraryScanner
 网易云账号
   ├─ WebView 登录 ──> SecretStore（Android Keystore）
   ├─ 歌单/专辑/曲目/红心 ──读取──> 内存页缓存（不落歌单表）
-  ├─ 当前在线曲目元数据 ────────> noBackupFilesDir/netease-queue.json
-  ├─ 当前活动队列（本地+在线 ID）─> ami.sqlite3: playback_queue/checkpoint
+  ├─ 播放服务采用后的曲序、位置和在线元数据 ──> ami.sqlite3: playback_queue / playback_checkpoint / playback_online_queue
   └─ 唯一写：song/like（红心）──> 网易云服务器
 ```
 
@@ -76,7 +75,7 @@ LibraryScanner
 | 凭据与账号 | `NeteaseAccount.kt` | `login()`、`logout()`、`accountKey()`、`request()`、`likes`、`stream()` | 凭据加密；`accountKey=SHA-256(uid)` |
 | 网络与协议 | `data/NeteaseTransport.kt`、`core/NeteaseWeb.kt`、`data/NeteaseAudio.kt` | EAPI/网页请求、cookie 规范化、音源解析 | 不读取其他应用 Cookie |
 | 红心状态机 | `NeteaseLikes.kt` | `refresh()`、`set()`、`reset()` | 乐观更新、失败回滚、session 隔离 |
-| 在线曲库门面 | `data/CloudMusic.kt` | `library()`、`tracks()`、`toggleLike()`、`rememberQueue()`、`restore()`、`resolve()` | 歌单页在内存；队列 JSON 落盘 |
+| 在线曲库门面 | `data/CloudMusic.kt` | `library()`、`tracks()`、`toggleLike()`、`preparePlayback()`、`recoverQueue()`、`resolve()` | 歌单页在内存，服务采用的曲目随检查点提交 |
 | 在线状态持有者 | `OnlineStateHolder.kt` | `resetOnlineLibrary()`、`refreshOnlineLibrary()`、`refreshCloudLikes()`、`playCloud()` | 负责刷新、播放队列和错误提示 |
 | 曲库共用界面 | `ui/AmiApp.kt`、`ui/LibraryShelf.kt` | 底栏双击、专辑／歌单网格和封面转场 | 刷新请求按标签和来源保存。回顶独立于扫描或网络结果，卡片更新时保留顶部位置 |
 | 在线 UI | `ui/OnlineLibraryScreen.kt`、`ui/PlayerScreen.kt` | 收藏/红心按钮、我喜欢页 | 云歌用 `likes.ids`，本地歌用 `songs.favorite` |
@@ -88,8 +87,8 @@ LibraryScanner
 
 | 职责 | 文件 | 关键符号 | 备注 |
 | --- | --- | --- | --- |
-| 播放队列持久化 | `PlaybackStore.kt`、`LibraryDatabase.kt` | `savePlayback()`、`playbackSnapshot()`、`playbackSongs()` | `playback_queue` 保存完整活动队列，可含 `netease:` ID，无账号字段 |
-| 服务恢复 | `playback/PlaybackService.kt` | `db.playbackSongs(...) + cloud.restore(...)` | `PlaybackSnapshot.restore()` 决定最终顺序，缺失项丢弃 |
+| 播放队列持久化 | `PlaybackStore.kt`、`LibraryDatabase.kt` | `savePlayback()`、`playbackCheckpoint()`、`playbackSongs()` | 曲序、位置与在线元数据在一个事务提交 |
+| 服务恢复 | `playback/PlaybackService.kt` | `loadCheckpoint()`、`CloudMusic.recoverQueue()` | 按账号和出现次序恢复，缺失项按检查点规则跳过 |
 | 个人数据备份 | `PersonalDataBackup.kt` | 表白名单、`write()`、`read()` | 不含 Cookie、云端红心、在线歌单 |
 | 备份合并 | `BackupMerge.kt`、`BackupSongLinks.kt` | `mergePersonalData()`、`applyBackupLinks()` | 只合并本地表；红心以服务器为准 |
 | Agent 动作 | `AgentActions.kt` | `likeRead()`、`likeSet()`、`online.*` | `target=cloud` 才写云端红心 |
@@ -136,7 +135,7 @@ LibraryScanner
 | 改在线歌单读取 | `NeteaseAccount.request()` 的 `playlists/albums/tracks/search`、`CloudMusic.library()/tracks()` |
 | 改红心 | `NeteaseLikes`、`NeteaseAccount.likes`、`CloudMusic.toggleLike()`、`AmiViewModel.favorite()` |
 | 改登录/退出 | `NeteaseLoginActivity`、`NeteaseAccount.login()/logout()`、`CloudMusic.login()/disconnect()` |
-| 改在线队列 | `OnlineStateHolder.startCloudQueue()`、`CloudMusic.rememberQueue()/restore()`、`PlaybackService` 恢复段 |
+| 改在线队列 | `CloudMusic.preparePlayback()/recoverQueue()`、`PlaybackService.readTimeline()`、`PlaybackStore.publish()` |
 | 改在线音源解析/封面缓存 | `CloudMusic.resolve()`、`NeteaseAccount.stream()`、`OnlineAudioCache`、`OnlineArtworkCache` |
 | 改备份 | `PersonalDataBackup.tables`、`BackupMerge`、`BackupSongLinks` |
 | 改 Agent 权限/动作 | `AgentActions.likeRead()/likeSet()`、`AgentBridge.hasPermissions()/dispatch()/confirm()`、`AgentProtocol` |
@@ -183,7 +182,7 @@ LibraryScanner
 调用链：登录 `NeteaseLoginActivity → CloudMusic.login() → NeteaseAccount.login() → SecretStore`；浏览 `OnlineLibraryScreen → OnlineStateHolder → CloudMusic → NeteaseAccount.request()`；红心 `AmiViewModel.favorite() → OnlineStateHolder.favorite() → CloudMusic.toggleLike() → NeteaseLikes.set() → NeteaseAccount.likes.write`。
 
 1. 登录在本应用 WebView 完成，凭据加密保存在 `noBackupFilesDir`；`accountKey` 是 uid 的 SHA-256。
-2. 歌单列表、专辑、曲目、搜索、红心均按需读取；歌单与收藏专辑分别请求，一方失败不阻塞另一方，错误提示可分别重试。歌单目录和分页只在内存，当前在线播放队列的曲目元数据写入 `netease-queue.json` 并记录 `accountKey()` 生成的账号标识，当前活动队列的 ID 写入 `playback_queue`。
+2. 歌单列表、专辑、曲目、搜索、红心均按需读取；歌单与收藏专辑分别请求，一方失败不阻塞另一方，错误提示可分别重试。歌单目录和分页只在内存，已采用队列的曲目元数据和 `accountKey()` 生成的账号标识随 `playback_queue` 在同一个事务提交。
 3. 红心由 `song/like` 写入；`NeteaseLikes` 先乐观更新 `ids+pending`，成功后修补已载入的“我喜欢”前缀，失败按 `before` 回滚。`login/logout` 都会 `reset()`，旧 session 的结果不回写新账号。
 4. 登录还会停止 FM、清空音源/失败缓存，并通过 `cacheAccount()` 切换在线音频缓存；不同 uid 会清掉上一账号的缓存。退出登录清凭据、红心状态、在线音频缓存、歌单分页、在线歌词内存、在线队列元数据和 FM 续接状态，并停止、移出播放器中的在线曲目；本地 `songs`、本地收藏、`netease_lyrics`、SAF 授权、听歌统计不变。
 5. 应用内助手和外部 Agent 通过 Harness 管理当前账号自建的普通歌单。创建、改名、加减曲目、全量重排及已确认的删除使用固定网易云 HTTPS 端点，并在同账号读回核验。歌单按稳定 ID 区分。编辑只影响已验证的目标歌单目录和缓存。
@@ -198,7 +197,7 @@ LibraryScanner
 | 收藏 | `songs.favorite` | `CloudLikes.ids`（`originalId`） | 不会；`AmiViewModel.favorite` 按 `isCloudSong()` 分流 |
 | 歌词 | `song_lyrics` / `lyric_overrides` / `netease_lyrics` | `cloud.lyrics` 网络读取，只缓存内存 | 不会；本地数字文件名歌词会覆盖同 `music_id` 的本地缓存 |
 | 听歌统计 | 本地歌按 `neteaseId` 或 `local:digest`；艺人/专辑用名称摘要 | 云歌按 `netease:<id>`；艺人/专辑用结构 ID | 只有歌曲 key 合并；艺人/专辑维度不合并 |
-| 播放队列 | `playback_queue` 保存完整活动队列，可含本地与 `netease:` ID | `netease-queue.json` 保存云歌元数据、FM token 与账号标识 | 恢复时按 queue 顺序合并；账号不一致的在线项不载入，本地项保留（见 R3） |
+| 播放队列 | `playback_queue` 保存完整活动队列，可含本地与 `netease:` ID | `playback_online_queue` 保存云歌元数据、FM token 与账号标识 | 恢复时按队列顺序合并，当前账号匹配的在线项和可用本地项参与恢复 |
 | 备份 | 本地表白名单、统计、译文、`netease_lyrics` | 不含 Cookie、红心、歌单 | 不会向云端重放 |
 | Agent | `like.set` 默认本地 | `target=cloud` 才写云端；权限在 `AgentBridge` 追加 | 分流；云端路径接受任意数字 ID（见 R9） |
 
@@ -221,7 +220,7 @@ LibraryScanner
 | CUE | 成功导入会删来源整轨行，删前把收藏、手排曲序和手动歌词迁移到新分轨；删除/编辑 CUE 会留下旧虚拟曲目；一个引用文件失败会让整张 CUE 本次失败。 |
 | 备份/恢复 | 只动本地表和统计；不含账号登录、云端红心、在线歌单。 |
 | 退出/换账号 | 清在线凭据、红心、在线音频缓存、分页、在线队列元数据与 FM 续接状态，并停止、移出播放器中的在线曲目；本地曲库、本地喜欢、歌词、统计保留。 |
-| 换账号后恢复队列 | `netease-queue.json` 的账号标识与当前账号不一致时不载入任何在线曲目并删除旧元数据；本地曲目按原顺序和进度恢复。 |
+| 换账号后恢复队列 | 通过当前账号校验后才读取在线项。本地曲目按检查点原顺序和可用性回落规则恢复。 |
 | Agent 红心 | 默认写本地；显式 `target=cloud` 才写当前账号；权限在 `AgentBridge.hasPermissions()` 按 target 检查。 |
 
 ## 8. 重构必须保持的不变量
@@ -234,7 +233,7 @@ LibraryScanner
 6. **导入不调用账号接口**：`LibraryScanner` 不调用 `CloudMusic`/`NeteaseAccount`；除读取用户授权的 SAF 文档外，唯一外部请求是无凭据的网易云封面 CDN。
 7. **缓存目录分离**：本地 NCM/封面在 `filesDir/AudioCache`、`filesDir/Covers`；在线音频在 `cacheDir/online-audio`；在线封面在 `cacheDir/OnlineArtwork`。清理逻辑不要跨目录。
 8. **备份白名单**：不导出 Cookie、API Key、云端红心、在线歌单、SAF 授权、播放队列和原始路径；恢复不向云端重放。
-9. **队列恢复按 ID 映射**：`playback_queue`/`playback_checkpoint` 保存完整活动队列，可含 `netease:` ID，且没有账号字段；`netease-queue.json` 保存云歌元数据并记录 `accountKey()` 账号标识。恢复顺序由 `PlaybackSnapshot.restore()` 决定；账号不一致时不得载入在线项，本地项仍按原队列位置恢复。退出登录必须清掉账号相关的队列元数据与 FM 状态。
+9. **队列恢复按实际出现次序**。`playback_queue`、`playback_checkpoint` 和 `playback_online_queue` 一次提交。`PlaybackSnapshot.restore()` 按出现次序恢复当前账号的在线项和可用的本地项。退出登录清除在线元数据与 FM 状态。
 10. **账号切换 session 隔离**：`NeteaseLikes.reset()` 后，旧请求和旧回滚不得写新账号状态。
 11. **Agent 权限在 Bridge**：`agentOnline`/`agentLibrary` 的 target 追加检查在 `AgentBridge.hasPermissions()`，不要只改 `AgentProtocol` 的权限表。
 
@@ -246,8 +245,8 @@ LibraryScanner
 | --- | --- | --- | --- | --- |
 | R1 | 高 | CUE 成功接管已单独导入的整轨时，删除来源 `songs` 行，收藏、手排曲序随行丢失，外键级联删除手动歌词；删除/改写 CUE 后旧虚拟曲目不清除，可能和重新导入的整轨并存。 | `LibraryScanner.kt` CUE 分支与 `add(removed=...)`；`LibraryDatabase.kt` 的 `ON DELETE CASCADE` | 未覆盖；`MusicCoreTest` 只覆盖 CUE 解析 |
 | R2 | 中 | 删除、改名、移动源文件或撤销授权后不清理旧行；删除后旧行不可播，改名/移动取决于 provider 是否保持 documentId；NCM 旧行仍指向解码副本。 | `LibraryScanner.scan()` 只遍历当前文件；`forgetRoot()` 只删偏好 | 部分：`IncrementalScanTest` 覆盖“手动删行后重扫复活” |
-| R3 | 中 | 在线队列不按账号隔离：`playback_queue` 含 `netease:` ID 且无账号字段，`netease-queue.json` 只按 FM token 校验 `radioAccount`；`disconnect()` 不清 `catalog`/`queueTracks`，同一进程退出后仍可从内存恢复旧队列。 | `CloudMusic.kt` 的 `queueFile`、`writeQueue`、`restore`、`disconnect`；`PlaybackStore`/`LibraryDatabase.savePlayback()` | 未覆盖 |
-| R4 | 中 | 冷启动恢复本地队列时 `playbackSongs` 不取 `netease_id` 和 `album_artist`，同一首本地 NCM 的统计可能从 `netease:<id>` 退化为 `local:<digest>`；`album_artist` 与 `artist` 不同时，恢复后的专辑聚合 key 也会变化。`primaryArtistId`/`albumId` 不是 `songs` 表字段，不应作为本次修复目标。 | `LibraryDatabase.kt:playbackSongs()`、`ListeningStats.kt:listeningTrack()`、`PlaybackService` 统计 extras | `ListeningStatsTest.cacheAndImportedNcmShareAnIdentityButDifferentRecordingsDoNot` 覆盖正常路径，未覆盖恢复路径 |
+| R3 | 已处理 | 在线队列按当前账号恢复，退出或换号时撤销旧轮次并清除在线检查点。 | `CloudMusic.recoverQueue()`、`PlaybackStore.clearOnlineQueue()` | `OnlineQueueAccountTest`、`ReloginQueueCleanupTest` |
+| R4 | 已补齐读取 | `playbackSongs()` 读取 `netease_id`、`album_artist`、曲序和收藏，冷恢复向统计传递本地曲目的已存身份字段。 | `LibraryDatabase.playbackSongs()`、`PlaybackService` 的统计字段 | `ListeningStatsTest` 覆盖歌曲身份 |
 | R5 | 中 | `importLock` 覆盖扫描和备份。收藏写入与曲库快照重载共用 Repository 监视器。扫描持有开工时的 `present/records` 快照，仍可能与排序、删除或手动歌词关联交错。 | `LibraryStateHolder.kt`、`LibraryRepository.kt`、`LibraryScanner.kt` | `FavoriteUpdateTest` 覆盖收藏与重载交错 |
 | R6 | 中 | 单个 CUE 虚拟曲目无法单独删除：该 ID 不在 `present` 会让整张 CUE 记录不可复用，重扫重建全部虚拟曲目并再次删除来源整轨行。 | `ScanRecord.reusable()`、`LibraryScanner.kt` CUE 分支 | 未覆盖；`MusicCoreTest` 只覆盖 CUE 解析 |
 | R7 | 低 | 停止扫描文件夹只删偏好，不调用 `releasePersistableUriPermission`；应用仍保留系统级持久读授权。 | `MainActivity.kt`、`LibraryRepository.forgetRoot()` | 未覆盖 |
@@ -262,11 +261,9 @@ LibraryScanner
 - **成功后接管**：CUE 处理成功 → 生成虚拟曲目 → `removed = sources.map(::digest)` 在同一事务删除来源整轨行。若该整轨此前被收藏、排过序或关联过手动歌词，这些用户数据随行消失；CUE 曲目的 `start/end/track` 不同，备份指纹通常匹配不回来。
 - **失败后并存**：CUE 任一引用文件缺失、格式不支持、时间/曲号非法 → 整张 CUE 在 `add()` 前失败 → 不删除来源行、不标记 `handled` → 来源音频在同一轮可能按普通整轨导入，旧虚拟曲目保持原样，于是同一录音出现两份。错误只出现在导入结果列表。
 
-### R3 补充：哪些属于账号、哪些不属于
+### R3 补充
 
-- 按账号隔离：登录凭据、`likes`、在线音频缓存（`OnlineAudioCache` scope）、FM 续接 token（`radioAccount`）。
-- 不按账号隔离：`playback_queue`/`playback_checkpoint`、`netease-queue.json` 的普通队列、`OnlineArtwork` 封面、听歌统计、本地曲库。
-- 这不影响“导入 vs 账号歌单”的结论，但属于换账号时的真实残留。
+登录凭据、`likes`、在线音频缓存、在线队列元数据及 FM 续接按当前账号隔离。本地曲目、相关检查点和听歌统计依各自的本机数据规则恢复。
 
 ## 10. 测试地图与缺口
 
@@ -307,21 +304,13 @@ LibraryScanner
 
    先看：`OnlineLibraryTest` 的夹具模式、`IncrementalScanTest` 的 fixture provider。
 
-2. **修 `playbackSongs` 字段完整性（R4）**
+2. **核对冷恢复的统计身份（R4）**
 
-   目标：恢复队列时带回 `netease_id` 和 `album_artist`，避免统计歌曲 key 与专辑聚合 key 漂移。`primaryArtistId`/`albumId` 不是 `songs` 表字段，不要作为本次修复目标；`track/disc/format/favorite` 只有在确认恢复链路消费时再加。
+   改动 `LibraryDatabase.playbackSongs()` 或 `PlaybackService` 的统计字段时，检查同一首歌恢复前后的 `listeningTrack().key` 与 `albumKey`。
 
-   先看：`LibraryDatabase.playbackSongs()`、`PlaybackService` 恢复段、`ListeningStats.listeningTrack()`。
+3. **验证在线队列恢复（R3）**
 
-   先补：恢复队列后 `listeningTrack().key/albumKey` 与正常播放一致。
-
-3. **给在线队列加账号 scope（R3）**
-
-   目标：同时处理 `playback_queue`/`playback_checkpoint` 和 `netease-queue.json`，或在恢复时按账号过滤；退出/换号时不恢复旧账号队列，或明确提示并清空。
-
-   先看：`CloudMusic.writeQueue()/restore()`、`PlaybackService` 恢复段、`PlaybackStore`。
-
-   先补：换号后恢复队列的测试。
+   修改在线队列时运行 `OnlineQueueAccountTest`、`ReloginQueueCleanupTest` 与 `QueueRecoveryInterruptionTest`，核对旧账号退出、同号迁移和本地项回落。
 
 4. **明确本地曲目清理策略（R2）**
 

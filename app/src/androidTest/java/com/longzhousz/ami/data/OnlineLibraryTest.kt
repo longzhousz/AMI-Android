@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -39,7 +41,9 @@ import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.dragLibraryContentBy
 import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.playback.RadioQueue
-import com.longzhousz.ami.playback.mediaItem
+import com.longzhousz.ami.playback.adoptOnlineQueue
+import com.longzhousz.ami.playback.onlineMediaItem
+import com.longzhousz.ami.playback.withQueueOrigin
 import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.FloatingExperienceEntry
 import com.longzhousz.ami.ui.LibrarySourceSwitch
@@ -1022,12 +1026,12 @@ class OnlineLibraryTest {
     @Test fun streamRequestsHighQualityWithoutWritingUrlsOrCredentialsToTheQueue() =
         runBlocking(Dispatchers.IO) {
             val song = cloud.tracks(cloud.library().liked!!).tracks.first()
-            cloud.rememberQueue(listOf(song))
+            val queue = cloud.adoptFixtureQueue(listOf(song))
             assertEquals("https://m7.music.126.net/qa-audio.flac", cloud.resolve(song.song().uri))
             val body = requests.single { it.first == "client-audio" }.second
             assertEquals("jyeffect", body.getString("level"))
             assertEquals("flac", body.getString("encodeType"))
-            val persisted = File(context.noBackupFilesDir, "netease-queue.json").readText()
+            val persisted = queue.encode().decodeToString()
             assertFalse(persisted.contains("qa-audio"))
             assertFalse(persisted.contains("qa-only-not-a-real-session"))
             assertFalse(File(context.noBackupFilesDir, "netease-account.enc").readBytes().toString(Charsets.ISO_8859_1).contains("qa-only-not-a-real-session"))
@@ -1149,7 +1153,7 @@ class OnlineLibraryTest {
             val before = cloud.tracks(shelf.liked!!)
             cloud.savePage(true, shelf.liked!!.key, before)
             val track = cloud.search("晚风").tracks.single()
-            cloud.rememberQueue(listOf(track))
+            cloud.adoptFixtureQueue(listOf(track))
             val queue = cloud.catalog.value
             cloud.toggleLike(track.song())
             assertEquals(setOf("201", "202", "301"), cloud.likes.value.ids)
@@ -1187,7 +1191,7 @@ class OnlineLibraryTest {
         val shelf = library()
         runBlocking {
             cloud.refreshLikes()
-            cloud.rememberQueue(cloud.tracks(shelf.liked!!).tracks)
+            cloud.adoptFixtureQueue(cloud.tracks(shelf.liked!!).tracks)
         }
         val queue = cloud.catalog.value
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -1258,7 +1262,7 @@ class OnlineLibraryTest {
                     .tracks(library().liked!!)
                     .tracks
                     .first()
-                    .also { cloud.rememberQueue(listOf(it)) }
+                    .also { cloud.adoptFixtureQueue(listOf(it)) }
             }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         compose.setContent {
@@ -1298,7 +1302,7 @@ class OnlineLibraryTest {
     @Test fun clientSessionRefusalUsesTheSameSignedInWebSessionAndReportsRealExpiry() =
         runBlocking(Dispatchers.IO) {
             val track = cloud.tracks(cloud.library().liked!!).tracks.first()
-            cloud.rememberQueue(listOf(track))
+            cloud.adoptFixtureQueue(listOf(track))
             for (code in listOf(301, 403)) {
                 clientAudioCode = code
                 requests.clear()
@@ -1321,7 +1325,7 @@ class OnlineLibraryTest {
                     .tracks
                     .first()
                     .copy(duration = 6000)
-            cloud.rememberQueue(listOf(track))
+            cloud.adoptFixtureQueue(listOf(track))
             val logical = cloud.catalog.value["netease:${track.id}"]!!
             val account = cache.scope()!!
             val now = System.currentTimeMillis()
@@ -1409,18 +1413,22 @@ class OnlineLibraryTest {
             assertEquals(listOf("401", "402"), fm.map { it.id })
             assertEquals(listOf("501", "502"), cloud.discovery("daily").map { it.id })
             val token = "12345678-1234-1234-1234-123456789abc"
-            cloud.rememberQueue(fm, token)
+            val current = cloud.adoptFixtureQueue(fm, token)
             val extra = fm.first().copy(id = "403", originalId = "403")
             val ids = fm.map { it.song().id }
-            val added = cloud.appendRadio(token, ids, fm + extra + extra)
-            assertEquals(listOf("netease:403"), added.map { it.id })
-            assertEquals(ids + "netease:403", cloud.restore(ids + "netease:403").map { it.id })
-            val restored = CloudMusic(context, true, NeteaseTransport(webForm = { it }, open = { Fixture(it) }), cache)
-            assertEquals(ids + "netease:403", restored.restore(ids + "netease:403").map { it.id })
-            assertEquals(token, restored.radio.value)
-            cloud.rememberQueue(cloud.discovery("daily"))
+            val added = checkNotNull(cloud.prepareRadioAddition(current, ids, fm + extra + extra))
+            assertEquals(listOf("netease:403"), added.songs.map { it.id })
+            assertEquals(ids.toSet(), cloud.catalog.value.keys)
+            val adopted = checkNotNull(cloud.adoptQueue(added.origin, current.tracks + added.tracks))
+            val updatedIds = ids + "netease:403"
+            assertEquals(updatedIds.toSet(), cloud.catalog.value.keys)
+            val restarted = CloudMusic(context, true, NeteaseTransport(webForm = { it }, open = { Fixture(it) }), cache)
+            val restored = checkNotNull(restarted.recoverQueue(updatedIds, adopted.encode()))
+            assertEquals(updatedIds, restored.songs.map { it.id })
+            assertEquals(token, restored.radio)
+            cloud.adoptFixtureQueue(cloud.discovery("daily"))
             assertNull(cloud.radio.value)
-            assertTrue(cloud.appendRadio(token, ids, listOf(extra)).isEmpty())
+            assertNull(cloud.prepareRadioAddition(adopted, updatedIds, listOf(extra)))
             assertEquals(setOf("netease:501", "netease:502"), cloud.catalog.value.keys)
             val oversized =
                 List(1000) { dailyIndex ->
@@ -1430,7 +1438,7 @@ class OnlineLibraryTest {
                         cover = "https://p1.music.126.net/" + "x".repeat(7900),
                     )
                 }
-            assertTrue(runCatching { cloud.rememberQueue(oversized) }.isFailure)
+            assertTrue(runCatching { cloud.prepareQueue(oversized) }.exceptionOrNull() is IllegalArgumentException)
             assertEquals(setOf("netease:501", "netease:502"), cloud.catalog.value.keys)
         }
 
@@ -1463,13 +1471,25 @@ class OnlineLibraryTest {
             val daily = cloud.discovery("daily")
             val seed = daily + daily.last().copy(id = "503", originalId = "503")
             val token = "12345678-1234-1234-1234-123456789abc"
-            cloud.rememberQueue(seed, token)
+            val initial = cloud.prepareQueue(seed, token)
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
             val player = withContext(Dispatchers.Main) { ExoPlayer.Builder(context).build() }
             val radio = RadioQueue(cloud, player, scope)
+            val adoptTimeline =
+                object : Player.Listener {
+                    override fun onTimelineChanged(
+                        timeline: Timeline,
+                        reason: Int,
+                    ) {
+                        if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                            (0 until player.mediaItemCount).map(player::getMediaItemAt).adoptOnlineQueue(cloud)
+                        }
+                    }
+                }
             try {
                 withContext(Dispatchers.Main) {
-                    player.setMediaItems(seed.map { it.song().mediaItem() }, 0, 0)
+                    player.addListener(adoptTimeline)
+                    player.setMediaItems(initial.fixtureMediaItems(), 0, 0)
                     player.playWhenReady = true
                     radio.update()
                 }
@@ -1496,15 +1516,15 @@ class OnlineLibraryTest {
                     java.util.concurrent
                         .CountDownLatch(1)
                         .also { fmGate = it }
-                cloud.rememberQueue(seed, "22345678-1234-1234-1234-123456789abc")
+                val second = cloud.prepareQueue(seed, "22345678-1234-1234-1234-123456789abc")
                 withContext(Dispatchers.Main) {
-                    player.setMediaItems(seed.map { it.song().mediaItem() }, 1, 0)
+                    player.setMediaItems(second.fixtureMediaItems(), 1, 0)
                     radio.update()
                 }
                 withTimeout(10000) { while (requests.count { it.first == "v1/radio/get" } < 3) delay(20) }
-                cloud.rememberQueue(daily)
+                val normal = cloud.prepareQueue(daily)
                 withContext(Dispatchers.Main) {
-                    player.setMediaItems(daily.map { it.song().mediaItem() })
+                    player.setMediaItems(normal.fixtureMediaItems())
                     radio.update()
                 }
                 gate.countDown()
@@ -1523,9 +1543,14 @@ class OnlineLibraryTest {
                 fmGate?.countDown()
                 fmGate = null
                 scope.cancel()
-                withContext(Dispatchers.Main) { player.release() }
+                withContext(Dispatchers.Main) {
+                    player.removeListener(adoptTimeline)
+                    player.release()
+                }
             }
         }
+
+    private fun OnlineQueue.fixtureMediaItems() = songs.map { it.onlineMediaItem(origin).withQueueOrigin(origin) }
 
     @Test fun creditOnlyOrdinaryLyricsFallBackToTheActualWordTimedLyrics() =
         runBlocking(Dispatchers.IO) {
@@ -2045,7 +2070,7 @@ class OnlineLibraryTest {
     @Test fun validStreamUrlsAreReusedUntilInvalidatedAndUnspecifiedExpiryIsNeverCached() =
         runBlocking(Dispatchers.IO) {
             val song = cloud.tracks("100").tracks.first()
-            cloud.rememberQueue(listOf(song))
+            cloud.adoptFixtureQueue(listOf(song))
             streamLifetime = 1200
             repeat(4) { cloud.resolve(song.song().uri, allowCache = false) }
             assertEquals(1, requests.count { it.first == "client-audio" })
@@ -2070,7 +2095,7 @@ class OnlineLibraryTest {
     @Test fun audioResolutionFromAnOldLoginCannotBePlayedOrCachedAfterRelogin() =
         runBlocking(Dispatchers.IO) {
             val song = cloud.tracks("100").tracks.first()
-            cloud.rememberQueue(listOf(song))
+            cloud.adoptFixtureQueue(listOf(song))
             streamLifetime = 1200
             val gate =
                 java.util.concurrent
@@ -2098,7 +2123,7 @@ class OnlineLibraryTest {
     @Test fun desktopPlaybackAndOneSessionPreheatKeepTheSameAccountAndHighestReturnedQuality() =
         runBlocking(Dispatchers.IO) {
             val song = cloud.tracks("100").tracks.first()
-            cloud.rememberQueue(listOf(song))
+            cloud.adoptFixtureQueue(listOf(song))
             clientAudioCode = 403
             desktopAudioCode = 200
             webAudioCode = 403
@@ -2117,7 +2142,7 @@ class OnlineLibraryTest {
     @Test fun failedPlaybackProducesOnlyBoundedRedactedDiagnosticsAndSuccessOrNewLoginClearsThem() =
         runBlocking(Dispatchers.IO) {
             val song = cloud.tracks("100").tracks.first()
-            cloud.rememberQueue(listOf(song))
+            cloud.adoptFixtureQueue(listOf(song))
             desktopAudioCode = 200
             audioAvailable = false
             assertTrue(runCatching { cloud.resolve(song.song().uri, allowCache = false) }.exceptionOrNull() is NeteaseAudioUnavailable)

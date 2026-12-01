@@ -52,7 +52,7 @@ class LocalPlaylistStoreTest {
             val createRequest = call("create")
             val id =
                 LibraryDatabase(context, name).use { db ->
-                    assertEquals(7, db.readableDatabase.version)
+                    assertEquals(8, db.readableDatabase.version)
                     assertTrue(db.songSummaries().single().favorite)
                     assertEquals(1234L, db.readableDatabase.compileStatement("SELECT millis FROM listening_hour").use { it.simpleQueryForLong() })
                     db.upsert(version)
