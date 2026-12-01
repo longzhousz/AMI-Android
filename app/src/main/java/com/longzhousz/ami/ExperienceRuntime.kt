@@ -74,7 +74,7 @@ internal class ExperienceRuntime(
                 .topSongs
         }, accountCurrent = ::isAccountCurrent)
     private val pageSession = ExperiencePageSession(catalog)
-    private val _nativeLibraryHeaderVisible = MutableStateFlow(false)
+    private val _nativeLibraryHeaderVisible = MutableStateFlow<Boolean?>(null)
     val nativeLibraryHeaderVisible = _nativeLibraryHeaderVisible.asStateFlow()
 
     fun editorTypes(page: ExperiencePage) = catalog.editableTypes(page)
@@ -82,7 +82,7 @@ internal class ExperienceRuntime(
     fun editorPage(
         page: ExperiencePage,
         snapshot: ExperienceLayoutState,
-    ) = pageSession.project(snapshot, page)
+    ) = pageSession.project(snapshot, page, nativeLibraryHeaderVisible = nativeLibraryHeaderVisible.value)
 
     val presentedPage: ExperiencePage get() = pageSession.presentedPage
     val presentedVisit: Long get() = pageSession.visit
@@ -121,7 +121,7 @@ internal class ExperienceRuntime(
         stockOnly: Boolean = false,
         revision: Long = store.state.value.revision,
         defaults: ExperiencePageDefaults = ExperiencePageDefaults(),
-        nativeLibraryHeaderVisible: Boolean = false,
+        nativeLibraryHeaderVisible: Boolean? = null,
     ) {
         _nativeLibraryHeaderVisible.value = nativeLibraryHeaderVisible
         pageSession.show(page, route, stock, stockOnly, revision, defaults, playerAccess(page))
@@ -782,6 +782,7 @@ internal class ExperiencePageSession(
         snapshot: ExperienceLayoutState,
         page: ExperiencePage = screen.page,
         virtualSelection: String? = selection?.takeIf { it.nativeRevision == snapshot.revision }?.id,
+        nativeLibraryHeaderVisible: Boolean? = null,
     ): ExperiencePageProjection {
         val here = page == screen.page
         return ExperiencePageProjection(
@@ -792,6 +793,7 @@ internal class ExperiencePageSession(
             here && screen.stockOnly,
             defaults.favoriteSource,
             virtualSelection.takeIf { here && page == ExperiencePage.PLAYER && page !in snapshot.layout.pages },
+            nativeLibraryHeaderVisible,
         )
     }
 

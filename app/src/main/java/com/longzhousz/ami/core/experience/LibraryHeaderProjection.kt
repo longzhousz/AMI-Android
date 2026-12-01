@@ -39,7 +39,7 @@ internal data class LibraryHeaderProjection(
 }
 
 /** This shared header belongs to the native local library, including its browse-original view. */
-internal fun ExperienceLayout.libraryHeader(nativeLocalHome: Boolean): LibraryHeaderProjection {
+internal fun ExperienceLayout.libraryHeader(nativeLocalHome: Boolean?): LibraryHeaderProjection {
     val present = shell.filter { it.type in libraryHeaderTypes }
     val ordered = (present.map(ExperienceComponent::type) + libraryHeaderTypes).distinct()
     val paired = canArrangeLibraryHeader()
@@ -51,7 +51,8 @@ internal fun ExperienceLayout.libraryHeader(nativeLocalHome: Boolean): LibraryHe
                     id == null -> "removed"
                     !showsSource("local") -> "source_hidden"
                     type == SOURCES && !showsSource("netease") -> "single_source"
-                    !nativeLocalHome -> "different_surface"
+                    nativeLocalHome == null -> "different_surface"
+                    !nativeLocalHome -> "header_collapsed"
                     else -> null
                 }
             val anchor = if (paired) present.first { it.type != type }.id else null

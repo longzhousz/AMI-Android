@@ -46,5 +46,6 @@
     <string name="experience_header_views">视图切换</string>
     <string name="experience_header_one_source">启用两个来源后显示来源切换</string>
     <string name="experience_header_local_hidden">启用本地来源后可显示</string>
+    <string name="experience_header_collapsed">顶栏已随曲库列表收起</string>
     <string name="experience_header_off_page">在本地曲库顶部显示</string>
 </resources>

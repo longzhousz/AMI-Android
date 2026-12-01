@@ -235,7 +235,7 @@ fun AmiApp(
             }
         val nativeLibraryHeader = remember { mutableStateOf(false) }
         val onLibrarySurface = experiencePage == ExperiencePage.LIBRARY || experiencePage == ExperiencePage.SEARCH
-        val headerVisible = page == 0 && localSelected && customLibrary == null && onLibrarySurface && nativeLibraryHeader.value
+        val headerVisible = nativeLibraryHeader.value.takeIf { page == 0 && localSelected && customLibrary == null && onLibrarySurface }
         val pageDefaults = ExperiencePageDefaults(localSelected && stockLocalAlbums && !loading, lyricsPage.value, if (localFavoritesSelected) "local" else "netease")
         val stockComponents = pageDefaults.stock(experiencePage, layout)
         SideEffect {

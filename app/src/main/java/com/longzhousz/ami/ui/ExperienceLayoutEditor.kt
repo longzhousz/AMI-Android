@@ -284,9 +284,13 @@ private fun LazyListScope.libraryHeaderSettings(
 ) {
     item {
         EditorHeading(R.string.experience_library_header)
-        if (header.controls.any { it.hiddenReason == "different_surface" }) {
-            Text(stringResource(R.string.experience_header_off_page), style = MaterialTheme.typography.bodySmall)
-        }
+        val locationHint =
+            when {
+                header.controls.any { it.hiddenReason == "different_surface" } -> R.string.experience_header_off_page
+                header.controls.any { it.hiddenReason == "header_collapsed" } -> R.string.experience_header_collapsed
+                else -> null
+            }
+        locationHint?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
     }
     header.controls.forEachIndexed { index, control ->
         item(key = "header-${control.type}") {

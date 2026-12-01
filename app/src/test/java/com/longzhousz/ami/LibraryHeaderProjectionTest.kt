@@ -5,6 +5,7 @@ import com.longzhousz.ami.core.experience.ExperienceDocument
 import com.longzhousz.ami.core.experience.ExperienceEdit
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.ExperiencePageProjection
 import com.longzhousz.ami.core.experience.editLayout
 import com.longzhousz.ami.core.experience.libraryHeader
 import com.longzhousz.ami.core.experience.libraryViewBeforeSources
@@ -45,7 +46,11 @@ class LibraryHeaderProjectionTest {
         assertFalse(singleSource.libraryViewBeforeSources())
         assertTrue(singleSource.copy(hiddenSources = emptySet()).libraryViewBeforeSources())
 
-        val offscreen = layout.libraryHeader(false).controls
+        val collapsed = layout.libraryHeader(false).controls
+        assertTrue(collapsed.all { it.hiddenReason == "header_collapsed" && !it.visible })
+        assertEquals(listOf(source, view), collapsed.map { it.anchorId })
+
+        val offscreen = layout.libraryHeader(null).controls
         assertTrue(offscreen.all { it.hiddenReason == "different_surface" && !it.visible })
         assertEquals(listOf(source, view), offscreen.map { it.anchorId })
         assertTrue(
@@ -55,6 +60,41 @@ class LibraryHeaderProjectionTest {
                 .controls
                 .none { it.visible },
         )
+    }
+
+    @Test
+    fun shellDetailAndIndexShareNativeVisibilityAndKeepSelectorsUsedOnOtherPages() {
+        fun assertReported(
+            layout: ExperienceLayout,
+            presence: Boolean?,
+            id: String,
+            reason: String? = null,
+        ) {
+            val shellView = ExperiencePageProjection(catalog, shell, layout, layout.shell, false, nativeLibraryHeaderVisible = presence)
+            assertEquals(reason == null, shellView.displayedInstances.any { it.id == id })
+            val page = shellView.describe()
+            val detail = inspectExperienceInstance(page, id).body.getJSONObject("instance")
+            val index = page.modelPageInfo(1).getJSONArray("editableInstances")
+            val entry = (0 until index.length()).map(index::getJSONObject).single { it.getString("id") == id }
+            assertTrue(detail.getBoolean("editable"))
+            for (node in listOf(detail, entry)) {
+                assertEquals(reason == null, node.optBoolean("visible", true))
+                assertEquals(reason, node.opt("hiddenReason"))
+            }
+        }
+
+        val layout = ExperienceLayout()
+        for (id in listOf(source, view)) {
+            assertReported(layout, true, id)
+            assertReported(layout, false, id, "header_collapsed")
+            assertReported(layout, null, id)
+        }
+        val localOnly = layout.copy(hiddenSources = setOf("netease"))
+        for (presence in listOf(true, false, null)) assertReported(localOnly, presence, source, "single_source")
+        assertReported(localOnly, true, view)
+        val cloudOnly = layout.copy(hiddenSources = setOf("local"))
+        assertReported(cloudOnly, null, source, "source_hidden")
+        assertReported(cloudOnly, null, view)
     }
 
     @Test
