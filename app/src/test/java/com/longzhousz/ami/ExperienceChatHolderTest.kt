@@ -364,7 +364,7 @@ class ExperienceChatHolderTest {
                         )
                     }
                 }
-            val origin = host.origin
+            val origin = host.snapshot
             val client =
                 ScriptedClient(
                     calls(call("read", "inspect_page")),
@@ -483,7 +483,7 @@ class ExperienceChatHolderTest {
                     seen += origin
                     ExperienceChatReceipt("layout_updated")
                 }
-            val original = host.origin.copy(info = JSONObject().put("selectedInstanceId", "cover"), selectedInstanceId = "cover")
+            val original = host.snapshot.copy(info = JSONObject().put("selectedInstanceId", "cover"), selectedInstanceId = "cover")
             host.origin = original
             var round = 0
             val client =
@@ -1116,15 +1116,16 @@ class ExperienceChatHolderTest {
         var origin = ExperienceChatContext(43, 81, JSONObject().put("page", "player"), playbackRevision = 934, lyricLineStart = 12_342)
         var contextReads = 0
 
-        override val tools =
+        open val tools =
             listOf(
                 ExperienceChatTool("inspect_page", "Read the current page", JSONObject().put("type", "object")),
                 ExperienceChatTool("edit_layout", "Edit the current page", JSONObject().put("type", "object"), mutation = true),
             )
+        val snapshot get() = origin.copy(tools = tools.associateBy(ExperienceChatTool::name))
 
         override fun context(): ExperienceChatContext {
             contextReads++
-            return origin
+            return snapshot
         }
 
         override suspend fun execute(

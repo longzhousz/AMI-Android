@@ -22,6 +22,7 @@ import com.longzhousz.ami.data.QqMusicSongPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -80,7 +81,7 @@ internal class ExperienceMusicHarness(
     ): ExperienceTrackResults? {
         val context = caller(session)
         val batch = references.current(context) ?: return null
-        return batch.takeIf { kernel.canReferenceMusic(context, it.items) }?.results(catalog)
+        return batch.takeIf { kernel.canReferenceMusic(context, it.items) }?.results(catalog, context)
     }
 
     @Synchronized fun resultPage(
@@ -98,15 +99,21 @@ internal class ExperienceMusicHarness(
     suspend fun search(
         arguments: JSONObject,
         session: Long,
+        visibleCapabilities: List<HarnessCapability>? = null,
+        current: () -> Boolean = { true },
     ): ExperienceChatReceipt {
         if (!arguments.hasOnlyExperienceFields("query", "limit", "source")) return ExperienceChatReceipt("invalid_arguments")
         val query = (arguments.opt("query") as? String)?.trim()?.takeIf { it.length in 1..100 } ?: return ExperienceChatReceipt("invalid_arguments")
         val limit = if (arguments.has("limit")) arguments.wholeNumber("limit", 1..10) else 3
         if (limit == null) return ExperienceChatReceipt("invalid_arguments")
-        val context = caller(session)
+        val context = caller(session, current)
         val ticket = references.begin(context) ?: return ExperienceChatReceipt(ONLINE_STALE_ACCOUNT)
-        val catalog = kernel.catalog(context)
+        val catalog = visibleCapabilities ?: kernel.catalog(context)
         val source = searchSource(arguments, catalog) ?: return ExperienceChatReceipt("invalid_arguments")
+        val unavailable = if (source == NETEASE_HARNESS_SOURCE) "online_login_required" else "music_source_unavailable"
+        if (visibleCapabilities?.includes(source, MusicOperations.Search) == false) {
+            return ExperienceChatReceipt(unavailable)
+        }
         return when (val queryResult = kernel.execute(source, MusicOperations.Search, context, MusicSearch(query, limit))) {
             is HarnessResult.Complete -> {
                 currentCoroutineContext().ensureActive()
@@ -121,7 +128,6 @@ internal class ExperienceMusicHarness(
             }
 
             is HarnessResult.Failed -> {
-                val unavailable = if (source == NETEASE_HARNESS_SOURCE) "online_login_required" else "music_source_unavailable"
                 ExperienceChatReceipt(assistantFailure(queryResult.code, unavailable))
             }
 
@@ -150,7 +156,7 @@ internal class ExperienceMusicHarness(
     ): ExperienceChatReceipt =
         when (val published = references.publish(context, ticket, tracks)) {
             is HarnessResult.Complete -> {
-                val results = published.value?.results(catalog)
+                val results = published.value?.results(catalog, context)
                 if (results == null) {
                     ExperienceChatReceipt("online_search_empty")
                 } else {
@@ -171,10 +177,11 @@ internal class ExperienceMusicHarness(
         arguments: JSONObject,
         session: Long,
         visibleBatchId: String?,
+        current: () -> Boolean = { true },
     ): suspend () -> ExperienceChatReceipt {
         val batchId = arguments.opt("batchId") as? String
         if (!arguments.hasOnlyExperienceFields("batchId", "number") || batchId.isNullOrBlank()) return receipt("invalid_arguments")
-        val context = caller(session)
+        val context = caller(session, current)
         if (!context.isCurrent()) return receipt(ONLINE_STALE_ACCOUNT)
         if (visibleBatchId != batchId) return receipt(ONLINE_STALE_RESULTS)
         val number = arguments.wholeNumber("number", 1..Int.MAX_VALUE) ?: return receipt("online_invalid_number")
@@ -259,15 +266,17 @@ internal class ExperienceMusicHarness(
     suspend fun executePlaylist(
         arguments: JSONObject,
         origin: ExperienceChatContext,
+        current: () -> Boolean = { true },
     ): ExperienceChatReceipt {
-        val result = playlists.execute(toolCaller(origin), arguments) { commit -> withContext(Dispatchers.Main.immediate) { commit() } }
+        val result = playlists.execute(toolCaller(origin, current), arguments) { commit -> withContext(Dispatchers.Main.immediate) { commit() } }
         return result.receipt()
     }
 
     suspend fun executeWeeklyPlaylist(
         arguments: JSONObject,
         origin: ExperienceChatContext,
-    ): ExperienceChatReceipt = weeklyPlaylist.execute(toolCaller(origin), arguments).receipt()
+        current: () -> Boolean = { true },
+    ): ExperienceChatReceipt = weeklyPlaylist.execute(toolCaller(origin, current), arguments).receipt()
 
     private fun PlaylistSession.Result.receipt(): ExperienceChatReceipt =
         ExperienceChatReceipt(
@@ -366,12 +375,13 @@ internal class ExperienceMusicHarness(
         name: String,
         arguments: JSONObject,
         origin: ExperienceChatContext,
+        current: () -> Boolean,
     ): ExperienceChatReceipt {
+        val found = origin.tools[name]?.nativeCapability ?: return ExperienceChatReceipt("unknown_tool")
+        val execution = currentCoroutineContext()
         var published: ExperienceTrackResults? = null
-        val context = toolCaller(origin) { published = it }
-        val found =
-            kernel.catalog(context).firstOrNull { it.nativeToolName() == name }
-                ?: return ExperienceChatReceipt("unknown_tool")
+        val context = toolCaller(origin, current, canPublish = { execution.isActive }) { published = it }
+        if (!kernel.isAvailable(found.providerId, found.key, context)) return ExperienceChatReceipt("unknown_tool")
         val toolName = checkNotNull(found.key.modelTool).name
 
         suspend fun run(confirmation: String? = null): HarnessResult<JSONObject> = kernel.executeModel(found.providerId, toolName, context, arguments, confirmation)
@@ -412,9 +422,11 @@ internal class ExperienceMusicHarness(
 
     private fun toolCaller(
         origin: ExperienceChatContext,
+        current: () -> Boolean = { true },
+        canPublish: () -> Boolean = { true },
         publishResult: (ExperienceTrackResults) -> Unit = {},
     ): HarnessContext {
-        val context = caller(origin.accountSession)
+        val context = caller(origin.accountSession, current)
         return context.copy(
             requestId = UUID.randomUUID().toString(),
             resolveMusic = { batchId, number ->
@@ -426,23 +438,25 @@ internal class ExperienceMusicHarness(
                     }
                 }
             },
-            publishMusic = { candidates ->
+            publishMusic = publishResults@{ candidates ->
+                if (!canPublish()) return@publishResults null
                 val tracks = candidates.distinctBy(MusicCandidate::target).take(10)
-                val ticket = references.begin(context)
-                if (ticket == null || (tracks.isNotEmpty() && !kernel.canReferenceMusic(context, tracks))) {
-                    null
-                } else {
-                    val receipt = publish(context, ticket, tracks, kernel.catalog(context))
-                    receipt.searchResults?.also(publishResult)?.toToolJson()
-                }
+                val ticket = references.begin(context) ?: return@publishResults null
+                if (tracks.isNotEmpty() && !kernel.canReferenceMusic(context, tracks)) return@publishResults null
+                if (!canPublish()) return@publishResults null
+                val receipt = publish(context, ticket, tracks, origin.capabilities)
+                receipt.searchResults?.also(publishResult)?.toToolJson()
             },
         )
     }
 
-    private fun HarnessBatch<MusicCandidate>.results(catalog: List<HarnessCapability>): ExperienceTrackResults {
+    private fun HarnessBatch<MusicCandidate>.results(
+        catalog: List<HarnessCapability>,
+        context: HarnessContext,
+    ): ExperienceTrackResults {
         val source = items.first().target.providerId
         val label = catalog.firstOrNull { it.providerId == source }?.providerLabel?.presentationText()
-        val canPlay = catalog.any { it.providerId == source && it.key == MusicOperations.PreparePlay }
+        val canPlay = catalog.includes(source, MusicOperations.PreparePlay) && kernel.isAvailable(source, MusicOperations.PreparePlay, context)
         return ExperienceTrackResults(
             id,
             items.map {
@@ -458,7 +472,10 @@ internal class ExperienceMusicHarness(
         )
     }
 
-    private fun caller(session: Long) = HarnessContext(HarnessCaller.Assistant, sessionId, session, isCurrent = { accountCurrent(session) })
+    private fun caller(
+        session: Long,
+        current: () -> Boolean = { true },
+    ) = HarnessContext(HarnessCaller.Assistant, sessionId, session, isCurrent = { accountCurrent(session) && current() })
 
     private fun assistantFailure(
         code: String,
