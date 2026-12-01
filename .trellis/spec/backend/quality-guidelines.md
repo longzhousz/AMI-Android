@@ -75,6 +75,7 @@
 
 ## Testing And Evidence Boundaries
 
+- 架构回放在对照与候选使用同一套合成输入和采样器，先测同版本组间波动。就绪回执、输入恢复、Media3 采用、位置实际推进使用各自的证据字段，冷进程启动和模型联网独立取样。复用 [架构对照回放](../../../qa/assistant-harness/README.md) 的命令、字段和阈值。
 - JVM 单测覆盖协议、解析与状态机：`app/src/test/java/com/longzhousz/ami/data/AgentProtocolTest.kt`、`app/src/test/java/com/longzhousz/ami/core/NeteaseWebTest.kt`、`app/src/test/java/com/longzhousz/ami/core/MusicCoreTest.kt`、`app/src/test/java/com/longzhousz/ami/data/NeteaseLikesTest.kt` 是无设备回归的主要证据。
 - `AgentProtocol` 规则变化至少运行 `./gradlew testDebugUnitTest --tests '*AgentProtocolTest' --no-daemon`（[LOCAL_DEVELOPMENT.md](../../../docs/LOCAL_DEVELOPMENT.md)）。
 - 仪器测试只在专用模拟器或独立测试安装运行：测试 runner 是 `RecoverySeedInstrumentation`（`app/build.gradle.kts:15`），`connectedDebugAndroidTest` 会写入夹具、清理并重建测试曲库；不要放到用户日常安装上。

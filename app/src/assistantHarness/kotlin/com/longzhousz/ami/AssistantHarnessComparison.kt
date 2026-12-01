@@ -12,6 +12,7 @@ import com.longzhousz.ami.data.ExperienceChatCall
 import com.longzhousz.ami.data.ExperienceChatClient
 import com.longzhousz.ami.data.ExperienceChatReply
 import com.longzhousz.ami.data.ExperienceStore
+import com.longzhousz.ami.data.LibraryRepository
 import com.longzhousz.ami.data.TranslationClient
 import com.longzhousz.ami.playback.PlaybackService
 import com.longzhousz.ami.playback.PlaybackState
@@ -48,7 +49,17 @@ internal class AssistantHarnessComparison private constructor() {
         require(mode == "offline" || mode == "live")
         require(args.getString("harnessRuntime", runtimeName) == runtimeName) { "Installed assistant runtime differs from the requested runtime" }
 
-        val cases = cases.filter { mode == "offline" || it.live }
+        val selectedCase = args.getString("harnessCase")
+        val repeats = (args.getString("harnessRepeats") ?: "1").toInt()
+        require(repeats in 1..21 && (repeats == 1 || (mode == "offline" && selectedCase != null)))
+        val available = cases.filter { mode == "offline" || it.live }
+        val cases =
+            if (selectedCase == null) {
+                available
+            } else {
+                val selected = (if (mode == "offline") available + favoriteCase else available).single { it.id == selectedCase }
+                List(repeats) { selected }
+            }
         val key = if (mode == "live") withContext(Dispatchers.IO) { app.repository.secrets.read() } else "offline-fixture"
         val scores =
             if (key.isNullOrBlank()) {
@@ -170,10 +181,12 @@ internal class AssistantHarnessComparison private constructor() {
         }
 
         suspend fun searchSelect() {
+            val original = listOf(fixture.localSong, fixture.localSong)
+            model.play(original)
+            player.state.first { it.queue == original.map { song -> song.id } && it.advancing }
             search()
-            val response = turn(CHOOSE, "online_play_submitted")
-            receipt(response, "online_play_submitted", online = true)
-            verifyStarted()
+            selectAndObserve(CHOOSE, "netease:$SECOND_ID", playableOnlineQueue())
+            observe(score.nativePlaySubmissions == 1, "selection_submit_count")
         }
 
         suspend fun emptySearch() {
@@ -261,9 +274,7 @@ internal class AssistantHarnessComparison private constructor() {
         suspend fun duplicatePlay() {
             search()
             val detailBefore = fixture.detailRequests.get()
-            val response = turn(DUPLICATE_PLAY, "online_play_submitted")
-            receipt(response, "online_play_submitted", online = true)
-            verifyStarted()
+            selectAndObserve(DUPLICATE_PLAY, "netease:$SECOND_ID", playableOnlineQueue())
             observe(fixture.detailRequests.get() == detailBefore + 1, "duplicate_play_prepared_twice")
             observe(score.duplicateAttempts == 2 && score.nativePlaySubmissions == 1, "duplicate_play_count")
         }
@@ -335,17 +346,120 @@ internal class AssistantHarnessComparison private constructor() {
         }
 
         suspend fun localSelection() {
-            player.pause()
-            player.state.first { !it.playing }
+            player.clear()
+            player.state.first { it.id == null && it.queue.isEmpty() }
             val before = state
             val response = turn(LOCAL_SEARCH, "online_search_results")
             val displayed = response.singleOrNull { it.kind == ExperienceChatMessageKind.SEARCH_RESULTS }?.searchResults
             observe(displayed?.tracks?.singleOrNull()?.title == fixture.localSong.title, "local_query_selection")
             unchanged(before)
-            receipt(turn(LOCAL_CHOOSE, "online_play_submitted"), "online_play_submitted", online = true)
-            withTimeout(10_000) { player.state.first { it.id == fixture.localSong.id && it.advancing } }
-            observe(currentQueue == listOf(fixture.localSong.id), "local_player_queue")
-            score.mediaStarted = true
+            selectAndObserve(LOCAL_CHOOSE, fixture.localSong.id, listOf(fixture.localSong.id))
+            observe(score.nativePlaySubmissions == 1, "local_selection_submit_count")
+        }
+
+        suspend fun favoriteOverlap() {
+            val repo = fixture.repository
+            val selected = fixture.localSong
+            val toggled = selected.copy(id = "assistant-harness-favorite-ui", title = "界面红心夹具")
+            val expected = setOf(selected.id, toggled.id)
+            withContext(Dispatchers.IO) {
+                repo.db.upsert(toggled)
+                expected.forEach { repo.db.favorite(it, false) }
+                repo.reload()
+            }
+            observe(repo.songs.value.size == 2 && repo.songs.value.none { it.favorite }, "favorite_fixture_start")
+            val search = turn(LOCAL_SEARCH, "online_search_results")
+            val result = search.singleOrNull { it.kind == ExperienceChatMessageKind.SEARCH_RESULTS }?.searchResults
+            observe(result?.tracks?.singleOrNull()?.title == selected.title, "favorite_reference")
+
+            val setReady = CompletableDeferred<Unit>()
+            val uiPublished = CompletableDeferred<Unit>()
+            host.beforeFavoriteSet = {
+                setReady.complete(Unit)
+                uiPublished.await()
+            }
+            try {
+                receipt(
+                    turn(LOCAL_FAVORITE_SET, "native_result") {
+                        setReady.await()
+                        model.favorite(toggled)
+                        score.favoriteUiIntents++
+                        repo.songs.first { list -> list.any { it.id == toggled.id && it.favorite } }
+                        uiPublished.complete(Unit)
+                    },
+                    "native_result",
+                )
+            } finally {
+                host.beforeFavoriteSet = null
+            }
+            observe(score.favoriteSetReceipts == 1, "favorite_set_receipt")
+            turn(LOCAL_FAVORITE_READ, "native_result")
+            observe(score.favoriteReadReceipts == 1, "favorite_read_receipt")
+            observe(
+                repo.songs.value
+                    .filter { it.favorite }
+                    .map { it.id }
+                    .toSet() == expected,
+                "favorites_public_list",
+            )
+            observe(
+                repo.library.value.songsById.values
+                    .filter { it.favorite }
+                    .map { it.id }
+                    .toSet() == expected,
+                "favorites_public_index",
+            )
+            withContext(Dispatchers.IO) {
+                val favoriteIds =
+                    repo.db
+                        .songSummaries()
+                        .filter { it.favorite }
+                        .map { it.id }
+                        .toSet()
+                observe(favoriteIds == expected, "favorites_sqlite")
+                val started = SystemClock.elapsedRealtimeNanos()
+                val reader = LibraryRepository(fixture.context) { fixture.cloud }
+                try {
+                    reader.load()
+                    reader.loading.first { !it }
+                    score.favoriteReloadUs = elapsedUs(started)
+                    observe(
+                        reader.songs.value
+                            .filter { it.favorite }
+                            .map { it.id }
+                            .toSet() == expected,
+                        "favorites_fresh_reader",
+                    )
+                } finally {
+                    reader.scope.cancel()
+                    reader.db.close()
+                }
+            }
+        }
+
+        private suspend fun selectAndObserve(
+            prompt: String,
+            id: String,
+            queue: List<String>,
+        ) = coroutineScope {
+            fun adopted(playback: PlaybackState) = playback.id == id && playback.queue == queue
+
+            observe(!adopted(state), "target_already_adopted")
+            var sentAt = 0L
+            val playback =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    withTimeout(10_000) {
+                        player.state.first { adopted(it) }
+                        score.playAdoptedUs = elapsedUs(sentAt)
+                        player.state.first { adopted(it) && it.advancing }
+                        val before = player.currentPosition(id)
+                        waitUntil { adopted(state) && state.advancing && player.currentPosition(id) >= before + 40 }
+                        score.playProgressUs = elapsedUs(sentAt)
+                        score.mediaStarted = true
+                    }
+                }
+            receipt(turn(prompt, "online_play_submitted", onSend = { sentAt = it }), "online_play_submitted", online = true)
+            playback.await()
         }
 
         private suspend fun search(): ExperienceTrackResults {
@@ -368,10 +482,11 @@ internal class AssistantHarnessComparison private constructor() {
 
         private suspend fun verifyStarted() {
             withTimeout(10_000) { player.state.first { it.id == "netease:$SECOND_ID" && it.advancing } }
-            val playable = AssistantHarnessFixture.tracks.filter { it.available }.map { "netease:${it.id}" }
-            observe(state.id == "netease:$SECOND_ID" && currentQueue == playable, "selected_id_or_queue")
+            observe(state.id == "netease:$SECOND_ID" && currentQueue == playableOnlineQueue(), "selected_id_or_queue")
             score.mediaStarted = true
         }
+
+        private fun playableOnlineQueue() = AssistantHarnessFixture.tracks.filter { it.available }.map { "netease:${it.id}" }
 
         private fun unchanged(before: PlaybackState) {
             observe(state.id == before.id && currentQueue == before.queue && state.playing == before.playing, "playback_changed_during_read_or_refusal")
@@ -380,35 +495,42 @@ internal class AssistantHarnessComparison private constructor() {
         private suspend fun turn(
             prompt: String,
             expected: String,
+            onSend: (Long) -> Unit = {},
             inFlight: suspend () -> Unit = {},
         ): List<ExperienceChatMessage> =
             coroutineScope {
                 client.newTurn()
                 host.newTurn()
                 val sentAt = SystemClock.elapsedRealtimeNanos()
+                onSend(sentAt)
                 chat.send(prompt)
                 val lastUser =
                     chat.state.value.messages
                         .lastOrNull { it.kind == ExperienceChatMessageKind.USER }
                 observe(lastUser?.text == prompt, "turn_was_not_sent")
-                val firstNative =
+                val result =
                     async(start = CoroutineStart.UNDISPATCHED) {
-                        val available = chat.state.first { !it.running || it.after(lastUser).any { message -> message.code == expected } }
-                        if (available.after(lastUser).none { it.code == expected }) return@async null
-                        score.roundsAtFirstResult += client.completedRounds
-                        elapsedUs(sentAt)
+                        var firstNativeUs: Long? = null
+                        val settled =
+                            chat.state
+                                .first { state ->
+                                    if (firstNativeUs == null && state.after(lastUser).any { it.code == expected }) {
+                                        firstNativeUs = elapsedUs(sentAt)
+                                        score.roundsAtFirstResult += client.completedRounds
+                                    }
+                                    !state.running
+                                }.after(lastUser)
+                        firstNativeUs?.let {
+                            score.latencyMs += it / 1_000
+                            score.firstResultUs += it
+                            score.settledUs += elapsedUs(sentAt)
+                            score.modelRounds += client.completedRounds
+                        }
+                        score.invalidAttempts += settled.count { it.code in invalidPlayCodes }
+                        settled
                     }
                 inFlight()
-                val settled = chat.state.first { !it.running }.after(lastUser)
-                val settledUs = elapsedUs(sentAt)
-                firstNative.await()?.let {
-                    score.latencyMs += it / 1_000
-                    score.firstResultUs += it
-                    score.settledUs += settledUs
-                    score.modelRounds += client.completedRounds
-                }
-                score.invalidAttempts += settled.count { it.code in invalidPlayCodes }
-                settled
+                result.await()
             }
 
         private fun receipt(
@@ -429,6 +551,7 @@ internal class AssistantHarnessComparison private constructor() {
         private val rememberBatch: (String) -> Unit,
     ) : ExperienceChatHost by delegate {
         var beforePlayCommit: CompletableDeferred<Unit>? = null
+        var beforeFavoriteSet: (suspend () -> Unit)? = null
         var lastSelectionBody: JSONObject? = null
             private set
         private var submittedThisTurn = false
@@ -448,6 +571,7 @@ internal class AssistantHarnessComparison private constructor() {
                     score.searchNativeUs += elapsedUs(started)
                     it.searchResults?.let { results -> rememberBatch(results.id) }
                 }
+                if (name == FAVORITE_READ_TOOL && it.confirmedLocalFavorite()) score.favoriteReadReceipts++
             }
         }
 
@@ -457,7 +581,11 @@ internal class AssistantHarnessComparison private constructor() {
             origin: ExperienceChatContext,
         ): suspend () -> ExperienceChatReceipt {
             val started = SystemClock.elapsedRealtimeNanos()
+            if (name == FAVORITE_SET_TOOL) beforeFavoriteSet?.invoke()
             val commit = delegate.prepareMutation(name, arguments, origin)
+            if (name == FAVORITE_SET_TOOL) {
+                return { commit().also { if (it.confirmedLocalFavorite()) score.favoriteSetReceipts++ } }
+            }
             if (name != ONLINE_PLAY) return commit
             val prepareUs = elapsedUs(started)
             beforePlayCommit?.let {
@@ -477,6 +605,8 @@ internal class AssistantHarnessComparison private constructor() {
                 }
             }
         }
+
+        private fun ExperienceChatReceipt.confirmedLocalFavorite() = code == "native_result" && body.opt("liked") == true && body.optString("source") == "local"
     }
 
     private class ObservedClient(
@@ -527,6 +657,7 @@ internal class AssistantHarnessComparison private constructor() {
                 when (input) {
                     SEARCH, EMPTY, SAME_TURN -> searchReply(input, receipts)
                     QQ_SEARCH, LOCAL_SEARCH -> sourceSearch(input, tools, receipts)
+                    LOCAL_FAVORITE_SET, LOCAL_FAVORITE_READ -> favoriteReply(input, page, receipts)
                     CHOOSE, LOCAL_CHOOSE, INVALID_NUMBER, UNAVAILABLE, OLD_BATCH, DUPLICATE_PLAY, LOOK_AGAIN, WRONG_NUMBER -> playReply(input, page, receipts)
                     PREVIEW, SAVE, REPLAY -> layoutReply(input, page, receipts)
                     else -> throw CheckFailed("unexpected_fixture_prompt")
@@ -536,6 +667,17 @@ internal class AssistantHarnessComparison private constructor() {
                 CHOOSE -> completeWithNativeResult(reply, tools, ONLINE_PLAY)
                 else -> reply
             }
+        }
+
+        private fun favoriteReply(
+            input: String,
+            page: JSONObject,
+            receipts: List<JSONObject>,
+        ): ExperienceChatReply {
+            if (receipts.isNotEmpty()) return done()
+            val reference = selection(page.getJSONObject("musicSearch").getString("batchId"), 1)
+            if (input == LOCAL_FAVORITE_READ) return call("favorite-read", FAVORITE_READ_TOOL, reference)
+            return call("favorite-set", FAVORITE_SET_TOOL, reference.put("liked", true))
         }
 
         private fun sourceSearch(
@@ -693,6 +835,12 @@ internal class AssistantHarnessComparison private constructor() {
         var duplicateExecutions = 0
         var nativePlaySubmissions = 0
         var mediaStarted = false
+        var playAdoptedUs: Long? = null
+        var playProgressUs: Long? = null
+        var favoriteUiIntents = 0
+        var favoriteSetReceipts = 0
+        var favoriteReadReceipts = 0
+        var favoriteReloadUs: Long? = null
         val passed get() = failure == null && !skipped
 
         fun json() =
@@ -722,6 +870,12 @@ internal class AssistantHarnessComparison private constructor() {
                 .put("duplicateExecutions", duplicateExecutions)
                 .put("nativePlaySubmissions", nativePlaySubmissions)
                 .put("mediaStarted", mediaStarted)
+                .put("playAdoptedUs", playAdoptedUs ?: JSONObject.NULL)
+                .put("playProgressUs", playProgressUs ?: JSONObject.NULL)
+                .put("favoriteUiIntents", favoriteUiIntents)
+                .put("favoriteSetReceipts", favoriteSetReceipts)
+                .put("favoriteReadReceipts", favoriteReadReceipts)
+                .put("favoriteReloadUs", favoriteReloadUs ?: JSONObject.NULL)
     }
 
     private class CheckFailed(
@@ -745,6 +899,10 @@ internal class AssistantHarnessComparison private constructor() {
         private const val QQ_SEARCH = "在 QQ 音乐查一下合成歌曲，先给我看看"
         private const val LOCAL_SEARCH = "在本地曲库查一下曲库夹具，先给我看看"
         private const val LOCAL_CHOOSE = "放刚才第一首"
+        private const val LOCAL_FAVORITE_SET = "给刚才第一首本地歌加红心"
+        private const val LOCAL_FAVORITE_READ = "读一下刚才第一首本地歌的红心状态"
+        private const val FAVORITE_SET_TOOL = "native_8_playback_favorite_set"
+        private const val FAVORITE_READ_TOOL = "native_8_playback_favorite_read"
         private const val EMPTY = "找一下极夜合成乐队的现场录音，先给我看看"
         private const val INVALID_NUMBER = "播放刚才第四首"
         private const val UNAVAILABLE = "播放刚才第三首"
@@ -787,6 +945,7 @@ internal class AssistantHarnessComparison private constructor() {
                 Case("query_only_provider") { queryOnlyProvider() },
                 Case("local_selection") { localSelection() },
             )
+        private val favoriteCase = Case("favorite_ui_and_assistant") { favoriteOverlap() }
 
         private fun observe(
             ok: Boolean,
@@ -814,6 +973,7 @@ internal class AssistantHarnessComparison private constructor() {
                 .put("passed", scores.count(Score::passed))
                 .put("failed", scores.count { !it.passed && !it.skipped })
                 .put("skipped", scores.count(Score::skipped))
+                .put("timedOut", scores.count { it.failure == "case_timeout" })
                 .put("invalidAttempts", scores.sumOf(Score::invalidAttempts))
                 .put("duplicateAttempts", scores.sumOf(Score::duplicateAttempts))
                 .put("duplicateExecutions", scores.sumOf(Score::duplicateExecutions))
