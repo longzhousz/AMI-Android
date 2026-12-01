@@ -127,18 +127,18 @@ internal fun SettingsScreen(
     }
     val exitShortcut = onExitAccountsShortcut.takeIf { selectedSection == SettingsSection.ACCOUNTS }
 
-    fun backFromSection() {
+    val backFromSection: () -> Unit = {
         when {
             selectedDialog != null -> dialog = null
             exitShortcut != null -> exitShortcut()
             else -> section = SettingsSection.HOME
         }
     }
-    BackHandler(settingsVisible && selectedSection != SettingsSection.HOME, onBack = ::backFromSection)
+    BackHandler(settingsVisible && selectedSection != SettingsSection.HOME, onBack = backFromSection)
     AnimatedContent(selectedSection, transitionSpec = { AmiMotion.page(targetState != SettingsSection.HOME) }, label = "settings-section") { current ->
         if (current != SettingsSection.HOME && !current.visibleIn(layout)) return@AnimatedContent
         val backLabel = if (current == SettingsSection.ACCOUNTS && exitShortcut != null) R.string.settings_back_source else R.string.settings_back
-        SettingsMenu(current, ::backFromSection, backLabel) {
+        SettingsMenu(current, backFromSection, backLabel) {
             when (current) {
                 SettingsSection.HOME -> {
                     if (showHome) {
