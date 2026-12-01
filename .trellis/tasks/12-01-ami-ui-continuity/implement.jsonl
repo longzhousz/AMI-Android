@@ -1,0 +1,5 @@
+{"file":".trellis/spec/backend/index.md","reason":"项目存储、线程与边界规范入口"}
+{"file":".trellis/spec/backend/ami-experiences.md","reason":"用户意图、工具调用与页面可见状态"}
+{"file":"docs/UI_DESIGN.md","reason":"触控、可访问性与播放界面规范"}
+{"file":"docs/AGENT_BRIDGE.md","reason":"调用身份、SAF 协议、确认与执行"}
+{"file":"docs/PRODUCT_CONSTRAINTS.md","reason":"播放、曲库及用户体验约束"}

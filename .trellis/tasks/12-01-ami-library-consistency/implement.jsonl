@@ -1,0 +1,5 @@
+{"file":".trellis/spec/backend/index.md","reason":"项目存储、线程与边界规范入口"}
+{"file":".trellis/spec/backend/database-guidelines.md","reason":"SQLite 兼容、事务与数据保留"}
+{"file":".trellis/spec/backend/error-handling.md","reason":"失败、取消、部分结果与权限变化"}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"确认现有持有者并消除重复适配"}
+{"file":"docs/PRODUCT_CONSTRAINTS.md","reason":"播放、曲库及用户体验约束"}

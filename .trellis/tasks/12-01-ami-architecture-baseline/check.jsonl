@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"指标、测试分层与回归判断"}
+{"file":"docs/LOCAL_DEVELOPMENT.md","reason":"独立测试安装、构建与真机证据边界"}
+{"file":".trellis/spec/backend/logging-guidelines.md","reason":"诊断与取样遵守脱敏范围"}
+{"file":".trellis/tasks/archive/2026-11/11-30-ami-harness-kernel/verification.md","reason":"旧版本的分组样本与首个结果口径"}

@@ -1,0 +1,6 @@
+{"file":".trellis/spec/backend/index.md","reason":"项目存储、线程与边界规范入口"}
+{"file":".trellis/spec/backend/database-guidelines.md","reason":"SQLite 兼容、事务与数据保留"}
+{"file":".trellis/spec/backend/error-handling.md","reason":"失败、取消、部分结果与权限变化"}
+{"file":"docs/PLAYBACK_FLOW.md","reason":"播放器行为、队列恢复与接续"}
+{"file":"docs/DATA_BACKUP.md","reason":"旧数据兼容与备份范围"}
+{"file":".trellis/spec/backend/online-library-search.md","reason":"来源身份、账号隔离与结果匹配"}

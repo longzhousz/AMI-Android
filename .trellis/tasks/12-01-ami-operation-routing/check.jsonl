@@ -1,0 +1,5 @@
+{"file":".trellis/spec/backend/harness-kernel.md","reason":"统一能力、授权、原生执行及回执契约"}
+{"file":".trellis/spec/backend/error-handling.md","reason":"失败、取消、部分结果与权限变化"}
+{"file":"docs/AGENT_BRIDGE.md","reason":"调用身份、SAF 协议、确认与执行"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"指标、测试分层与回归判断"}
+{"file":".trellis/tasks/archive/2026-12/11-30-ami-agent-capabilities/coverage.md","reason":"各来源已经交付的能力及实测边界"}

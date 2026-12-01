@@ -1,0 +1,6 @@
+{"file":".trellis/spec/backend/index.md","reason":"项目存储、线程与边界规范入口"}
+{"file":".trellis/spec/backend/harness-kernel.md","reason":"统一能力、授权、原生执行及回执契约"}
+{"file":".trellis/spec/backend/ami-experiences.md","reason":"用户意图、工具调用与页面可见状态"}
+{"file":"docs/AGENT_BRIDGE.md","reason":"调用身份、SAF 协议、确认与执行"}
+{"file":".trellis/spec/backend/online-library-search.md","reason":"来源身份、账号隔离与结果匹配"}
+{"file":".trellis/tasks/12-01-ami-architecture-optimization/research/architecture-evidence.md","reason":"固定提交的源码发现、开源工具与待验证问题"}

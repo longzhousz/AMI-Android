@@ -1,0 +1,5 @@
+{"file":"docs/UI_DESIGN.md","reason":"触控、可访问性与播放界面规范"}
+{"file":"docs/LOCAL_DEVELOPMENT.md","reason":"独立测试安装、构建与真机证据边界"}
+{"file":".trellis/spec/backend/ami-experiences.md","reason":"用户意图、工具调用与页面可见状态"}
+{"file":"docs/PRODUCT_CONSTRAINTS.md","reason":"播放、曲库及用户体验约束"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"指标、测试分层与回归判断"}

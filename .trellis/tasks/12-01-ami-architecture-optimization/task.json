@@ -1,0 +1,32 @@
+{
+  "id": "ami-architecture-optimization",
+  "name": "ami-architecture-optimization",
+  "title": "AMI 全局架构与体验优化",
+  "description": "基于已交付的多来源音乐与助手能力，收敛操作契约、数据所有权和界面状态，并以真实交互和性能基线验收。",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "loong",
+  "assignee": "loong",
+  "createdAt": "2026-12-01",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "codex/ai-native-library-modularity",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-01-ami-architecture-baseline",
+    "12-01-ami-operation-routing",
+    "12-01-ami-library-consistency",
+    "12-01-ami-queue-recovery",
+    "12-01-ami-ui-continuity"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}
