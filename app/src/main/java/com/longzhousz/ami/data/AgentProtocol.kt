@@ -117,6 +117,37 @@ internal object AgentProtocol {
         )
 
     val confirmationActions = setOf("cache.cleanupApply", "online.cache.cleanupApply", "stats.clear", "playlist.delete")
+    val immediatePlaybackActions = setOf("player.pause", "player.seek", "player.jump")
+
+    fun commitsPlayback(action: String) = action == "online.play" || action in immediatePlaybackActions
+
+    fun playbackInteger(
+        payload: JSONObject,
+        field: String,
+    ): Long? {
+        return when (val value = payload.opt(field)) {
+            is Int -> {
+                value.toLong()
+            }
+
+            is Long -> {
+                value
+            }
+
+            is Number, is String -> {
+                val number = value.toString().trim().toBigDecimalOrNull() ?: return null
+                try {
+                    number.longValueExact()
+                } catch (_: ArithmeticException) {
+                    null
+                }
+            }
+
+            else -> {
+                null
+            }
+        }
+    }
 
     fun isPlaylist(action: String) = action == "playlist.manage" || action == "playlist.delete"
 

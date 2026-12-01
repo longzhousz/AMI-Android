@@ -1,5 +1,6 @@
 package com.longzhousz.ami.data
 
+import androidx.annotation.MainThread
 import com.longzhousz.ami.LibraryStateHolder
 import com.longzhousz.ami.PlaybackStateHolder
 import com.longzhousz.ami.core.CloudPlaylist
@@ -45,6 +46,23 @@ internal class AgentActions(
     internal fun liveQueueMatches(ids: List<String>) = player.queueMatches(ids)
 
     internal fun inPrivateFm() = repository.cloud.radio.value != null
+
+    @MainThread
+    internal fun pause() = player.pause()
+
+    @MainThread
+    internal fun seek(positionMs: Long): Boolean {
+        if (positionMs !in 0..player.state.value.duration) return false
+        player.seek(positionMs)
+        return true
+    }
+
+    @MainThread
+    internal fun jump(index: Int): Boolean {
+        if (index !in player.state.value.queue.indices) return false
+        playback.actForAgent("player.jump") { player.jump(index) }
+        return true
+    }
 
     internal fun readableSong(id: String): Song? {
         val song = playback.findSong(id) ?: return null
@@ -167,86 +185,86 @@ internal class AgentActions(
     suspend fun execute(
         action: String,
         payload: JSONObject,
-    ): AgentBridge.ActionResult =
-        if (action.startsWith("player.") || action.startsWith("queue.") || action in PLAYER_THREAD_ACTIONS) {
-            withContext(Dispatchers.Main.immediate) { dispatch(action, payload) }
+    ): AgentBridge.ActionResult {
+        val immediate = immediateHandlers[action]
+        if (immediate != null) return library.bridge.commitPlayback(action, payload) { immediate(payload) }
+        val handler = handlers[action] ?: return AgentBridge.ActionResult(AgentProtocol.STATUS_UNKNOWN_ACTION)
+        return if (action.startsWith("player.") || action.startsWith("queue.") || action in PLAYER_THREAD_ACTIONS) {
+            withContext(Dispatchers.Main.immediate) { handler(payload) }
         } else {
-            dispatch(action, payload)
+            handler(payload)
         }
+    }
 
-    private suspend fun dispatch(
-        action: String,
-        payload: JSONObject,
-    ): AgentBridge.ActionResult =
-        when (action) {
-            "player.pause" -> unit { player.pause() }
-            "player.play" -> unit { player.resume() }
-            "player.toggle" -> unit { player.toggle() }
-            "player.next" -> unit { player.next() }
-            "player.previous" -> unit { player.previous() }
-            "player.seek" -> seek(payload)
-            "player.jump" -> jump(payload)
-            "player.mode" -> mode(payload)
-            "player.stop" -> unit { player.stop() }
-            "player.get" -> playerState()
-            "queue.get" -> queueState()
-            "queue.set" -> queueSet(payload)
-            "queue.add" -> queueAdd(payload)
-            "queue.remove" -> queueRemove(payload)
-            "queue.clear" -> unit { playback.actForAgent("queue.clear") { player.clear() } }
-            "queue.reorder" -> queueReorder(payload)
-            "album.open", "album.play" -> album(action, payload)
-            "album.reorderTracks" -> albumReorder(payload)
-            "like.read" -> likeRead(payload)
-            "like.set" -> likeSet(payload)
-            "online.likes.read" -> cloudLikes()
-            "online.library.read" -> onlineLibrary()
-            "online.tracks.read" -> onlineTracks(payload)
-            "online.search" -> onlineSearch(payload)
-            "online.discover" -> onlineDiscover(payload)
-            "online.library.refresh" -> unit { library.refreshBridgeOnlineLibrary() }
-            "online.likes.refresh" -> unit { library.refreshBridgeCloudLikes() }
-            "online.play" -> onlinePlay(payload)
-            "online.prepare.cancel" -> unit { library.cancelBridgeCloudPreparation() }
-            "lyrics.translateCurrent" -> translateCurrent(payload)
-            "lyrics.clear" -> lyricsClear(payload)
-            "lyrics.import" -> lyricsImport()
-            "lyrics.models.read" -> modelsRead()
-            "lyrics.models.refresh" -> unit { playback.refreshModels(true) }
-            "lyrics.model.set" -> modelSet(payload)
-            "lyrics.style.set" -> styleSet(payload)
-            "library.scan" -> libraryScan(payload)
-            "library.scan.cancel" -> unit { repository.cancelScan() }
-            "library.remove" -> libraryRemove(payload)
-            "library.roots.read" -> rootsRead()
-            "library.roots.remove" -> rootsRemove(payload)
-            "cache.getStats", "cache.cleanupDryRun" -> cacheStats()
-            "cache.cleanupApply", "online.cache.cleanupApply" -> pendingCleanup()
-            "stats.report" -> statsReport(payload)
-            "stats.clear" -> library.clearBridgePending()
-            "bridge.status" -> bridgeStatus()
-            "agent.requests" -> requests()
-            else -> AgentBridge.ActionResult(AgentBridge.ActionResult().status)
-        }
+    internal val handledActions: Set<String> get() = immediateHandlers.keys + handlers.keys
+
+    private val immediateHandlers: Map<String, (JSONObject) -> AgentBridge.ActionResult> =
+        mapOf(
+            "player.pause" to { unit(::pause) },
+            "player.seek" to { payload -> checked(AgentProtocol.playbackInteger(payload, "positionMs")?.let(::seek) == true) },
+            "player.jump" to { payload ->
+                val index = AgentProtocol.playbackInteger(payload, "index")?.takeIf { it in 0..Int.MAX_VALUE.toLong() }
+                checked(index?.let { jump(it.toInt()) } == true)
+            },
+        )
+
+    private val handlers: Map<String, suspend (JSONObject) -> AgentBridge.ActionResult> =
+        mapOf(
+            "player.play" to { unit { player.resume() } },
+            "player.toggle" to { unit { player.toggle() } },
+            "player.next" to { unit { player.next() } },
+            "player.previous" to { unit { player.previous() } },
+            "player.mode" to { mode(it) },
+            "player.stop" to { unit { player.stop() } },
+            "player.get" to { playerState() },
+            "queue.get" to { queueState() },
+            "queue.set" to { queueSet(it) },
+            "queue.add" to { queueAdd(it) },
+            "queue.remove" to { queueRemove(it) },
+            "queue.clear" to { unit { playback.actForAgent("queue.clear") { player.clear() } } },
+            "queue.reorder" to { queueReorder(it) },
+            "album.open" to { album("album.open", it) },
+            "album.play" to { album("album.play", it) },
+            "album.reorderTracks" to { albumReorder(it) },
+            "like.read" to { likeRead(it) },
+            "like.set" to { likeSet(it) },
+            "online.likes.read" to { cloudLikes() },
+            "online.library.read" to { onlineLibrary() },
+            "online.tracks.read" to { onlineTracks(it) },
+            "online.search" to { onlineSearch(it) },
+            "online.discover" to { onlineDiscover(it) },
+            "online.library.refresh" to { unit { library.refreshBridgeOnlineLibrary() } },
+            "online.likes.refresh" to { unit { library.refreshBridgeCloudLikes() } },
+            "online.play" to { onlinePlay(it) },
+            "online.prepare.cancel" to { unit { library.cancelBridgeCloudPreparation() } },
+            "lyrics.translateCurrent" to { translateCurrent(it) },
+            "lyrics.clear" to { lyricsClear(it) },
+            "lyrics.import" to { lyricsImport() },
+            "lyrics.models.read" to { modelsRead() },
+            "lyrics.models.refresh" to { unit { playback.refreshModels(true) } },
+            "lyrics.model.set" to { modelSet(it) },
+            "lyrics.style.set" to { styleSet(it) },
+            "library.scan" to { libraryScan(it) },
+            "library.scan.cancel" to { unit { repository.cancelScan() } },
+            "library.remove" to { libraryRemove(it) },
+            "library.roots.read" to { rootsRead() },
+            "library.roots.remove" to { rootsRemove(it) },
+            "cache.getStats" to { cacheStats() },
+            "cache.cleanupDryRun" to { cacheStats() },
+            "cache.cleanupApply" to { pendingCleanup() },
+            "online.cache.cleanupApply" to { pendingCleanup() },
+            "stats.report" to { statsReport(it) },
+            "stats.clear" to { library.clearBridgePending() },
+            "bridge.status" to { bridgeStatus() },
+            "agent.requests" to { requests() },
+        )
 
     private inline fun unit(block: () -> Unit): AgentBridge.ActionResult {
         block()
         return AgentBridge.ActionResult()
     }
 
-    private fun seek(payload: JSONObject): AgentBridge.ActionResult {
-        val ms = payload.getLong("positionMs")
-        require(ms >= 0 && ms <= player.state.value.duration)
-        player.seek(ms)
-        return AgentBridge.ActionResult()
-    }
-
-    private fun jump(payload: JSONObject): AgentBridge.ActionResult {
-        val index = payload.getInt("index")
-        require(index in player.state.value.queue.indices)
-        playback.actForAgent("player.jump") { player.jump(index) }
-        return AgentBridge.ActionResult()
-    }
+    private fun checked(applied: Boolean) = if (applied) AgentBridge.ActionResult() else AgentBridge.ActionResult(AgentProtocol.STATUS_FAILED)
 
     private fun mode(payload: JSONObject): AgentBridge.ActionResult {
         val mode = PlayMode.valueOf(payload.getString("mode").replaceFirstChar { it.uppercase() })
@@ -593,7 +611,7 @@ internal class AgentActions(
                 MusicSelection(tracks.map { it.harnessCandidate(context.account) }, index),
             )
         val prepared = (execution as? HarnessResult.Complete)?.value ?: return execution.bridgeReceipt()
-        return library.bridge.commitOnlinePlay(payload) {
+        return library.bridge.commitPlayback("online.play", payload) {
             harness.commitMusic(NETEASE_HARNESS_SOURCE, context, prepared).bridgeReceipt()
         }
     }
