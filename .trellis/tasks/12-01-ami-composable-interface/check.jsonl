@@ -1,0 +1,6 @@
+{"file": "docs/UI_DESIGN.md", "reason": "尺寸、可达性与默认视觉规则"}
+{"file": ".trellis/spec/backend/ami-experiences.md", "reason": "既有编辑契约、会话授权和保存边界"}
+{"file": ".trellis/tasks/12-01-ami-composable-interface/component-contract.md", "reason": "共用布局操作、迁移和错误语义"}
+{"file": ".trellis/tasks/12-01-ami-composable-interface/material-and-gestures.md", "reason": "材质职责、拖动归属及验收"}
+{"file": "docs/LOCAL_DEVELOPMENT.md", "reason": "设备与构建验收"}
+{"file": ".trellis/tasks/12-01-ami-architecture-optimization/verification.md", "reason": "已测基线与待验范围"}
