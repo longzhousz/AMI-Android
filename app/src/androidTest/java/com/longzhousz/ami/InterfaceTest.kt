@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.os.ParcelFileDescriptor
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.compose.setContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
@@ -37,6 +38,7 @@ import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
@@ -46,8 +48,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import coil.imageLoader
 import com.longzhousz.ami.core.OnlineAlbumOrder
 import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.data.ExperienceStore
+import com.longzhousz.ami.data.LocalLibraryFixture
+import com.longzhousz.ami.data.TranslationClient
 import com.longzhousz.ami.playback.PlayMode
 import com.longzhousz.ami.playback.PlaybackService
+import com.longzhousz.ami.ui.AmiApp
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -220,111 +227,114 @@ class InterfaceTest {
         }
     }
 
-    @Test fun homeOffersImportAndShowsLocalAndCloudAfterMusicIsAdded() {
-        val model = ViewModelProvider(compose.activity)[AmiViewModel::class.java]
-        val previousTheme = model.theme.value
-        val song =
-            Song(
-                "qa-local-source",
-                "content://com.longzhousz.ami.test.fixtures/document/single.wav",
-                folder = "qa-local-source",
-                title = "本地来源验证",
-                artist = "AMI QA",
-                album = "本地专辑验证",
-                duration = 2000,
-            )
-        val second = song.copy(id = "qa-local-source-2", title = "本地曲序验证", importedAt = song.importedAt + 1)
-        try {
-            compose.waitUntil(30000) { !model.repository.loading.value }
-            compose.onNodeWithText("登录网易云").assertIsDisplayed()
-            compose.onNodeWithText("导入本地音乐").assertIsDisplayed()
-            assertEquals(
-                compose
-                    .onNodeWithText("登录网易云")
-                    .fetchSemanticsNode()
-                    .boundsInRoot.center.y,
-                compose
-                    .onNodeWithText("导入本地音乐")
-                    .fetchSemanticsNode()
-                    .boundsInRoot.center.y,
-                2f,
-            )
-            compose.onNodeWithTag("library-source-local").assertDoesNotExist()
-            model.repository.db.upsert(song)
-            model.repository.db.upsert(second)
-            model.repository.reload()
-            compose.waitUntil(10000) { compose.onAllNodesWithTag("library-source-local").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag("library-source-local").assertIsSelected()
-            compose.onNodeWithTag("library-mode-albums").assertIsSelected()
-            compose.onNodeWithText("本地专辑验证").assertIsDisplayed()
-            screenshot("local-library-albums")
-            val album =
-                model.repository.library.value.albums
-                    .first { it.title == "本地专辑验证" }
-            val card = compose.onNodeWithTag("local-album:${album.key}")
-            val initial = card.fetchSemanticsNode().boundsInRoot
-            compose.mainClock.autoAdvance = false
-            compose.onNodeWithTag("library-mode-songs").performClick()
-            compose.mainClock.advanceTimeBy(96)
-            compose.onNodeWithTag("library-mode-albums").performClick()
-            compose.mainClock.advanceTimeBy(16)
-            val rootAtSwitch = compose.onRoot().fetchSemanticsNode().boundsInRoot
-            compose.onRoot().performTouchInput { click(initial.center - rootAtSwitch.topLeft) }
-            compose.mainClock.advanceTimeBy(1500)
-            compose.mainClock.autoAdvance = true
-            val cover = compose.onNodeWithTag("collection-cover").fetchSemanticsNode().boundsInRoot
-            assertTrue("The local album cover should expand like the online shelf", cover.width > initial.width + 10)
-            compose.onNodeWithText("曲序").performClick()
-            compose.onNodeWithText("调整曲序").assertIsDisplayed()
-            compose.onNodeWithContentDescription("下移 本地来源验证").performClick()
-            compose.onNodeWithText("保存曲序").performClick()
-            compose.waitUntil(10000) {
-                model.repository.library.value.albumsByKey[album.key]
-                    ?.songs
-                    ?.map { it.id } == listOf(second.id, song.id)
+    @Test fun homeOffersImportAndShowsLocalAndCloudAfterMusicIsAdded() =
+        withEmptyLibrary { model ->
+            val previousTheme = model.theme.value
+            val song =
+                Song(
+                    "qa-local-source",
+                    "content://com.longzhousz.ami.test.fixtures/document/single.wav",
+                    folder = "qa-local-source",
+                    title = "本地来源验证",
+                    artist = "AMI QA",
+                    album = "本地专辑验证",
+                    duration = 2000,
+                )
+            val second = song.copy(id = "qa-local-source-2", title = "本地曲序验证", importedAt = song.importedAt + 1)
+            val third = song.copy(id = "qa-local-source-3", title = "第三首", importedAt = song.importedAt + 2)
+            try {
+                compose.waitUntil(30000) { compose.onAllNodesWithText("登录网易云").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("登录网易云").assertIsDisplayed()
+                compose.onNodeWithText("导入本地音乐").assertIsDisplayed()
+                assertEquals(
+                    compose
+                        .onNodeWithText("登录网易云")
+                        .fetchSemanticsNode()
+                        .boundsInRoot.center.y,
+                    compose
+                        .onNodeWithText("导入本地音乐")
+                        .fetchSemanticsNode()
+                        .boundsInRoot.center.y,
+                    2f,
+                )
+                compose.onNodeWithTag("library-source-local").assertDoesNotExist()
+                model.repository.db.upsert(song)
+                model.repository.db.upsert(second)
+                model.repository.db.upsert(third)
+                model.repository.reload()
+                compose.waitUntil(10000) { compose.onAllNodesWithTag("library-source-local").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("library-source-local").assertIsSelected()
+                compose.onNodeWithTag("library-mode-albums").assertIsSelected()
+                compose.onNodeWithText("本地专辑验证").assertIsDisplayed()
+                screenshot("local-library-albums")
+                val album =
+                    model.repository.library.value.albums
+                        .first { it.title == "本地专辑验证" }
+                val card = compose.onNodeWithTag("local-album:${album.key}")
+                val initial = card.fetchSemanticsNode().boundsInRoot
+                compose.mainClock.autoAdvance = false
+                compose.onNodeWithTag("library-mode-songs").performClick()
+                compose.mainClock.advanceTimeBy(96)
+                compose.onNodeWithTag("library-mode-albums").performClick()
+                compose.mainClock.advanceTimeBy(16)
+                val rootAtSwitch = compose.onRoot().fetchSemanticsNode().boundsInRoot
+                compose.onRoot().performTouchInput { click(initial.center - rootAtSwitch.topLeft) }
+                compose.mainClock.advanceTimeBy(1500)
+                compose.mainClock.autoAdvance = true
+                val cover = compose.onNodeWithTag("collection-cover").fetchSemanticsNode().boundsInRoot
+                assertTrue("The local album cover should expand like the online shelf", cover.width > initial.width + 10)
+                compose.onNodeWithText("曲序").performClick()
+                compose.onNodeWithText("调整曲序").assertIsDisplayed()
+                compose.onNodeWithContentDescription("下移 本地来源验证").performClick()
+                compose.onNodeWithText("保存曲序").performClick()
+                compose.waitUntil(10000) {
+                    model.repository.library.value.albumsByKey[album.key]
+                        ?.songs
+                        ?.map { it.id } == listOf(second.id, song.id, third.id)
+                }
+                compose.onNodeWithContentDescription("本地来源验证的更多操作").performClick()
+                compose.onNodeWithText("加入喜欢").performClick()
+                compose.waitUntil(10000) {
+                    model.repository.library.value.songsById[song.id]
+                        ?.favorite == true
+                }
+                compose.onNodeWithContentDescription("返回曲库").performClick()
+                assertEquals(initial.top, card.fetchSemanticsNode().boundsInRoot.top, 2f)
+                compose.mainClock.autoAdvance = false
+                card.performClick()
+                compose.mainClock.advanceTimeBy(96)
+                compose.onNodeWithContentDescription("返回曲库").performClick()
+                compose.mainClock.advanceTimeBy(16)
+                val point = card.fetchSemanticsNode().boundsInRoot.center
+                val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+                compose.onRoot().performTouchInput { click(point - root.topLeft) }
+                compose.mainClock.advanceTimeBy(1500)
+                compose.mainClock.autoAdvance = true
+                compose.onNodeWithTag("collection-cover").assertIsDisplayed()
+                compose.onNodeWithContentDescription("返回曲库").performClick()
+                compose.onNodeWithTag("library-mode-songs").performClick()
+                compose.onNodeWithText("本地来源验证").assertIsDisplayed()
+                compose.onNodeWithTag("library-source-cloud").performClick()
+                compose.onNodeWithTag("library-source-cloud").assertIsSelected()
+                compose.onNodeWithText("登录网易云").assertIsDisplayed()
+                compose.onNodeWithTag("library-source-local").performClick()
+                compose.onNodeWithTag("library-mode-songs").assertIsSelected()
+                compose.onNodeWithText("本地来源验证").assertIsDisplayed()
+                compose.runOnIdle { model.setTheme("dark") }
+                screenshot("local-library-dark")
+                compose.onNodeWithContentDescription("设置").performClick()
+                compose.onNodeWithText("本地音乐").performScrollTo().performClick()
+                compose.onNodeWithText("浏览本地音乐").assertDoesNotExist()
+                compose.onNodeWithText("导入音乐").assertIsDisplayed()
+            } finally {
+                compose.mainClock.autoAdvance = true
+                compose.runOnIdle { model.setTheme(previousTheme) }
+                model.repository.db.remove(song.id)
+                model.repository.db.remove(second.id)
+                model.repository.db.remove(third.id)
+                model.repository.reload()
             }
-            compose.onNodeWithContentDescription("本地来源验证的更多操作").performClick()
-            compose.onNodeWithText("加入喜欢").performClick()
-            compose.waitUntil(10000) {
-                model.repository.library.value.songsById[song.id]
-                    ?.favorite == true
-            }
-            compose.onNodeWithContentDescription("返回曲库").performClick()
-            assertEquals(initial.top, card.fetchSemanticsNode().boundsInRoot.top, 2f)
-            compose.mainClock.autoAdvance = false
-            card.performClick()
-            compose.mainClock.advanceTimeBy(96)
-            compose.onNodeWithContentDescription("返回曲库").performClick()
-            compose.mainClock.advanceTimeBy(16)
-            val point = card.fetchSemanticsNode().boundsInRoot.center
-            val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
-            compose.onRoot().performTouchInput { click(point - root.topLeft) }
-            compose.mainClock.advanceTimeBy(1500)
-            compose.mainClock.autoAdvance = true
-            compose.onNodeWithTag("collection-cover").assertIsDisplayed()
-            compose.onNodeWithContentDescription("返回曲库").performClick()
-            compose.onNodeWithTag("library-mode-songs").performClick()
-            compose.onNodeWithText("本地来源验证").assertIsDisplayed()
-            compose.onNodeWithTag("library-source-cloud").performClick()
-            compose.onNodeWithTag("library-source-cloud").assertIsSelected()
-            compose.onNodeWithText("登录网易云").assertIsDisplayed()
-            compose.onNodeWithTag("library-source-local").performClick()
-            compose.onNodeWithTag("library-mode-songs").assertIsSelected()
-            compose.onNodeWithText("本地来源验证").assertIsDisplayed()
-            compose.runOnIdle { model.setTheme("dark") }
-            screenshot("local-library-dark")
-            compose.onNodeWithContentDescription("设置").performClick()
-            compose.onNodeWithText("本地音乐").performScrollTo().performClick()
-            compose.onNodeWithText("浏览本地音乐").assertDoesNotExist()
-            compose.onNodeWithText("导入音乐").assertIsDisplayed()
-        } finally {
-            compose.mainClock.autoAdvance = true
-            compose.runOnIdle { model.setTheme(previousTheme) }
-            model.repository.db.remove(song.id)
-            model.repository.db.remove(second.id)
-            model.repository.reload()
         }
-    }
 
     @Test fun localAlbumCoverAnimatesContinuouslyInBothDirections() {
         val model = ViewModelProvider(compose.activity)[AmiViewModel::class.java]
@@ -741,40 +751,68 @@ class InterfaceTest {
         }
     }
 
-    @Test fun emptyLibraryNavigationAndDarkAppearanceRender() {
-        compose.waitUntil(30000) { compose.onAllNodesWithText("登录网易云").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("选择音乐来源").assertIsDisplayed()
-        compose.onNodeWithText("导入本地音乐").assertIsDisplayed()
-        compose.onNodeWithTag("library-source-local").assertDoesNotExist()
-        compose.onNodeWithContentDescription("曲库").assertIsDisplayed()
-        compose.onNodeWithContentDescription("网易云").assertDoesNotExist()
-        compose.onNodeWithContentDescription("刷新网易云").assertDoesNotExist()
-        compose.onNodeWithContentDescription("导入音乐文件夹").assertDoesNotExist()
-        screenshot("empty-library")
-        compose.onNodeWithContentDescription("我喜欢").performClick()
-        compose.onAllNodesWithText("我喜欢").assertCountEquals(1)
-        compose.onNodeWithText("登录网易云").assertIsDisplayed()
-        compose.onNodeWithText("登录网易云").performClick()
-        compose.onNodeWithTag("settings-accounts").assertIsDisplayed()
-        compose.onNodeWithContentDescription("返回设置").performClick()
-        compose.onNodeWithTag("settings-home").assertIsDisplayed()
-        compose.onNodeWithContentDescription("设置").performClick()
-        compose.onNodeWithText("账号").assertIsDisplayed()
-        compose.onNodeWithText("歌词与翻译").performScrollTo().performClick()
-        compose.onNodeWithText("网易云歌词").performScrollTo().performClick()
-        compose.onNodeWithText("选择歌词文件夹").assertIsDisplayed()
-        compose.onNodeWithText("完成").performClick()
-        compose.onNodeWithContentDescription("返回设置").performClick()
-        compose.onNodeWithText("外观").performScrollTo().performClick()
-        compose.onNodeWithText("深色").performClick()
-        compose.onNodeWithText("外观").assertIsDisplayed()
-        screenshot("settings-dark")
-        compose.activityRule.scenario.onActivity { ViewModelProvider(it)[AmiViewModel::class.java].setTheme("system") }
-        verifyFullPlayerWindow()
+    @Test fun emptyLibraryNavigationAndDarkAppearanceRender() =
+        withEmptyLibrary { model ->
+            compose.waitUntil(30000) { compose.onAllNodesWithText("登录网易云").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("选择音乐来源").assertIsDisplayed()
+            compose.onNodeWithText("导入本地音乐").assertIsDisplayed()
+            compose.onNodeWithTag("library-source-local").assertDoesNotExist()
+            compose.onNodeWithContentDescription("曲库").assertIsDisplayed()
+            compose.onNodeWithContentDescription("网易云").assertDoesNotExist()
+            compose.onNodeWithContentDescription("刷新网易云").assertDoesNotExist()
+            compose.onNodeWithContentDescription("导入音乐文件夹").assertDoesNotExist()
+            screenshot("empty-library")
+            compose.onNodeWithContentDescription("我喜欢").performClick()
+            compose.onAllNodesWithText("我喜欢").assertCountEquals(1)
+            compose.onNodeWithText("登录网易云").assertIsDisplayed()
+            compose.onNodeWithText("登录网易云").performClick()
+            compose.onNodeWithTag("settings-accounts").assertIsDisplayed()
+            compose.onNodeWithContentDescription("返回上一页").performClick()
+            compose.onNodeWithTag("online-favorites").assertIsDisplayed()
+            compose.onNodeWithContentDescription("设置").performClick()
+            compose.onNodeWithText("账号").assertIsDisplayed()
+            compose.onNodeWithText("歌词与翻译").performScrollTo().performClick()
+            compose.onNodeWithText("网易云歌词").performScrollTo().performClick()
+            compose.onNodeWithText("选择歌词文件夹").assertIsDisplayed()
+            compose.onNodeWithText("完成").performClick()
+            compose.onNodeWithContentDescription("返回设置").performClick()
+            compose.onNodeWithText("外观").performScrollTo().performClick()
+            compose.onNodeWithText("深色").performClick()
+            compose.onNodeWithText("外观").assertIsDisplayed()
+            screenshot("settings-dark")
+            compose.runOnIdle { model.setTheme("system") }
+            verifyFullPlayerWindow(model)
+        }
+
+    private fun withEmptyLibrary(test: (AmiViewModel) -> Unit) {
+        val app = compose.activity.application as AmiApplication
+        LocalLibraryFixture(app).use { fixture ->
+            runBlocking { fixture.load() }
+            val owner = ViewModelStore()
+            var document: ByteArray? = null
+            lateinit var model: AmiViewModel
+            try {
+                compose.activityRule.scenario.onActivity { activity ->
+                    model =
+                        AmiViewModel(
+                            app,
+                            { repository, catalog -> TranslationClient(repository, catalog) },
+                            experienceStore = ExperienceStore({ document }, { document = it }),
+                            repository = fixture.repository,
+                        )
+                    owner.put("empty-library", model)
+                    activity.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+                }
+                test(model)
+            } finally {
+                compose.activityRule.scenario.onActivity { it.setContent {} }
+                compose.waitForIdle()
+                compose.activityRule.scenario.onActivity { owner.clear() }
+            }
+        }
     }
 
-    private fun verifyFullPlayerWindow() {
-        val model = ViewModelProvider(compose.activity)[AmiViewModel::class.java]
+    private fun verifyFullPlayerWindow(model: AmiViewModel) {
         val song =
             Song(
                 "qa-player-window",
