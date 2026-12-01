@@ -46,3 +46,8 @@ AMI 当前尚未取得腾讯的应用级授权。QQ 浏览器的公开说明确�
 - AMI 的网易云流程使用应用内官方页面的登录态。播放准备还会核对曲目权益、解析当前账号可用的音频源，再提交给 Media3。[网易云登录](../../../app/src/main/java/com/longzhousz/ami/NeteaseLoginActivity.kt) · [播放准备](../../../app/src/main/java/com/longzhousz/ami/data/CloudMusic.kt)
 - QQ 音乐 QPlay Auth 明确支持 H5 用户授权。接入方先注册并获批应用 AppID 和 AppKey，用户再在官方界面同意授权，回调返回给该应用的授权结果。公开资料中的普通官网登录态可用于网页播放器，AMI 原生播放还需要适用的曲流接口及授权。[QPlay Auth 登录鉴权](https://y.qq.com/music_developer/#/docs/openid%23/overview)
 - QQ 音乐 OpenAPI 的接入说明当前排除个人开发者申请，并按合作应用及用户权益判定能否返回播放链接。本次核对的是官方文档与 AMI 现有代码，暂无带授权的 QQ 音乐原生起播证据。[OpenAPI 方案概述](https://y.qq.com/music_developer/#/docs/openapi%23/overview)
+
+## 2026-12-01 个人 Key 真实搜索
+
+- 用户在 API 36 模拟器的 AMI Test 0.5.9-test 中保存个人 Key。通过真实 DeepSeek 对话查询 QQ 音乐的 Hotel California，原生结果展示三项，第二项标明 1994 年现场版本。首次 DeepSeek 对话中断，重试后搜索成功。
+- 点第二项「在 QQ 音乐打开」后，Android 启动 Chrome。模拟器的 Chrome 首次使用界面要求用户继续，未完成目标歌曲页的核对和实际播放。候选顺序及对应页面选择另由现有夹具覆盖。
