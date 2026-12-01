@@ -13,7 +13,7 @@
 | 3 · 队列、曲序、提示与其他弹层 | 队列保留弹窗自己的封面背景；曲序、歌单操作、命名、删除等使用原生对话框的 `panel`。同一容器的子按钮共享底面；最上层弹窗重建屏幕坐标采样。Snackbar 在单个表面内绘制。 | 滑动队列、返回、嵌套菜单、取消危险操作、读屏焦点与回执。系统授权与选文件由原生 Activity Result 处理。 |
 | 3 · 手机网易云跟随、登录与系统接续 | 手机跟随入口沿用系统主题实色背景和权限说明对话框，取得媒体会话后复用播放器。登录、翻译模型、缓存清理和更新提示使用应用面板；系统文件、权限和安装页面由系统绘制。 | 系统返回能回到对应请求，取消或退出时确认回执正确，风险操作保留文字标签。 |
 
-源码入口见[玻璃绘制](../../../app/src/main/java/com/longzhousz/ami/ui/LiquidGlass.kt)、[曲库分段](../../../app/src/main/java/com/longzhousz/ami/ui/LibraryShelf.kt)、[播放队列](../../../app/src/main/java/com/longzhousz/ami/ui/PlaybackQueueSheet.kt)和[手机跟随](../../../app/src/main/java/com/longzhousz/ami/PhonePlayerActivity.kt)。
+源码入口见[玻璃绘制](../../../../../app/src/main/java/com/longzhousz/ami/ui/LiquidGlass.kt)、[曲库分段](../../../../../app/src/main/java/com/longzhousz/ami/ui/LibraryShelf.kt)、[播放队列](../../../../../app/src/main/java/com/longzhousz/ami/ui/PlaybackQueueSheet.kt)和[手机跟随](../../../../../app/src/main/java/com/longzhousz/ami/PhonePlayerActivity.kt)。
 
 ## 对接布局编排
 

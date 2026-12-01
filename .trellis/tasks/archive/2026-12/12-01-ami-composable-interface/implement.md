@@ -21,6 +21,6 @@
 
 ## 交接入口
 
-总方案见[需求](prd.md)和[设计](design.md)。实现先读[组件契约](component-contract.md)、[材质与手势](material-and-gestures.md)、[Trellis 体验规范](../../spec/backend/ami-experiences.md)及[本地开发](../../../docs/LOCAL_DEVELOPMENT.md)。上一轮总任务和界面连续性任务分别保留自己的待验记录。
+总方案见[需求](prd.md)和[设计](design.md)。实现先读[组件契约](component-contract.md)、[材质与手势](material-and-gestures.md)、[Trellis 体验规范](../../../../spec/backend/ami-experiences.md)及[本地开发](../../../../../docs/LOCAL_DEVELOPMENT.md)。上一轮总任务和界面连续性任务分别保留自己的待验记录。
 
 布局分支的阶段提交、组属性、面板对接和设备证据见[播放器与助手验收](verification-layout.md)；后续两批见[曲库与其他界面覆盖矩阵](coverage-pages.md)。
