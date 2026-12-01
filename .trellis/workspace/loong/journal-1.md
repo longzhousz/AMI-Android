@@ -203,3 +203,29 @@
 ### Next Steps
 
 - QQ 音乐仍待正式目录和播放授权。
+
+
+## Session 8: 修复助手指定加歌顺序误报
+<!-- trellis-session: v=2 fp=ec4431b4c9d7bf7e -->
+
+**Date**: 2026-12-01
+**Task**: 修复助手指定加歌顺序误报
+**Branch**: `codex/ai-native-library-modularity`
+
+### Summary
+
+指定顺序的加歌由原生读取、校正并重新核对，完成后展示曲序回执。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `6bb0dee` | fix(assistant): verify ordered playlist additions |
+
+### Testing
+
+- [OK] 228 项 JVM、13 项模拟器仪器测试，以及专用账号的网易云有序加歌与清理均通过。
+
+### Status
+
+[OK] **Completed**

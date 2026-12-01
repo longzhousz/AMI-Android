@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 7
+- **Total Sessions**: 8
 - **Last Active**: 2026-12-01
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~205 | Active |
+| `journal-1.md` | ~231 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 8 | 2026-12-01 | 修复助手指定加歌顺序误报 | `6bb0dee` | `codex/ai-native-library-modularity` |
 | 7 | 2026-12-01 | 真实网易云歌单写入验收 | `59ded26` | `codex/ai-native-library-modularity` |
 | 6 | 2026-11-30 | AMI 助手能力落地与 0.5.7-test 验收 | `94ed30c` | `codex/ai-native-library-modularity` |
 | 5 | 2026-11-30 | Complete AMI harness kernel | `81e069d` | `codex/ai-native-library-modularity` |
