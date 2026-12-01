@@ -24,7 +24,8 @@
     "11-30-ami-local-playlists",
     "11-30-ami-library-system-tools",
     "11-30-ami-qq-music-provider",
-    "11-30-ami-agent-workflows"
+    "11-30-ami-agent-workflows",
+    "12-01-ami-account-assistant-settings"
   ],
   "parent": null,
   "relatedFiles": [],

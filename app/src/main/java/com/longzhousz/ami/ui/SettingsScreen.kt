@@ -62,13 +62,15 @@ internal fun SettingsScreen(
     onInstallUpdate: () -> Unit = {},
     settingsVisible: Boolean = true,
     layout: ExperienceLayout = ExperienceLayout(),
+    initialSection: SettingsSection = SettingsSection.HOME,
+    initialSectionRevision: Int = 0,
 ) {
     val repo = model.repository
     val songs by repo.songs.collectAsStateWithLifecycle()
     val importState by repo.importState.collectAsStateWithLifecycle()
     val theme by model.theme.collectAsStateWithLifecycle()
-    var section by rememberSaveable { mutableStateOf(SettingsSection.HOME) }
-    var dialog by remember { mutableStateOf<String?>(null) }
+    var section by rememberSaveable(initialSection, initialSectionRevision) { mutableStateOf(initialSection) }
+    var dialog by remember(initialSection, initialSectionRevision) { mutableStateOf<String?>(null) }
     var roots by remember { mutableStateOf(repo.roots()) }
     var lyricRoots by remember { mutableStateOf(repo.lyricRoots()) }
     var lyricCount by remember { mutableIntStateOf(0) }
@@ -89,9 +91,11 @@ internal fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val updates = (LocalContext.current.applicationContext as com.longzhousz.ami.AmiApplication).updates
     val manualUpdate by updates.manualCheck.collectAsStateWithLifecycle()
+    val qqMusicAvailable = model.qqMusicKeyConfigured != null
+    val showAccounts = model.cloud.direct || qqMusicAvailable
     val showHome = layout.hasControl("settings_content")
     val selectedSection = section.takeIf { it.visibleIn(layout) } ?: SettingsSection.HOME
-    val selectedDialog = dialog?.takeIf { showHome && it.availableIn(selectedSection, layout, model.cloud.direct) }
+    val selectedDialog = dialog?.takeIf { showHome && it.availableIn(selectedSection, layout, model.cloud.direct, qqMusicAvailable) }
     LaunchedEffect(section, selectedSection, dialog, selectedDialog) {
         if (section != selectedSection) section = selectedSection
         if (dialog != selectedDialog) dialog = selectedDialog
@@ -130,8 +134,7 @@ internal fun SettingsScreen(
                     if (showHome) {
                         item {
                             SettingsHome(
-                                model.cloud.direct,
-                                { dialog = "account" },
+                                showAccounts,
                                 onListening,
                                 { dialog = "theme" },
                                 manualUpdate == ManualUpdateCheck.CHECKING,
@@ -143,17 +146,40 @@ internal fun SettingsScreen(
                     }
                 }
 
-                SettingsSection.LYRICS -> {
+                SettingsSection.ACCOUNTS -> {
                     item {
                         SettingsGroup {
-                            SettingRow(Icons.Rounded.Lyrics, stringResource(R.string.settings_netease_lyrics), { dialog = "neteaseLyrics" })
+                            if (model.cloud.direct) {
+                                SettingRow(Icons.Rounded.MusicNote, stringResource(R.string.settings_account), { dialog = "neteaseAccount" })
+                            }
+                            if (qqMusicAvailable) {
+                                SettingRow(Icons.Rounded.MusicNote, stringResource(R.string.settings_qq_music_account), { dialog = "qqMusicKey" })
+                            }
+                        }
+                    }
+                }
+
+                SettingsSection.ASSISTANT -> {
+                    item {
+                        val assistantEnabled by model.assistantEnabled.collectAsStateWithLifecycle()
+                        SettingsGroup {
+                            AssistantVisibilitySetting(assistantEnabled, model::setAssistantEnabled)
                             SettingRow(Icons.Rounded.Key, stringResource(R.string.experience_key_title), { dialog = "key" })
+                            SettingRow(Icons.Rounded.NetworkCheck, stringResource(R.string.settings_test), { model.testConnection() })
                             SettingRow(Icons.Rounded.AutoAwesome, stringResource(R.string.settings_model), {
                                 model.refreshModels()
                                 dialog = "model"
                             })
                             SettingRow(Icons.Rounded.EditNote, stringResource(R.string.settings_style), { dialog = "style" })
-                            SettingRow(Icons.Rounded.NetworkCheck, stringResource(R.string.settings_test), { model.testConnection() })
+                            SettingRow(Icons.Rounded.SmartToy, stringResource(R.string.settings_agent), { dialog = "agent" })
+                        }
+                    }
+                }
+
+                SettingsSection.LYRICS -> {
+                    item {
+                        SettingsGroup {
+                            SettingRow(Icons.Rounded.Lyrics, stringResource(R.string.settings_netease_lyrics), { dialog = "neteaseLyrics" })
                         }
                     }
                 }
@@ -197,10 +223,6 @@ internal fun SettingsScreen(
                     item {
                         SettingsGroup {
                             SettingRow(Icons.Rounded.Security, stringResource(R.string.settings_privacy), { dialog = "privacy" })
-                            SettingRow(Icons.Rounded.SmartToy, stringResource(R.string.settings_agent), { dialog = "agent" })
-                            if (model.qqMusicKeyConfigured != null) {
-                                SettingRow(Icons.Rounded.MusicNote, stringResource(R.string.settings_qq_music_skills), { dialog = "qqMusicKey" })
-                            }
                             SettingRow(Icons.Rounded.History, stringResource(R.string.settings_history), {
                                 scope.launch {
                                     logs = withContext(Dispatchers.IO) { repo.db.actionLog() }
@@ -255,7 +277,7 @@ internal fun SettingsScreen(
             )
         }
 
-        "account" -> {
+        "neteaseAccount" -> {
             GlassAlertDialog(
                 { dialog = null },
                 title = { Text(stringResource(R.string.settings_account)) },
@@ -438,19 +460,22 @@ private fun String.availableIn(
     section: SettingsSection,
     layout: ExperienceLayout,
     cloudDirect: Boolean,
+    qqMusicAvailable: Boolean,
 ): Boolean =
     when (this) {
-        "account" -> section == SettingsSection.HOME && cloudDirect && layout.hasControl("settings_account") && layout.showsSource("netease")
+        "neteaseAccount" -> section == SettingsSection.ACCOUNTS && cloudDirect
+        "qqMusicKey" -> section == SettingsSection.ACCOUNTS && qqMusicAvailable
         "theme" -> section == SettingsSection.HOME && layout.hasControl("settings_appearance")
-        "neteaseLyrics", "key", "model", "style" -> section == SettingsSection.LYRICS
+        "neteaseLyrics" -> section == SettingsSection.LYRICS
+        "key", "model", "style", "agent" -> section == SettingsSection.ASSISTANT
         "roots", "import" -> section == SettingsSection.LOCAL
         "backup", "audioCacheLimit", "cache" -> section == SettingsSection.STORAGE
-        "logs", "agent", "privacy", "qqMusicKey" -> section == SettingsSection.MORE
+        "logs", "privacy" -> section == SettingsSection.MORE
         else -> false
     }
 
 @Composable
-internal fun DeepSeekKeyDialog(
+private fun DeepSeekKeyDialog(
     model: AmiViewModel,
     onDismiss: () -> Unit,
 ) {

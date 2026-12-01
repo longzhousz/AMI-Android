@@ -13,7 +13,8 @@
 - `ExperienceChatHost.context()` 在发送时捕获界面访问轮次、网易云会话和歌曲状态。`prepareMutation` 支持取消读取，完成准备后由短提交校验并发布回执。
 - `ExperienceStateHolder` 持有只读 `state`，通过 `edit`、`save`、`activate`、`undo`、`cancelPreview` 更新。Compose 从该状态渲染默认与自定义组件。手动编辑调用 `ExperienceRuntime.editLayoutInUi(page, operations, revision, preview)`，模型通过 `edit_layout` 调用同一个校验器。原生按钮通过 `ExperienceRuntime.onButton` 执行当前绑定。
 - 对话浮层可能在测量过程中构建历史列表。使用 `requestScrollToItem` 在下一次布局定位新消息，避免同步测量重入。
-- `AmiApp` 渲染唯一的 AI 入口。页面的 `LocalAssistantClearance` 来自入口实测大小，窄屏的备用行用于其他控件。入口位置独立于页面滚动和播放器动画。
+- `AmiApp` 根据 `AmiViewModel` 的全局设置渲染唯一的 AI 入口。`assistantButtonEnabled` 缺省为关闭。关闭时隐藏浮动入口及布局长按唤起，`LocalAssistantClearance` 归零。布局缺少设置时从应用外壳提供恢复入口。启用时按实测大小保留控件空间，入口位置独立于页面滚动和播放器动画。
+- 模型密钥、连接测试、AI 翻译和外部 Agent 配置集中于「设置 → AMI 助手」。网易云登录和 QQ 音乐个人 Key 集中于「设置 → 账号」。对话的密钥配置和原生登录快捷操作导航到对应设置页。
 - `ami_assistant.properties.position` 继续接受原有五个值。各值以系统安全区为参照，`toolbar` 表示顶部居中。用 `configure` 改变固定坐标，组件的数组顺序供其他工具栏和内容控件使用。页面和长按目标继续从 `ExperienceRuntime.context()` 传给模型。
 
 ## 3. 请求和存储契约
@@ -59,7 +60,7 @@
 - 在外壳用 `{"op":"hide_source","id":"local"}` 隐藏本地，用 `show_source` 恢复。来源可见性仅过滤体验的渲染，数据、账号授权和媒体播放由原有业务持有。修改 `album_shelf.properties.source` 只会改变该架的内容来源。
 - 外壳的内置实例以类型作为稳定 ID。用 `{"op":"add","id":"library_search","type":"library_search"}` 恢复搜索。`{"op":"clear_optional"}` 一次清空其余外壳控件，保留助手的位置与属性。重新启用一个内容容器时，原先保存的自定义页可再次展示。
 - `library_search` 管理曲库搜索，`favorites_search` 管理「我喜欢」内的搜索，`discover_search` 管理发现菜单里的网络搜索。两种自定义页面分别由 `library_content` 和 `player_content` 管理。重新启用导航或设置入口时沿用对应内容容器的显隐选择。
-- 体验文件加载完成前只显示可打开的 AI 入口。在隐藏来源导致详情退场时，旧详情留在自己的转场分支，避免和曲库首页共享同一个 `SaveableStateProvider` 键。移除播放队列入口会关闭队列面板，实际队列保留原索引。
+- 体验文件加载完成后呈现体验中的页面内容。在隐藏来源导致详情退场时，旧详情留在自己的转场分支，避免和曲库首页共享同一个 `SaveableStateProvider` 键。移除播放队列入口会关闭队列面板，实际队列保留原索引。
 - 长按选中绑定到当前访问轮次和实例 ID。布局重排保留目标身份。页面切换、体验切换、移除目标或关闭对话时清除选择。
 - `ExperienceLayoutState.hasUnsavedChanges` 统一判断预览和草稿。无已确认的写操作、写操作失败或仍有未保存修改时，原生回执在前，模型自由文本归入可展开的 `ASSISTANT_DETAIL`。发送时已有待保存修改的对话需要本轮获得保存回执才恢复普通答复。无写操作时，会话历史包含固定 `no_operation` 状态供下一轮核对。
 - 有名称的待保存布局可直接更新当前体验。首次保存打开命名输入，提交时沿用打开时的修订号。`manageInUi` 把预期修订交给状态持有者校验，`management` 流公开提交中状态及结果修订，重新打开面板可继续读取。布局已变化时保留名称并提示重试。显式提交预览须完成写入，已存布局与预览碰巧相同时同样适用。

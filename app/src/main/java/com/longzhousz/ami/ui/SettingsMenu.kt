@@ -4,34 +4,40 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.ExperienceLayout
 
 internal enum class SettingsSection(
     @StringRes val title: Int,
-    private val control: String,
+    private val control: String?,
 ) {
     HOME(R.string.common_settings, "settings_content"),
+    ACCOUNTS(R.string.settings_account_section, "settings_account"),
+    ASSISTANT(R.string.settings_assistant_section, null),
     LYRICS(R.string.settings_translation_section, "settings_lyrics"),
     LOCAL(R.string.settings_local_section, "settings_local"),
     STORAGE(R.string.settings_storage_section, "settings_storage"),
     MORE(R.string.settings_more, "settings_more"),
     ;
 
-    fun visibleIn(layout: ExperienceLayout): Boolean = layout.hasControl("settings_content") && layout.hasControl(control) && (this != LOCAL || layout.showsSource("local"))
+    fun visibleIn(layout: ExperienceLayout): Boolean = layout.hasControl("settings_content") && (control == null || layout.hasControl(control)) && (this != LOCAL || layout.showsSource("local"))
 }
 
 @Composable
@@ -73,8 +79,7 @@ internal fun SettingsMenu(
 
 @Composable
 internal fun SettingsHome(
-    showAccount: Boolean,
-    onAccount: () -> Unit,
+    showAccounts: Boolean,
     onListening: () -> Unit,
     onTheme: () -> Unit,
     checkingUpdates: Boolean,
@@ -83,12 +88,16 @@ internal fun SettingsHome(
     layout: ExperienceLayout = ExperienceLayout(),
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        layout.settingsHomeGroups(showAccount).forEach { group ->
+        layout.settingsHomeGroups(showAccounts).forEach { group ->
             SettingsGroup {
                 group.forEach { type ->
                     when (type) {
                         "settings_account" -> {
-                            SettingRow(Icons.Rounded.PersonOutline, stringResource(R.string.settings_account), onAccount)
+                            SettingRow(Icons.Rounded.PersonOutline, stringResource(R.string.settings_account_section), { onSection(SettingsSection.ACCOUNTS) })
+                        }
+
+                        ASSISTANT_SETTINGS -> {
+                            SettingRow(Icons.Rounded.AutoAwesome, stringResource(R.string.settings_assistant_section), { onSection(SettingsSection.ASSISTANT) })
                         }
 
                         "settings_listening" -> {
@@ -124,9 +133,12 @@ internal fun SettingsHome(
     }
 }
 
+private const val ASSISTANT_SETTINGS = "settings_assistant"
+
 private val SettingsHomeGroups =
     mapOf(
         "settings_account" to 0,
+        ASSISTANT_SETTINGS to 0,
         "settings_listening" to 0,
         "settings_lyrics" to 1,
         "settings_appearance" to 1,
@@ -135,12 +147,13 @@ private val SettingsHomeGroups =
         "settings_more" to 2,
     )
 
-private fun ExperienceLayout.settingsHomeGroups(showAccount: Boolean): List<List<String>> {
+private fun ExperienceLayout.settingsHomeGroups(showAccounts: Boolean): List<List<String>> {
+    val entries = shell.map { it.type }.toMutableList()
+    entries.add(entries.indexOf("settings_account") + 1, ASSISTANT_SETTINGS)
     val groups = mutableListOf<MutableList<String>>()
-    for (component in shell) {
-        val type = component.type
+    for (type in entries) {
         val group = SettingsHomeGroups[type] ?: continue
-        if (type == "settings_account" && (!showAccount || !showsSource("netease"))) continue
+        if (type == "settings_account" && !showAccounts) continue
         if (type == "settings_local" && !showsSource("local")) continue
         val previous = groups.lastOrNull()
         if (previous != null && SettingsHomeGroups[previous.first()] == group) {
@@ -150,6 +163,26 @@ private fun ExperienceLayout.settingsHomeGroups(showAccount: Boolean): List<List
         }
     }
     return groups
+}
+
+@Composable
+internal fun AssistantVisibilitySetting(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .testTag("settings-assistant-toggle")
+            .toggleable(checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.settings_assistant_toggle), Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.titleMedium)
+        Switch(checked, onCheckedChange = null)
+    }
 }
 
 @Composable

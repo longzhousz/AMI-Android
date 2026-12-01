@@ -132,6 +132,7 @@
     <string name="experience_system_cache_complete">缓存清理已完成</string>
     <string name="experience_system_cache_empty">没有可清理的缓存</string>
     <string name="experience_system_navigation">已请求打开应用界面</string>
+    <string name="experience_system_login_settings">请在「设置 → 账号」选择要管理的音乐服务。</string>
     <string name="experience_system_navigation_unavailable">当前无法打开此操作</string>
     <string name="experience_search_play_already_decided">本轮选歌已处理，请发送新的指令</string>
     <string name="experience_search_play_intent_required">请明确要播放的序号，例如「放刚才第二首」</string>

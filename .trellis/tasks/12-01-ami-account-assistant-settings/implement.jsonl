@@ -1,0 +1,5 @@
+{"file":".trellis/spec/backend/index.md","reason":"单模块工程规范"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"状态、界面及验证约定"}
+{"file":".trellis/spec/backend/ami-experiences.md","reason":"应用外壳、助手状态和旧体验"}
+{"file":"docs/UI_DESIGN.md","reason":"设置、导航及浮动入口样式"}
+{"file":"docs/LOCAL_DEVELOPMENT.md","reason":"构建与独立测试验证"}

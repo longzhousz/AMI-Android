@@ -44,6 +44,7 @@ internal fun ExperienceLibraryScreen(
     onAction: (ExperienceComponent) -> Unit,
     onDefaultLibrary: () -> Unit,
     onImport: () -> Unit,
+    onLogin: () -> Unit,
     onRefreshLocal: () -> Unit = { if (model.repository.roots().isNotEmpty()) model.repository.scan() },
     onSelectComponent: ((ExperienceComponent) -> Unit)? = null,
     layout: ExperienceLayout = ExperienceLayout(),
@@ -75,7 +76,6 @@ internal fun ExperienceLibraryScreen(
         } else {
             null
         }
-    val signIn = rememberNeteaseLogin(model)
     val refreshAlbums: () -> Unit = { if (active && cloud.isExperienceSession(session)) model.refreshOnlineAlbums() }
 
     LaunchedEffect(model, active, localShelf) {
@@ -110,7 +110,7 @@ internal fun ExperienceLibraryScreen(
         onAction = onAction,
         onDefaultLibrary = onDefaultLibrary,
         onImport = onImport,
-        onLogin = signIn,
+        onLogin = onLogin,
         onRetryAlbums = refreshAlbums,
         onRefresh = {
             if (localShelf) onRefreshLocal()

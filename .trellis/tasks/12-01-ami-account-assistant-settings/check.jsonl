@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"验收与提交检查"}
+{"file":".trellis/spec/backend/ami-experiences.md","reason":"旧体验、入口与状态边界"}
+{"file":"docs/UI_DESIGN.md","reason":"设置导航与无障碍"}
+{"file":"docs/LOCAL_DEVELOPMENT.md","reason":"构建与模拟器范围"}

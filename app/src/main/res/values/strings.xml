@@ -62,6 +62,9 @@
     <string name="player_buffering" formatted="false">正在缓冲…</string>
     <string name="settings_account_section" formatted="false">账号</string>
     <string name="settings_account" formatted="false">网易云账号</string>
+    <string name="settings_qq_music_account">QQ 音乐</string>
+    <string name="settings_assistant_section">AMI 助手</string>
+    <string name="settings_assistant_toggle">显示助手按钮</string>
     <string name="settings_logged_in" formatted="false">已登录</string>
     <string name="settings_sign_in_summary" formatted="false">登录后同步专辑、歌单与红心歌曲</string>
     <string name="settings_listening" formatted="false">我的聆听</string>

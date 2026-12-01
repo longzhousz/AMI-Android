@@ -107,6 +107,31 @@ class AmiExperienceFlowTest {
     }
 
     @Test
+    fun assistantButtonDefaultsOffAndCanBeToggledFromSettings() =
+        withModel(ExperienceChatClient { _, _, _ -> error("Settings called the model") }, keyAvailable = false, assistantPreference = null) { model, _ ->
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            compose.onNodeWithTag("experience-open").assertDoesNotExist()
+            compose.onNodeWithContentDescription("设置").performClick()
+            compose.onNodeWithText("AMI 助手").performScrollTo().performClick()
+            val toggle = compose.onNodeWithTag("settings-assistant-toggle")
+            toggle.assertIsOff().performClick()
+            compose.onNodeWithTag("experience-open").assertIsDisplayed().performClick()
+            compose.onNodeWithText("设置 DeepSeek API Key").performClick()
+            compose.onNodeWithTag("experience-panel").assertDoesNotExist()
+            compose.onNodeWithTag("settings-assistant").assertIsDisplayed()
+            compose.onNodeWithContentDescription("返回设置").performClick()
+            compose.onNodeWithText("存储与数据").performScrollTo().performClick()
+            compose.onNodeWithTag("experience-open").performClick()
+            compose.onNodeWithText("设置 DeepSeek API Key").performClick()
+            compose.onNodeWithTag("settings-assistant").assertIsDisplayed()
+            assertTrue(model.repository.prefs.getBoolean("assistantButtonEnabled", false))
+            toggle.assertIsOn().performClick()
+            compose.onNodeWithTag("experience-open").assertDoesNotExist()
+            compose.onNodeWithText("DeepSeek API Key").assertIsDisplayed()
+            assertFalse(model.repository.prefs.getBoolean("assistantButtonEnabled", true))
+        }
+
+    @Test
     fun assistantUpdateLeavesTheCurrentSettingsSubpageForNativeUpdateFeedback() =
         withModel(SystemNavigationModel("update")) { model, _ ->
             compose.setContent { AmiApp(model, {}, {}, {}, {}, {}, initialPage = 2) }
@@ -299,6 +324,12 @@ class AmiExperienceFlowTest {
             compose.onNodeWithContentDescription("曲库").assertDoesNotExist()
             compose.onNodeWithContentDescription("设置").assertDoesNotExist()
             assertTrue(model.player.state.value.playing)
+
+            compose.runOnIdle { model.setAssistantEnabled(false) }
+            compose.onNodeWithTag("experience-open").assertDoesNotExist()
+            compose.onNodeWithContentDescription("设置").performClick()
+            compose.onNodeWithText("AMI 助手").performScrollTo().performClick()
+            compose.onNodeWithTag("settings-assistant-toggle").assertIsOff().performClick()
 
             openAssistant(model, ExperiencePage.SETTINGS)
             compose.onNodeWithTag("experience-manage").performClick()
@@ -666,6 +697,7 @@ class AmiExperienceFlowTest {
         client: ExperienceChatClient,
         beforeExperienceWrite: () -> Unit = {},
         keyAvailable: Boolean = true,
+        assistantPreference: Boolean? = true,
         test: (AmiViewModel, List<Song>) -> Unit,
     ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -679,10 +711,17 @@ class AmiExperienceFlowTest {
                 Song("experience-test-$index", Uri.fromFile(audio).toString(), folder = "experience-test", title = "Agent fixture $index", album = "Agent fixture album", duration = 6_000, lyrics = lyrics)
             }
         val addedKey = keyAvailable && !repo.secrets.configured()
+        val assistantSetting = "assistantButtonEnabled"
+        val previousAssistant = repo.prefs.getBoolean(assistantSetting, false).takeIf { repo.prefs.contains(assistantSetting) }
         val owner = ViewModelStore()
         var raw: ByteArray? = null
         var activeModel: AmiViewModel? = null
         try {
+            repo.prefs
+                .edit()
+                .apply {
+                    if (assistantPreference == null) remove(assistantSetting) else putBoolean(assistantSetting, assistantPreference)
+                }.apply()
             if (addedKey) repo.secrets.save("fixture-key")
             songs.forEach(repo.db::upsert)
             repo.load()
@@ -717,6 +756,11 @@ class AmiExperienceFlowTest {
             repo.reload()
             audio.delete()
             if (addedKey) repo.secrets.save("")
+            repo.prefs
+                .edit()
+                .apply {
+                    if (previousAssistant == null) remove(assistantSetting) else putBoolean(assistantSetting, previousAssistant)
+                }.apply()
         }
     }
 

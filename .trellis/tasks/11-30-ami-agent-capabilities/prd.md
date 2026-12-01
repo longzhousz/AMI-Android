@@ -22,5 +22,6 @@
 4. [歌词、统计、存储与系统页面接入](../archive/2026-11/11-30-ami-library-system-tools/prd.md)
 5. [QQ 音乐真实来源接入](../11-30-ami-qq-music-provider/prd.md)
 6. [跨步骤整理与批量歌单操作](../archive/2026-11/11-30-ami-agent-workflows/prd.md)
+7. [账号与 AMI 助手设置](../archive/2026-12/12-01-ami-account-assistant-settings/prd.md)
 
 优先领取网易云歌单。播放与曲库、本地歌单、其余系统入口、QQ 接入可分别评审。组合整理待一个可写歌单来源与统计读取就绪后集成。共用注册表和协议文件由合并方协调。

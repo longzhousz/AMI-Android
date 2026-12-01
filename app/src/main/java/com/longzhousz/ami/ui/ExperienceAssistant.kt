@@ -109,6 +109,7 @@ internal fun ExperienceEntry(
 @Composable
 internal fun ExperienceAssistantPanel(
     model: AmiViewModel,
+    onOpenSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val chat by model.experienceChat.state.collectAsStateWithLifecycle()
@@ -127,7 +128,6 @@ internal fun ExperienceAssistantPanel(
     var manage by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }
     var namingRevision by rememberSaveable(layout.activeId) { mutableStateOf<Long?>(null) }
-    var keyDialog by remember { mutableStateOf(false) }
     var input by rememberSaveable { mutableStateOf("") }
     val noticeCode = management.outcome?.code?.takeIf { management.revision == layout.revision }
     val panelNotice = noticeCode.takeIf { namingRevision == null }
@@ -238,7 +238,7 @@ internal fun ExperienceAssistantPanel(
                             AssistantComposer(chat.running, hasKey, compact, input, { input = it }, {
                                 model.experienceChat.send(input)
                                 input = ""
-                            }, model.experienceChat::cancel, { keyDialog = true })
+                            }, model.experienceChat::cancel, onOpenSettings)
                         }
                     }
                 }
@@ -255,7 +255,6 @@ internal fun ExperienceAssistantPanel(
                     { runtime.manageInUi("save", it, revision) },
                 )
             }
-            if (keyDialog) DeepSeekKeyDialog(model) { keyDialog = false }
             AssistantConfirmationDialog(chat.confirmationLabel, chat.running, model.experienceChat::finishConfirmation)
         }
     }

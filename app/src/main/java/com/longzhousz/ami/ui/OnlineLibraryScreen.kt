@@ -75,6 +75,7 @@ import kotlinx.coroutines.withContext
 @Composable internal fun OnlineLibraryScreen(
     model: AmiViewModel,
     favorites: Boolean,
+    onLogin: () -> Unit,
     bottomInset: Dp = 24.dp,
     onImport: (() -> Unit)? = null,
     sourceSelector: (@Composable () -> Unit)? = null,
@@ -90,7 +91,6 @@ import kotlinx.coroutines.withContext
     val configured by model.cloud.configured.collectAsStateWithLifecycle()
     val state by model.onlineLibrary.collectAsStateWithLifecycle()
     val playback by model.player.state.collectAsStateWithLifecycle()
-    val signIn = rememberNeteaseLogin(model)
     val discovering by model.discovering.collectAsStateWithLifecycle()
     val likes by model.cloud.likes.collectAsStateWithLifecycle()
     val onlineVisible = layout.showsSource("netease")
@@ -110,7 +110,7 @@ import kotlinx.coroutines.withContext
         playback.id,
         model::refreshOnlineLibrary,
         model::playCloud,
-        signIn,
+        onLogin,
         refreshRequest,
         bottomInset,
         onDiscover = { model.discover(it, onOpenPlayer) },

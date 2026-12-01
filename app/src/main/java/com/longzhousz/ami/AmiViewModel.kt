@@ -29,6 +29,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+private const val ASSISTANT_BUTTON_ENABLED = "assistantButtonEnabled"
+
 class AmiViewModel internal constructor(
     app: Application,
     clientFactory: (LibraryRepository, TranslationModelCatalog) -> TranslationClient,
@@ -47,6 +49,8 @@ class AmiViewModel internal constructor(
     val message = _message.asStateFlow()
     private val _theme = MutableStateFlow(repository.prefs.getString("theme", "system")!!)
     val theme = _theme.asStateFlow()
+    private val assistantEnabledState = MutableStateFlow(repository.prefs.getBoolean(ASSISTANT_BUTTON_ENABLED, false))
+    internal val assistantEnabled = assistantEnabledState.asStateFlow()
     val playback = PlaybackStateHolder(app, repository, viewModelScope, ::showMessage, clientFactory, catalogFactory)
     val online = OnlineStateHolder(repository, viewModelScope, playback, ::showMessage)
     private val qqMusicSkills =
@@ -105,6 +109,14 @@ class AmiViewModel internal constructor(
             .putString("theme", value)
             .apply()
         _theme.value = value
+    }
+
+    internal fun setAssistantEnabled(enabled: Boolean) {
+        repository.prefs
+            .edit()
+            .putBoolean(ASSISTANT_BUTTON_ENABLED, enabled)
+            .apply()
+        assistantEnabledState.value = enabled
     }
 
     private fun restoreSettings(values: Map<String, String>) {
