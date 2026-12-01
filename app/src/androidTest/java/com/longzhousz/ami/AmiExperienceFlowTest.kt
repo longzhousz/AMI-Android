@@ -41,6 +41,8 @@ import com.longzhousz.ami.data.ExperienceChatCode
 import com.longzhousz.ami.data.ExperienceChatFailure
 import com.longzhousz.ami.data.ExperienceChatReply
 import com.longzhousz.ami.data.ExperienceStore
+import com.longzhousz.ami.data.LibraryRepository
+import com.longzhousz.ami.data.LocalLibraryFixture
 import com.longzhousz.ami.data.TranslationClient
 import com.longzhousz.ami.playback.PlayMode
 import com.longzhousz.ami.ui.AmiApp
@@ -383,9 +385,7 @@ class AmiExperienceFlowTest {
 
     @Test
     fun draggingTheHandleMovesBothSurfacesAndCanSettleBackOrFlingClosed() =
-        withModel(ExperienceChatClient { _, _, _ -> error("Unexpected chat request") }) { model, _ ->
-            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
-            openAssistant(model, ExperiencePage.LIBRARY)
+        withAssistantEvidence("panel-handle") { model, evidence ->
             val panel = compose.onNodeWithTag("experience-panel")
             val handle = compose.onNodeWithTag("experience-panel-handle")
             val close = compose.onNodeWithTag("experience-close")
@@ -399,11 +399,13 @@ class AmiExperienceFlowTest {
             val shift = panel.fetchSemanticsNode().boundsInRoot.top - initial.top
             assertTrue("The panel should follow while the pointer is still down", shift > 1f)
             assertEquals(shift, close.fetchSemanticsNode().boundsInRoot.top - actionsTop, 1f)
+            evidence?.screen("short-drag-held")
             handle.performTouchInput {
                 advanceEventTime(250)
                 up()
             }
             assertEquals(initial.top, panel.fetchSemanticsNode().boundsInRoot.top, 1f)
+            evidence?.screen("short-drag-restored")
 
             handle.performTouchInput { swipe(center, center + Offset(64.dp.toPx(), 0f), durationMillis = 200) }
             assertEquals(initial.top, panel.fetchSemanticsNode().boundsInRoot.top, 1f)
@@ -419,6 +421,7 @@ class AmiExperienceFlowTest {
             val launcher = compose.onNodeWithTag("experience-open").assertIsDisplayed()
             compose.waitUntil(5_000) { isFocused().matches(launcher.fetchSemanticsNode()) }
             launcher.assertIsFocused()
+            evidence?.screen("fling-dismissed")
             compose.runOnIdle {
                 assertFalse(model.experienceRuntime.hasAssistantVisit(visit))
                 assertEquals(visit + 1, model.experienceRuntime.context().assistantVisit)
@@ -478,9 +481,7 @@ class AmiExperienceFlowTest {
 
     @Test
     fun aReverseDragCanCatchTheClosingPanelWithoutEndingItsVisit() =
-        withModel(ExperienceChatClient { _, _, _ -> error("Unexpected chat request") }) { model, _ ->
-            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
-            openAssistant(model, ExperiencePage.LIBRARY)
+        withAssistantEvidence("panel-reverse") { model, evidence ->
             val handle = compose.onNodeWithTag("experience-panel-handle")
             val panel = compose.onNodeWithTag("experience-panel")
             val initial = panel.fetchSemanticsNode().boundsInRoot
@@ -491,6 +492,7 @@ class AmiExperienceFlowTest {
                 compose.mainClock.advanceTimeBy(32)
                 val displaced = panel.fetchSemanticsNode().boundsInRoot.top - initial.top
                 assertTrue(displaced > initial.height * .3f)
+                evidence?.screen("closing-before-reverse")
                 handle.performTouchInput {
                     down(center)
                     repeat(4) { moveBy(Offset(0f, -displaced / 4), delayMillis = 40) }
@@ -502,6 +504,7 @@ class AmiExperienceFlowTest {
             }
             assertEquals(initial.top, panel.fetchSemanticsNode().boundsInRoot.top, 1f)
             assertTrue(model.experienceRuntime.hasAssistantVisit(visit))
+            evidence?.screen("restored-after-reverse")
         }
 
     @Test
@@ -513,9 +516,7 @@ class AmiExperienceFlowTest {
                 if (messages.last().optString("content") == lastPrompt) pendingReply.await()
                 ExperienceChatReply("合成曲目说明")
             }
-        withModel(client) { model, _ ->
-            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
-            openAssistant(model, ExperiencePage.LIBRARY)
+        withAssistantEvidence("panel-reading", client) { model, evidence ->
             repeat(7) { send(model, "第 ${it + 1} 首合成曲目") }
             val input = compose.onNodeWithTag("experience-input")
             input.performTextReplacement(lastPrompt)
@@ -536,6 +537,7 @@ class AmiExperienceFlowTest {
             history.performTouchInput { swipeDown(startY = height * .4f, endY = height * .5f, durationMillis = 600) }
             val scrolled = offset()
             assertTrue("Scrolling the history should move the old message inside the stationary panel", scrolled > initial + 1f)
+            evidence?.screen("anchor-before-dismiss")
             val height =
                 compose
                     .onNodeWithTag("experience-panel")
@@ -554,14 +556,13 @@ class AmiExperienceFlowTest {
             assertEquals(messages, settled.take(messages.size))
             assertEquals("合成曲目说明", settled.last().text)
             compose.onNodeWithText("查看新消息").assertIsDisplayed()
+            evidence?.screen("reopened-with-anchor-and-draft")
         }
     }
 
     @Test
     fun systemBackHidesTheImeBeforeThePanelAndSemanticDismissPreservesTheDraft() =
-        withModel(ExperienceChatClient { _, _, _ -> error("Unexpected chat request") }) { model, _ ->
-            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
-            openAssistant(model, ExperiencePage.LIBRARY)
+        withAssistantEvidence("panel-ime") { model, evidence ->
             val input = compose.onNodeWithTag("experience-input")
             val draft = "写到这里"
             input.performClick().performTextInput(draft)
@@ -571,14 +572,17 @@ class AmiExperienceFlowTest {
             compose.waitUntil(5_000) { !imeVisible() }
             input.assertIsDisplayed().assertIsFocused().assertTextContains(draft)
             assertTrue(model.experienceRuntime.hasAssistantVisit(visit))
+            evidence?.screen("back-hid-ime")
             input.performClick()
             compose.waitUntil(5_000) { imeVisible() }
             input.performSemanticsAction(SemanticsActions.SetSelection) { select -> assertTrue(select(2, 2, false)) }
+            evidence?.screen("ime-open-with-selection")
             compose.onNodeWithTag("experience-panel-handle").performSemanticsAction(SemanticsActions.Dismiss)
             compose.onNodeWithTag("experience-panel").assertDoesNotExist()
             compose.waitUntil(5_000) { !imeVisible() }
             openAssistant(model, ExperiencePage.LIBRARY)
             input.assertTextContains(draft).assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(2)))
+            evidence?.screen("reopened-with-selection")
             pressSystemBack()
             compose.onNodeWithTag("experience-panel").assertDoesNotExist()
         }
@@ -1320,6 +1324,30 @@ class AmiExperienceFlowTest {
         }
     }
 
+    private fun withAssistantEvidence(
+        scenario: String,
+        client: ExperienceChatClient = ExperienceChatClient { _, _, _ -> error("Unexpected chat request") },
+        test: (AmiViewModel, MaterialEvidence?) -> Unit,
+    ) {
+        val evidence = MaterialEvidence.open(scenario, "image")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AmiApplication
+        // Whole-device frames include the library behind the Dialog. Keep it on a fixture-only database.
+        val fixture = evidence?.let { LocalLibraryFixture(app) }
+        fixture.use {
+            withModel(client, fixtureRepository = fixture?.repository) { model, _ ->
+                val mounted = mutableStateOf(true)
+                compose.setContent { if (mounted.value) AmiApp(model, {}, {}, {}, {}, {}) }
+                try {
+                    openAssistant(model, ExperiencePage.LIBRARY)
+                    test(model, evidence)
+                } finally {
+                    compose.runOnIdle { mounted.value = false }
+                    compose.waitForIdle()
+                }
+            }
+        }
+    }
+
     private fun withModel(
         client: ExperienceChatClient,
         beforeExperienceWrite: () -> Unit = {},
@@ -1327,11 +1355,12 @@ class AmiExperienceFlowTest {
         assistantPreference: Boolean? = true,
         providers: List<HarnessProvider> = emptyList(),
         store: ExperienceStore? = null,
+        fixtureRepository: LibraryRepository? = null,
         test: (AmiViewModel, List<Song>) -> Unit,
     ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val app = instrumentation.targetContext.applicationContext as AmiApplication
-        val repo = app.repository
+        val repo = fixtureRepository ?: app.repository
         val audio = File.createTempFile("experience-test-", ".wav", app.cacheDir)
         val fixture = Uri.parse("content://com.longzhousz.ami.test.fixtures/document/album.wav")
         app.contentResolver.openInputStream(fixture)!!.use { input -> audio.outputStream().use { input.copyTo(it) } }
@@ -1362,6 +1391,7 @@ class AmiExperienceFlowTest {
                         { repo, catalog -> TranslationClient(repo, catalog) },
                         experienceChatClient = client,
                         harnessProviders = providers,
+                        repository = repo,
                         readExperienceKey = { if (keyAvailable) "fixture-key" else null },
                         experienceStore =
                             store ?: ExperienceStore({ raw }, {

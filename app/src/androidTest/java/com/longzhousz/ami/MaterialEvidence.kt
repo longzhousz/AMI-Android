@@ -22,6 +22,17 @@ internal class MaterialEvidence private constructor(
         File(directory, "$name.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
     }
 
+    /** Device frame including the app, Dialog window and IME in a synthetic fixture. */
+    fun screen(name: String) {
+        val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        try {
+            image(name, bitmap)
+            row("$name.png")
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
     fun row(vararg values: Any) {
         samples.appendText(values.joinToString(",") + "\n")
     }
