@@ -15,7 +15,12 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.experience.ExperienceCatalog
 import com.longzhousz.ami.core.experience.ExperienceComponent
+import com.longzhousz.ami.core.experience.ExperienceLayout
+import com.longzhousz.ami.core.experience.ExperienceLayoutState
+import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.projectCustomPlayer
 import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.AssistantClearance
@@ -32,6 +37,9 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ExperiencePlayerLayoutTest {
     @get:Rule val compose = createComposeRule()
+
+    private val catalog = ExperienceCatalog(includeTrackDuration = true)
+    private val player = ExperiencePage.PLAYER
 
     private val song =
         Song(
@@ -61,7 +69,7 @@ class ExperiencePlayerLayoutTest {
                     null,
                     false,
                     PlayerActions(),
-                    experienceComponents = components.value,
+                    customPlayer = catalog.projectCustomPlayer(ExperienceLayout(mapOf(player to components.value))),
                     onExperienceAction = { clicked += it },
                     onSelectComponent = { selected += it },
                 )
@@ -130,7 +138,7 @@ class ExperiencePlayerLayoutTest {
                                 toggle = { toggled++ },
                             ),
                             lyricPosition = { position.longValue },
-                            experienceComponents = components,
+                            customPlayer = catalog.projectCustomPlayer(ExperienceLayout(mapOf(player to components))),
                             onSelectComponent = { selected += it },
                         )
                     }
@@ -176,5 +184,35 @@ class ExperiencePlayerLayoutTest {
             assertEquals(1, toggled)
             assertEquals(components, selected)
         }
+    }
+
+    @Test fun hiddenSourcesAndEmptyControlsMatchTheInspectedPage() {
+        val cover = ExperienceComponent("artwork", "cover", mapOf("size" to "small"))
+        val lyrics = ExperienceComponent("hidden-lyrics", "lyrics", mapOf("source" to "netease"))
+        val controls = ExperienceComponent("controls", "play_controls")
+        val duration = ExperienceComponent("time", "track_duration")
+        val shell = listOf("player_content", "player_cover", "player_lyrics", "player_lyrics_toggle", "player_close")
+        val layout =
+            ExperienceLayout(
+                mapOf(player to listOf(cover, controls, lyrics, duration), ExperiencePage.SHELL to shell.map { ExperienceComponent(it, it) }),
+                hiddenSources = setOf("netease"),
+            )
+        val session = ExperiencePageSession(catalog)
+        session.show(player, "player", emptyList(), stockOnly = false, revision = 0)
+        val inspected = session.project(ExperienceLayoutState(ready = true, layout = layout)).describe().getJSONArray("instances")
+        val inspectedIds = List(inspected.length()) { inspected.getJSONObject(it).getString("id") }
+        assertEquals(listOf(cover.id, duration.id), inspectedIds)
+        compose.setContent {
+            AmiTheme("dark") {
+                PlayerContent(song, PlaybackState(), null, false, PlayerActions(), customPlayer = catalog.projectCustomPlayer(layout), layout = layout)
+            }
+        }
+        val first = compose.onNodeWithTag("experience-player-${inspectedIds[0]}").assertIsDisplayed()
+        val second = compose.onNodeWithTag("experience-player-${inspectedIds[1]}").assertIsDisplayed()
+        assertTrue(first.getUnclippedBoundsInRoot().bottom < second.getUnclippedBoundsInRoot().top)
+        compose.onNodeWithTag("experience-player-${controls.id}").assertDoesNotExist()
+        compose.onNodeWithTag("experience-player-${lyrics.id}").assertDoesNotExist()
+        compose.onNodeWithContentDescription("查看歌词").assertDoesNotExist()
+        compose.onNodeWithContentDescription("收起播放页").assertExists()
     }
 }

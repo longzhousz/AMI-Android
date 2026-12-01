@@ -5,6 +5,7 @@ import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperienceLayoutState
 import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.projectCustomPlayer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -12,7 +13,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExperiencePageSessionTest {
-    private val session = ExperiencePageSession(ExperienceCatalog())
+    private val catalog = ExperienceCatalog()
+    private val session = ExperiencePageSession(catalog)
     private val player = ExperiencePage.PLAYER
     private val cover = ExperienceComponent("cover", "cover", mapOf("size" to "large"))
     private val stock = listOf(cover)
@@ -92,4 +94,89 @@ class ExperiencePageSessionTest {
         assertFalse(session.selectComponent(player, unavailable.copy(type = "unavailable"), saved))
         assertEquals(listOf(unavailable), session.project(saved).editableInstances)
     }
+
+    @Test
+    fun hidingTheOnlyLyricsSourceHidesTheEmptyControlsRowButKeepsTheSavedInputs() {
+        val lyrics = ExperienceComponent("words", "lyrics", mapOf("source" to "local"))
+        val controls = ExperienceComponent("controls", "play_controls")
+        val components = listOf(controls, lyrics)
+        val layout = playerLayout(components, "player_content", "player_lyrics_toggle", "player_lyrics", "player_close")
+        session.show(player, "player", stock, stockOnly = false, revision = initial.revision)
+
+        val hidden = layout.copy(hiddenSources = setOf("local"))
+        val inspected = session.project(initial.copy(layout = hidden))
+        assertTrue(inspected.displayedInstances.isEmpty())
+        assertEquals(components, inspected.editableInstances)
+        assertEquals(0, inspected.describe().getJSONArray("instances").length())
+        assertEquals("player_header", inspected.describe().getJSONArray("fixedControls").getString(1))
+
+        // The legacy lyrics item keeps its source property and unavailable row when visible.
+        val shown = session.project(initial.copy(layout = layout))
+        assertEquals(listOf(lyrics), shown.displayedInstances)
+        assertFalse(
+            shown
+                .describe()
+                .getJSONArray("instances")
+                .getJSONObject(0)
+                .getBoolean("renderable"),
+        )
+        assertEquals(-1, catalog.projectCustomPlayer(layout)?.lyricsIndex)
+        assertNull(shown.selectableInstance(lyrics.id))
+    }
+
+    @Test
+    fun customProjectionKeepsOrderAndUsesTheFinalLyricsIndex() {
+        val duration = ExperienceComponent("future", "track_duration")
+        val lyrics = ExperienceComponent("words", "lyrics")
+        val localAction = ExperienceComponent("local-action", "action_button", binding = SHUFFLE_LOCAL_FAVORITES)
+        val controls = ExperienceComponent("controls", "play_controls")
+        val components = listOf(cover, localAction, controls, lyrics, duration)
+        val layout = playerLayout(components, "player_content", "player_lyrics", "player_transport", "player_next")
+        session.show(player, "player", stock, stockOnly = false, revision = initial.revision)
+        val shown = initial.copy(layout = layout)
+        assertTrue(session.selectComponent(player, localAction, shown))
+
+        val hidden = layout.copy(hiddenSources = setOf("local"))
+        val snapshot = shown.copy(layout = hidden)
+        val inspected = session.project(snapshot)
+        val rendered = requireNotNull(catalog.projectCustomPlayer(hidden))
+        assertEquals(listOf(controls, lyrics, duration), inspected.displayedInstances)
+        assertEquals(inspected.displayedInstances, rendered.instances.map { it.component })
+        assertEquals(1, rendered.lyricsIndex)
+        assertNull(session.reconcileSelection(snapshot))
+        assertEquals(components, inspected.editableInstances)
+        assertEquals(listOf(localAction, controls, lyrics, duration), session.project(shown).displayedInstances)
+
+        val withoutContent = playerLayout(components, "player_lyrics", "player_transport", "player_next")
+        assertTrue(session.project(shown.copy(layout = withoutContent)).displayedInstances.isEmpty())
+        assertTrue(requireNotNull(catalog.projectCustomPlayer(withoutContent)).instances.isEmpty())
+    }
+
+    @Test
+    fun nativePlayerKeepsItsArtworkLyricsToggleAndNativeBrowseRemainsReadOnly() {
+        val controls = ExperienceComponent("controls", "play_controls")
+        val nativeStock = listOf(cover, controls)
+        val layout = playerLayout(emptyList(), "player_content", "player_cover", "player_lyrics", "player_lyrics_toggle")
+        val native = initial.copy(layout = layout.copy(pages = layout.pages - player))
+        session.show(player, "player", nativeStock, stockOnly = false, revision = native.revision)
+        val defaultPage = session.project(native)
+        assertEquals(nativeStock, defaultPage.displayedInstances)
+        assertEquals(nativeStock, defaultPage.editableInstances)
+        assertEquals("native_default", defaultPage.describe().getString("layoutMode"))
+        assertNull(catalog.projectCustomPlayer(native.layout))
+
+        val library = ExperiencePage.LIBRARY
+        val stock = listOf(ExperienceComponent("library", "native_library"))
+        session.show(library, "library", stock, stockOnly = true, revision = initial.revision)
+        val browsed = session.project(initial)
+        assertEquals(stock, browsed.displayedInstances)
+        assertTrue(browsed.editableInstances.isEmpty())
+        assertEquals("native_browse", browsed.describe().getString("layoutMode"))
+        assertEquals("return_to_custom_library", browsed.describe().getJSONArray("fixedControls").getString(1))
+    }
+
+    private fun playerLayout(
+        components: List<ExperienceComponent>,
+        vararg controls: String,
+    ) = ExperienceLayout(mapOf(player to components, ExperiencePage.SHELL to controls.map { ExperienceComponent(it, it) }))
 }

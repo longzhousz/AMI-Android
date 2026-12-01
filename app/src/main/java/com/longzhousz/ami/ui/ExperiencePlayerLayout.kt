@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -33,7 +34,7 @@ import com.longzhousz.ami.R
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.durationLabel
 import com.longzhousz.ami.core.experience.ExperienceComponent
-import com.longzhousz.ami.core.experience.ExperienceLayout
+import com.longzhousz.ami.core.experience.ExperiencePlayerProjection
 import kotlinx.coroutines.launch
 
 internal fun defaultPlayerExperienceComponents(lyricsVisible: Boolean): List<ExperienceComponent> =
@@ -45,7 +46,7 @@ internal fun defaultPlayerExperienceComponents(lyricsVisible: Boolean): List<Exp
 
 @Composable
 internal fun ExperiencePlayerLayout(
-    components: List<ExperienceComponent>,
+    projection: ExperiencePlayerProjection,
     song: Song,
     duration: Long,
     onAction: (ExperienceComponent) -> Unit,
@@ -53,31 +54,19 @@ internal fun ExperiencePlayerLayout(
     lyrics: @Composable () -> Unit,
     onSelectComponent: ((ExperienceComponent) -> Unit)? = null,
     controls: @Composable (showLyrics: (() -> Unit)?, playButtonModifier: Modifier) -> Unit,
-    layout: ExperienceLayout = ExperienceLayout(),
 ) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val sourceComponents = components.filter { it.contentSource?.let(layout::showsSource) != false }
-    val showLyricsComponent = layout.hasControl("player_lyrics") && sourceComponents.any { it.type == "lyrics" }
-    val showControls = layout.hasPlayerControls(lyricsToggleAvailable = showLyricsComponent)
-    val visibleComponents =
-        sourceComponents.filter { component ->
-            when (component.type) {
-                "cover" -> layout.hasControl("player_cover")
-                "lyrics" -> showLyricsComponent
-                "play_controls" -> showControls
-                else -> true
-            }
-        }
-    val lyricsIndex = visibleComponents.indexOfFirst { it.type == "lyrics" }
     val showLyrics: (() -> Unit)? =
-        lyricsIndex.takeIf { it >= 0 }?.let { index ->
-            { scope.launch { list.animateScrollToItem(index) } }
+        remember(list, scope, projection.lyricsIndex) {
+            projection.lyricsIndex.takeIf { it >= 0 }?.let { index ->
+                { scope.launch { list.animateScrollToItem(index) } }
+            }
         }
 
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         header()
-        if (visibleComponents.isEmpty()) return@Column
+        if (projection.instances.isEmpty()) return@Column
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val contentWidth = maxWidth.coerceAtMost(600.dp)
             val coverLimit = minOf(contentWidth - 32.dp, maxHeight.coerceAtLeast(180.dp), 360.dp).coerceAtLeast(0.dp)
@@ -90,11 +79,15 @@ internal fun ExperiencePlayerLayout(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                items(visibleComponents, key = { it.id }, contentType = { it.type }) { component ->
+                items(
+                    projection.instances,
+                    key = { it.component.id },
+                    contentType = { instance -> instance.component.type.takeIf { instance.renderable } },
+                ) { (component, renderable) ->
                     val onSelect = onSelectComponent?.let { select -> { select(component) } }
-                    val selection = Modifier.selectExperienceComponent(R.string.experience_player_select_component, onSelect)
+                    val selection = Modifier.selectExperienceComponent(R.string.experience_player_select_component, onSelect.takeIf { renderable })
                     Box(Modifier.widthIn(max = contentWidth).testTag("experience-player-${component.id}"), contentAlignment = Alignment.Center) {
-                        when (component.type) {
+                        when (component.type.takeIf { renderable }) {
                             "cover" -> {
                                 val size =
                                     when (component.properties["size"]) {

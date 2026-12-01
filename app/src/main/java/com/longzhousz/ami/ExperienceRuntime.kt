@@ -13,6 +13,7 @@ import com.longzhousz.ami.core.experience.ExperienceOutcome
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.experience.ExperiencePageProjection
 import com.longzhousz.ami.core.experience.hasOnlyExperienceFields
+import com.longzhousz.ami.core.experience.projectCustomPlayer
 import com.longzhousz.ami.core.harness.HarnessCapability
 import com.longzhousz.ami.core.harness.MusicOperations
 import com.longzhousz.ami.core.harness.PlaylistOperations
@@ -315,6 +316,8 @@ internal class ExperienceRuntime(
         } else {
             emptyList()
         }
+
+    fun projectCustomPlayer(layout: ExperienceLayout) = catalog.projectCustomPlayer(layout)
 
     private fun pageInfo(origin: ExperienceChatContext): JSONObject {
         val snapshot = store.state.value

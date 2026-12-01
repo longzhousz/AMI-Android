@@ -163,10 +163,7 @@ fun AmiApp(
                     }
                 }
             }
-        val customPlayer =
-            remember(layout) {
-                layout.pages[ExperiencePage.PLAYER]?.let { model.experienceRuntime.renderableComponents(ExperiencePage.PLAYER, it) }
-            }
+        val customPlayer = remember(layout) { model.experienceRuntime.projectCustomPlayer(layout) }
         val onlineAlbum = experienceAlbum?.takeIf { neteaseVisible && customLibrary != null && cloudConfigured && it.session == onlineLikes.session }
         val hasLibraryLayout = layout.pages[ExperiencePage.LIBRARY] != null
         val atOriginalLibrary = page == 0 && originalLibrary && hasLibraryLayout
@@ -773,7 +770,7 @@ fun AmiApp(
                                     { onLyricFile(current) },
                                     dragHandle,
                                     lyricsPage,
-                                    experienceComponents = customPlayer,
+                                    customPlayer = customPlayer,
                                     onExperienceAction = { pressExperienceButton(ExperiencePage.PLAYER, it) },
                                     onSelectComponent = selectForAssistant(ExperiencePage.PLAYER),
                                     layout = layout,
