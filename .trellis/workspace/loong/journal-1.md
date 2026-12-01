@@ -301,3 +301,39 @@ AMI Test 使用个人 Key 接入 QQ 音乐官方歌曲搜索，并从当前候�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 12: 前端可编排、材质交互与默认播放器现场编辑验收
+<!-- trellis-session: v=2 fp=6b3fbc6539212ae1 -->
+
+**Date**: 2026-12-02
+**Task**: 前端可编排、材质交互与默认播放器现场编辑验收
+**Branch**: `codex/ami-library-header-layout`
+
+### Summary
+
+本地交付独立 AssistantTest 70 和 71，保留原生播放与布局恢复语义。
+
+### Main Changes
+
+- 编辑器、助手与原生页面共享组件树，新增组材质、间距与助手下拉收起。
+- 默认播放器可长按喜欢和原生播放控件直接定位，离线或由助手预览排列。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `e5ec344` | Confirm installed package identity and retained library grant |
+| `0457544` | Deliver AssistantTest 71 with verified native player editing |
+
+### Testing
+
+- [OK] 70 号通过 283 项 JVM 和 331 项仪器。71 号通过 287 项 JVM 和 337 项仪器。两轮均在专用模拟器完成同签覆盖升级。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 继续曲库顶部控件与账号快捷设置的进程恢复验证。真机帧时序、听感、耗电和完整读屏单列。

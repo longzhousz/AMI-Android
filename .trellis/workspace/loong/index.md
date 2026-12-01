@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 11
-- **Last Active**: 2026-12-01
+- **Total Sessions**: 12
+- **Last Active**: 2026-12-02
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~303 | Active |
+| `journal-1.md` | ~339 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 12 | 2026-12-02 | 前端可编排、材质交互与默认播放器现场编辑验收 | `e5ec344`, `0457544` | `codex/ami-library-header-layout` |
 | 11 | 2026-12-01 | AMI 五分支本地集成与 AssistantTest 0.5.11-test 验收 | `f0f4923`, `67e6bab`, `730aeb1` | `codex/ai-native-library-modularity` |
 | 10 | 2026-12-01 | 账号与 AMI 助手设置 | `a6403a7` | `codex/ai-native-library-modularity` |
 | 9 | 2026-12-01 | 接入 QQ 音乐 Skills 个人查歌 | `255a271` | `codex/ai-native-library-modularity` |
