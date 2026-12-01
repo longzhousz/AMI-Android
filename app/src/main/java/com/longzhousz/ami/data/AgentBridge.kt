@@ -16,6 +16,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
@@ -31,10 +33,12 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
 private val playlistEdits = setOf("create", "rename", "add", "remove", "reorder")
+private const val PENDING_LIFETIME_MILLIS = 15 * 60_000L
 
 /** Opt-in SAF inbox. Only explicitly shared JSON requests are read, never the audio library. */
 class AgentBridge(
     private val repository: LibraryRepository,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val context: Context get() = repository.context
     private val secret = SecretStore(context, "agent-bridge")
@@ -44,6 +48,8 @@ class AgentBridge(
     private val inFlight = mutableMapOf<String, RequestDescriptor>()
     private val pending = mutableMapOf<String, PendingRequest>()
     private val resolvingPending = mutableSetOf<String>()
+    private val pendingConfirmationState = MutableStateFlow<List<PendingConfirmation>>(emptyList())
+    internal val pendingConfirmations = pendingConfirmationState.asStateFlow()
     private val requestSize = mutableMapOf<String, Long>()
 
     @Volatile private var playlistSession = UUID.randomUUID().toString()
@@ -125,6 +131,12 @@ class AgentBridge(
         val label: String? = null,
     )
 
+    internal data class PendingConfirmation(
+        val requestId: String,
+        val action: String,
+        val label: String?,
+    )
+
     fun newToken(): String =
         Base64
             .getUrlEncoder()
@@ -167,6 +179,10 @@ class AgentBridge(
             try {
                 val result =
                     when {
+                        clock() - request.createdAt > PENDING_LIFETIME_MILLIS -> {
+                            ActionResult(AgentProtocol.STATUS_TIMEOUT)
+                        }
+
                         !request.authorized() || !hasPermissions(request.action, request.payload) -> {
                             ActionResult(AgentProtocol.STATUS_BLOCKED, error = AgentProtocol.ERROR_BLOCKED)
                         }
@@ -180,6 +196,8 @@ class AgentBridge(
                         }
                     }
                 finalize(request.root, requestId, request.action, request.uri, result)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 Unit
             } finally {
@@ -375,7 +393,7 @@ class AgentBridge(
         action: String,
         scan: Scan,
     ): () -> Boolean {
-        if (!AgentProtocol.isPlaylist(action)) return { true }
+        if (!AgentProtocol.isPlaylist(action) && action !in AgentProtocol.confirmationActions) return { true }
         val session = scan.playlistSession
         return {
             playlistSessionId() == session && repository.prefs.getBoolean("bridgeEnabled", false) &&
@@ -482,7 +500,7 @@ class AgentBridge(
         matches: (PendingRequest) -> Boolean = { true },
     ): PendingRequest? =
         synchronized(pending) {
-            pending[id]?.takeIf { matches(it) && resolvingPending.add(id) }
+            pending[id]?.takeIf { matches(it) && resolvingPending.add(id) }?.also { publishPendingConfirmations() }
         }
 
     private fun finishPending(
@@ -493,8 +511,17 @@ class AgentBridge(
         synchronized(pending) {
             pending.remove(id)
             resolvingPending.remove(id)
+            publishPendingConfirmations()
         }
         requestSize.remove(id)
+    }
+
+    // Hold the pending monitor so publishers cannot overwrite newer snapshots.
+    private fun publishPendingConfirmations() {
+        pendingConfirmationState.value =
+            pending.mapNotNull { (id, request) ->
+                if (id in resolvingPending) null else PendingConfirmation(id, request.action, request.label)
+            }
     }
 
     private suspend fun requestConfirmation(
@@ -517,6 +544,7 @@ class AgentBridge(
             val destination =
                 createDocument(root, "$id.pending.json")
                     ?: return@withContext ActionResult(AgentProtocol.STATUS_FAILED)
+            val createdAt = clock()
             val written =
                 runCatching {
                     context.contentResolver.openOutputStream(destination, "wt")?.use { output ->
@@ -525,7 +553,7 @@ class AgentBridge(
                                 .put("request_id", id)
                                 .put("action", action)
                                 .put("status", AgentProtocol.STATUS_REQUIRES_CONFIRMATION)
-                                .put("created_at", Instant.now().toString())
+                                .put("created_at", Instant.ofEpochMilli(createdAt).toString())
                                 .put("bytes", size)
                                 .toString(2)
                                 .toByteArray(),
@@ -538,8 +566,11 @@ class AgentBridge(
             }
             if (!isActiveRequest(id)) reserve(id)
             val stillAuthorized = { authorized() && (label == null || describePlaylistDeletion(payload) == label) }
-            synchronized(pending) { pending[id] = PendingRequest(action, payload, uri, destination, root, System.currentTimeMillis(), size, label, stillAuthorized) }
             requestSize[id] = size
+            synchronized(pending) {
+                pending[id] = PendingRequest(action, payload, uri, destination, root, createdAt, size, label, stillAuthorized)
+                publishPendingConfirmations()
+            }
             ActionResult()
         }
 
@@ -547,7 +578,7 @@ class AgentBridge(
         root: Uri,
         files: List<Triple<String, Uri, Long>>,
     ) {
-        val now = System.currentTimeMillis()
+        val now = clock()
         val names = files.map { it.first }.toSet()
         val stale =
             withContext(Dispatchers.IO) {
@@ -560,12 +591,14 @@ class AgentBridge(
                             val created = runCatching { Instant.parse(documentId.optString("created_at")).toEpochMilli() }.getOrNull() ?: return@mapNotNull null
                             Triple(id, uri, created)
                         }.filter { (id, _, created) ->
-                            (now - created > 15 * 60_000L || id + ".request.json" !in names) && !isActiveRequest(id)
+                            (now - created > PENDING_LIFETIME_MILLIS || id + ".request.json" !in names) && !isActiveRequest(id)
                         }
                 }.getOrDefault(emptyList())
             }
         stale.forEach { (id, uri, _) ->
-            synchronized(pending) { pending.remove(id) }
+            synchronized(pending) {
+                if (pending.remove(id) != null) publishPendingConfirmations()
+            }
             requestSize.remove(id)
             withContext(Dispatchers.IO) { deleteQuietly(uri) }
             finalize(root, id, "", uri, ActionResult(AgentProtocol.STATUS_TIMEOUT))
@@ -573,9 +606,10 @@ class AgentBridge(
         val memory =
             synchronized(pending) {
                 pending.entries
-                    .filter { (id, request) -> id !in resolvingPending && now - request.createdAt > 15 * 60_000L }
+                    .filter { (id, request) -> id !in resolvingPending && now - request.createdAt > PENDING_LIFETIME_MILLIS }
                     .onEach { (id, _) -> resolvingPending.add(id) }
                     .map { (id, request) -> id to request }
+                    .also { if (it.isNotEmpty()) publishPendingConfirmations() }
             }
         withContext(Dispatchers.IO + NonCancellable) {
             memory.forEach { (id, request) ->

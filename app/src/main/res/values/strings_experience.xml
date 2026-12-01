@@ -14,6 +14,14 @@
     <string name="experience_confirm_action">确认操作</string>
     <string name="experience_confirm">确认</string>
     <string name="experience_qq_music_page_opened">已打开 QQ 音乐官方页面</string>
+    <string name="settings_agent_pending">待确认 · %1$s</string>
+    <string name="settings_agent_confirm_cache">清理本地缓存</string>
+    <string name="settings_agent_confirm_online_cache">清理在线缓存</string>
+    <string name="settings_agent_confirm_stats">清除聆听统计</string>
+    <string name="settings_agent_confirm_playlist">删除歌单</string>
+    <string name="settings_agent_confirm_object">确认%1$s</string>
+    <string name="settings_agent_reject_object">拒绝%1$s</string>
+    <string name="settings_agent_reject">拒绝</string>
     <string name="experience_set_key">设置 DeepSeek API Key</string>
     <string name="experience_default">默认体验</string>
     <string name="experience_draft">当前有待保存的修改</string>

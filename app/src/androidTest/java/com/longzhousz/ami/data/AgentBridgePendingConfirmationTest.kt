@@ -1,0 +1,201 @@
+package com.longzhousz.ami.data
+
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.database.DatabaseErrorHandler
+import android.database.sqlite.SQLiteDatabase
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.longzhousz.ami.BridgeFixtureDocumentsProvider
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+@RunWith(AndroidJUnit4::class)
+class AgentBridgePendingConfirmationTest {
+    @Test fun subscribersSeeDiscoveryAndClaimAndASecondRequestCanStillBeDiscovered() =
+        withBridge { fixture ->
+            val bridge = fixture.bridge
+            val entered = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            val executed = AtomicInteger()
+            val execute: suspend (String, JSONObject) -> AgentBridge.ActionResult = { _, _ ->
+                executed.incrementAndGet()
+                entered.complete(Unit)
+                finish.await()
+                AgentBridge.ActionResult()
+            }
+            val snapshots = Channel<List<AgentBridge.PendingConfirmation>>(Channel.UNLIMITED)
+            val observer = launch(start = CoroutineStart.UNDISPATCHED) { bridge.pendingConfirmations.collect { snapshots.send(it) } }
+            try {
+                assertTrue(snapshots.receive().isEmpty())
+                fixture.request("first", action = "stats.clear")
+                bridge.process(execute)
+                assertEquals(listOf(AgentBridge.PendingConfirmation("first", "stats.clear", null)), snapshots.receive())
+
+                val approval = async { bridge.confirm("first", true, execute) }
+                try {
+                    entered.await()
+                    assertTrue(snapshots.receive().isEmpty())
+                    bridge.confirm("first", true, execute)
+                    assertEquals(1, executed.get())
+                } finally {
+                    finish.complete(Unit)
+                    approval.await()
+                }
+                assertEquals(AgentProtocol.STATUS_SUCCESS, fixture.status("first"))
+                assertTrue(snapshots.tryReceive().isFailure)
+
+                fixture.request("second")
+                bridge.process(execute)
+                assertEquals(listOf(AgentBridge.PendingConfirmation("second", "playlist.delete", "删除合成歌单")), snapshots.receive())
+                assertEquals(AgentProtocol.STATUS_SUCCESS, bridge.cancelRequest("second").status)
+                bridge.confirm("second", true, execute)
+                assertTrue(snapshots.receive().isEmpty())
+                assertEquals(AgentProtocol.STATUS_CANCELLED, fixture.status("second"))
+                assertEquals(AgentProtocol.STATUS_CONFLICT, bridge.cancelRequest("second").status)
+                assertEquals(1, executed.get())
+            } finally {
+                observer.cancel()
+            }
+        }
+
+    @Test fun expirationRejectionAndLostAuthorizationDoNotExecuteAndLeaveAnEmptySnapshot() =
+        withBridge { fixture ->
+            val bridge = fixture.bridge
+            val execute: suspend (String, JSONObject) -> AgentBridge.ActionResult = { _, _ ->
+                throw AssertionError("A settled or unauthorized request reached execution")
+            }
+            fixture.request("expire-on-scan")
+            fixture.request("expire-on-confirm")
+            bridge.process(execute)
+            assertEquals(2, bridge.pendingConfirmations.value.size)
+            fixture.clock.addAndGet(15 * 60_000L + 1)
+
+            bridge.confirm("expire-on-confirm", true, execute)
+            assertEquals(AgentProtocol.STATUS_TIMEOUT, fixture.status("expire-on-confirm"))
+            assertEquals(listOf("expire-on-scan"), bridge.pendingConfirmations.value.map { it.requestId })
+            bridge.process(execute)
+            assertEquals(AgentProtocol.STATUS_TIMEOUT, fixture.status("expire-on-scan"))
+            assertTrue(bridge.pendingConfirmations.value.isEmpty())
+
+            fixture.request("reject")
+            fixture.request("authorization", action = "stats.clear")
+            bridge.process(execute)
+            bridge.confirm("reject", false, execute)
+            assertEquals(AgentProtocol.STATUS_CANCELLED, fixture.status("reject"))
+            bridge.newToken()
+            bridge.confirm("authorization", true, execute)
+            assertEquals(AgentProtocol.STATUS_BLOCKED, fixture.status("authorization"))
+            assertTrue(bridge.pendingConfirmations.value.isEmpty())
+        }
+
+    private fun withBridge(block: suspend CoroutineScope.(Fixture) -> Unit) =
+        runBlocking(Dispatchers.IO) {
+            val app = InstrumentationRegistry.getInstrumentation().targetContext
+            val name = "fixture-pending-${System.nanoTime()}"
+            val folder = File(BridgeFixtureDocumentsProvider.directory(app), name).apply { check(mkdirs()) }
+            val privateDir = File(app.cacheDir, "$name-private").apply { check(mkdirs()) }
+            val context =
+                object : ContextWrapper(app) {
+                    override fun getNoBackupFilesDir() = privateDir
+
+                    override fun getCacheDir() = privateDir
+
+                    override fun getFilesDir() = privateDir
+
+                    override fun getDatabasePath(name: String) = File(privateDir, name)
+
+                    override fun openOrCreateDatabase(
+                        name: String,
+                        mode: Int,
+                        factory: SQLiteDatabase.CursorFactory?,
+                        errorHandler: DatabaseErrorHandler?,
+                    ) = app.openOrCreateDatabase(getDatabasePath(name).path, mode, factory, errorHandler)
+
+                    override fun getSharedPreferences(
+                        name: String,
+                        mode: Int,
+                    ): SharedPreferences = app.getSharedPreferences(folder.name, mode)
+
+                    override fun checkUriPermission(
+                        uri: Uri,
+                        pid: Int,
+                        uid: Int,
+                        modeFlags: Int,
+                    ): Int = if (uri.authority == BridgeFixtureDocumentsProvider.AUTHORITY) PackageManager.PERMISSION_GRANTED else super.checkUriPermission(uri, pid, uid, modeFlags)
+                }
+            val repository = LibraryRepository(context)
+            try {
+                val tree = DocumentsContract.buildTreeDocumentUri(BridgeFixtureDocumentsProvider.AUTHORITY, name)
+                repository.prefs
+                    .edit()
+                    .putString("bridgeFolder", tree.toString())
+                    .putBoolean("bridgeEnabled", true)
+                    .putBoolean("agentLibrary", true)
+                    .putBoolean("agentPlaylists", true)
+                    .putBoolean("agentStats", true)
+                    .apply()
+                val clock = AtomicLong(System.currentTimeMillis())
+                val bridge = AgentBridge(repository, clock::get)
+                bridge.describePlaylistDeletion = { "删除合成歌单" }
+                withTimeout(10_000) { block(Fixture(folder, bridge, clock, bridge.newToken())) }
+            } finally {
+                repository.scope.cancel()
+                repository.db.close()
+                app.deleteSharedPreferences(folder.name)
+                privateDir.deleteRecursively()
+                folder.deleteRecursively()
+            }
+        }
+
+    private class Fixture(
+        val folder: File,
+        val bridge: AgentBridge,
+        val clock: AtomicLong,
+        private val token: String,
+    ) {
+        fun request(
+            id: String,
+            action: String = "playlist.delete",
+        ) {
+            File(folder, "$id.request.json").writeText(
+                JSONObject()
+                    .put("request_id", id)
+                    .put("token", token)
+                    .put("action", action)
+                    .put("payload", if (action == "playlist.delete") JSONObject().put("source", "local").put("ref", "fixture") else JSONObject())
+                    .toString(),
+            )
+        }
+
+        suspend fun status(id: String): String {
+            val request = File(folder, "$id.request.json")
+            val pending = File(folder, "$id.pending.json")
+            val result = File(folder, "$id.result.json")
+            while (request.exists() || pending.exists() || result.length() == 0L) delay(20)
+            assertFalse(request.exists())
+            return JSONObject(result.readText()).getString("status")
+        }
+    }
+}
