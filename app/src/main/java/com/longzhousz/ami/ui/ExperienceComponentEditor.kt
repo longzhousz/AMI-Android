@@ -3,14 +3,20 @@ package com.longzhousz.ami.ui
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -25,6 +31,8 @@ internal fun LazyListScope.compositionEditor(
     types: List<ExperienceCatalog.ComponentType>,
     state: ExperienceLayoutState,
     selectedId: String?,
+    list: LazyListState,
+    drop: MutableState<EditorDrop?>,
     enabled: Boolean,
     onEdit: (JSONObject) -> Unit,
 ) {
@@ -46,35 +54,37 @@ internal fun LazyListScope.compositionEditor(
                 TextButton({ onEdit(JSONObject().put("op", "reset_page")) }, enabled = enabled) { Text("恢复此页默认") }
             }
         }
+        if (components.size > 1) {
+            Text("长按组件拖动，或点组件选择放置位置", style = MaterialTheme.typography.labelMedium)
+        }
     }
     items(components, key = { "node-" + it.id }) { node ->
         val siblings = components.filter { it.parentId == node.parentId }
         var adjusting by rememberSaveable(node.id) { mutableStateOf(node.id == selectedId) }
         val depth = generateSequence(node) { child -> components.firstOrNull { it.id == child.parentId } }.take(ExperienceLimits.DEPTH).count() - 1
         val title = componentName(node, byType)
-        Row(Modifier.fillMaxWidth().padding(start = (depth * 8).dp), verticalAlignment = Alignment.CenterVertically) {
-            ReorderComponent(title, siblings, siblings.indexOf(node), enabled, onEdit)
+        val dropColor = MaterialTheme.colorScheme.primary
+        val accessibleTitle = if (components.any { it.id != node.id && componentName(it, byType) == title }) "$title · ${node.id}" else title
+        val row =
+            Modifier.fillMaxWidth().padding(start = (depth * 8).dp).drawBehind {
+                val mark = drop.value?.takeIf { it.targetId == node.id } ?: return@drawBehind
+                val line = 2.dp.toPx()
+                when (mark.side) {
+                    EditorDropSide.Before -> drawLine(dropColor, Offset.Zero, Offset(size.width, 0f), line)
+                    EditorDropSide.After -> drawLine(dropColor, Offset(0f, size.height), Offset(size.width, size.height), line)
+                    EditorDropSide.Inside -> drawRect(dropColor, style = Stroke(line))
+                }
+            }
+        Row(row, verticalAlignment = Alignment.CenterVertically) {
+            ReorderComponent(accessibleTitle, siblings, siblings.indexOf(node), enabled, onEdit)
             TextButton(
                 { adjusting = true },
-                Modifier.weight(1f).testTag("edit-node-" + node.id).pointerInput(node, siblings, enabled) {
-                    if (!enabled) return@pointerInput
-                    var displacement = 0f
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { displacement = 0f },
-                        onDragEnd = {
-                            val offset = (displacement / 48.dp.toPx()).toInt()
-                            val from = siblings.indexOf(node)
-                            val to = (from + offset).coerceIn(siblings.indices)
-                            if (from != to) onEdit(layoutOperation("move", node.id).put("index", to))
-                        },
-                    ) { change, amount ->
-                        change.consume()
-                        displacement += amount.y
-                    }
-                },
+                Modifier.weight(1f).testTag("edit-node-" + node.id).editorDrag(page, node, components, list, drop, enabled, onEdit),
                 enabled = enabled,
             ) {
-                Column(Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.DragHandle, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.bodyMedium)
                     if (title != node.id) Text(node.id, style = MaterialTheme.typography.labelSmall)
                 }
@@ -82,6 +92,44 @@ internal fun LazyListScope.compositionEditor(
         }
         if (adjusting) {
             AdjustComponent(page, node, components, byType, insertable, occupied, enabled, { adjusting = false }, onEdit)
+        }
+    }
+}
+
+@Composable
+private fun Modifier.editorDrag(
+    page: ExperiencePage,
+    node: ExperienceComponent,
+    components: List<ExperienceComponent>,
+    list: LazyListState,
+    drop: MutableState<EditorDrop?>,
+    enabled: Boolean,
+    onEdit: (JSONObject) -> Unit,
+): Modifier {
+    val submit by rememberUpdatedState(onEdit)
+    return pointerInput(node, components, drop, enabled) {
+        if (!enabled) return@pointerInput
+        val key = "node-" + node.id
+        detectDragGesturesAfterLongPress(
+            onDragStart = { drop.value = null },
+            onDragCancel = { drop.value = null },
+            onDragEnd = {
+                val destination = drop.value
+                drop.value = null
+                destination?.let { submit(it.move(node.id)) }
+            },
+        ) { change, _ ->
+            change.consume()
+            val layout = list.layoutInfo
+            val source = layout.visibleItemsInfo.firstOrNull { it.key == key }
+            // The title button is centered vertically in the lazy item alongside the arrow buttons.
+            val y = source?.let { it.offset + (it.size - size.height) / 2f + change.position.y }
+            val hit =
+                y?.takeIf { it >= layout.viewportStartOffset && it < layout.viewportEndOffset }?.let { cursor ->
+                    layout.visibleItemsInfo.firstOrNull { cursor >= it.offset && cursor < it.offset + it.size }
+                }
+            val target = components.firstOrNull { "node-" + it.id == hit?.key }
+            drop.value = if (y == null || hit == null || target == null) null else editorDropAt(page, components, node, target, hit.offset, hit.size, y)
         }
     }
 }

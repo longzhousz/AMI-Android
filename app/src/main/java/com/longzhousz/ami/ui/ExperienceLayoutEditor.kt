@@ -109,6 +109,7 @@ internal fun ExperienceLayoutEditor(
         key(section) {
             val selectedIndex = projection?.editableInstances?.indexOfFirst { it.id == selected?.id } ?: -1
             val list = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex + 1)
+            val drop = remember(state.revision, section) { mutableStateOf<EditorDrop?>(null) }
             LazyColumn(
                 Modifier.fillMaxWidth().weight(1f).testTag("experience-editor-list"),
                 state = list,
@@ -125,6 +126,8 @@ internal fun ExperienceLayoutEditor(
                             runtime.editorTypes(page),
                             state,
                             selected?.id,
+                            list,
+                            drop,
                             enabled,
                         ) { operation -> runtime.editLayoutInUi(page, JSONArray().put(operation), state.revision, preview) }
                     }

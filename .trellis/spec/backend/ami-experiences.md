@@ -23,8 +23,8 @@
 
 | 入口 | 输入与返回 |
 | --- | --- |
-| `get_capabilities` / `inspect_page` | 空参数。获取能力目录或当前 `visit`、`revision`、实例和命名体验。`instances` 描述当前页面内容，`editableInstances` 是该页可编辑的实例顺序。`shell` 给出当前体验中启用的原生控件顺序，`sources` 给出登记来源及可见性。`selectedInstanceId` 来自打开此轮对话时的长按选择。`preview` 和 `dirty` 来自布局状态，`activeExperienceName` 在默认体验时为 `null`。 |
-| `edit_layout` | `visit`、`revision`、`preview`、`operations`。省略 `area` 编辑现有自定义曲库或播放页，`area: "shell"` 编辑布局外壳。`add` 默认追加，`beforeId`、`afterId` 或从零开始的最终 `index` 最多使用一种。每组先完整校验，再一次发布。自定义页最多 12 个实例，外壳最多 64 个实例，每组最多 24 个操作。 |
+| `get_capabilities` / `inspect_page` | 无参数获取类型索引或当前页。按 `area` 获取完整能力，按 `nextOffset` 续读。页面较大时提供实例索引，用 `inspect_page(area, instanceId)` 获取单个实例的完整属性、绑定和可见性。页面回执包含 `visit`、`revision`、实例和命名体验。`instances` 描述当前页面内容，`editableInstances` 是该页可编辑的实例顺序。`shell` 给出当前体验中启用的原生控件顺序，`sources` 给出登记来源及可见性。`selectedInstanceId` 来自打开此轮对话时的长按选择。`preview` 和 `dirty` 来自布局状态，`activeExperienceName` 在默认体验时为 `null`。 |
+| `edit_layout` | `visit`、`revision`、`preview`、`operations`。一次编辑一个目标页。组类型、原生槽及可配置属性通过目录发现。普通页最多 32 个节点，根成员为第 1 层，最多 4 层。外壳最多 64 个节点，每批最多 24 个操作。 |
 | `manage_experience` | `operation`、`revision`。可用用户给出的 `name` 保存，已有名称时可省略，未命名布局需由用户命名。切换须带 `id`，`default` 表示默认。应用写入成功并发布对应状态后返回回执。 |
 | `playback_action` | `action` 仅接受登记的语义动作。即时重听捕获发送时的行首。界面按钮在点按时读取行首或本地收藏。`line_replayed` 回传 `positionMs` 和跳转时的 `playRequested`，播放或暂停状态保持。 |
 | `online_search` | `query` 为 1–100 字符，`limit` 为 1–10 的整数，缺省为 3。`source` 可选，使用 `musicSources` 中的来源 ID。非空时返回 `online_search_results` 和 `{batchId, tracks:[{number,title,artist,album,available}]}`，空时返回 `online_search_empty`。`available` 表示 AMI 内部播放可用。有官方歌曲页可打开的候选同时提供 `canOpenInProvider=true`。 |
@@ -33,7 +33,14 @@
 
 模型可为独立的查歌、选曲或指定相对顺序的加歌调用设置 `finishAfterResult=true`。唯一实质操作发布原生结束回执后，Kotlin 运行时直接结束该轮。查歌与选曲的结束回执分别为 `online_search_results` 和 `online_play_submitted`。顺序加歌的结束回执为 `playlist_order_verified` 或 `playlist_order_unverified`，都直接展示原生的曲序核对状态。[歌单曲序契约](harness-kernel.md#自建歌单与组合整理)
 
-体验存为 `noBackupFilesDir/experiences.json`，使用 `AtomicFile`，最多 16 份。版本 `2` 保存原有页面、实例、属性、绑定、可选 `pages.shell` 和 `hiddenSources`。读取版本 `1` 时保留页面顺序与绑定，外壳和来源可见性取默认值。`pages.shell` 缺省时使用内置模板，显式空值只补上可用的 `ami_assistant`。草稿、预览、撤销快照和会话保留在内存。会话上下文与体验资料均使用最少的界面语义数据。DeepSeek 和 QQ 音乐 Skills 分别使用独立的 `SecretStore`，密钥加密保存在 `noBackupFilesDir`，只发送到各自的官方 HTTPS 认证端点。
+体验存为 `noBackupFilesDir/experiences.json`，使用 `AtomicFile`，最多 16 份。版本 `3` 以先序实例列表保存页面树。子项的 `parentId` 引用同页父组；根项省略该字段。版本 `2` 的有序项读为根成员，保留 `pages.shell`、`hiddenSources`、显式空白页与旧复合控件。读取或取消预览保留原字节，主动保存后写版本 3。版本 1/2 读者打开版本 3 时进入只读保护，回退版本需保留版本 3 读取器。读取版本 `1` 时保留页面顺序与绑定，外壳和来源可见性取默认值。`pages.shell` 缺省时使用内置模板，显式空值只补上可用的 `ami_assistant`。草稿、预览、撤销快照和会话保留在内存。会话上下文与体验资料均使用最少的界面语义数据。DeepSeek 和 QQ 音乐 Skills 分别使用独立的 `SecretStore`，密钥加密保存在 `noBackupFilesDir`，只发送到各自的官方 HTTPS 认证端点。
+
+### 树编辑与恢复
+
+- `add` 省略父组时放在根。`move` 省略父组时在原父组内排序，显式 `parentId: "$root"` 可移回根。`index`、`beforeId`、`afterId` 最多一个，均对应目标父组的直接子项。指定父组并省略锚点时追加。移动组保留子树；移除组移除其子树；带子项的组只能直接替换为组。
+- `row` 在宽度不足时换行，`column` 纵向布局。两者支持 `gap`、`align`、`surface`。空组、被隐藏祖先的成员保留在 `editableInstances`，用户可添加成员或恢复权限后再次看到。未知组件保存属性与绑定，在可显示位置作为不可用项呈现。
+- `{"op":"expand","id":"controls"}` 将播放器复合实例展开为确定的子项，保留该实例 ID 作为外层纵向组，原绑定和外壳显隐继续生效。对页使用单条 `reset_page` 恢复默认，或在播放器使用单条 `player_sample` 和 `name=commute|lyrics_first` 载入样例。两者沿用预览、保存和一步撤销。
+- 可定位的操作错误回传从 0 开始的 `operationIndex` 和已知的 `instanceId`。`invalid_placement` 对已识别类型给出 `validAreas`；当前页支持且仅允许根级时还给出 `validParentIds`。无效父组、跨父组锚点、自身后代、超过深度和替换非空组分别返回 `invalid_parent`、`invalid_anchor`、`layout_cycle`、`layout_depth`、`group_not_empty`。批内候选出错时整组丢弃。
 
 ## 4. 错误矩阵
 
