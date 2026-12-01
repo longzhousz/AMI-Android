@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
@@ -33,11 +35,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.LibrarySnapshot
 import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.durationLabel
+import com.longzhousz.ami.core.experience.ExperienceLayout
+import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.surfaceSlots
 import com.longzhousz.ami.core.harness.PlaylistChange
 import com.longzhousz.ami.data.LOCAL_PLAYLIST_NAME_LIMIT
 import com.longzhousz.ami.data.LocalPlaylistLibrary
@@ -55,6 +63,7 @@ internal fun LocalPlaylistDialog(
     store: LocalPlaylistStore,
     library: LibrarySnapshot,
     onPlay: (List<Song>, Int) -> Unit,
+    layout: ExperienceLayout = ExperienceLayout(),
     close: () -> Unit,
 ) {
     val version by store.changes.collectAsState()
@@ -97,7 +106,7 @@ internal fun LocalPlaylistDialog(
 
     GlassAlertDialog(
         onDismissRequest = back,
-        title = { Text(localPlaylistDialogTitle(page, selected)) },
+        title = { Text(localPlaylistDialogTitle(page, selected.takeUnless { ExperiencePage.ALBUM in layout.pages })) },
         text = {
             LocalPlaylistDialogContent(
                 state,
@@ -106,6 +115,7 @@ internal fun LocalPlaylistDialog(
                 library,
                 busy,
                 error,
+                layout,
                 onSelect = { id ->
                     run {
                         store.select(id)
@@ -136,6 +146,7 @@ private fun LocalPlaylistDialogContent(
     library: LibrarySnapshot,
     busy: Boolean,
     error: Boolean,
+    layout: ExperienceLayout,
     onSelect: (String) -> Unit,
     onBrowse: () -> Unit,
     onChangePage: (PlaylistDialogPage) -> Unit,
@@ -148,7 +159,7 @@ private fun LocalPlaylistDialogContent(
             PlaylistDialogPage.Library -> {
                 if (current == null && !error) CircularProgressIndicator()
                 current?.let {
-                    LocalPlaylistContents(it, selected, busy, onSelect, onBrowse, onChangePage, onEdit) { member ->
+                    LocalPlaylistContents(it, selected, busy, layout, onSelect, onBrowse, onChangePage, onEdit) { member ->
                         selected?.let { list -> onTrack(list.summary.id, member) }
                     }
                 }
@@ -199,6 +210,7 @@ private fun LocalPlaylistContents(
     current: LocalPlaylistLibrary,
     selected: LocalPlaylistSnapshot?,
     busy: Boolean,
+    layout: ExperienceLayout,
     onSelect: (String) -> Unit,
     onBrowse: () -> Unit,
     onChangePage: (PlaylistDialogPage) -> Unit,
@@ -221,22 +233,66 @@ private fun LocalPlaylistContents(
         TextButton({ onChangePage(PlaylistDialogPage.Rename) }, enabled = !busy) { Text("改名") }
         TextButton({ onChangePage(PlaylistDialogPage.Delete) }, enabled = !busy) { Text("删除") }
     }
-    if (selected.members.isEmpty()) Text("歌单还没有歌曲")
+    val rowSlots = LocalTrackSlots.current
+    val custom = ExperiencePage.ALBUM in layout.pages
+    val slots = layout.surfaceSlots(ExperiencePage.ALBUM)
     LazyColumn(Modifier.heightIn(max = 300.dp)) {
-        itemsIndexed(selected.members, key = { _, member -> member.reference }) { index, member ->
-            PlaylistMemberRow(
-                member,
-                index,
-                selected.members.lastIndex,
-                busy,
-                onPlay = { onTrack(member) },
-                onMove = { target ->
-                    val ids = selected.members.map(LocalPlaylistMember::reference).toMutableList()
-                    ids.add(target, ids.removeAt(index))
-                    onEdit(PlaylistChange.Reorder(selected.summary.id, ids))
-                },
-                onRemove = { onEdit(PlaylistChange.Remove(selected.summary.id, member.reference)) },
-            )
+        val songs: LazyListScope.() -> Unit = {
+            if (selected.members.isEmpty()) item { Text("歌单还没有歌曲") }
+            if (rowSlots.isNotEmpty()) {
+                itemsIndexed(selected.members, key = { _, member -> member.reference }) { index, member ->
+                    PlaylistMemberRow(
+                        member,
+                        index,
+                        selected.members.lastIndex,
+                        busy,
+                        customRow = ExperiencePage.TRACK_ROW in layout.pages,
+                        onPlay = { onTrack(member) },
+                        onMove = { target ->
+                            val ids = selected.members.map(LocalPlaylistMember::reference).toMutableList()
+                            ids.add(target, ids.removeAt(index))
+                            onEdit(PlaylistChange.Reorder(selected.summary.id, ids))
+                        },
+                        onRemove = { onEdit(PlaylistChange.Remove(selected.summary.id, member.reference)) },
+                    )
+                }
+            }
+        }
+        if (custom) {
+            slots.forEach { slot ->
+                when (slot.type) {
+                    "collection_songs" -> {
+                        songs()
+                    }
+
+                    "collection_heading" -> {
+                        item(key = "slot:${slot.id}") { Text(selected.summary.name, style = MaterialTheme.typography.titleLarge) }
+                    }
+
+                    "collection_summary" -> {
+                        item(key = "slot:${slot.id}") { Text("${selected.summary.count} 首歌曲") }
+                    }
+
+                    "collection_artwork" -> {
+                        item(key = "slot:${slot.id}") {
+                            val edge =
+                                when (slot.properties["size"]) {
+                                    "small" -> 64.dp
+                                    "large" -> 144.dp
+                                    else -> 96.dp
+                                }
+                            val cover = remember(selected) { selected.members.firstNotNullOfOrNull { it.song?.cover } }
+                            Cover(cover, selected.summary.name, Modifier.size(edge))
+                        }
+                    }
+
+                    else -> {
+                        item(key = "slot:${slot.id}") { Text(stringResource(R.string.experience_library_component_unavailable)) }
+                    }
+                }
+            }
+        } else {
+            songs()
         }
     }
 }
@@ -247,31 +303,95 @@ private fun PlaylistMemberRow(
     index: Int,
     lastIndex: Int,
     busy: Boolean,
+    customRow: Boolean,
     onPlay: () -> Unit,
     onMove: (Int) -> Unit,
     onRemove: () -> Unit,
 ) {
     val song = member.song
-    val subtitle = if (song == null) "暂不可播放 · ${member.artist} · ${member.album}" else "${song.artist} · ${song.album}"
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) { PlaylistChoice(song?.title ?: member.title, subtitle, song != null && !busy, onPlay) }
-        var menu by remember { mutableStateOf(false) }
-        Box {
-            ActionIcon(Icons.Rounded.MoreHoriz, "歌曲操作", { menu = true })
-            GlassDropdownMenu(menu, { menu = false }) {
-                DropdownMenuItem({ Text("上移") }, {
-                    menu = false
-                    onMove(index - 1)
-                }, enabled = !busy && index > 0)
-                DropdownMenuItem({ Text("下移") }, {
-                    menu = false
-                    onMove(index + 1)
-                }, enabled = !busy && index < lastIndex)
-                DropdownMenuItem({ Text("从歌单移除") }, {
-                    menu = false
-                    onRemove()
-                }, enabled = !busy)
+    val slots = LocalTrackSlots.current
+    val target = if (customRow && slots.none { it.type == "row_heading" }) playlistPlaybackTarget(member, busy, onPlay) else Modifier
+    Row(Modifier.fillMaxWidth().then(target), verticalAlignment = Alignment.CenterVertically) {
+        if (!customRow) {
+            Box(Modifier.weight(1f)) { PlaylistMemberHeading(member, showArtist = true, busy, onPlay) }
+            PlaylistMemberMenu(index, lastIndex, busy, onMove, onRemove)
+        } else {
+            slots.forEach { slot ->
+                when (slot.type) {
+                    "row_leading" -> {
+                        Cover(song?.cover, member.album, Modifier.size(40.dp))
+                    }
+
+                    "row_heading" -> {
+                        Box(Modifier.weight(1f)) {
+                            PlaylistMemberHeading(member, slot.properties["artist"] != "hidden", busy, onPlay)
+                        }
+                    }
+
+                    "row_duration" -> {
+                        song?.let { Text(durationLabel(it.duration), style = MaterialTheme.typography.labelSmall) }
+                    }
+
+                    "row_actions" -> {
+                        PlaylistMemberMenu(index, lastIndex, busy, onMove, onRemove)
+                    }
+
+                    else -> {
+                        Text(stringResource(R.string.experience_library_component_unavailable))
+                    }
+                }
             }
+        }
+    }
+}
+
+private fun playlistPlaybackTarget(
+    member: LocalPlaylistMember,
+    busy: Boolean,
+    onPlay: () -> Unit,
+): Modifier = Modifier.heightIn(min = 48.dp).clickable(enabled = member.song != null && !busy, onClick = onPlay).semantics { contentDescription = member.song?.title ?: member.title }
+
+@Composable
+private fun PlaylistMemberHeading(
+    member: LocalPlaylistMember,
+    showArtist: Boolean,
+    busy: Boolean,
+    onPlay: () -> Unit,
+) {
+    val song = member.song
+    val subtitle =
+        when {
+            song == null -> "暂不可播放 · ${member.artist} · ${member.album}"
+            showArtist -> "${song.artist} · ${song.album}"
+            else -> ""
+        }
+    PlaylistChoice(song?.title ?: member.title, subtitle, song != null && !busy, onPlay)
+}
+
+@Composable
+private fun PlaylistMemberMenu(
+    index: Int,
+    lastIndex: Int,
+    busy: Boolean,
+    onMove: (Int) -> Unit,
+    onRemove: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        ActionIcon(Icons.Rounded.MoreHoriz, "歌曲操作", { menu = true })
+        GlassDropdownMenu(menu, { menu = false }) {
+            DropdownMenuItem({ Text("上移") }, {
+                menu = false
+                onMove(index - 1)
+            }, enabled = !busy && index > 0)
+            DropdownMenuItem({ Text("下移") }, {
+                menu = false
+                onMove(index + 1)
+            }, enabled = !busy && index < lastIndex)
+            DropdownMenuItem({ Text("从歌单移除") }, {
+                menu = false
+                onRemove()
+            }, enabled = !busy)
         }
     }
 }
@@ -292,7 +412,7 @@ private fun PlaylistChoice(
         verticalArrangement = Arrangement.Center,
     ) {
         Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-        Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (subtitle.isNotBlank()) Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

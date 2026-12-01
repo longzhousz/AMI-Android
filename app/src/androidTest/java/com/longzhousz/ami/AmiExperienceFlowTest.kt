@@ -451,7 +451,13 @@ class AmiExperienceFlowTest {
                     ?.isEmpty() == true
             }
             compose.onNodeWithText("查看页面").performScrollTo().performClick()
+            val projection = model.experienceRuntime.editorPage(ExperiencePage.ASSISTANT, model.experiences.state.value)
+            assertTrue(projection.editableInstances.isEmpty())
+            val fixed = projection.describe().getJSONArray("fixedControls")
+            assertTrue((0 until fixed.length()).any { fixed.getString(it) == "assistant_handle" })
             title.assertDoesNotExist()
+            val grip = compose.onNodeWithTag("experience-panel-handle")
+            grip.assertIsDisplayed().assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss))
             compose.onNodeWithTag("experience-history").assertIsDisplayed()
             val input = compose.onNodeWithTag("experience-input")
             val draft = "标题已收起，继续这段草稿"
@@ -459,11 +465,11 @@ class AmiExperienceFlowTest {
             closeSoftKeyboard()
             val panel = compose.onNodeWithTag("experience-panel")
             val distance = panel.fetchSemanticsNode().boundsInRoot.height * .65f
-            compose.onNodeWithTag("experience-panel-handle").performTouchInput { swipe(center, center + Offset(0f, distance), durationMillis = 500) }
+            grip.performTouchInput { swipe(center, center + Offset(0f, distance), durationMillis = 500) }
             panel.assertDoesNotExist()
             openAssistant(model, ExperiencePage.LIBRARY)
             title.assertDoesNotExist()
-            compose.onNodeWithTag("experience-panel-handle").assertIsDisplayed()
+            grip.assertIsDisplayed()
             input.assertIsDisplayed().assertTextContains(draft)
             compose.onNodeWithTag("experience-undo").performClick()
             title.assertIsDisplayed()

@@ -52,8 +52,13 @@ import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.NeteaseLoginActivity
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.*
+import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
+import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.searchSlots
 import com.longzhousz.ami.core.experience.showsAlbumDetail
+import com.longzhousz.ami.core.experience.showsSlot
+import com.longzhousz.ami.core.experience.surfaceSlots
 import com.longzhousz.ami.data.CloudMusic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -166,11 +171,14 @@ internal fun OnlineLibraryContent(
     val onlineVisible = layout.showsSource("netease")
     val localVisible = layout.showsSource("local")
     val configured = onlineVisible && accountConfigured
-    val showContent = layout.hasControl(if (favorites) "favorites_content" else "library_content")
-    val showFavoritesArtwork = onlineVisible && favorites && layout.hasControl("favorites_artwork")
-    val showAlbumTracks = layout.hasControl("album_content")
-    val showAlbumCover = layout.hasControl("album_cover")
-    val showAlbumMetadata = layout.hasControl("album_metadata")
+    val hasRowSlots = LocalTrackSlots.current.isNotEmpty()
+    val favoriteLayout = if (favorites && ExperiencePage.FAVORITES in layout.pages) layout.surfaceSlots(ExperiencePage.FAVORITES, "netease") else null
+    val showContent = if (favorites) layout.showsSlot(ExperiencePage.FAVORITES, "favorite_songs") else layout.hasControl("library_content")
+    val showFavoritesArtwork = onlineVisible && favorites && layout.showsSlot(ExperiencePage.FAVORITES, "favorite_artwork", "netease")
+    val artworkFirst = showFavoritesArtwork && (favoriteLayout == null || favoriteLayout.firstOrNull()?.type == "favorite_artwork")
+    val showAlbumTracks = layout.showsSlot(ExperiencePage.ALBUM, "collection_songs")
+    val showAlbumCover = layout.showsSlot(ExperiencePage.ALBUM, "collection_artwork")
+    val showAlbumMetadata = layout.showsSlot(ExperiencePage.ALBUM, "collection_summary")
     val showMode = layout.hasControl("library_mode")
     val visibleSelector = sourceSelector.takeIf { layout.hasControl("source_switch") && onlineVisible && localVisible }
     val searchControl = librarySearchControl(favorites)
@@ -231,6 +239,14 @@ internal fun OnlineLibraryContent(
     val personalGrid = remember(session, personalTerm) { LazyGridState() }
     var personalPlaybackUnavailable by remember(session, personalTerm) { mutableStateOf(false) }
     val searching = globalSearchAvailable && submitted.isNotBlank()
+    VisibleSearchResults(
+        searchActive && (searching || (personalHome && personal.matching)),
+        when {
+            searching -> "netease_global"
+            favorites -> "netease_favorites"
+            else -> "netease_library"
+        },
+    )
     val showingTracks = favorites || selected != null || searching
     val key = if (searching) "search:$submitted" else collection?.key
     val playlistRevision = if (searching) 0L else collection?.playlistRevision ?: 0L
@@ -446,14 +462,24 @@ internal fun OnlineLibraryContent(
             if (currentCoroutineContext().isActive && isCurrentPage()) loading = false
         }
     }
-    val paginates = searching || (favorites && showContent) || (selected != null && showAlbumTracks)
-    LaunchedEffect(key, list, detailActive, paginates, showAlbumCover, showAlbumMetadata, showFavoritesArtwork) {
+    val searchLayout = layout.searchSlots()
+    val paginates = hasRowSlots && ((searching && layout.showsSlot(ExperiencePage.SEARCH, "search_matches")) || (favorites && showContent) || (selected != null && showAlbumTracks))
+    val headerItems =
+        when {
+            searching -> searchLayout.orEmpty().count { it.type != "search_matches" }
+            favorites && favoriteLayout != null -> favoriteLayout.count { it.type != "favorite_songs" }
+            favorites && showFavoritesArtwork -> 1
+            selected == null -> 0
+            ExperiencePage.ALBUM in layout.pages -> layout.surfaceSlots(ExperiencePage.ALBUM).count { it.type != "collection_songs" }
+            showAlbumCover || showAlbumMetadata -> 1
+            else -> 0
+        }
+    LaunchedEffect(key, list, detailActive, paginates, headerItems) {
         if (!detailActive || !paginates) return@LaunchedEffect
         snapshotFlow {
             // Wait until layout represents this page; a stale header-only layout looks near its end.
             val expectedItems =
-                tracks.size + (if (selected != null && (showAlbumCover || showAlbumMetadata)) 1 else 0) +
-                    (if (showFavoritesArtwork) 1 else 0) + (if (more && loadedKey == key) 1 else 0)
+                tracks.size + headerItems + (if (more && loadedKey == key) 1 else 0)
             showingTracks && (!favorites || !personal.matching) && loadedKey == key && tracks.isNotEmpty() && more && !loading && next > offset &&
                 list.layoutInfo.totalItemsCount == expectedItems && list.layoutInfo.visibleItemsInfo.isNotEmpty() &&
                 (
@@ -577,7 +603,14 @@ internal fun OnlineLibraryContent(
                     if (!favorites && searching) {
                         OnlineSearchResultsToolbar(searchActive, ::closeGlobalSearch)
                     }
-                    if (!configured) {
+                    if (!configured && favoriteLayout != null) {
+                        OfflineFavoriteSlots(
+                            favoriteLayout,
+                            if (artworkFirst) 0.dp else contentTop,
+                            bottomInset,
+                            onLogin.takeIf { onlineVisible && layout.hasControl("netease_login") },
+                        )
+                    } else if (!configured) {
                         if (showFavoritesArtwork) FavoritesHero(emptyList())
                         OfflineLibraryContent(
                             favorites,
@@ -754,6 +787,7 @@ internal fun OnlineLibraryContent(
                                                 active = active,
                                                 onSelect = ::select,
                                                 modifier = Modifier.testTag("online-search-shelf"),
+                                                searchLayout = searchLayout,
                                                 empty = empty,
                                             ) { card ->
                                                 if (showAlbumCover && card.key in visibleSearchCards) libraryCoverTransition(card.key, visibility) else Modifier
@@ -764,22 +798,26 @@ internal fun OnlineLibraryContent(
                                                 modifier = Modifier.fillMaxSize().testTag("online-tracks"),
                                                 contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = searchTop, bottom = bottomInset),
                                             ) {
-                                                onlineSongRows(
-                                                    personalResults.tracks,
-                                                    currentId,
-                                                    likes,
-                                                    cloud.direct,
-                                                    favorites,
-                                                    active,
-                                                    onPlay = { rows, index ->
-                                                        val currentLikes = cloud.likes.value
-                                                        val currentFavorites = !favorites || (currentLikes == likes && cloud.likesRevision.value == likesRevision)
-                                                        if (currentLikes.session == session && personal.term == personalTerm && currentFavorites) onPlay(rows, index)
-                                                    },
-                                                    onFavorite = { track -> if (cloud.likes.value.session == session) onFavorite(track) },
-                                                    onUnavailable = { personalPlaybackUnavailable = true },
-                                                )
-                                                if (personalResults.tracks.isEmpty() && empty != null) item { ShelfEmpty(empty) }
+                                                searchResultSlots(searchLayout, personalResults.tracks.size) {
+                                                    if (hasRowSlots) {
+                                                        onlineSongRows(
+                                                            personalResults.tracks,
+                                                            currentId,
+                                                            likes,
+                                                            cloud.direct,
+                                                            favorites,
+                                                            active,
+                                                            onPlay = { rows, index ->
+                                                                val currentLikes = cloud.likes.value
+                                                                val currentFavorites = !favorites || (currentLikes == likes && cloud.likesRevision.value == likesRevision)
+                                                                if (currentLikes.session == session && personal.term == personalTerm && currentFavorites) onPlay(rows, index)
+                                                            },
+                                                            onFavorite = { track -> if (cloud.likes.value.session == session) onFavorite(track) },
+                                                            onUnavailable = { personalPlaybackUnavailable = true },
+                                                        )
+                                                    }
+                                                    if (personalResults.tracks.isEmpty() && empty != null) item { ShelfEmpty(empty) }
+                                                }
                                             }
                                         }
                                     } else if (!favorites && destination == null && !searching) {
@@ -807,35 +845,42 @@ internal fun OnlineLibraryContent(
                                         }
                                     } else {
                                         val showRows = !favorites || showContent
-                                        val trackRows: LazyListScope.() -> Unit = {
-                                            if (showFavoritesArtwork) {
-                                                item(key = "favorites-album-wall") {
-                                                    FavoritesHero(pageTracks.take(30))
-                                                }
-                                            }
+                                        val songRows: LazyListScope.() -> Unit = {
                                             if (showRows) {
-                                                onlineSongRows(
-                                                    pageTracks,
-                                                    currentId,
-                                                    likes,
-                                                    cloud.direct,
-                                                    favorites,
-                                                    active,
-                                                    onPlay = { rows, index ->
-                                                        if (cloud.configured.value && cloud.likes.value.session == session) onPlay(rows, index)
-                                                    },
-                                                    onFavorite = { row ->
-                                                        if (cloud.configured.value && cloud.likes.value.session == session) onFavorite(row)
-                                                    },
-                                                    onUnavailable = { error = unavailableText },
-                                                    insetFavorites = true,
-                                                )
+                                                if (hasRowSlots) {
+                                                    onlineSongRows(
+                                                        pageTracks,
+                                                        currentId,
+                                                        likes,
+                                                        cloud.direct,
+                                                        favorites,
+                                                        active,
+                                                        onPlay = { rows, index ->
+                                                            if (cloud.configured.value && cloud.likes.value.session == session) onPlay(rows, index)
+                                                        },
+                                                        onFavorite = { row ->
+                                                            if (cloud.configured.value && cloud.likes.value.session == session) onFavorite(row)
+                                                        },
+                                                        onUnavailable = { error = unavailableText },
+                                                        insetFavorites = true,
+                                                    )
+                                                }
                                                 if (more && loadedKey == key) {
                                                     item { Spacer(Modifier.fillMaxWidth().height(20.dp)) }
                                                 }
                                                 if (pageTracks.isEmpty() && !loading && !libraryState.refreshing && (libraryState.loaded || (openedAlbum != null && currentPage)) && failure == null) {
                                                     item { ShelfEmpty(if (favorites) "还没有红心歌曲" else "没有找到歌曲") }
                                                 }
+                                            }
+                                        }
+                                        val trackRows: LazyListScope.() -> Unit = {
+                                            if (searching) {
+                                                searchResultSlots(searchLayout, pageTracks.size, songRows)
+                                            } else if (favoriteLayout != null) {
+                                                favoriteSlots(favoriteLayout, "我喜欢", { FavoritesHero(pageTracks.take(30), showHeading = false) }, songRows)
+                                            } else {
+                                                if (showFavoritesArtwork) item(key = "favorites-album-wall") { FavoritesHero(pageTracks.take(30)) }
+                                                songRows()
                                             }
                                         }
                                         val tracksModifier = Modifier.testTag("online-tracks")
@@ -866,7 +911,7 @@ internal fun OnlineLibraryContent(
                                                     PaddingValues(
                                                         start = if (favorites) 0.dp else 24.dp,
                                                         end = if (favorites) 0.dp else 24.dp,
-                                                        top = if (favorites && !showFavoritesArtwork && failure == null) maxOf(searchTop, contentTop) else searchTop,
+                                                        top = if (favorites && !artworkFirst && failure == null) maxOf(searchTop, contentTop) else searchTop,
                                                         bottom = bottomInset,
                                                     ),
                                                 content = trackRows,
@@ -929,6 +974,25 @@ private fun OnlineSearchResultsToolbar(
 }
 
 @Composable
+private fun OfflineFavoriteSlots(
+    slots: List<ExperienceComponent>,
+    top: Dp,
+    bottom: Dp,
+    onLogin: (() -> Unit)?,
+) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top, bottom = bottom)) {
+        favoriteSlots(slots, "我喜欢", { FavoritesHero(emptyList(), showHeading = false) }) {
+            item(key = "favorite-offline") { Text(stringResource(R.string.experience_library_signed_out), Modifier.padding(24.dp)) }
+        }
+        if (onLogin != null) {
+            item(key = "favorite-login") {
+                GlassButton(onLogin, Modifier.padding(horizontal = 24.dp)) { Text(stringResource(R.string.experience_library_netease_login)) }
+            }
+        }
+    }
+}
+
+@Composable
 private fun OfflineLibraryContent(
     favorites: Boolean,
     showMessage: Boolean,
@@ -967,27 +1031,30 @@ private fun OnlineCollectionShelf(
     onSelect: (CloudPlaylist) -> Unit,
     modifier: Modifier,
     empty: String?,
+    searchLayout: List<ExperienceComponent>? = null,
     coverModifier: @Composable (CloudPlaylist) -> Modifier,
 ) {
     LibraryShelfGrid(grid, cards.firstOrNull()?.key, contentTop, bottomInset, modifier) {
-        items(cards, key = { it.key }) { card ->
-            val subtitle =
-                if (card.kind == "album") {
-                    card.artist.ifBlank { stringResource(R.string.online_collection_album) }
-                } else {
-                    stringResource(R.string.online_collection_playlist_size, card.count)
-                }
-            LibraryShelfCard(
-                card.title,
-                subtitle,
-                card.cover,
-                enabled = active,
-                onClick = { onSelect(card) },
-                modifier = Modifier.testTag("collection-${card.key}"),
-                coverModifier = coverModifier(card),
-            )
+        searchResultSlots(searchLayout, cards.size) {
+            items(cards, key = { it.key }) { card ->
+                val subtitle =
+                    if (card.kind == "album") {
+                        card.artist.ifBlank { stringResource(R.string.online_collection_album) }
+                    } else {
+                        stringResource(R.string.online_collection_playlist_size, card.count)
+                    }
+                LibraryShelfCard(
+                    card.title,
+                    subtitle,
+                    card.cover,
+                    enabled = active,
+                    onClick = { onSelect(card) },
+                    modifier = Modifier.testTag("collection-${card.key}"),
+                    coverModifier = coverModifier(card),
+                )
+            }
+            if (cards.isEmpty() && empty != null) item(span = { GridItemSpan(maxLineSpan) }) { ShelfEmpty(empty) }
         }
-        if (cards.isEmpty() && empty != null) item(span = { GridItemSpan(maxLineSpan) }) { ShelfEmpty(empty) }
     }
 }
 

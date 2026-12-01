@@ -10,6 +10,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.core.*
+import com.longzhousz.ami.core.experience.ExperienceComponent
+import com.longzhousz.ami.core.experience.ExperienceLayout
+import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.ListeningStatsScreen
 import kotlinx.coroutines.*
@@ -120,6 +123,21 @@ class ListeningStatsScreenTest {
         ready()
         compose.onNodeWithTag("listening-report").performScrollToIndex(0)
         screenshot("listening-dark")
+    }
+
+    @Test fun customizedReportKeepsSelectedCardOrderAndPeriodControls() {
+        val slots = listOf(ExperienceComponent("favorites", "report_songs"), ExperienceComponent("summary", "report_overview"))
+        val layout = ExperienceLayout(mapOf(ExperiencePage.LISTENING to slots))
+        compose.setContent { AmiTheme("light") { Surface { ListeningStatsScreen(store, {}, layout = layout) } } }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("listening-songs").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("listening-songs").assertIsDisplayed()
+        val report = compose.onNodeWithTag("listening-report")
+        report.performScrollToIndex(1)
+        compose.onNodeWithTag("listening-overview").assertIsDisplayed()
+        compose.onNodeWithTag("listening-trend").assertDoesNotExist()
+        compose.onNodeWithTag("listening-WEEK").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("listening-songs").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("listening-songs").assertIsDisplayed()
     }
 
     @Test fun dataIsASnapshotUntilManualRefresh() {

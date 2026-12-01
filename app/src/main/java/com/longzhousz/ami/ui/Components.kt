@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -52,8 +53,11 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import coil.transition.CrossfadeTransition
 import coil.transition.Transition
+import com.longzhousz.ami.R
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.durationLabel
+import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.defaultSurfaceComponents
 import com.longzhousz.ami.core.isCloudSong
 import java.io.File
 
@@ -251,6 +255,8 @@ private val CoverPalette = listOf(Color(0xFF7489B8), Color(0xFF8C9A86), Color(0x
 
 internal val FavoriteRed = Color(0xFFEE4865)
 
+internal val LocalTrackSlots = staticCompositionLocalOf { defaultSurfaceComponents(ExperiencePage.TRACK_ROW) }
+
 @Composable fun SongRow(
     song: Song,
     playing: Boolean,
@@ -264,6 +270,8 @@ internal val FavoriteRed = Color(0xFFEE4865)
     enabled: Boolean = true,
     onMenuVisibilityChange: ((Boolean) -> Unit)? = null,
 ) {
+    val slots = LocalTrackSlots.current
+    if (slots.isEmpty()) return
     val background by animateColorAsState(
         if (playing) MaterialTheme.colorScheme.primary.copy(alpha = .08f) else Color.Transparent,
         tween(220),
@@ -272,53 +280,100 @@ internal val FavoriteRed = Color(0xFFEE4865)
     Row(
         modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .then(if (slots.none { it.type == "row_heading" }) Modifier.semantics { contentDescription = song.title } else Modifier)
             .background(background)
             .clickable(enabled = enabled, onClick = onPlay)
             .padding(vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (number != null) {
-            Box(Modifier.width(35.dp), contentAlignment = Alignment.Center) {
-                if (playing) {
-                    Icon(Icons.Rounded.Equalizer, "正在播放", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                } else {
-                    Text("%02d".format(java.util.Locale.ROOT, number), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+        slots.forEach { slot ->
+            key(slot.id) {
+                when (slot.type) {
+                    "row_leading" -> {
+                        SongRowLeading(song, number, playing)
+                    }
+
+                    "row_heading" -> {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                song.title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.Medium,
+                                color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                            if (slot.properties["artist"] != "hidden") {
+                                Text(
+                                    song.artist,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
+                    "row_duration" -> {
+                        Text(durationLabel(song.duration), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+
+                    "row_actions" -> {
+                        SongRowActions(song, enabled, showFavorite, favoriteEnabled, onFavorite, onRemove, onMenuVisibilityChange)
+                    }
+
+                    else -> {
+                        Text(stringResource(R.string.experience_library_component_unavailable))
+                    }
                 }
             }
-        } else {
-            Cover(song.cover, song.album, Modifier.size(50.dp))
-            Spacer(Modifier.width(12.dp))
         }
-        Column(Modifier.weight(1f)) {
-            Text(
-                song.title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                fontWeight = FontWeight.Medium,
-                color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                song.artist,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+    }
+}
+
+@Composable
+private fun SongRowActions(
+    song: Song,
+    enabled: Boolean,
+    showFavorite: Boolean,
+    favoriteEnabled: Boolean,
+    onFavorite: () -> Unit,
+    onRemove: (() -> Unit)?,
+    onMenuVisibilityChange: ((Boolean) -> Unit)?,
+) {
+    if (song.isCloudSong() && showFavorite) {
+        ActionIcon(
+            if (song.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+            "${song.title}：${if (song.favorite) "取消喜欢" else "加入喜欢"}",
+            onFavorite,
+            tint = if (song.favorite) FavoriteRed else MaterialTheme.colorScheme.onSurfaceVariant,
+            enabled = enabled && favoriteEnabled,
+            glass = false,
+        )
+    }
+    if (!song.isCloudSong()) {
+        LocalSongOptions(song, onFavorite, onRemove, enabled, onMenuVisibilityChange)
+    }
+}
+
+@Composable
+private fun SongRowLeading(
+    song: Song,
+    number: Int?,
+    playing: Boolean,
+) {
+    if (number != null) {
+        Box(Modifier.width(35.dp), contentAlignment = Alignment.Center) {
+            if (playing) {
+                Icon(Icons.Rounded.Equalizer, "正在播放", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            } else {
+                Text("%02d".format(java.util.Locale.ROOT, number), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            }
         }
-        Text(durationLabel(song.duration), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (song.isCloudSong() && showFavorite) {
-            ActionIcon(
-                if (song.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                "${song.title}：${if (song.favorite) "取消喜欢" else "加入喜欢"}",
-                onFavorite,
-                tint = if (song.favorite) FavoriteRed else MaterialTheme.colorScheme.onSurfaceVariant,
-                enabled = enabled && favoriteEnabled,
-                glass = false,
-            )
-        }
-        if (!song.isCloudSong()) {
-            LocalSongOptions(song, onFavorite, onRemove, enabled, onMenuVisibilityChange)
-        }
+    } else {
+        Cover(song.cover, song.album, Modifier.size(50.dp))
+        Spacer(Modifier.width(12.dp))
     }
 }
 

@@ -9,7 +9,9 @@ import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -43,7 +45,12 @@ import com.longzhousz.ami.core.Album
 import com.longzhousz.ami.core.LibrarySearchResult
 import com.longzhousz.ami.core.LibrarySnapshot
 import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
+import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.searchSlots
+import com.longzhousz.ami.core.experience.showsSlot
+import com.longzhousz.ami.core.experience.surfaceSlots
 import com.longzhousz.ami.data.LocalPlaylistStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -81,7 +88,7 @@ internal fun LocalLibraryScreen(
     var query by rememberSaveable(searchAvailable) { mutableStateOf("") }
     var searchExpanded by rememberSaveable(searchAvailable) { mutableStateOf(false) }
     val showContent = layout.showsLocalControl(if (favorites) "favorites_content" else "library_content")
-    val shareCover = layout.hasControl("album_cover")
+    val shareCover = layout.showsSlot(ExperiencePage.ALBUM, "collection_artwork")
     val showAlbum = selectedAlbum.takeIf { localVisible }
     val selector = localLibrarySourceSelector(showSourceSwitch, layout, sourceSelector, onCloud)
     val albumGrid = rememberLazyGridState()
@@ -94,6 +101,7 @@ internal fun LocalLibraryScreen(
     }
     // Keep the shelf's measured grid and search results available for the cover's return.
     val effectiveQuery = query.takeIf { searchAvailable }.orEmpty()
+    VisibleLocalSearchResults(active, showAlbum, effectiveQuery, favorites)
     val results = rememberLocalSearchResults(library, effectiveQuery, favorites)
     val pages = rememberSaveableStateHolder()
     GlassBackdropHost(Modifier.fillMaxSize(), background = {
@@ -160,6 +168,16 @@ internal fun LocalLibraryScreen(
 }
 
 @Composable
+private fun VisibleLocalSearchResults(
+    active: Boolean,
+    album: Album?,
+    query: String,
+    favorites: Boolean,
+) {
+    VisibleSearchResults(active && album == null && query.isNotBlank(), if (favorites) "local_favorites" else "local_library")
+}
+
+@Composable
 private fun rememberLocalPlaylistAction(
     store: LocalPlaylistStore?,
     library: LibrarySnapshot,
@@ -170,7 +188,7 @@ private fun rememberLocalPlaylistAction(
 ): (() -> Unit)? {
     if (store == null || !active || favorites || !layout.hasControl("library_playlists") || !layout.showsLocalControl("library_content")) return null
     var open by remember { mutableStateOf(false) }
-    if (open) LocalPlaylistDialog(store, library, onPlay) { open = false }
+    if (open) LocalPlaylistDialog(store, library, onPlay, layout) { open = false }
     return { open = true }
 }
 
@@ -216,7 +234,8 @@ internal fun LocalAlbumDetail(
     albumList: LazyListState? = null,
 ) {
     if (!layout.showsSource("local")) return
-    val showTracks = layout.hasControl("album_content")
+    val showTracks = layout.showsSlot(ExperiencePage.ALBUM, "collection_songs")
+    val hasRowSlots = LocalTrackSlots.current.isNotEmpty()
     val canReorder = album.songs.size >= 3
     var reorder by remember(album.key, canReorder, showTracks, active) { mutableStateOf(false) }
     LibraryCollectionDetail(
@@ -245,16 +264,18 @@ internal fun LocalAlbumDetail(
             },
         layout = layout,
     ) {
-        itemsIndexed(album.songs, key = { _, song -> song.id }) { index, song ->
-            SongRow(
-                song,
-                currentId == song.id,
-                { if (active) onPlay(album.songs, index) },
-                { if (active) onFavorite(song) },
-                { if (active) onRemove(song) },
-                modifier = Modifier.animateItem(),
-                enabled = active,
-            )
+        if (hasRowSlots) {
+            itemsIndexed(album.songs, key = { _, song -> song.id }) { index, song ->
+                SongRow(
+                    song,
+                    currentId == song.id,
+                    { if (active) onPlay(album.songs, index) },
+                    { if (active) onFavorite(song) },
+                    { if (active) onRemove(song) },
+                    modifier = Modifier.animateItem(),
+                    enabled = active,
+                )
+            }
         }
     }
     if (reorder && active) {
@@ -264,6 +285,14 @@ internal fun LocalAlbumDetail(
         })
     }
 }
+
+private fun ExperienceLayout.customFavorites(favorites: Boolean): List<ExperienceComponent>? = if (favorites && ExperiencePage.FAVORITES in pages) surfaceSlots(ExperiencePage.FAVORITES, "local") else null
+
+private fun showsNativeFavoriteHeading(
+    favorites: Boolean,
+    showContent: Boolean,
+    custom: List<ExperienceComponent>?,
+): Boolean = favorites && showContent && custom == null
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -296,7 +325,8 @@ private fun LocalLibraryHome(
     onPlaylists: (() -> Unit)?,
 ) {
     val showMode = !favorites && layout.showsLocalControl("library_mode")
-    val showModeRow = showMode || (favorites && showContent)
+    val favoriteLayout = layout.customFavorites(favorites)
+    val showModeRow = showMode || showsNativeFavoriteHeading(favorites, showContent, favoriteLayout)
     val defaultMode = if (favorites) 1 else 0
     var savedMode by rememberSaveable { mutableIntStateOf(defaultMode) }
     val mode = if (showMode) savedMode else defaultMode
@@ -379,6 +409,8 @@ private fun LocalLibraryHome(
                 coverModifier = coverModifier,
                 toolbarScroll = toolbarScroll,
                 onSongMenuVisibilityChange = { songMenuOpen = it },
+                favoriteLayout = favoriteLayout,
+                searchLayout = layout.searchSlots(query.isNotBlank()),
             )
         }
     }
@@ -604,7 +636,10 @@ private fun LocalLibrarySecondaryToolbar(
     coverModifier: @Composable (Album) -> Modifier,
     toolbarScroll: LibraryScrollToolbarState,
     onSongMenuVisibilityChange: (Boolean) -> Unit,
+    favoriteLayout: List<ExperienceComponent>?,
+    searchLayout: List<ExperienceComponent>?,
 ) {
+    val hasRowSlots = LocalTrackSlots.current.isNotEmpty()
     val albumsTransition = remember { AmiMotion.page(false) }
     val songsTransition = remember { AmiMotion.page(true) }
     SideEffect {
@@ -619,7 +654,7 @@ private fun LocalLibrarySecondaryToolbar(
                 Box(sceneModifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }
 
-            (layout == 0 && results.albums.isEmpty()) || (layout == 1 && results.songs.isEmpty()) -> {
+            searchLayout == null && localModeEmpty(layout, results, favoriteLayout) -> {
                 Box(sceneModifier.fillMaxSize().padding(top = contentTop, bottom = bottomInset), contentAlignment = Alignment.Center) {
                     Text(if (favorites && query.isBlank()) "暂无本地喜欢" else "没有找到匹配的音乐", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -628,21 +663,24 @@ private fun LocalLibrarySecondaryToolbar(
             layout == 0 -> {
                 LibraryShelfGrid(
                     state = albumGrid,
-                    firstKey = results.albums.first().key,
+                    firstKey = results.albums.firstOrNull()?.key,
                     contentTop = contentTop,
                     bottomInset = bottomInset,
                     modifier = sceneModifier.testTag("local-album-grid"),
                 ) {
-                    items(results.albums, key = { it.key }) { album ->
-                        LibraryShelfCard(
-                            album.title,
-                            album.artist.ifBlank { "专辑" },
-                            album.cover,
-                            enabled = active,
-                            onClick = { onAlbum(album) },
-                            modifier = Modifier.testTag("local-album:${album.key}"),
-                            coverModifier = coverModifier(album),
-                        )
+                    searchResultSlots(searchLayout, results.albums.size) {
+                        if (results.albums.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text("没有找到匹配的音乐") }
+                        items(results.albums, key = { it.key }) { album ->
+                            LibraryShelfCard(
+                                album.title,
+                                album.artist.ifBlank { "专辑" },
+                                album.cover,
+                                enabled = active,
+                                onClick = { onAlbum(album) },
+                                modifier = Modifier.testTag("local-album:${album.key}"),
+                                coverModifier = coverModifier(album),
+                            )
+                        }
                     }
                 }
             }
@@ -653,20 +691,52 @@ private fun LocalLibrarySecondaryToolbar(
                     modifier = sceneModifier.fillMaxSize().testTag("library-song-list"),
                     contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = contentTop, bottom = bottomInset),
                 ) {
-                    itemsIndexed(results.songs, key = { _, song -> song.id }) { index, song ->
-                        SongRow(
-                            song,
-                            song.id == currentId,
-                            { if (active) onPlay(results.songs, index) },
-                            { if (active) onFavorite(song) },
-                            { if (active) onRemove(song) },
-                            modifier = Modifier.animateItem(placementSpec = spring(stiffness = 320f)),
-                            enabled = active,
-                            onMenuVisibilityChange = onSongMenuVisibilityChange,
-                        )
+                    searchResultSlots(searchLayout, results.songs.size) {
+                        localSongRows(results.songs, currentId, active, hasRowSlots, favoriteLayout.takeIf { query.isBlank() }, onPlay, onFavorite, onRemove, onSongMenuVisibilityChange)
                     }
                 }
             }
         }
+    }
+}
+
+private fun localModeEmpty(
+    mode: Int,
+    results: LibrarySearchResult,
+    favoriteLayout: List<ExperienceComponent>?,
+): Boolean = if (mode == 0) results.albums.isEmpty() else results.songs.isEmpty() && favoriteLayout == null
+
+private fun LazyListScope.localSongRows(
+    songs: List<Song>,
+    currentId: String?,
+    active: Boolean,
+    hasRowSlots: Boolean,
+    favoriteLayout: List<ExperienceComponent>?,
+    onPlay: (List<Song>, Int) -> Unit,
+    onFavorite: (Song) -> Unit,
+    onRemove: (Song) -> Unit,
+    onSongMenuVisibilityChange: (Boolean) -> Unit,
+) {
+    val tracks: LazyListScope.() -> Unit = {
+        if (songs.isEmpty()) item { Text(if (favoriteLayout == null) "没有找到匹配的音乐" else "暂无本地喜欢") }
+        if (hasRowSlots) {
+            itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
+                SongRow(
+                    song,
+                    song.id == currentId,
+                    { if (active) onPlay(songs, index) },
+                    { if (active) onFavorite(song) },
+                    { if (active) onRemove(song) },
+                    modifier = Modifier.animateItem(placementSpec = spring(stiffness = 320f)),
+                    enabled = active,
+                    onMenuVisibilityChange = onSongMenuVisibilityChange,
+                )
+            }
+        }
+    }
+    if (favoriteLayout == null) {
+        tracks()
+    } else {
+        favoriteSlots(favoriteLayout, "本地喜欢", { LocalFavoriteArtwork(songs) }, tracks)
     }
 }

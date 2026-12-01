@@ -34,14 +34,14 @@ internal val layoutExperienceTools =
     listOf(
         ExperienceChatTool(
             "get_capabilities",
-            "查应用已安装的组件、属性、数据来源、动作与当前可用性。在选用组件类型、数据或绑定前查询。",
-            objectSchema(),
+            "无参数查全部组件类型及适用页面。用 area 查该页面的完整属性、动作与可用性。若有 nextOffset，用同一 area 和该 offset 续读。",
+            objectSchema(mapOf("area" to editableAreas(), "offset" to type("integer").put("minimum", 0))),
         ),
         ExperienceChatTool(
             "inspect_page",
             "查看当前显示的 instances、有序的 editableInstances 和 shell、各来源的可见性 sources、当前选中实例、访问轮次和布局修订。" +
-                "可用 area 指定目录中的页面或编辑助手面板。measuredGroups 是本轮已经测量到的组。",
-            objectSchema(mapOf("area" to editableAreas())),
+                "用 area 指定目标页。布局较大时返回实例索引，可传相同 area 和 instanceId 获取完整属性、绑定和可见性。measuredGroups 是实际测量到的组。",
+            objectSchema(mapOf("area" to editableAreas(), "instanceId" to type("string"))),
         ),
         ExperienceChatTool(
             LOAD_SKILL,

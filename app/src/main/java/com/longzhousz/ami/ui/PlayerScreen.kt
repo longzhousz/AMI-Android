@@ -933,7 +933,8 @@ internal fun PlayerTimeline(
                     trackInsideCornerSize = 0.dp,
                 )
             },
-            modifier = modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("playback-seek"),
+            // Bound the full-height thumb so the weighted artwork stage keeps its share of the player.
+            modifier = modifier.fillMaxWidth().height(48.dp).testTag("playback-seek"),
         )
         Row(Modifier.fillMaxWidth()) {
             Text(durationLabel(displayed.toLong()), fontSize = 11.sp, color = Color.White.copy(alpha = .45f))

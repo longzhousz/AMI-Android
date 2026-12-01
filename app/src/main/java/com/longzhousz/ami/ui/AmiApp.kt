@@ -48,7 +48,11 @@ import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.experience.ExperiencePageDefaults
 import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
+import com.longzhousz.ami.core.experience.defaultSurfaceComponents
 import com.longzhousz.ami.core.experience.showsAlbumDetail
+import com.longzhousz.ami.core.experience.showsSlot
+import com.longzhousz.ami.core.experience.stockSurfaceComponents
+import com.longzhousz.ami.core.experience.surfaceSlots
 import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.core.showLocalFavorites
 import com.longzhousz.ami.playback.PlaybackState
@@ -85,10 +89,12 @@ fun AmiApp(
     val loading by model.repository.loading.collectAsStateWithLifecycle()
     val experience by model.experiences.state.collectAsStateWithLifecycle()
     val layout = if (experience.ready) experience.layout else loadingExperienceLayout
+    val trackSlots = remember(layout) { layout.surfaceSlots(ExperiencePage.TRACK_ROW) }
     val localVisible = layout.showsSource("local")
     val neteaseVisible = layout.showsSource("netease")
     var assistantRequested by rememberSaveable { mutableStateOf(false) }
-    val assistantOpen = assistantEnabled && assistantRequested
+    var layoutManagerOpen by rememberSaveable { mutableStateOf(false) }
+    val assistantOpen = assistantEnabled && assistantRequested && !layoutManagerOpen
     var settingsVisit by rememberSaveable(stateSaver = SettingsVisit.Saver) { mutableStateOf<SettingsVisit?>(null) }
     val settingsShortcut = settingsVisit?.section
     var settingsRecoveryOpen by rememberSaveable { mutableStateOf(false) }
@@ -98,7 +104,7 @@ fun AmiApp(
     val hasLocalMusic = library.songs.isNotEmpty()
     val sourceSwitchVisible = localVisible && neteaseVisible && layout.hasControl("source_switch")
     val localFavoritesSelected = localVisible && (!neteaseVisible || showLocalFavorites(model.cloud.direct, hasLocalMusic, loading, cloudConfigured, favoritesSource))
-    val immersiveFavorites = page == 1 && model.cloud.direct && neteaseVisible && !localFavoritesSelected && layout.hasControl("favorites_artwork")
+    val immersiveFavorites = page == 1 && model.cloud.direct && neteaseVisible && !localFavoritesSelected && layout.showsSlot(ExperiencePage.FAVORITES, "favorite_artwork", "netease")
     val darkTheme = resolveDarkTheme(theme)
     var playerOverStatusBar by remember { mutableStateOf(false) }
     var playerOverNavigationBar by remember { mutableStateOf(false) }
@@ -197,9 +203,18 @@ fun AmiApp(
         val localAlbumInline = (page == 0 && localSelected && customLibrary == null) || (page == 1 && localFavoritesSelected)
         val showingStockOnlineLibrary = page == 0 && neteaseVisible && !localSelected && customLibrary == null && cloudConfigured
         val onlineDetail = onlineAlbum?.album?.key ?: stockOnlineDetail?.takeIf { albumDetailAvailable && showingStockOnlineLibrary }
-        val experiencePage = assistantPage(fullPlayer && current != null, selectedAlbum != null || (page == 0 && onlineDetail != null), page)
+        val searchVisit = remember { SearchResultVisit() }
+        val experiencePage =
+            when {
+                queue -> ExperiencePage.QUEUE
+                else -> assistantPage(fullPlayer && current != null, selectedAlbum != null || (page == 0 && onlineDetail != null), page, searchVisit.activeRoute != null)
+            }
         val experienceRoute =
             when (experiencePage) {
+                ExperiencePage.SEARCH -> {
+                    searchVisit.activeRoute.orEmpty()
+                }
+
                 ExperiencePage.ALBUM -> {
                     selectedAlbum?.key?.let { "local:$it" } ?: "netease:$onlineDetail"
                 }
@@ -219,7 +234,7 @@ fun AmiApp(
                 }
             }
         val pageDefaults = ExperiencePageDefaults(localSelected && stockLocalAlbums && !loading, lyricsPage.value, if (localFavoritesSelected) "local" else "netease")
-        val stockComponents = defaultExperienceComponents(experiencePage, selectedAlbum != null, localSelected && stockLocalAlbums && !loading, lyricsPage.value)
+        val stockComponents = pageDefaults.stock(experiencePage, layout)
         SideEffect {
             model.experienceRuntime.show(
                 experiencePage,
@@ -449,14 +464,16 @@ fun AmiApp(
                 { id: String, lines: Int, gap: Int -> model.experienceRuntime.reportGroupLayout(ExperiencePage.LIBRARY, renderedRevision, id, lines, gap, experienceRoute) }
             }
         val playerGroupReport =
-            remember(renderedRevision, pageDefaults) {
-                { id: String, lines: Int, gap: Int -> model.experienceRuntime.reportGroupLayout(ExperiencePage.PLAYER, renderedRevision, id, lines, gap, ExperiencePage.PLAYER.id) }
+            remember(experienceRoute, renderedRevision, pageDefaults) {
+                { id: String, lines: Int, gap: Int -> model.experienceRuntime.reportGroupLayout(ExperiencePage.PLAYER, renderedRevision, id, lines, gap, experienceRoute) }
             }
         CompositionLocalProvider(
             LocalGlassBackdrop provides contentBackdrop,
             LocalAssistantClearance provides clearance,
             LocalAssistantReturnFocus provides assistantFocus,
             LocalExperienceGroupReport provides libraryGroupReport,
+            LocalTrackSlots provides trackSlots,
+            LocalSearchResultVisit provides searchVisit,
         ) {
             Box(Modifier.fillMaxSize()) {
                 GlassBackdropHost(contentBackdrop.capture(Modifier.fillMaxSize()), background = {
@@ -507,7 +524,7 @@ fun AmiApp(
                                             album != null -> {
                                                 val active = destination == activeDestination
                                                 GlassBackdropHost(Modifier.fillMaxSize(), background = {
-                                                    if (layout.hasControl("album_cover")) PlayerBackdrop(album.cover) else GlassCanvas()
+                                                    if (layout.showsSlot(ExperiencePage.ALBUM, "collection_artwork")) PlayerBackdrop(album.cover) else GlassCanvas()
                                                 }) {
                                                     LocalAlbumDetail(
                                                         album,
@@ -538,6 +555,7 @@ fun AmiApp(
                                                                 onNotifications,
                                                                 onBridgeFolder,
                                                                 onLyricsFolder,
+                                                                onManageExperience = { layoutManagerOpen = true },
                                                                 onListening = { page = 6 },
                                                                 onInstallUpdate = onInstallUpdate,
                                                                 settingsVisible = page == 2 && !fullPlayer && !queue && selectedAlbum == null && remove == null && !assistantOpen,
@@ -560,6 +578,7 @@ fun AmiApp(
                                                         {
                                                             model.library.setListeningScale(it)
                                                         },
+                                                        settingsLayout,
                                                     )
                                                 }
                                             }
@@ -836,6 +855,7 @@ fun AmiApp(
                                 if (song.isCloudSong()) song.copy(favorite = song.neteaseId in onlineLikes.ids) else song
                             }
                         },
+                        layout = layout,
                         visible = { id -> if (id.startsWith("netease:")) neteaseVisible else localVisible },
                         onDismiss = { queueRequested = false },
                         onPlay = { index -> model.act("player.jump") { model.player.jump(index) } },
@@ -857,6 +877,16 @@ fun AmiApp(
                             }) { Text("移除") }
                         },
                         dismissButton = { TextButton({ removeRequest = null }) { Text("取消") } },
+                    )
+                }
+                if (layoutManagerOpen) {
+                    ExperienceAssistantPanel(
+                        model,
+                        assistantReading,
+                        onlineLikes.session,
+                        onOpenSettings = { layoutManagerOpen = false },
+                        onDismiss = { layoutManagerOpen = false },
+                        manageOnly = true,
                     )
                 }
                 if (assistant != null && !queue && remove == null) {
@@ -913,52 +943,17 @@ private fun assistantPage(
     player: Boolean,
     album: Boolean,
     tab: Int,
+    searching: Boolean,
 ): ExperiencePage =
     when {
         player -> ExperiencePage.PLAYER
         album -> ExperiencePage.ALBUM
+        searching && tab in 0..1 -> ExperiencePage.SEARCH
         tab == 0 -> ExperiencePage.LIBRARY
         tab == 1 -> ExperiencePage.FAVORITES
+        tab == 6 -> ExperiencePage.LISTENING
         tab >= 2 -> ExperiencePage.SETTINGS
         else -> ExperiencePage.OTHER
-    }
-
-private fun defaultExperienceComponents(
-    page: ExperiencePage,
-    localAlbum: Boolean,
-    localShelf: Boolean,
-    lyricsVisible: Boolean,
-): List<ExperienceComponent> =
-    when (page) {
-        ExperiencePage.LIBRARY -> {
-            listOf(
-                if (localShelf) {
-                    ExperienceComponent("albums", "album_shelf", mapOf("source" to "local", "cover" to "compact"))
-                } else {
-                    ExperienceComponent("library", "native_library")
-                },
-            )
-        }
-
-        ExperiencePage.FAVORITES -> {
-            listOf(ExperienceComponent("favorites", "native_favorites"))
-        }
-
-        ExperiencePage.ALBUM -> {
-            listOf(ExperienceComponent("album", "native_album", mapOf("source" to if (localAlbum) "local" else "netease")))
-        }
-
-        ExperiencePage.PLAYER -> {
-            defaultPlayerExperienceComponents(lyricsVisible)
-        }
-
-        ExperiencePage.SETTINGS -> {
-            listOf(ExperienceComponent("settings", "native_settings"))
-        }
-
-        else -> {
-            emptyList()
-        }
     }
 
 @Composable private fun MiniPlayer(
@@ -997,10 +992,12 @@ private fun defaultExperienceComponents(
                     }
                 }
                 if (playback.buffering) CircularProgressIndicator(Modifier.size(24.dp).padding(4.dp), strokeWidth = 2.dp)
-                if (layout.hasControl("mini_play")) {
-                    ActionIcon(if (playback.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playback.playing) "暂停" else "播放", onToggle, glass = false)
+                layout.shell.forEach { component ->
+                    when (component.type) {
+                        "mini_play" -> ActionIcon(if (playback.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playback.playing) "暂停" else "播放", onToggle, glass = false)
+                        "mini_next" -> ActionIcon(Icons.Rounded.SkipNext, "下一首", onNext, glass = false)
+                    }
                 }
-                if (layout.hasControl("mini_next")) ActionIcon(Icons.Rounded.SkipNext, "下一首", onNext, glass = false)
             }
             if (showProgress) {
                 LinearProgressIndicator(progress = { if (duration > 0) (clock.value.toFloat() / duration).coerceIn(0f, 1f) else 0f }, modifier = Modifier.fillMaxWidth().height(2.dp), color = MaterialTheme.colorScheme.primary, trackColor = Color.Transparent, drawStopIndicator = {})

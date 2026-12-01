@@ -41,10 +41,7 @@ internal fun ExperienceCatalog.editLayout(
     val editor = ExperiencePageEditor(this, page, current, occupied, layout)
     for (index in 0 until operations.length()) {
         val operation = operations.optJSONObject(index) ?: return ExperienceEdit.Rejected("invalid_operation", index)
-        val error = editor.apply(operation) ?: (operation.optJSONObject("properties")?.opt("source") as? String)?.let(sourceError)
-        error?.let {
-            return ExperienceEdit.Rejected(it, index, (operation.opt("id") as? String)?.takeIf(ExperienceLimits::acceptsId))
-        }
+        editor.rejection(operation, index, sourceError)?.let { return it }
     }
     val pages = if (editor.components == current) layout.pages else layout.pages + (page to editor.components.toList())
     return ExperienceEdit.Applied(layout.copy(pages = pages, hiddenSources = editor.hiddenSources))
@@ -91,7 +88,18 @@ private class ExperiencePageEditor(
     var hiddenSources = layout.hiddenSources
         private set
 
-    fun apply(operation: JSONObject): String? {
+    fun rejection(
+        operation: JSONObject,
+        index: Int,
+        sourceError: (String) -> String?,
+    ): ExperienceEdit.Rejected? {
+        val source = operation.optJSONObject("properties")?.opt("source") as? String
+        val error = apply(operation) ?: source?.let(sourceError) ?: return null
+        val id = (operation.opt("id") as? String)?.takeIf(ExperienceLimits::acceptsId)
+        return ExperienceEdit.Rejected(error, index, id)
+    }
+
+    private fun apply(operation: JSONObject): String? {
         val verb = operation.opt("op") as? String ?: return "invalid_operation"
         return if (page == ExperiencePage.SHELL) {
             when (verb) {

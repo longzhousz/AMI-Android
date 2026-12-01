@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.durationLabel
 import com.longzhousz.ami.core.experience.ExperienceLayout
+import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.surfaceSlots
 
 @Composable
 internal fun LibraryCollectionDetail(
@@ -40,19 +42,66 @@ internal fun LibraryCollectionDetail(
 ) {
     val showMetadata = layout.hasControl("album_metadata")
     val showCover = layout.hasControl("album_cover")
+    val custom = ExperiencePage.ALBUM in layout.pages
+    val slots = layout.surfaceSlots(ExperiencePage.ALBUM)
     Column(modifier.fillMaxSize()) {
-        LibraryCollectionToolbar(title, onBack, active, padStatusBar, layout, actions)
+        LibraryCollectionToolbar(title, onBack, active, padStatusBar, layout, actions, showMetadata && !custom)
         LazyColumn(
             state = listState,
             modifier = trackListModifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = bottomInset),
         ) {
-            if (showCover || showMetadata) {
-                item(key = "collection-header") {
-                    LibraryCollectionArtwork(title, cover, artist, trackCount, duration, coverModifier, showCover, showMetadata)
+            if (custom) {
+                slots.forEach { slot ->
+                    if (slot.type == "collection_songs") {
+                        tracks()
+                    } else {
+                        item(key = "collection-slot:${slot.id}") {
+                            when (slot.type) {
+                                "collection_artwork" -> {
+                                    LibraryCollectionArtwork(
+                                        title,
+                                        cover,
+                                        artist,
+                                        trackCount,
+                                        duration,
+                                        coverModifier,
+                                        showCover = true,
+                                        showMetadata = false,
+                                        size = slot.properties["size"],
+                                    )
+                                }
+
+                                "collection_heading" -> {
+                                    ExpandableHeading(
+                                        title,
+                                        "标题",
+                                        MaterialTheme.typography.titleLarge,
+                                        Modifier.fillMaxWidth().testTag("collection-heading"),
+                                        titleModifier = Modifier.testTag("collection-title"),
+                                        enabled = active,
+                                    )
+                                }
+
+                                "collection_summary" -> {
+                                    LibraryCollectionArtwork(title, cover, artist, trackCount, duration, Modifier, showCover = false, showMetadata = true)
+                                }
+
+                                else -> {
+                                    Text(stringResource(R.string.experience_library_component_unavailable))
+                                }
+                            }
+                        }
+                    }
                 }
+            } else {
+                if (showCover || showMetadata) {
+                    item(key = "collection-header") {
+                        LibraryCollectionArtwork(title, cover, artist, trackCount, duration, coverModifier, showCover, showMetadata)
+                    }
+                }
+                if (layout.hasControl("album_content")) tracks()
             }
-            if (layout.hasControl("album_content")) tracks()
         }
     }
 }
@@ -65,9 +114,9 @@ private fun LibraryCollectionToolbar(
     padStatusBar: Boolean,
     layout: ExperienceLayout,
     actions: (@Composable RowScope.() -> Unit)?,
+    showMetadata: Boolean,
 ) {
     val showBack = layout.hasControl("album_back")
-    val showMetadata = layout.hasControl("album_metadata")
     if (!showBack && !showMetadata && actions == null) {
         if (padStatusBar) {
             Spacer(
@@ -108,6 +157,7 @@ private fun LibraryCollectionArtwork(
     coverModifier: Modifier,
     showCover: Boolean,
     showMetadata: Boolean,
+    size: String? = null,
 ) {
     val hasCaption = showMetadata && (artist.isNotBlank() || trackCount != null)
     if (!showCover && !hasCaption) return
@@ -117,8 +167,13 @@ private fun LibraryCollectionArtwork(
                 cover,
                 title,
                 Modifier
-                    .fillMaxWidth(.68f)
-                    .widthIn(max = 280.dp)
+                    .fillMaxWidth(
+                        when (size) {
+                            "small" -> .4f
+                            "large" -> .94f
+                            else -> .68f
+                        },
+                    ).widthIn(max = 280.dp)
                     .aspectRatio(1f)
                     .then(coverModifier)
                     .testTag("collection-cover"),

@@ -12,9 +12,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -31,6 +34,8 @@ import com.longzhousz.ami.core.CloudPlaylist
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.data.CloudMusic
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun ExperienceLibraryScreen(
@@ -156,6 +161,11 @@ internal fun ExperienceLibraryContent(
         remember(currentOnline?.library?.collections, session) {
             currentOnline?.session?.let { currentOnline.experienceNeteaseAlbums(it).toList() }.orEmpty()
         }
+    val hasFilter = visibleComponents.any { it.type == "shelf_filter" }
+    var filter by rememberSaveable(hasFilter, session) { mutableStateOf("") }
+    val term = filter.trim().takeIf { hasFilter }.orEmpty()
+    val shelves = filteredShelves(term, localAlbums, onlineAlbums, session)
+    val children = remember(visibleComponents) { visibleComponents.groupBy(ExperienceComponent::parentId) }
     val largeCover = (LocalConfiguration.current.screenHeightDp * .65f).dp.coerceIn(144.dp, 320.dp)
     val grid = rememberLazyGridState()
     LibraryNavigationRefresh(refreshRequest, grid, active = active, onRefresh = onRefresh)
@@ -182,40 +192,78 @@ internal fun ExperienceLibraryContent(
                     }
                 }
             }
-            visibleComponents.forEach { component ->
+            children[null].orEmpty().forEach { component ->
                 val instance = "experience-component:${component.id}"
                 val coverWidth = if (component.properties["cover"] == "large") largeCover else Dp.Unspecified
                 val onSelect = onSelectComponent?.takeIf { active }?.let { select -> { select(component) } }
                 when (component.shelfSource) {
                     "local" -> {
                         experienceShelfHeading(instance, R.string.experience_library_local_albums, onSelect)
-                        localExperienceShelf(instance, localAlbums, coverWidth, localLoading, active, onLocalAlbum, importMusic)
+                        if (!emptyFilter(instance, term, shelves.first, localAlbums)) {
+                            localExperienceShelf(instance, shelves.first, coverWidth, localLoading, active, onLocalAlbum, importMusic)
+                        }
                     }
 
                     "netease" -> {
                         experienceShelfHeading(instance, R.string.experience_library_netease_albums, onSelect)
-                        neteaseExperienceShelf(
-                            instance,
-                            onlineAlbums,
-                            coverWidth,
-                            neteaseSupported,
-                            configured,
-                            currentOnline,
-                            active,
-                            onNeteaseAlbum,
-                            login,
-                            onRetryAlbums,
-                        )
+                        if (!emptyFilter(instance, term, shelves.second, onlineAlbums)) {
+                            neteaseExperienceShelf(
+                                instance,
+                                shelves.second,
+                                coverWidth,
+                                neteaseSupported,
+                                configured,
+                                currentOnline,
+                                active,
+                                onNeteaseAlbum,
+                                login,
+                                onRetryAlbums,
+                            )
+                        }
                     }
 
                     else -> {
-                        experienceLibraryItem(instance, component, active, onAction, onSelect)
+                        item(key = instance, span = { GridItemSpan(maxLineSpan) }) {
+                            LibraryComponent(component, children, active, onAction, onSelectComponent, filter) { filter = it.take(120) }
+                        }
                     }
                 }
             }
         }
     }
 }
+
+private fun LazyGridScope.emptyFilter(
+    instance: String,
+    term: String,
+    matches: List<*>,
+    albums: List<*>,
+): Boolean {
+    if (term.isEmpty() || matches.isNotEmpty() || albums.isEmpty()) return false
+    item(key = "$instance:filter", span = { GridItemSpan(maxLineSpan) }) { Text("没有匹配的专辑") }
+    return true
+}
+
+@Composable
+private fun filteredShelves(
+    term: String,
+    localAlbums: List<Album>,
+    onlineAlbums: List<CloudPlaylist>,
+    session: Long?,
+): Pair<List<Album>, List<CloudPlaylist>> =
+    if (term.isEmpty()) {
+        localAlbums to onlineAlbums
+    } else {
+        key(term, localAlbums, onlineAlbums, session) {
+            produceState(emptyList<Album>() to emptyList<CloudPlaylist>()) {
+                value =
+                    withContext(Dispatchers.Default) {
+                        localAlbums.filter { it.title.contains(term, true) || it.artist.contains(term, true) } to
+                            onlineAlbums.filter { it.title.contains(term, true) || it.artist.contains(term, true) }
+                    }
+            }.value
+        }
+    }
 
 @Composable
 private fun rememberVisibleLibraryComponents(
@@ -331,23 +379,45 @@ private fun <T> LazyGridScope.experienceAlbumCards(
     )
 }
 
-private fun LazyGridScope.experienceLibraryItem(
-    instance: String,
+@Composable
+private fun LibraryComponent(
     component: ExperienceComponent,
+    children: Map<String?, List<ExperienceComponent>>,
     active: Boolean,
     onAction: (ExperienceComponent) -> Unit,
-    onSelect: (() -> Unit)?,
+    onSelect: ((ExperienceComponent) -> Unit)?,
+    filter: String,
+    onFilter: (String) -> Unit,
 ) {
-    item(key = instance, span = { GridItemSpan(maxLineSpan) }) {
-        val target = Modifier.testTag(instance)
-        if (component.type == "action_button") {
-            ExperienceActionButton(
-                component,
-                { onAction(component) },
-                target.fillMaxWidth().selectExperienceComponent(R.string.experience_library_select_component, onSelect, instance, hasControlFocus = true),
-                enabled = active,
-            )
-        } else {
+    val instance = "experience-component:${component.id}"
+    val target = Modifier.testTag(instance)
+    val width = if (component.parentId == null) target.fillMaxWidth() else target
+    when (component.type) {
+        "row", "column" -> {
+            ExperienceGroup(component, width) {
+                children[component.id].orEmpty().forEach { child ->
+                    key(child.id) { LibraryComponent(child, children, active, onAction, onSelect, filter, onFilter) }
+                }
+            }
+        }
+
+        "shelf_filter" -> {
+            val focus = LocalFocusManager.current
+            LibrarySearchField(filter, onFilter, remember { FocusRequester() }, "筛选本页专辑", instance) { focus.clearFocus() }
+        }
+
+        "action_button" -> {
+            val selectable =
+                width.selectExperienceComponent(
+                    R.string.experience_library_select_component,
+                    onSelect?.takeIf { active }?.let { { it(component) } },
+                    focusKey = instance,
+                    hasControlFocus = true,
+                )
+            ExperienceActionButton(component, { onAction(component) }, selectable, enabled = active)
+        }
+
+        else -> {
             Text(
                 stringResource(if (component.type == "album_shelf") R.string.experience_library_source_unavailable else R.string.experience_library_component_unavailable),
                 target,
