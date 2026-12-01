@@ -130,6 +130,7 @@ LibraryScanner
 | 改 CUE 行为 | `LibraryScanner.scan()` 的 CUE 分支、`core/Cue.kt`、`ScanRecord.reusable()` |
 | 改歌词关联/优先级 | `LyricImporter.kt`、`LibraryDatabase.readSongs()/songLyrics()` |
 | 改本地收藏 | `LibraryRepository.favorite()/setFavorite()`、`LibraryDatabase.favorite()`、`LibrarySnapshot.withFavorite()` |
+| 改本地播放授权复核 | `LocalPlaylistStore.submitPlayback()`、`LocalMusicOperations.submitPlay()`、`LocalMediaAccess.submissionGrantCheck()` |
 | 改听歌统计 key | `core/ListeningStats.kt:listeningTrack()`、`PlaybackService` 的统计 extras、`LibraryDatabase.playbackSongs()` |
 | 改播放队列恢复/检查点 | `PlaybackStore`、`PlaybackSnapshot.restore()`、`PlaybackService` 恢复段 |
 | 改在线歌单读取 | `NeteaseAccount.request()` 的 `playlists/albums/tracks/search`、`CloudMusic.library()/tracks()` |
@@ -247,7 +248,7 @@ LibraryScanner
 | R2 | 中 | 删除、改名、移动源文件或撤销授权后不清理旧行；删除后旧行不可播，改名/移动取决于 provider 是否保持 documentId；NCM 旧行仍指向解码副本。 | `LibraryScanner.scan()` 只遍历当前文件；`forgetRoot()` 只删偏好 | 部分：`IncrementalScanTest` 覆盖“手动删行后重扫复活” |
 | R3 | 中 | 在线队列不按账号隔离：`playback_queue` 含 `netease:` ID 且无账号字段，`netease-queue.json` 只按 FM token 校验 `radioAccount`；`disconnect()` 不清 `catalog`/`queueTracks`，同一进程退出后仍可从内存恢复旧队列。 | `CloudMusic.kt` 的 `queueFile`、`writeQueue`、`restore`、`disconnect`；`PlaybackStore`/`LibraryDatabase.savePlayback()` | 未覆盖 |
 | R4 | 中 | 冷启动恢复本地队列时 `playbackSongs` 不取 `netease_id` 和 `album_artist`，同一首本地 NCM 的统计可能从 `netease:<id>` 退化为 `local:<digest>`；`album_artist` 与 `artist` 不同时，恢复后的专辑聚合 key 也会变化。`primaryArtistId`/`albumId` 不是 `songs` 表字段，不应作为本次修复目标。 | `LibraryDatabase.kt:playbackSongs()`、`ListeningStats.kt:listeningTrack()`、`PlaybackService` 统计 extras | `ListeningStatsTest.cacheAndImportedNcmShareAnIdentityButDifferentRecordingsDoNot` 覆盖正常路径，未覆盖恢复路径 |
-| R5 | 中 | `importLock` 只覆盖扫描和备份；`favorite`、`reorder`、`remove`、`attach` 手动歌词都不持锁。扫描持有开工时的 `present/records` 快照，CUE 接管或并发手动写可能产生短暂竞态。 | `LibraryStateHolder.kt`、`LibraryRepository.kt`、`LibraryScanner.kt` | 未覆盖 |
+| R5 | 中 | `importLock` 覆盖扫描和备份。收藏写入与曲库快照重载共用 Repository 监视器。扫描持有开工时的 `present/records` 快照，仍可能与排序、删除或手动歌词关联交错。 | `LibraryStateHolder.kt`、`LibraryRepository.kt`、`LibraryScanner.kt` | `FavoriteUpdateTest` 覆盖收藏与重载交错 |
 | R6 | 中 | 单个 CUE 虚拟曲目无法单独删除：该 ID 不在 `present` 会让整张 CUE 记录不可复用，重扫重建全部虚拟曲目并再次删除来源整轨行。 | `ScanRecord.reusable()`、`LibraryScanner.kt` CUE 分支 | 未覆盖；`MusicCoreTest` 只覆盖 CUE 解析 |
 | R7 | 低 | 停止扫描文件夹只删偏好，不调用 `releasePersistableUriPermission`；应用仍保留系统级持久读授权。 | `MainActivity.kt`、`LibraryRepository.forgetRoot()` | 未覆盖 |
 | R8 | 低 | 重扫时同名 LRC 暂时读取失败，已有自动侧载歌词可能被清空，直到下一次成功扫描恢复；手动歌词不受影响。 | `LibraryScanner.readSong()` 的 `sidecar` 异常分支、`upsert()` | 未覆盖 |
@@ -277,7 +278,8 @@ LibraryScanner
 | `ScannerIntegrationTest.kt` | 重叠根目录去重、CUE 虚拟曲目、封面、同名 LRC 关联、重扫保留收藏。 |
 | `NeteaseImportTest.kt` | NCM 内嵌网易云 ID 匹配数字文件名歌词；手动歌词覆盖重扫；停止歌词根后缓存仍可用；旧数据库升级保留收藏/曲序/歌词。 |
 | `LibraryIntegrationTest.kt` | `upsert` 重扫保留收藏/曲序/导入时间；缓存清理保留 NCM 解码文件、不碰源文件。 |
-| `FavoriteUpdateTest.kt` | 本地收藏在 1000 首曲库中的增量更新和旧对象点击。 |
+| `FavoriteUpdateTest.kt` | 收藏设值、切换和重载交错后，SQLite、歌曲、专辑和收藏筛选一致。覆盖 1,000 首曲库的增量更新和旧对象点击。 |
+| `LocalPlaybackPermissionTest.kt` | 本地歌单和 Agent 提交前的 SAF 撤权、重新授权、曲目身份和授权查询次数。 |
 | `NeteaseLikesTest.kt` | 红心乐观更新、去重、失败回滚、旧读取不覆盖新点击。 |
 | `OnlineLibraryTest.kt` | 用第一方 HTTP 夹具验证歌单/红心/队列/缓存；不接真实账号。 |
 | `PersonalDataBackupTest.kt` | 备份排除凭据/媒体路径/平台授权；收藏与手动歌词等扫描后应用；合并取消整表回滚。 |
