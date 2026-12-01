@@ -405,8 +405,9 @@ fun AmiApp(
             focus.clearFocus()
         }
 
-        fun returnFromSettings() {
-            val visit = settingsVisit ?: return
+        // A restored account page can outlive the first (empty) library and player snapshots.
+        val returnFromSettings: () -> Unit = returnToSource@{
+            val visit = settingsVisit ?: return@returnToSource
             settingsVisit = null
             settingsRecoveryOpen = false
             val destination = visit.returnPage(layout, configuredTabs)
@@ -437,7 +438,7 @@ fun AmiApp(
                 if (next != page) navigate(next)
             }
         }
-        BackHandler(settingsVisit != null && page == 2 && !fullPlayer && !queue, onBack = ::returnFromSettings)
+        BackHandler(settingsVisit != null && page == 2 && !fullPlayer && !queue, onBack = returnFromSettings)
         AssistantSystemNavigation(
             model,
             assistantOpen,
@@ -567,7 +568,7 @@ fun AmiApp(
                                                                 layout = settingsLayout,
                                                                 initialSection = settingsShortcut ?: SettingsSection.HOME,
                                                                 initialSectionRevision = settingsVisit?.revision ?: 0,
-                                                                onExitAccountsShortcut = if (settingsShortcut == SettingsSection.ACCOUNTS) ::returnFromSettings else null,
+                                                                onExitAccountsShortcut = if (settingsShortcut == SettingsSection.ACCOUNTS) returnFromSettings else null,
                                                             )
                                                         }
                                                     }
