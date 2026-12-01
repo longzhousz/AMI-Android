@@ -66,6 +66,8 @@ A01/A02 使用 [`AssistantHarnessFixture`](../../app/src/assistantHarness/kotlin
 
 同一 APK 的 A/A 先记录五次仪器进程，每次同一场景 21 次。每组首条为该进程第一次回放，剩余 20 条为热路径。保持专用设备、系统镜像、刷新率、分辨率、GPU、虚拟温度与供电条件、ART 编译模式、应用初始数据、R8 选项和工具链一致。每组之间等待同样长的时间，保存宿主负载条件。冷进程启动和联网运行各用自己的组。
 
+在并行宿主负载导致超时或单组成本过高时，可用较短的等长组重新采样。记录采用的组内次数和无效尝试，单独汇总长组与短组。最近秩 P95 在 5 个样本的组内取最大值。
+
 ```sh
 adb -s "$AMI_HARNESS_EMULATOR" shell cmd package compile -m speed -f com.longzhousz.ami.assistanttest
 for group in 1 2 3 4 5; do

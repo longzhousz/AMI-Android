@@ -27,11 +27,12 @@ def read_group(path):
     report = json.loads(Path(path).read_text(encoding="utf-8"))
     if (report.get("schema"), report.get("runtime"), report.get("mode")) != (1, "kotlin", "offline"):
         raise ValueError("Expected a Kotlin offline harness report.")
-    counts = (report["total"], report["passed"], report["failed"], report["skipped"], report["timedOut"], report["duplicateExecutions"])
-    if counts != (21, 21, 0, 0, 0, 0):
-        raise ValueError("Expected 21 passes with zero failures, skips, timeouts or duplicate executions.")
     rows = report["cases"]
-    if len(rows) != 21 or any(
+    if not 2 <= len(rows) <= 21 or report["total"] != len(rows) or report["passed"] != len(rows):
+        raise ValueError("Expected one first repetition and 1–20 passing warm repetitions.")
+    if any(report[key] != 0 for key in ("failed", "skipped", "timedOut", "duplicateExecutions")):
+        raise ValueError("A group contains failures, skips, timeouts or duplicate executions.")
+    if any(
         row["case"] != "search_then_select"
         or row["status"] != "passed"
         or row["mediaStarted"] is not True
@@ -59,9 +60,12 @@ def main(paths):
     groups = []
     for index, path in enumerate(paths, start=1):
         try:
-            groups.append(read_group(path))
+            group = read_group(path)
         except (OSError, KeyError, AttributeError, TypeError, ValueError):
             sys.exit(f"Group {index} is invalid. Inspect its fixed report before comparing timings.")
+        if groups and len(group) != len(groups[0]):
+            sys.exit(f"Group {index} has a different repetition count.")
+        groups.append(group)
     first = [group[0] for group in groups]
     warm = [row for group in groups for row in group[1:]]
     print(json.dumps({
