@@ -27,4 +27,16 @@ AMI 当前尚未取得腾讯的应用级授权。QQ 浏览器的公开说明确�
 
 ### 恢复实现所需信息
 
-取得官方文档和测试应用后，按已开通的范围登记能力。首先验证真实搜索、录音版本标识和查询授权。获准点播后，依据官方播放接口验证选中版本起播及撤权后旧引用失效。当前的 QQ 来源仍是隔离的搜索夹具，真实服务验收待完成。
+获准原生点播后，依据官方播放接口验证选中版本起播及撤权后旧引用失效。
+
+## 2026-12-01 网页与个人 Skills 接入核对
+
+- 实测未登录的官方网页。搜索「周杰伦 晴天」出现登录弹窗。歌曲详情页可查看曲目信息，点「播放」后跳到 QQ 音乐播放器并要求登录。[官方搜索页](https://y.qq.com/n/ryqq_v2/search?w=%E5%91%A8%E6%9D%B0%E4%BC%A6%20%E6%99%B4%E5%A4%A9) · [《晴天》歌曲页](https://y.qq.com/n/ryqq_v2/songDetail/0039MnYb0qxYhV)
+- QQ 音乐官网支持个人登录获取 Skills API Key。公开契约允许个人音乐查询，歌名和歌手用于展示，`songMid` 区分版本，`songH5Url` 指向官方详情页。实测官方短链接重定向至同一首歌曲。网关在无 Key 或无效测试 Key 时返回 HTTP 200 和 `ret=11534343`，实现将其作为凭据拒绝并使旧批次失效。[Skills 官网](https://y.qq.com/n/ryqq_v2/qqmusic_skills) · [查歌接口](https://github.com/tencentmusic/qqmusic-skills/blob/main/qqmusic/discover.md) · [Skills 仓库许可](https://github.com/tencentmusic/qqmusic-skills/blob/main/LICENSE)
+- QPlay IPC Android 的接入指南要求提交应用信息并取得审批后的 AppID。AMI Test 选用个人 Skills 查询和官方歌曲页，AMI 内原生播放待接入相应授权接口。[IPC Android 接入指南](https://y.qq.com/music_developer/#/docs/qplayaidl%23/guide)
+
+### 0.5.9-test 验收
+
+- 仓库 Wrapper 执行 `spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`、`assembleDebugAndroidTest` 和 `assembleAssistantTest`，均通过。JVM 235 项。API 36 专用模拟器 14 项仪器测试通过。
+- 新用例覆盖官方请求格式、同名不同 ID、响应大小、拒绝重定向、授权错误、凭据轮换、回包隔离、批次选中项与 Compose 点按。验证搜索结果对应到正确的歌曲页，作用在已展示批次。模型数据省略 Key、歌曲 ID 和页面 URL。
+- 优化测试包 `artifacts/AMI-Android-0.5.9-test-67.apk` 共 6,366,186 字节，SHA-256 为 `cb57119e2728273e7e3ba5792d1ab8dc7307e9cff9b97655c20e0b549009180b`。DEX 包含官方搜索端点，合成 QQ 夹具只在专用夹具变体。模拟器从同包名、同签名的 0.5.8-test 覆盖安装，保留首次安装时间。已打开 QQ 音乐 Skills 设置，确认官网入口、初始未保存状态和密码输入控件。有效个人 Key 下的真实搜索待验收。

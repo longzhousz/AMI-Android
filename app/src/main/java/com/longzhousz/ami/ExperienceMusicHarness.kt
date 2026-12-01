@@ -18,6 +18,7 @@ import com.longzhousz.ami.core.harness.PlaylistSession
 import com.longzhousz.ami.core.harness.WeeklyPlaylistWorkflow
 import com.longzhousz.ami.data.ExperienceChatCode
 import com.longzhousz.ami.data.NETEASE_HARNESS_SOURCE
+import com.longzhousz.ami.data.QqMusicSongPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -33,6 +34,7 @@ internal data class ExperienceTrackRow(
     val artist: String,
     val album: String,
     val available: Boolean,
+    val canOpenInProvider: Boolean = false,
 )
 
 internal data class ExperienceTrackResults(
@@ -53,6 +55,7 @@ internal data class ExperienceTrackResults(
                             .put("artist", row.artist)
                             .put("album", row.album)
                             .put("available", row.available)
+                            .apply { if (row.canOpenInProvider) put("canOpenInProvider", true) }
                     },
                 ),
             ).apply { sourceLabel?.let { put("sourceLabel", it) } }
@@ -78,6 +81,18 @@ internal class ExperienceMusicHarness(
         val context = caller(session)
         val batch = references.current(context) ?: return null
         return batch.takeIf { kernel.canReferenceMusic(context, it.items) }?.results(catalog)
+    }
+
+    @Synchronized fun resultPage(
+        session: Long,
+        batchId: String,
+        number: Int,
+    ): QqMusicSongPage? {
+        val context = caller(session)
+        val selection = (references.resolve(context, batchId, number) as? HarnessResult.Complete)?.value ?: return null
+        val tracks = selection.batch.items
+        if (!kernel.canReferenceMusic(context, tracks)) return null
+        return tracks[selection.index].native as? QqMusicSongPage
     }
 
     suspend fun search(
@@ -430,7 +445,15 @@ internal class ExperienceMusicHarness(
         val canPlay = catalog.any { it.providerId == source && it.key == MusicOperations.PreparePlay }
         return ExperienceTrackResults(
             id,
-            items.map { ExperienceTrackRow(it.title.presentationText(), it.artist.presentationText(), it.album.presentationText(), canPlay && it.available) },
+            items.map {
+                ExperienceTrackRow(
+                    it.title.presentationText(),
+                    it.artist.presentationText(),
+                    it.album.presentationText(),
+                    available = canPlay && it.available,
+                    canOpenInProvider = it.native is QqMusicSongPage,
+                )
+            },
             label,
         )
     }

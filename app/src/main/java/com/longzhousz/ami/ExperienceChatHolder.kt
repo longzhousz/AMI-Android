@@ -694,6 +694,7 @@ internal class ExperienceChatHolder(
             Track numbers belong to the exact batch in the native response. Confirmations shown by AMI require a user tap. Never claim that a pending operation was applied.
             For music search and candidate playback, use the available online_search and online_play tools. Search and preview leave the playlist and player untouched.
             The musicSources data lists available sources by id and label. Use source when the user names one. If that source is unavailable, explain or ask before using another source.
+            When a search result has canOpenInProvider=true, the user can tap its native button to open the provider's song page. The available field reports playback within AMI.
             Use online_play only on a later turn when the user explicitly asks to play a previously shown result. Read musicSearch in the current page data and use its batchId and the exact displayed, one-based number.
             AMI verifies the explicit ordinal in the user's request. A reply such as "第二首" selects that displayed item. If they ask by song name or the selection is unclear, ask which displayed number to play.
             If they ask to play a previously shown number and musicSearch is null, call online_play with the number and omit batchId to show the native reason.

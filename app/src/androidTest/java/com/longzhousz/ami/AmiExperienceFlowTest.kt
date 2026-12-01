@@ -75,6 +75,26 @@ class AmiExperienceFlowTest {
     }
 
     @Test
+    fun assistantOpensTheOfficialPageForTheTappedCandidate() {
+        val results =
+            ExperienceTrackResults(
+                "qq-batch",
+                listOf("合成艺人甲", "合成艺人乙").map { ExperienceTrackRow("同名歌曲", it, "", available = false, canOpenInProvider = true) },
+                "QQ 音乐",
+            )
+        val chat = ExperienceChatState(listOf(ExperienceChatMessage(ExperienceChatMessageKind.SEARCH_RESULTS, "", searchResults = results)))
+        val selections = mutableListOf<Pair<String, Int>>()
+        compose.setContent {
+            AmiTheme("light") {
+                Surface { AssistantHistory(chat, Modifier.fillMaxSize()) { batch, number -> selections += batch to number } }
+            }
+        }
+        compose.onNodeWithTag("experience-search-result-2").assertTextContains("合成艺人乙")
+        compose.onNodeWithTag("experience-open-result-2", useUnmergedTree = true).assertHasClickAction().performClick()
+        compose.runOnIdle { assertEquals(listOf("qq-batch" to 2), selections) }
+    }
+
+    @Test
     fun systemNavigationReachesTheNativeImportEntry() {
         val launched = AtomicBoolean()
         withModel(SystemNavigationModel("import")) { model, _ ->

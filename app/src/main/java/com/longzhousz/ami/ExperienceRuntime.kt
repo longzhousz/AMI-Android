@@ -110,6 +110,11 @@ internal class ExperienceRuntime(
 
     override fun isAccountCurrent(session: Long): Boolean = model.cloud.likes.value.session == session
 
+    fun resultPage(
+        batchId: String,
+        number: Int,
+    ) = harness.resultPage(model.cloud.likes.value.session, batchId, number)
+
     private fun origin(
         info: JSONObject,
         selectedInstanceId: String? = null,

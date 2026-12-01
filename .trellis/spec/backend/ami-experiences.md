@@ -24,13 +24,13 @@
 | `edit_layout` | `visit`、`revision`、`preview`、`operations`。省略 `area` 编辑现有自定义曲库或播放页，`area: "shell"` 编辑布局外壳。`add` 默认追加，`beforeId`、`afterId` 或从零开始的最终 `index` 最多使用一种。每组先完整校验，再一次发布。自定义页最多 12 个实例，外壳最多 64 个实例，每组最多 24 个操作。 |
 | `manage_experience` | `operation`、`revision`。可用用户给出的 `name` 保存，已有名称时可省略，未命名布局需由用户命名。切换须带 `id`，`default` 表示默认。应用写入成功并发布对应状态后返回回执。 |
 | `playback_action` | `action` 仅接受登记的语义动作。即时重听捕获发送时的行首。界面按钮在点按时读取行首或本地收藏。`line_replayed` 回传 `positionMs` 和跳转时的 `playRequested`，播放或暂停状态保持。 |
-| `online_search` | `query` 为 1–100 字符，`limit` 为 1–10 的整数，缺省为 3。`source` 可选，使用 `musicSources` 中的来源 ID。非空时返回 `online_search_results` 和 `{batchId, tracks:[{number,title,artist,album,available}]}`，空时返回 `online_search_empty`。 |
+| `online_search` | `query` 为 1–100 字符，`limit` 为 1–10 的整数，缺省为 3。`source` 可选，使用 `musicSources` 中的来源 ID。非空时返回 `online_search_results` 和 `{batchId, tracks:[{number,title,artist,album,available}]}`，空时返回 `online_search_empty`。`available` 表示 AMI 内部播放可用。有官方歌曲页可打开的候选同时提供 `canOpenInProvider=true`。 |
 | `online_play` | `batchId` 必须匹配发送此轮时仍可见的候选批次，`number` 为从 1 开始的显示序号，且必须与用户明确说出的序号一致。没有候选时可省略批次以取得拒绝回执。准备阶段复查所选歌曲权限。提交阶段复查会话与批次。原生入口接收后回传 `online_play_submitted`，播放器状态负责汇报起播。 |
 | `load_skill` | `name` 只接受 `find-and-play-music` 或 `edit-layout`。从 `assets/assistant-skills/<name>/SKILL.md` 读取工作流，返回 `skill_loaded`。 |
 
 模型可为独立的查歌、选曲或指定相对顺序的加歌调用设置 `finishAfterResult=true`。唯一实质操作发布原生结束回执后，Kotlin 运行时直接结束该轮。查歌与选曲的结束回执分别为 `online_search_results` 和 `online_play_submitted`。顺序加歌的结束回执为 `playlist_order_verified` 或 `playlist_order_unverified`，都直接展示原生的曲序核对状态。[歌单曲序契约](harness-kernel.md#自建歌单与组合整理)
 
-体验存为 `noBackupFilesDir/experiences.json`，使用 `AtomicFile`，最多 16 份。版本 `2` 保存原有页面、实例、属性、绑定、可选 `pages.shell` 和 `hiddenSources`。读取版本 `1` 时保留页面顺序与绑定，外壳和来源可见性取默认值。`pages.shell` 缺省时使用内置模板，显式空值只补上可用的 `ami_assistant`。草稿、预览、撤销快照和会话保留在内存。会话上下文与体验资料均使用最少的界面语义数据，密钥只用于 DeepSeek HTTPS 认证。
+体验存为 `noBackupFilesDir/experiences.json`，使用 `AtomicFile`，最多 16 份。版本 `2` 保存原有页面、实例、属性、绑定、可选 `pages.shell` 和 `hiddenSources`。读取版本 `1` 时保留页面顺序与绑定，外壳和来源可见性取默认值。`pages.shell` 缺省时使用内置模板，显式空值只补上可用的 `ami_assistant`。草稿、预览、撤销快照和会话保留在内存。会话上下文与体验资料均使用最少的界面语义数据。DeepSeek 和 QQ 音乐 Skills 分别使用独立的 `SecretStore`，密钥加密保存在 `noBackupFilesDir`，只发送到各自的官方 HTTPS 认证端点。
 
 ## 4. 错误矩阵
 
@@ -47,6 +47,7 @@
 | 当前歌词无有效时间或播放器不支持跳转 | 返回固定原因，保持播放位置。 |
 | 本地收藏为空或无可读歌曲 | 返回固定原因，保持原播放队列。 |
 | 已退出网易云或账号访问轮次变化 | `online_login_required` 或 `online_stale_account`。丢弃旧查询或选择，账号变化时从对话移除旧候选列表。 |
+| QQ 音乐 Skills Key 更换、移除或被接口明确拒绝 | 旧候选的凭据轮次失效，点按旧项提示重新搜索。接口拒绝时显示 `qq_music_key_rejected`。 |
 | 批次失效、序号越界或选项不可播 | `online_stale_results`、`online_invalid_number` 或 `online_track_unavailable`。当前播放保留，本轮结束选歌。 |
 | 用户要求先看、选歌意图不明确，或模型传了另一个序号 | `online_play_intent_required` 或 `online_play_number_mismatch`。歌曲和队列保留。 |
 
@@ -67,6 +68,7 @@
 - 模型返回带旧 `visit` 的 `move` 时，整组编辑保持原状，当前界面可继续交互。
 - 当前页面数据的 `musicSearch` 保留最近一批的短编号与展示字段。原始曲目、账号与音源资料留在本机。收起助手或取消未完成的同账号重搜后，仍可引用最近展示且未过期的一批。新结果替换旧批次，空结果使旧批次失效。原序号以展示顺序为准，构建队列时再过滤不可播放项。[Harness 能力契约](harness-kernel.md)
 - 搜索所在轮以原生候选展示结果。同一轮内，模型换关键词重试并收到相同的搜索状态时，界面只展示一条提示，每次调用仍向模型返回原生回执。后续轮可以提交一次指定项，重复参数复用既有回执。出现拒绝时不替换歌曲。同一轮的已提交回执和列表直接显示，起播以播放器状态为准。
+- QQ 音乐 Skills 查歌当前用于 Debug 和 AssistantTest 的应用内助手。用户点按「在 QQ 音乐打开」时，原生层按当前凭据轮次、批次号和显示序号重新解析，打开对应版本的官方 HTTPS 歌曲页。歌曲页地址、`songMid` 和个人 Key 留在原生接入层。登录、播放和权益判定在 QQ 音乐侧完成。
 - `CloudMusic.verifyAgentTrack` 固定网易云访问轮次，读取所选曲目的最新权限和实际时长。明确授权后才复用同账号完整音频缓存，否则用现有原生音源解析验证完整可播。准备阶段可取消，试听、短音源和拒绝回执保持当前队列。Bridge 在准备后于同一结算边界复查权限并提交。
 
 ## 6. 验证要点

@@ -20,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -197,6 +198,9 @@ internal fun SettingsScreen(
                         SettingsGroup {
                             SettingRow(Icons.Rounded.Security, stringResource(R.string.settings_privacy), { dialog = "privacy" })
                             SettingRow(Icons.Rounded.SmartToy, stringResource(R.string.settings_agent), { dialog = "agent" })
+                            if (model.qqMusicKeyConfigured != null) {
+                                SettingRow(Icons.Rounded.MusicNote, stringResource(R.string.settings_qq_music_skills), { dialog = "qqMusicKey" })
+                            }
                             SettingRow(Icons.Rounded.History, stringResource(R.string.settings_history), {
                                 scope.launch {
                                     logs = withContext(Dispatchers.IO) { repo.db.actionLog() }
@@ -420,6 +424,10 @@ internal fun SettingsScreen(
             AgentDialog(model, onBridgeFolder, { dialog = null })
         }
 
+        "qqMusicKey" -> {
+            QqMusicKeyDialog(model) { dialog = null }
+        }
+
         "privacy" -> {
             InfoDialog(stringResource(R.string.settings_privacy), stringResource(R.string.settings_privacy_body) + if (com.longzhousz.ami.BuildConfig.BUILD_TYPE == "cloudPreview") "\n\n电脑连接试验包的搜索、歌单和播放请求经你选择的电脑连接端发送到网易云，开放平台凭证只在电脑保存，连接码在 Android 加密保存。" else "", { dialog = null })
         }
@@ -437,7 +445,7 @@ private fun String.availableIn(
         "neteaseLyrics", "key", "model", "style" -> section == SettingsSection.LYRICS
         "roots", "import" -> section == SettingsSection.LOCAL
         "backup", "audioCacheLimit", "cache" -> section == SettingsSection.STORAGE
-        "logs", "agent", "privacy" -> section == SettingsSection.MORE
+        "logs", "agent", "privacy", "qqMusicKey" -> section == SettingsSection.MORE
         else -> false
     }
 
@@ -480,6 +488,70 @@ internal fun DeepSeekKeyDialog(
             close()
         }, enabled = key.isNotBlank()) { Text(stringResource(R.string.experience_key_save)) }
     }, dismissButton = { TextButton(close) { Text(stringResource(R.string.common_cancel)) } })
+}
+
+@Composable
+private fun QqMusicKeyDialog(
+    model: AmiViewModel,
+    onDismiss: () -> Unit,
+) {
+    val configured = model.qqMusicKeyConfigured ?: return
+    val savedKey by configured.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var key by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val close = {
+        key = ""
+        onDismiss()
+    }
+    val save = { value: String ->
+        saving = true
+        failed = false
+        scope.launch {
+            if (model.saveQqMusicKey(value)) close() else failed = true
+            saving = false
+        }
+    }
+    GlassAlertDialog(
+        onDismissRequest = { if (!saving) close() },
+        title = { Text(stringResource(R.string.settings_qq_music_skills)) },
+        text = {
+            Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+                Text(stringResource(R.string.settings_qq_music_summary), style = MaterialTheme.typography.bodyMedium)
+                TextButton(model::openQqMusicSkillsPage, enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(R.string.settings_qq_music_get_key))
+                }
+                Text(stringResource(if (savedKey) R.string.settings_saved_key else R.string.settings_key_not_saved), style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(
+                    key,
+                    {
+                        if (it.length <= 256) {
+                            key = it
+                            failed = false
+                        }
+                    },
+                    Modifier.fillMaxWidth().padding(top = 8.dp).testTag("qq-music-key-input"),
+                    label = { Text(stringResource(R.string.experience_key_input)) },
+                    supportingText = if (failed) ({ Text(stringResource(R.string.settings_qq_music_save_failed)) }) else null,
+                    enabled = !saving,
+                    isError = failed,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                    singleLine = true,
+                )
+                if (savedKey) {
+                    TextButton({ save("") }, enabled = !saving) { Text(stringResource(R.string.experience_key_remove)) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({ save(key) }, enabled = !saving && key.isNotBlank()) { Text(stringResource(R.string.experience_key_save)) }
+        },
+        dismissButton = {
+            TextButton(close, enabled = !saving) { Text(stringResource(R.string.common_cancel)) }
+        },
+    )
 }
 
 @Composable private fun AgentDialog(

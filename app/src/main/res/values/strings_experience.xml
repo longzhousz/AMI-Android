@@ -94,6 +94,15 @@
     <string name="experience_search_number_invalid">该序号不在这批结果中</string>
     <string name="experience_search_track_unavailable">所选版本暂不可播</string>
     <string name="experience_search_play_submitted">已提交播放请求</string>
+    <string name="experience_open_in_qq_music">在 QQ 音乐打开</string>
+    <string name="experience_qq_music_open_failed">无法打开 QQ 音乐页面</string>
+    <string name="experience_qq_music_key_rejected">QQ 音乐 Key 失效或没有查询权限</string>
+    <string name="experience_qq_music_rate_limited">QQ 音乐查询过于频繁，请稍后再试</string>
+    <string name="experience_qq_music_search_failed">QQ 音乐查询失败，请稍后重试</string>
+    <string name="settings_qq_music_skills">QQ 音乐 Skills</string>
+    <string name="settings_qq_music_summary">保存个人 Key 后，可在 AMI 助手中搜索 QQ 音乐。点开搜索结果可前往 QQ 音乐歌曲页。</string>
+    <string name="settings_qq_music_get_key">前往官网获取个人 Key</string>
+    <string name="settings_qq_music_save_failed">无法保存 QQ 音乐 Key，请核对后重试</string>
     <string name="experience_native_result">已收到应用回执</string>
     <string name="experience_native_submitted">已提交操作</string>
     <string name="experience_playlist_list">自建歌单</string>

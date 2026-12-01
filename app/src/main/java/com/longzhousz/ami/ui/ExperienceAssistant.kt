@@ -227,7 +227,7 @@ internal fun ExperienceAssistantPanel(
                             // Give the composer room first when the keyboard shrinks the panel.
                             Column(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                                 AssistantTitle(manage, editing, selected)
-                                AssistantHistory(chat, Modifier.weight(1f))
+                                AssistantHistory(chat, Modifier.weight(1f), model::openResultPage)
                                 ExperienceNotice(panelNotice)
                                 if (layout.hasUnsavedChanges) {
                                     PendingExperienceLayout(layout, !management.running, manageLayout) {
@@ -354,6 +354,7 @@ internal fun selectedComponentLabel(component: ExperienceComponent): String =
 internal fun AssistantHistory(
     chat: ExperienceChatState,
     modifier: Modifier,
+    onOpenResult: (String, Int) -> Unit = { _, _ -> },
 ) {
     val list = rememberLazyListState()
     LaunchedEffect(chat.messages.lastOrNull()) {
@@ -366,7 +367,7 @@ internal fun AssistantHistory(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         itemsIndexed(chat.messages) { index, message ->
-            AssistantMessage(message) { list.requestScrollToItem(index) }
+            AssistantMessage(message, onOpenResult) { list.requestScrollToItem(index) }
         }
     }
 }
@@ -374,6 +375,7 @@ internal fun AssistantHistory(
 @Composable
 private fun AssistantMessage(
     message: ExperienceChatMessage,
+    onOpenResult: (String, Int) -> Unit,
     onExpandDetail: () -> Unit,
 ) {
     val code = message.code
@@ -403,7 +405,7 @@ private fun AssistantMessage(
         }
 
         ExperienceChatMessageKind.SEARCH_RESULTS -> {
-            message.searchResults?.let { AssistantSearchResults(it) }
+            message.searchResults?.let { AssistantSearchResults(it, onOpenResult) }
         }
 
         ExperienceChatMessageKind.RECEIPT, ExperienceChatMessageKind.STATUS -> {
@@ -414,7 +416,10 @@ private fun AssistantMessage(
 }
 
 @Composable
-private fun AssistantSearchResults(results: ExperienceTrackResults) {
+private fun AssistantSearchResults(
+    results: ExperienceTrackResults,
+    onOpenResult: (String, Int) -> Unit,
+) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("experience-search-results"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -428,12 +433,21 @@ private fun AssistantSearchResults(results: ExperienceTrackResults) {
                 Text(stringResource(R.string.experience_search_track, index + 1, track.title), style = MaterialTheme.typography.titleSmall)
                 val artist = track.artist.ifBlank { stringResource(R.string.experience_search_unknown_artist) }
                 val album = track.album.ifBlank { stringResource(R.string.experience_search_unknown_album) }
+                val metadata =
+                    if (track.canOpenInProvider && track.album.isBlank()) artist else stringResource(R.string.experience_search_metadata, artist, album)
                 Text(
-                    stringResource(R.string.experience_search_metadata, artist, album),
+                    metadata,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (!track.available) {
+                if (track.canOpenInProvider) {
+                    TextButton(
+                        onClick = { onOpenResult(results.id, index + 1) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("experience-open-result-${index + 1}"),
+                    ) {
+                        Text(stringResource(R.string.experience_open_in_qq_music))
+                    }
+                } else if (!track.available) {
                     Text(
                         stringResource(R.string.experience_search_unavailable),
                         style = MaterialTheme.typography.labelMedium,
@@ -754,6 +768,9 @@ private fun nativeExperienceStatus(code: String): Int =
         "playlist_list" -> R.string.experience_playlist_list
         "playlist_read" -> R.string.experience_playlist_read
         "playlist_saved" -> R.string.experience_playlist_saved
+        "qq_music_key_rejected" -> R.string.experience_qq_music_key_rejected
+        "qq_music_rate_limited" -> R.string.experience_qq_music_rate_limited
+        "qq_music_search_failed" -> R.string.experience_qq_music_search_failed
         "playlist_order_verified" -> R.string.experience_playlist_order_verified
         "playlist_order_unverified" -> R.string.experience_playlist_order_unverified
         PLAYLIST_ORDER_REQUIRED -> R.string.experience_playlist_order_required

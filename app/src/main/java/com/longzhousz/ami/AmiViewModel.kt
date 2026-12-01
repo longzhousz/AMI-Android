@@ -1,7 +1,10 @@
 package com.longzhousz.ami
 
 import android.app.Application
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.longzhousz.ami.core.CloudTrack
@@ -15,6 +18,8 @@ import com.longzhousz.ami.data.DeepSeekExperienceChatClient
 import com.longzhousz.ami.data.ExperienceChatClient
 import com.longzhousz.ami.data.ExperienceStore
 import com.longzhousz.ami.data.LibraryRepository
+import com.longzhousz.ami.data.QqMusicSkillsSource
+import com.longzhousz.ami.data.SecretStore
 import com.longzhousz.ami.data.TranslationClient
 import com.longzhousz.ami.data.TranslationModelCatalog
 import com.longzhousz.ami.data.agentPlaybackHarnessProvider
@@ -22,6 +27,7 @@ import com.longzhousz.ami.data.localHarnessProvider
 import com.longzhousz.ami.data.neteaseHarnessProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 class AmiViewModel internal constructor(
     app: Application,
@@ -43,12 +49,20 @@ class AmiViewModel internal constructor(
     val theme = _theme.asStateFlow()
     val playback = PlaybackStateHolder(app, repository, viewModelScope, ::showMessage, clientFactory, catalogFactory)
     val online = OnlineStateHolder(repository, viewModelScope, playback, ::showMessage)
+    private val qqMusicSkills =
+        if (BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "assistantTest") {
+            QqMusicSkillsSource(SecretStore(app, "qqmusic_skills"))
+        } else {
+            null
+        }
+    internal val qqMusicKeyConfigured get() = qqMusicSkills?.configured
     internal val harness: HarnessKernel =
         HarnessKernel(
-            listOf(
+            listOfNotNull(
                 PlaylistOperations.register(neteaseHarnessProvider(cloud, online::submitCloud), cloud.neteasePlaylists) { cloud.isAgentAccountCurrent(it.account) },
                 PlaylistOperations.register(localHarnessProvider(repository, ::submitLocalHarness), repository.localPlaylists),
                 agentPlaybackHarnessProvider(cloud) { library.agentActions },
+                qqMusicSkills?.provider,
             ) + harnessProviders,
         )
     val library = LibraryStateHolder(app, repository, viewModelScope, playback, online, harness, ::showMessage, ::restoreSettings)
@@ -71,6 +85,10 @@ class AmiViewModel internal constructor(
     val bridgeEnabled get() = library.bridgeEnabled
     val bridgeAlbum get() = library.bridgeAlbum
     val bridgePermissions get() = library.bridgePermissions
+
+    init {
+        qqMusicSkills?.let { source -> viewModelScope.launch { source.load() } }
+    }
 
     fun showMessage(value: String?) {
         _message.value = value
@@ -223,6 +241,31 @@ class AmiViewModel internal constructor(
     fun setTranslationStyle(style: String) = playback.setTranslationStyle(style)
 
     fun saveKey(value: String) = playback.saveKey(value)
+
+    internal suspend fun saveQqMusicKey(value: String): Boolean = qqMusicSkills?.saveKey(value) == true
+
+    internal fun openQqMusicSkillsPage() = openQqMusicPage("https://y.qq.com/n/ryqq_v2/qqmusic_skills")
+
+    internal fun openResultPage(
+        batchId: String,
+        number: Int,
+    ) {
+        val page = experienceRuntime.resultPage(batchId, number)
+        if (page == null) {
+            showMessage(getApplication<Application>().getString(R.string.experience_search_stale))
+        } else {
+            openQqMusicPage(page.url)
+        }
+    }
+
+    private fun openQqMusicPage(url: String) {
+        val app = getApplication<Application>()
+        try {
+            app.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: ActivityNotFoundException) {
+            showMessage(app.getString(R.string.experience_qq_music_open_failed))
+        }
+    }
 
     fun testConnection() = playback.testConnection()
 
