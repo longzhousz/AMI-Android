@@ -277,3 +277,27 @@ AMI Test 使用个人 Key 接入 QQ 音乐官方歌曲搜索，并从当前候�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 11: AMI 五分支本地集成与 AssistantTest 0.5.11-test 验收
+<!-- trellis-session: v=2 fp=a7d7533c65999f3c -->
+
+**Date**: 2026-12-01
+**Task**: AMI 五分支本地集成与 AssistantTest 0.5.11-test 验收
+**Branch**: `codex/ai-native-library-modularity`
+
+### Summary
+
+合入五个开发分支，完成仓库质量门、专用模拟器及原授权 AssistantTest 覆盖升级。A–D 归档，总任务和 E 保留设置进程恢复、完整读屏、真机帧时序及耗电验收。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f0f4923` | Fix integrated playback recovery and verify native adoption |
+| `67e6bab` | Set AssistantTest version to 0.5.11-test |
+| `730aeb1` | Record AMI integration verification and completed subtasks |
+
+### Status
+
+[OK] **Completed**
