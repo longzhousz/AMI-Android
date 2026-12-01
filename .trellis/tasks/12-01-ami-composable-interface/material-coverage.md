@@ -1,6 +1,6 @@
 # 三批应用表面的材质核查
 
-独立工作树以规划提交 `90427fa` 为基线，对照的助手测试版为 `0.5.11-test / 69`。下表记录源码中绘制角色和业务归属。设备上的前后截图、真实绘制对比度与帧时序待协调窗口采样。
+规划基线为 `90427fa`（`0.5.11-test / 69`）。集成分支 `codex/ami-composable-integration` 使用 `0.5.12-test / 70`，包含布局分支至 `76c43cb` 的改动。下表记录源码中绘制角色和业务归属。设备上的前后截图、真实绘制对比度与帧时序待协调窗口采样。
 
 | 批次与入口 | 表面绘制与动作归属 | 验收重点 |
 | --- | --- | --- |
@@ -17,7 +17,15 @@
 
 ## 对接布局编排
 
-共用 `core.experience.ExperienceSpacing` 和 `ExperienceSurfaceRole` 的 `id`。间距档位 `compact / regular / spacious` 分别提供组内 `groupDp` 和组间 `sectionDp`，父容器只对可见子项分配间距。角色为 `plain / floating / group / panel / solid`。可编排容器可把解析后的角色传给 `GlassSurface(role = ...)`；默认自定义组可选 `Plain`。目录的属性验证、已存文档的缺省解释、页面适配和手工／助手编辑由布局实现接入。读取未知值的兼容逻辑留在同一布局所有者。
+布局目录、助手的 `configure`、原生编辑菜单和 Compose 都使用同一份组属性。编辑菜单显示实际 dp，渲染时按直接相邻的可见成员分配留白。
+
+| 属性 | 可选值和效果 |
+| --- | --- |
+| `gap` | `tight / compact / regular / spacious / section` 对应 4 / 8 / 12 / 16 / 24 dp，缺省值为 12 dp。 |
+| `sectionGap` | 相邻两个子组可选 `compact / regular / spacious`，对应 16 / 24 / 32 dp。`inherit` 沿用该父组的 `gap`。横排换行后仍按相邻关系分配留白。 |
+| `surface` | `plain / floating / group / panel / solid`。旧值 `card` 保留实色卡片及嵌套卡片的原有内边距。 |
+
+`inspect_page` 的 `measuredGroups` 返回该次渲染的行数和组内间距，以及生效的组间距与材质角色。详情可用 `instanceId` 单独读取。测量按页面、路由与布局修订隔离，退出助手访问时清除面板测量。
 
 ## 可复验夹具
 
@@ -31,21 +39,32 @@
 
 `AmiExperienceFlowTest` 的夹具覆盖手指按住时面板和两键的位移、横向移动、回弹、快速收起、反向接住动画、列表中的旧消息和迟到回复、输入法和选区、焦点恢复、编辑子页返回，以及合成待确认操作的执行次数。`ExperienceChatHolderTest` 覆盖账号切换后的迟到输入和发送。`AssistantPanelBackdropTest` 在固定红蓝分界上按住面板，以实际像素核对采样位置，取消后再次核对原色。另一个用例区分遮罩上的长划和轻点。
 
-合并布局实现时，将可编辑的 `AssistantLayoutHeader` 放进 `AssistantPanelDialog` 的内容槽。`availableHeight` 按系统安全区和键盘测量，可沿用布局分支的标题高度上限。设置内的管理入口保留 `manageOnly` 的访问和逐层返回条件。选中实例的焦点键沿用页面及稳定实例 ID，已有键盘焦点的原生控制传 `hasControlFocus = true`。布局分支已有的 `gap=tight/section` 分别保留 4/24 dp，`surface=card` 可映射为 `solid`，其余新角色和疏密值由同一份组属性目录列给手动编辑及助手。
+可编辑的标题与快捷操作位于对话区，最高使用可用高度的 28%，上限 160 dp。握柄、历史、输入框、管理和关闭入口由面板持有。设置内的原生管理入口支持助手停用后的布局恢复。选中实例的焦点键使用页面及稳定实例 ID，已有键盘焦点的原生控制复用自身目标。
+
+| 自动化场景 | 用例 |
+| --- | --- |
+| 组内与组间距、隐藏与窄屏换行、旧卡片、手编与助手结果、五种角色像素 | `ExperienceGroupStyleTest`、`ExperienceGroupPlacementTest`、`ExperienceMaterialTest` |
+| 组件目录分页、完整属性按实例读取、陈旧页面测量、草稿隔离与撤销 | `ExperienceLayoutWireTest`、`ExperiencePageSessionTest`、`ExperienceStateHolderTest`、`ExperienceChatHolderTest` |
+| 移除助手标题后用固定握柄收起、重开续写与撤销、设置离线恢复 | `AmiExperienceFlowTest`、`ExperienceAssistantCompositionTest` |
+| 播放器布局、进度可达、分组曲库搜索、曲架返回位置、一千首列表、队列、设置和统计插槽 | `ExperiencePlayerLayoutTest`、`ExperienceLibraryLayoutTest`、`SurfaceCompositionTest`、`ListeningStatsScreenTest` |
+| 拖动采样、跨窗口玻璃、暗浅色与高频封面对比 | `AssistantPanelBackdropTest`、`LiquidGlassTest`、`ExperienceMaterialTest` |
 
 ### 协调窗口串行命令
 
-在已配置 JDK 21、Android SDK 的集成工作树运行以下质量门。第一条包含 JVM 草稿用例，第二条编译仪器测试 APK。
+在已配置 JDK 21、Android SDK 的集成工作树运行以下质量门。第一条包含上述全部 JVM 类，第二条编译仪器测试 APK 及独立的 AssistantTest 优化包。
 
 ```sh
 ./gradlew spotlessCheck detekt :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --max-workers=1
-./gradlew :app:assembleDebugAndroidTest --max-workers=1
+./gradlew :app:assembleDebugAndroidTest :app:assembleAssistantTest --max-workers=1
 ```
 
-只连接一台已授权的专用 API 36 测试模拟器，打开软键盘及正常动画，再跑同一条仪器命令。若还连接了日常设备，可在指定专用目标上用下方 ADB 命令执行相同用例。
+只连接一台已授权的专用 API 36 测试模拟器，打开软键盘及正常动画，再跑同一条仪器命令。若还连接了其他设备，只在已核对包名和证书的专用测试模拟器上用下方 ADB 命令执行相同用例。这 10 个类合计 58 个仪器用例，使用 Debug 目标和 RecoverySeedInstrumentation。
 
 ```sh
-classes=com.longzhousz.ami.AmiExperienceFlowTest,com.longzhousz.ami.AssistantPanelBackdropTest,com.longzhousz.ami.ExperienceMaterialTest,com.longzhousz.ami.LiquidGlassTest,com.longzhousz.ami.ExperiencePlayerLayoutTest
+pkg=com.longzhousz.ami
+classes="$pkg.AmiExperienceFlowTest,$pkg.AssistantPanelBackdropTest,$pkg.ExperienceMaterialTest,$pkg.LiquidGlassTest"
+classes="$classes,$pkg.ExperiencePlayerLayoutTest,$pkg.ExperienceGroupPlacementTest,$pkg.ExperienceAssistantCompositionTest"
+classes="$classes,$pkg.ExperienceLibraryLayoutTest,$pkg.SurfaceCompositionTest,$pkg.data.ListeningStatsScreenTest"
 ./gradlew :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=$classes" --max-workers=1
 ```
 
@@ -55,4 +74,6 @@ adb -s "$AMI_TEST_SERIAL" install -r app/build/outputs/apk/androidTest/debug/app
 adb -s "$AMI_TEST_SERIAL" shell am instrument -w -e class "$classes" com.longzhousz.ami.test/com.longzhousz.ami.RecoverySeedInstrumentation
 ```
 
-本阶段独立运行 ktlint 1.8.0 检查全部 20 个变更 Kotlin 文件，以仓库配置和基线运行 detekt 1.23.8 检查其中 15 个生产源码文件，结果均通过。变更的 XML 解析、28 个文档相对链接和 Git 空白检查通过。模拟器仍需采集三个页面的基线与候选图、横屏 200% 字号与键盘、关闭系统动画时的收起及恢复。授权真机另测完整 TalkBack 操作、预测返回及相同刷新率下的帧数、超时帧占比、P95 和轮次波动。可见性、触控位置和对比度均以设备结果记录。
+本次集成已用 JDK 21、Kotlin 2.2.21 和 JUnit 4.13.2 独立编译 `core/experience` 的 12 个生产文件，并运行该包全部 24 项测试。其中组样式 2 项、布局 12 项、表面插槽 2 项、布局树 8 项。相对规划基线变更的 61 个 Kotlin 文件通过独立 ktlint 1.8.0，44 个生产 Kotlin 文件通过独立 detekt 1.23.8（仓库配置及基线）。3 个变更 XML、28 个文档相对链接及 Git 空白检查通过。完整工程编译、其余 JVM 用例和上述仪器用例交由协调窗口串行执行。
+
+模拟器仍需采集播放器、曲库和助手的基线与候选图；覆盖横屏 200% 字号与键盘、关闭系统动画时的收起及恢复。授权真机另测完整 TalkBack 操作、预测返回及相同刷新率下的帧数、超时帧占比、P95 和轮次波动。
