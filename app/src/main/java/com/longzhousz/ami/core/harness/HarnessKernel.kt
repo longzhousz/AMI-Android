@@ -3,6 +3,7 @@ package com.longzhousz.ami.core.harness
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.json.JSONObject
+import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal enum class HarnessCaller { Assistant, Bridge }
@@ -148,28 +149,49 @@ internal class HarnessKernel(
         }
     }
 
-    private val providers = providers.map { it.copy(operations = it.operations.toList()) }.associateBy { it.id }
+    private class RegisteredProvider(
+        provider: HarnessProvider,
+    ) {
+        val id = provider.id
+        val canReference = provider.canReference
+        val entries = provider.operations.map { HarnessCapability(id, provider.label, it.key) to it }
+        val byKey = IdentityHashMap<HarnessKey<*, *>, HarnessOperation<*, *>>()
+        val byModelName = mutableMapOf<String, HarnessOperation<*, *>>()
 
-    init {
-        require(this.providers.size == providers.size)
-        for (provider in this.providers.values) {
-            require(provider.id.isNotBlank() && provider.label.isNotBlank())
-            require(provider.operations.distinctBy { it.key.name }.size == provider.operations.size)
-            val modelNames = provider.operations.mapNotNull { it.key.modelTool?.name }
-            require(modelNames.distinct().size == modelNames.size)
+        init {
+            require(id.isNotBlank() && provider.label.isNotBlank())
+            val names = mutableSetOf<String>()
+            for ((_, operation) in entries) {
+                require(names.add(operation.key.name))
+                byKey[operation.key] = operation
+                operation.key.modelTool?.let { require(byModelName.put(it.name, operation) == null) }
+            }
         }
     }
 
+    private val providers = providers.map(::RegisteredProvider).associateBy { it.id }
+
+    init {
+        require(this.providers.size == providers.size)
+    }
+
     fun catalog(context: HarnessContext): List<HarnessCapability> =
-        providers.values.flatMap { provider ->
-            provider.operations.mapNotNull { operation ->
-                if (access(context, provider.id, operation) == null) {
-                    HarnessCapability(provider.id, provider.label, operation.key)
-                } else {
-                    null
+        buildList {
+            for (provider in providers.values) {
+                for ((capability, operation) in provider.entries) {
+                    if (access(context, provider.id, operation) == null) add(capability)
                 }
             }
         }
+
+    fun isAvailable(
+        providerId: String,
+        key: HarnessKey<*, *>,
+        context: HarnessContext,
+    ): Boolean {
+        val operation = providers[providerId]?.byKey?.get(key) ?: return false
+        return access(context, providerId, operation) == null
+    }
 
     suspend fun <P : Any, R> execute(
         providerId: String,
@@ -192,7 +214,7 @@ internal class HarnessKernel(
     ): HarnessResult<JSONObject> {
         currentCoroutineContext().ensureActive()
         val operation =
-            providers[providerId]?.operations?.singleOrNull { it.key.modelTool?.name == toolName }
+            providers[providerId]?.byModelName?.get(toolName)
                 ?: return HarnessResult.Failed(HarnessFailure.UNKNOWN_CAPABILITY)
         return dispatchModel(providerId, operation, context, args, confirmation)
     }
@@ -279,7 +301,7 @@ internal class HarnessKernel(
         providerId: String,
         key: HarnessKey<P, R>,
     ): HarnessOperation<P, R>? {
-        val operation = providers[providerId]?.operations?.firstOrNull { it.key === key } ?: return null
+        val operation = providers[providerId]?.byKey?.get(key) ?: return null
 
         // Key instance identity binds a registration to its input and output type.
         @Suppress("UNCHECKED_CAST")

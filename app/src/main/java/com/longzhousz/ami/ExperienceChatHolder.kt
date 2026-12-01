@@ -1,6 +1,7 @@
 package com.longzhousz.ami
 
 import androidx.annotation.MainThread
+import com.longzhousz.ami.core.harness.HarnessCapability
 import com.longzhousz.ami.data.ExperienceChatCall
 import com.longzhousz.ami.data.ExperienceChatClient
 import com.longzhousz.ami.data.ExperienceChatCode
@@ -56,8 +57,6 @@ internal interface ExperienceChatHost {
 
     fun acceptsConfirmations(origin: ExperienceChatContext): Boolean = true
 
-    val tools: List<ExperienceChatTool>
-
     suspend fun execute(
         name: String,
         arguments: JSONObject,
@@ -81,6 +80,8 @@ internal data class ExperienceChatContext(
     val selectedInstanceId: String? = null,
     val searchBatchId: String? = null,
     val assistantVisit: Long = 0L,
+    val capabilities: List<HarnessCapability> = emptyList(),
+    val tools: Map<String, ExperienceChatTool> = emptyMap(),
 )
 
 internal data class ExperienceChatTool(
@@ -90,7 +91,7 @@ internal data class ExperienceChatTool(
     val mutation: Boolean = false,
     val terminalReceipt: String? = null,
     val cancellable: Boolean = false,
-    val nativeAction: String? = null,
+    val nativeCapability: HarnessCapability? = null,
 )
 
 internal data class ExperienceChatReceipt(
@@ -149,12 +150,7 @@ internal class ExperienceChatHolder(
             status(ExperienceChatCode.INPUT_TOO_LONG)
             return
         }
-        val turn =
-            captureTurn(input) ?: run {
-                appendUser(input, running = false)
-                status(ExperienceChatCode.CHAT_FAILED)
-                return
-            }
+        val turn = captureTurn(input) ?: return
         if (historyAccount != turn.origin.accountSession) {
             history.clear()
             historyAccount = turn.origin.accountSession
@@ -220,15 +216,22 @@ internal class ExperienceChatHolder(
 
     // The host snapshot is synchronous so navigation and playback cannot move the request's target.
     @Suppress("TooGenericExceptionCaught")
-    private fun captureTurn(input: String): Turn? =
-        try {
-            val origin = visibleContext(host.context())
-            Turn(input, origin, origin.info.toString(), host.tools.associateBy { it.name })
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
-        }
+    private fun captureTurn(input: String): Turn? {
+        val code =
+            try {
+                val origin = visibleContext(host.context())
+                return Turn(input, origin, origin.info.toString())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: ExperienceChatFailure) {
+                failure.code
+            } catch (_: Exception) {
+                ExperienceChatCode.CHAT_FAILED
+            }
+        appendUser(input, running = false)
+        status(code)
+        return null
+    }
 
     private fun visibleContext(origin: ExperienceChatContext): ExperienceChatContext {
         val batch = origin.searchBatchId ?: return origin
@@ -402,7 +405,13 @@ internal class ExperienceChatHolder(
             if (playlistOperation == "add" && turn.requiresOrderedPlaylistAdd) {
                 PLAYLIST_ORDER_REQUIRED
             } else {
-                turn.playbackRefusal(tool.nativeAction ?: name, arguments)
+                turn.playbackRefusal(
+                    tool.nativeCapability
+                        ?.key
+                        ?.modelTool
+                        ?.name ?: name,
+                    arguments,
+                )
             }
         val commit =
             when {
@@ -548,8 +557,8 @@ internal class ExperienceChatHolder(
         private val input: String,
         val origin: ExperienceChatContext,
         val info: String,
-        val tools: Map<String, ExperienceChatTool>,
     ) {
+        val tools get() = origin.tools
         val startedWithUnsavedChanges = origin.info.optBoolean("preview") || origin.info.optBoolean("dirty")
         val messages = mutableListOf(message("user", input))
         val callsById = mutableMapOf<String, CallResult>()

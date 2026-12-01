@@ -270,11 +270,21 @@ private class AgentPlaybackHarness(
             if (!context.isCurrent()) return@withContext failed(HarnessFailure.STALE_CONTEXT)
             val state = actions.playbackSnapshot()
             if (!state.connected || state.id == null) return@withContext failed("playback_unavailable")
-            if (request.positionMs != null && request.positionMs !in 0..state.duration) return@withContext failed(HarnessFailure.INVALID_ARGUMENTS)
             if (request.action == "mode" && actions.inPrivateFm()) return@withContext failed("private_fm_queue_locked")
-            val name = if (request.action == "resume") "play" else request.action
-            val args = JSONObject().put("positionMs", request.positionMs).put("mode", request.mode)
-            actions.execute("player.$name", args)
+            when (request.action) {
+                "pause" -> {
+                    actions.pause()
+                }
+
+                "seek" -> {
+                    if (!actions.seek(checkNotNull(request.positionMs))) return@withContext failed(HarnessFailure.INVALID_ARGUMENTS)
+                }
+
+                else -> {
+                    val name = if (request.action == "resume") "play" else request.action
+                    actions.execute("player.$name", JSONObject().put("mode", request.mode))
+                }
+            }
             HarnessResult.Submitted(JSONObject().put("action", request.action))
         }
 
@@ -293,8 +303,9 @@ private class AgentPlaybackHarness(
             when (request.action) {
                 "jump" -> {
                     val index = checkNotNull(request.number) - 1
-                    if (actions.readableSong(view.ids[index]) == null) return@withContext failed(HarnessFailure.UNAVAILABLE_OBJECT)
-                    actions.execute("player.jump", JSONObject().put("index", index))
+                    val id = view.ids.getOrNull(index) ?: return@withContext failed(HarnessFailure.INVALID_NUMBER)
+                    if (actions.readableSong(id) == null) return@withContext failed(HarnessFailure.UNAVAILABLE_OBJECT)
+                    if (!actions.jump(index)) return@withContext failed(HarnessFailure.STALE_REFERENCE)
                 }
 
                 "remove" -> {

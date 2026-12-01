@@ -90,6 +90,11 @@ internal fun musicSearchTool(sources: List<String> = emptyList()) = MusicOperati
 
 internal fun musicPlayTool() = MusicOperations.PreparePlay.musicTool("online_play_submitted")
 
+internal fun List<HarnessCapability>.includes(
+    providerId: String,
+    key: HarnessKey<*, *>,
+) = any { it.providerId == providerId && it.key === key }
+
 internal fun HarnessCapability.nativeToolName(): String? {
     val model = key.modelTool ?: return null
     if (key.modelBinding == null) return null
@@ -99,7 +104,7 @@ internal fun HarnessCapability.nativeToolName(): String? {
 internal fun HarnessCapability.nativeTool(): ExperienceChatTool? {
     val name = nativeToolName() ?: return null
     val model = checkNotNull(key.modelTool)
-    return ExperienceChatTool(name, "$providerLabel. ${model.description}", model.parameters, key.effect != HarnessEffect.Read, cancellable = true, nativeAction = model.name)
+    return ExperienceChatTool(name, "$providerLabel. ${model.description}", model.parameters, key.effect != HarnessEffect.Read, cancellable = true, nativeCapability = this)
 }
 
 internal fun playlistTool(sources: List<String>) =

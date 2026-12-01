@@ -375,7 +375,7 @@ class AgentBridge(
         action: String,
         scan: Scan,
     ): () -> Boolean {
-        if (!AgentProtocol.isPlaylist(action)) return { true }
+        if (!AgentProtocol.isPlaylist(action) && action !in AgentProtocol.immediatePlaybackActions) return { true }
         val session = scan.playlistSession
         return {
             playlistSessionId() == session && repository.prefs.getBoolean("bridgeEnabled", false) &&
@@ -389,7 +389,8 @@ class AgentBridge(
         }
     }
 
-    internal suspend fun commitOnlinePlay(
+    internal suspend fun commitPlayback(
+        action: String,
         payload: JSONObject,
         submit: () -> ActionResult,
     ): ActionResult =
@@ -398,7 +399,12 @@ class AgentBridge(
             val request = caller[RequestDescriptor] ?: return@withContext submit()
             // Settings changes also run on Main. Settle with native acceptance before agent.cancel can win.
             request.commit(caller) {
-                if (permissionsGranted("online.play", payload)) submit() else ActionResult(AgentProtocol.STATUS_BLOCKED)
+                if (request.action != action || !request.authorized() || !permissionsGranted(action, payload)) {
+                    ActionResult(AgentProtocol.STATUS_BLOCKED)
+                } else {
+                    caller.ensureActive()
+                    submit()
+                }
             }
         }
 
@@ -422,7 +428,7 @@ class AgentBridge(
                             try {
                                 if (!descriptor.authorized()) {
                                     ActionResult(AgentProtocol.STATUS_BLOCKED)
-                                } else if (action == "online.play" || action == "online.search" || AgentProtocol.isPlaylist(action)) {
+                                } else if (AgentProtocol.commitsPlayback(action) || action == "online.search" || AgentProtocol.isPlaylist(action)) {
                                     withContext(descriptor) { execute(action, payload) }
                                 } else {
                                     execute(action, payload)
@@ -448,7 +454,7 @@ class AgentBridge(
         } catch (cancelled: CancellationException) {
             currentCoroutineContext().ensureActive()
             // The cancelled child can win select even though the request already has a final receipt.
-            return descriptor.settledResult()?.takeIf { it.status == AgentProtocol.STATUS_CANCELLED || action == "online.play" } ?: throw cancelled
+            return descriptor.settledResult()?.takeIf { it.status == AgentProtocol.STATUS_CANCELLED || AgentProtocol.commitsPlayback(action) } ?: throw cancelled
         } catch (_: Exception) {
             return descriptor.settle(ActionResult(AgentProtocol.STATUS_FAILED))
         } finally {

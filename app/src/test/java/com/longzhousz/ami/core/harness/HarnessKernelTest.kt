@@ -6,6 +6,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -55,6 +56,35 @@ class HarnessKernelTest {
         val operation = HarnessOperation(action) { _, _ -> HarnessResult.Complete(Unit) }
         HarnessKernel(listOf(HarnessProvider("fixture", "Fixture", listOf(operation, operation))))
     }
+
+    @Test fun lookupKeepsKeyIdentityAndScopesModelAliasesToTheirProvider() =
+        runBlocking<Unit> {
+            fun action(name: String) =
+                HarnessKey(
+                    name,
+                    HarnessEffect.Read,
+                    HarnessModelTool("shared", "fixture", JSONObject()),
+                    HarnessModelBinding({ Unit }, { label: String -> JSONObject().put("label", label) }),
+                )
+
+            val first = action("lookup")
+            val second = action("lookup")
+            val alpha = HarnessOperation(first) { _, _ -> HarnessResult.Complete("alpha") }
+            val beta = HarnessOperation(second) { _, _ -> HarnessResult.Complete("beta") }
+            val kernel = HarnessKernel(listOf(HarnessProvider("alpha", "Alpha", listOf(alpha)), HarnessProvider("beta", "Beta", listOf(beta))))
+            val caller = context()
+            assertEquals(listOf("alpha", "beta"), kernel.catalog(caller).map(HarnessCapability::providerId))
+            assertEquals(HarnessResult.Failed(HarnessFailure.UNKNOWN_CAPABILITY), kernel.execute("alpha", second, caller, Unit))
+            assertEquals(HarnessResult.Complete("beta"), kernel.execute("beta", second, caller, Unit))
+            for (providerId in listOf("alpha", "beta")) {
+                val result = kernel.executeModel(providerId, "shared", caller, JSONObject()) as HarnessResult.Complete
+                assertEquals(providerId, result.value.getString("label"))
+            }
+            val duplicateAlias = HarnessOperation(action("other-key")) { _, _ -> HarnessResult.Complete("other") }
+            assertThrows(IllegalArgumentException::class.java) {
+                HarnessKernel(listOf(HarnessProvider("alpha", "Alpha", listOf(alpha, duplicateAlias))))
+            }
+        }
 
     @Test fun accountChangeInFlightDropsResultAndCommitRechecksPermission() =
         runBlocking {

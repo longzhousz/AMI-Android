@@ -63,6 +63,8 @@ AMI 是 agent-music-interface。Agent 通过用户显式授权的 SAF 交换文�
 
 `player.seek` 用 `positionMs`，`player.jump` 用 `index`，`player.mode` 用 `loop`、`one` 或 `shuffle`。`queue.get` 返回当前 Media3 队列的 `songIds` 和 `currentIndex`。`queue.set` 使用 `songIds` 与 `index` 重建队列；`queue.add` 使用 `songIds` 和可选 `index`；`queue.remove` 使用 `songIds`；`queue.clear` 清空队列；`queue.reorder` 用目标顺序的完整 `songIds`。队列操作只接受曲库中已有资料的歌曲；搜索或读取在线曲目得到的 `netease:` ID 须先由 `online.play` 加载，才能用于 `queue.set` 或 `queue.add`。队列操作在私人 FM 播放时返回 `failed`。`album.reorderTracks` 修改的是专辑持久曲序，不用于编排当前播放队列。
 
+`player.seek` 的毫秒数从零到当前曲目时长，含起点和终点。`player.jump` 使用当前队列的零基下标，重复出现的歌曲按位置区分。两个字段接受能精确表示整数的数值及数字字符串。小数、溢出和越界返回 `failed`。`player.pause`、`player.seek` 和 `player.jump` 在提交前复核本次交换授权与播放权限。`success` 表示请求已提交，实际状态可用 `player.get` 或 `queue.get` 读取。
+
 ### 红心与在线
 
 `like.read` / `like.set` 使用 `songId` 和显式 `liked`；`target` 省略时为本地红心，填 `cloud` 时为网易云红心。网易云红心返回 `ready` 为 false、存在未确认写入（`pending`）或未登录时拒绝执行。结果不会把封面或音源 URL 写回交换文件夹。

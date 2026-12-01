@@ -10,7 +10,7 @@
 
 - `ExperienceCatalog.describe()` 导出当前构建登记的组件、属性、数据能力、来源和动作。新增组件在目录和对应原生页面登记，编排工具读取目录。
 - `ExperienceChatClient.complete(apiKey, messages, tools)` 发送对话。生产客户端从官方 DeepSeek 接口读取 `tool_calls` 并按 `tool_call_id` 回送本机结果。[DeepSeek 工具调用](https://api-docs.deepseek.com/guides/tool_calls/)
-- `ExperienceChatHost.context()` 在发送时捕获界面访问轮次、网易云会话和歌曲状态。`prepareMutation` 支持取消读取，完成准备后由短提交校验并发布回执。
+- `ExperienceChatHost.context()` 在发送时同步捕获界面访问轮次、网易云会话、歌曲、可见批次和工具。页面的来源列表、模型的工具定义和 `ExperienceChatContext.tools` 的动作查找使用一次可见能力目录。工具层用捕获的导出名解析本轮请求。原生执行、已选对象和确认仍按实时状态核验。`prepareMutation` 支持取消读取，完成准备后由短提交校验并发布回执。
 - `ExperienceStateHolder` 持有只读 `state`，通过 `edit`、`save`、`activate`、`undo`、`cancelPreview` 更新。Compose 从该状态渲染默认与自定义组件。手动编辑调用 `ExperienceRuntime.editLayoutInUi(page, operations, revision, preview)`，模型通过 `edit_layout` 调用同一个校验器。原生按钮通过 `ExperienceRuntime.onButton` 执行当前绑定。
 - 对话浮层可能在测量过程中构建历史列表。使用 `requestScrollToItem` 在下一次布局定位新消息，避免同步测量重入。
 - `AmiApp` 根据 `AmiViewModel` 的全局设置渲染唯一的 AI 入口。`assistantButtonEnabled` 缺省为关闭。关闭时隐藏浮动入口及布局长按唤起，`LocalAssistantClearance` 归零。布局缺少设置时从应用外壳提供恢复入口。启用时按实测大小保留控件空间，入口位置独立于页面滚动和播放器动画。
@@ -38,6 +38,7 @@
 | 条件 | 行为 |
 | --- | --- |
 | 离开页面、账号换轮或提交修订过期 | 返回 `stale_page` 或 `stale_revision`。重新读取实际页面后可重新发起。 |
+| 模型调用未经本轮展示的原生别名，或已展示别名在执行时已不可用 | 返回 `unknown_tool`。新启用的来源在下一次发送进入来源列表与工具定义。 |
 | 重复调用 ID 或重复的同参数写入 | 复用该轮回执。相同 ID 携带不同操作时报告冲突。 |
 | 取消或断开模型请求 | 可中止尚未提交的调用。已提交的变更保留原生回执。 |
 | 模型漏掉保存调用或写入失败 | 应用保留当前布局，分别显示 `no_operation` 或 `storage_failed`。有待保存修改时可直接使用原生「保存布局」，写入成功才出现 `experience_saved`。 |

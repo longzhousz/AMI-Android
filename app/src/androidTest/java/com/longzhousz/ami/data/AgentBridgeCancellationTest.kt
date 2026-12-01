@@ -20,6 +20,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class AgentBridgeCancellationTest {
@@ -59,7 +61,7 @@ class AgentBridgeCancellationTest {
                         bridge.executeSafely("online.play", payload, "play-$permission") { _, request ->
                             entered.complete(Unit)
                             prepared.await()
-                            bridge.commitOnlinePlay(request) { error("Revoked permission reached native playback") }
+                            bridge.commitPlayback("online.play", request) { error("Revoked permission reached native playback") }
                         }
                     }
                 entered.await()
@@ -79,7 +81,7 @@ class AgentBridgeCancellationTest {
                     bridge.executeSafely("online.play", JSONObject(), "play-preflight") { _, payload ->
                         entered.complete(Unit)
                         prepared.await()
-                        bridge.commitOnlinePlay(payload) { error("Cancelled preflight reached native playback") }
+                        bridge.commitPlayback("online.play", payload) { error("Cancelled preflight reached native playback") }
                     }
                 }
             entered.await()
@@ -97,7 +99,7 @@ class AgentBridgeCancellationTest {
                 async {
                     bridge.executeSafely("online.play", JSONObject(), "play-submitted") { _, payload ->
                         val receipt =
-                            bridge.commitOnlinePlay(payload) {
+                            bridge.commitPlayback("online.play", payload) {
                                 assertEquals(Looper.getMainLooper(), Looper.myLooper())
                                 AgentBridge.ActionResult()
                             }
@@ -110,6 +112,37 @@ class AgentBridgeCancellationTest {
             assertEquals(AgentProtocol.STATUS_CONFLICT, bridge.cancelRequest("play-submitted").status)
             finish.complete(Unit)
             assertEquals(AgentProtocol.STATUS_SUCCESS, execution.await().status)
+        }
+
+    @Test fun immediatePlaybackRechecksPermissionAndIncomingGrantAtMainThreadCommit() =
+        withBridge { prefs, bridge ->
+            val submissions = AtomicInteger()
+            for (action in AgentProtocol.immediatePlaybackActions) {
+                for (revokedPermission in listOf(true, false)) {
+                    prefs.edit().putBoolean("agentPlayback", true).apply()
+                    val authorized = AtomicBoolean(true)
+                    val entered = CompletableDeferred<Unit>()
+                    val release = CompletableDeferred<Unit>()
+                    val execution =
+                        async {
+                            bridge.executeSafely(action, JSONObject(), "fixture-${action.substringAfter('.')}", authorized::get) { name, payload ->
+                                entered.complete(Unit)
+                                release.await()
+                                bridge.commitPlayback(name, payload) {
+                                    submissions.incrementAndGet()
+                                    AgentBridge.ActionResult()
+                                }
+                            }
+                        }
+                    entered.await()
+                    withContext(Dispatchers.Main.immediate) {
+                        if (revokedPermission) prefs.edit().putBoolean("agentPlayback", false).apply() else authorized.set(false)
+                    }
+                    release.complete(Unit)
+                    assertEquals(AgentProtocol.STATUS_BLOCKED, execution.await().status)
+                }
+            }
+            assertEquals(0, submissions.get())
         }
 
     private fun withBridge(block: suspend CoroutineScope.(SharedPreferences, AgentBridge) -> Unit) {

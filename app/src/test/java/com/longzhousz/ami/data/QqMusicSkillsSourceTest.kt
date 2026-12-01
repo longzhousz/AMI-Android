@@ -1,13 +1,20 @@
 package com.longzhousz.ami.data
 
+import com.longzhousz.ami.ExperienceMusicHarness
+import com.longzhousz.ami.MUSIC_SOURCE_CANNOT_PLAY
 import com.longzhousz.ami.core.harness.HarnessCaller
 import com.longzhousz.ami.core.harness.HarnessContext
 import com.longzhousz.ami.core.harness.HarnessFailure
 import com.longzhousz.ami.core.harness.HarnessKernel
+import com.longzhousz.ami.core.harness.HarnessObject
+import com.longzhousz.ami.core.harness.HarnessOperation
+import com.longzhousz.ami.core.harness.HarnessProvider
 import com.longzhousz.ami.core.harness.HarnessResult
 import com.longzhousz.ami.core.harness.MusicCandidate
+import com.longzhousz.ami.core.harness.MusicCommit
 import com.longzhousz.ami.core.harness.MusicOperations
 import com.longzhousz.ami.core.harness.MusicSearch
+import com.longzhousz.ami.core.harness.MusicSearchPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -85,6 +92,63 @@ class QqMusicSkillsSourceTest {
             )
             assertTrue(fixture.kernel.canReferenceMusic(assistant, candidates))
             assertFalse(fixture.kernel.canReferenceMusic(bridge, candidates))
+        }
+
+    @Test fun officialPageSelectionAndNativePlaybackProduceTheirOwnReceipts() =
+        runBlocking {
+            val fixture = Fixture { Response(songs(song("Studio", "同名"), song("Live", "同名"))) }
+            fixture.source.load()
+            val submissions = mutableListOf<HarnessObject>()
+            val playbackSource = "playback-fixture"
+            val playable =
+                HarnessProvider(
+                    playbackSource,
+                    "Playback fixture",
+                    listOf(
+                        HarnessOperation(MusicOperations.Search) { context, _ ->
+                            val track = MusicCandidate(HarnessObject(playbackSource, MusicOperations.TRACK_TYPE, "Live", context.account), "同名", "合成歌手", "现场", true)
+                            HarnessResult.Complete(MusicSearchPage(listOf(track)))
+                        },
+                        HarnessOperation(MusicOperations.PreparePlay) { _, selection ->
+                            HarnessResult.Complete(
+                                MusicCommit {
+                                    submissions += selection.tracks[selection.index].target
+                                    HarnessResult.Submitted(Unit)
+                                },
+                            )
+                        },
+                    ),
+                )
+            val account = assistant.account
+            val harness = ExperienceMusicHarness(HarnessKernel(listOf(fixture.source.provider, playable))) { it == account }
+
+            fun query(source: String) = JSONObject().put("query", "同名").put("source", source)
+
+            fun select(
+                batchId: String,
+                number: Int,
+            ) = JSONObject().put("batchId", batchId).put("number", number)
+
+            val officialResult = harness.search(query(QQ_MUSIC_SKILLS_SOURCE), account)
+            assertEquals("online_search_results", officialResult.code)
+            val official = checkNotNull(officialResult.searchResults)
+            assertTrue(official.tracks.all { it.canOpenInProvider && !it.available })
+            assertEquals("https://i2.y.qq.com/a/song/Live", harness.resultPage(account, official.id, 2)?.url)
+            val readOnly = harness.preparePlay(select(official.id, 2), account, official.id).invoke()
+            assertEquals(MUSIC_SOURCE_CANNOT_PLAY, readOnly.code)
+            assertEquals(2, readOnly.body.getInt("number"))
+            assertTrue(submissions.isEmpty())
+
+            val native = checkNotNull(harness.search(query(playbackSource), account).searchResults)
+            assertTrue(native.tracks.single().available)
+            assertFalse(native.tracks.single().canOpenInProvider)
+            assertNull(harness.resultPage(account, native.id, 1))
+            assertNull(harness.resultPage(account, official.id, 2))
+            val submit = harness.preparePlay(select(native.id, 1), account, native.id)
+            assertTrue(submissions.isEmpty())
+            assertEquals("online_play_submitted", submit().code)
+            assertEquals(HarnessFailure.ALREADY_COMMITTED, submit().code)
+            assertEquals(listOf(HarnessObject(playbackSource, MusicOperations.TRACK_TYPE, "Live", account)), submissions)
         }
 
     @Test fun replacingAndClearingTheKeyInvalidatesOnlyThePreviousReferences() =

@@ -74,9 +74,8 @@ internal class WeeklyPlaylistWorkflow(
             (args.opt("name") as? String)?.trim()?.takeIf { it.length in 1..80 && it.none(Char::isISOControl) }
                 ?: return failed(HarnessFailure.INVALID_ARGUMENTS)
         if (args.length() != 3) return failed(HarnessFailure.INVALID_ARGUMENTS)
-        val capabilities = kernel.catalog(context)
-        if (capabilities.none { it.providerId == source && it.key == PlaylistOperations.Edit } ||
-            capabilities.none { it.providerId == source && it.key == MusicOperations.Search }
+        if (!kernel.isAvailable(source, PlaylistOperations.Edit, context) ||
+            !kernel.isAvailable(source, MusicOperations.Search, context)
         ) {
             return failed(HarnessFailure.UNAVAILABLE)
         }

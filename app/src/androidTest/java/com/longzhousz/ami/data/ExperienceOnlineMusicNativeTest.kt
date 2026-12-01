@@ -24,6 +24,7 @@ import com.longzhousz.ami.core.harness.HarnessResult
 import com.longzhousz.ami.core.harness.MusicOperations
 import com.longzhousz.ami.core.harness.MusicSearch
 import com.longzhousz.ami.core.harness.MusicSelection
+import com.longzhousz.ami.playback.PlaybackState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -401,6 +403,233 @@ class ExperienceOnlineMusicNativeTest {
             }
         }
 
+    @Test fun assistantAndSafPauseSeekAndJumpKeepTheirOwnPayloadAndQueueOrdinals() =
+        runBlocking {
+            Fixture(checkReadGrant = { uri -> uri.authority == BridgeFixtureDocumentsProvider.AUTHORITY }).use { fixture ->
+                val songs = fixture.localPlayerSongs()
+                val owner = ViewModelStore()
+                val model =
+                    withContext(Dispatchers.Main) {
+                        AmiViewModel(fixture.app, { repository, models -> TranslationClient(repository, models) }, repository = fixture.repository)
+                            .also { owner.put("saf-player", it) }
+                    }
+                val folder = File(BridgeFixtureDocumentsProvider.directory(fixture.app), "fixture-player-${System.nanoTime()}")
+                check(folder.mkdirs())
+                try {
+                    val tree = DocumentsContract.buildTreeDocumentUri(BridgeFixtureDocumentsProvider.AUTHORITY, folder.name)
+                    withContext(Dispatchers.Main) {
+                        model.library.setBridgeFolder(tree)
+                        model.setBridgeEnabled(true)
+                    }
+                    val token = withContext(Dispatchers.IO) { model.bridge.newToken() }
+
+                    suspend fun bridge(
+                        id: String,
+                        action: String,
+                        payload: JSONObject,
+                    ) = safRequest(model, folder, id, action, token, payload).getString("status")
+
+                    awaitPlayer(model, "controller connected") { it.connected }
+                    withContext(Dispatchers.Main) { model.player.clear() }
+                    awaitPlayer(model, "queue cleared") { it.id == null && it.queue.isEmpty() }
+                    assertEquals("playback_unavailable", assistantPlayer(model, "playback_control", JSONObject().put("action", "pause")).code)
+                    assertEquals(AgentProtocol.STATUS_SUCCESS, bridge("idle-pause", "player.pause", JSONObject()))
+                    assertEquals(AgentProtocol.STATUS_FAILED, bridge("idle-jump", "player.jump", JSONObject().put("index", 0)))
+                    withContext(Dispatchers.Main) { model.play(listOf(songs[0], songs[1], songs[0])) }
+                    awaitPlayer(model, "first queue entry playing") { it.playing && it.currentIndex == 0 && it.duration > 0L }
+                    assertPauseAndSeek(model, ::bridge)
+                    assertQueueJump(model, songs, ::bridge)
+                } finally {
+                    withContext(Dispatchers.Main) {
+                        model.player.clear()
+                        owner.clear()
+                    }
+                    folder.deleteRecursively()
+                }
+            }
+        }
+
+    private suspend fun assertPauseAndSeek(
+        model: AmiViewModel,
+        bridge: suspend (String, String, JSONObject) -> String,
+    ) {
+        assertEquals("native_submitted", assistantPlayer(model, "playback_control", JSONObject().put("action", "pause")).code)
+        val duration = awaitPlayer(model, "assistant pause") { !it.playing }.duration
+
+        suspend fun assistantSeek(position: Long) {
+            val input = JSONObject().put("action", "seek").put("positionMs", position)
+            assertEquals("native_submitted", assistantPlayer(model, "playback_control", input).code)
+        }
+
+        suspend fun bridgeSeek(
+            id: String,
+            position: Long,
+        ) {
+            assertEquals(AgentProtocol.STATUS_SUCCESS, bridge(id, "player.seek", JSONObject().put("positionMs", position)))
+        }
+
+        val midpoint = duration / 2
+        assistantSeek(midpoint)
+        awaitPlayer(model, "assistant midpoint seek") { it.position == midpoint }
+        bridgeSeek("seek-first-zero", 0)
+        awaitPlayer(model, "Bridge zero seek") { it.position == 0L }
+        bridgeSeek("seek-midpoint", midpoint)
+        awaitPlayer(model, "Bridge midpoint seek") { it.position == midpoint }
+        assistantSeek(0)
+        awaitPlayer(model, "assistant zero seek") { it.position == 0L }
+
+        for ((index, position) in listOf(-1L, duration + 1L).withIndex()) {
+            val input = JSONObject().put("action", "seek").put("positionMs", position)
+            assertEquals("invalid_arguments", assistantPlayer(model, "playback_control", input).code)
+            assertEquals(AgentProtocol.STATUS_FAILED, bridge("invalid-seek-$index", "player.seek", JSONObject().put("positionMs", position)))
+        }
+        assertEquals(0L, model.player.state.value.position)
+        // At the exact end Media3 may move to the next item. Both entries still accept the boundary.
+        assistantSeek(duration)
+        bridgeSeek("seek-end", duration)
+    }
+
+    private suspend fun assertQueueJump(
+        model: AmiViewModel,
+        songs: List<Song>,
+        bridge: suspend (String, String, JSONObject) -> String,
+    ) {
+        val batch = assistantPlayer(model, "playback_status", JSONObject()).body.getString("queueBatchId")
+
+        fun jump(number: Int) = JSONObject().put("action", "jump").put("queueBatchId", batch).put("number", number)
+        val start = model.playerSelection.value
+        assertEquals("invalid_number", assistantPlayer(model, "queue_control", jump(4)).code)
+        assertEquals(AgentProtocol.STATUS_FAILED, bridge("invalid-jump", "player.jump", JSONObject().put("index", 3)))
+        if (InstrumentationRegistry.getArguments().getString("amiRoutingBaseline") != "true") {
+            assertEquals(AgentProtocol.STATUS_FAILED, bridge("fraction-jump", "player.jump", JSONObject().put("index", 0.9)))
+            assertEquals(AgentProtocol.STATUS_FAILED, bridge("overflow-jump", "player.jump", JSONObject().put("index", 4_294_967_296L)))
+        }
+        assertEquals(start, model.playerSelection.value)
+        assertEquals("native_submitted", assistantPlayer(model, "queue_control", jump(3)).code)
+        awaitPlayer(model, "assistant selects the third queue entry") { it.currentIndex == 2 && it.id == songs[0].id && it.playing }
+        assertEquals(start + 1, model.playerSelection.value)
+        assertEquals(AgentProtocol.STATUS_SUCCESS, bridge("repeat-first", "player.jump", JSONObject().put("index", "0")))
+        awaitPlayer(model, "Bridge selects the first queue entry") { it.currentIndex == 0 && it.id == songs[0].id && it.playing }
+        assertEquals(AgentProtocol.STATUS_SUCCESS, bridge("repeat-third", "player.jump", JSONObject().put("index", 2)))
+        awaitPlayer(model, "Bridge selects the third queue entry") { it.currentIndex == 2 && it.id == songs[0].id && it.playing }
+        assertEquals(start + 3, model.playerSelection.value)
+        assertEquals(AgentProtocol.STATUS_DUPLICATE, bridge("repeat-third", "player.jump", JSONObject().put("index", 0)))
+        assertEquals(start + 3, model.playerSelection.value)
+        withContext(Dispatchers.Main) { model.cloud.radio.value = "routing-fixture-fm" }
+        try {
+            assertEquals("private_fm_queue_locked", assistantPlayer(model, "queue_control", jump(1)).code)
+            assertEquals(start + 3, model.playerSelection.value)
+            assertEquals(AgentProtocol.STATUS_SUCCESS, bridge("fm-jump", "player.jump", JSONObject().put("index", 0)))
+            awaitPlayer(model, "Bridge jump in private FM") { it.currentIndex == 0 && it.playing }
+        } finally {
+            withContext(Dispatchers.Main) { model.cloud.stopRadio() }
+        }
+        assertEquals(start + 4, model.playerSelection.value)
+        withContext(Dispatchers.Main) { model.setBridgePermission("agentPlayback", false) }
+        assertEquals(AgentProtocol.STATUS_BLOCKED, bridge("revoked-pause", "player.pause", JSONObject()))
+        assertTrue(model.player.state.value.playing)
+        withContext(Dispatchers.Main) { model.setBridgePermission("agentPlayback", true) }
+        assertEquals(AgentProtocol.STATUS_SUCCESS, bridge("playing-pause", "player.pause", JSONObject()))
+        awaitPlayer(model, "Bridge pause") { !it.playing }
+        withContext(Dispatchers.Main) { model.player.moveQueueItem(1, 0) }
+        awaitPlayer(model, "queue order changed") { it.queue.firstOrNull() == songs[1].id }
+        assertEquals("stale_reference", assistantPlayer(model, "queue_control", jump(3)).code)
+        assertEquals(start + 4, model.playerSelection.value)
+    }
+
+    private suspend fun assistantPlayer(
+        model: AmiViewModel,
+        name: String,
+        payload: JSONObject,
+    ) = withContext(Dispatchers.Main) { model.experienceRuntime.run { execute("native_8_playback_$name", payload, context()) } }
+
+    private suspend fun awaitPlayer(
+        model: AmiViewModel,
+        expected: String,
+        predicate: (PlaybackState) -> Boolean,
+    ): PlaybackState =
+        withTimeoutOrNull(10_000) { model.player.state.first(predicate) } ?: model.player.state.value.let { state ->
+            error("Waiting for $expected. Connected=${state.connected}, playing=${state.playing}, position=${state.position}, duration=${state.duration}, index=${state.currentIndex}, queue size=${state.queue.size}")
+        }
+
+    @Test fun theSafRegistrySendsOnlyNativeActionsToTheNativeExecutor() =
+        runBlocking {
+            Fixture(checkReadGrant = { uri -> uri.authority == BridgeFixtureDocumentsProvider.AUTHORITY }).use { fixture ->
+                val owner = ViewModelStore()
+                val model =
+                    withContext(Dispatchers.Main) {
+                        AmiViewModel(fixture.app, { repository, models -> TranslationClient(repository, models) }, repository = fixture.repository)
+                            .also { owner.put("saf-registry", it) }
+                    }
+                val folder = File(BridgeFixtureDocumentsProvider.directory(fixture.app), "fixture-route-${System.nanoTime()}")
+                check(folder.mkdirs())
+                try {
+                    val tree = DocumentsContract.buildTreeDocumentUri(BridgeFixtureDocumentsProvider.AUTHORITY, folder.name)
+                    withContext(Dispatchers.Main) {
+                        model.library.setBridgeFolder(tree)
+                        model.setBridgeEnabled(true)
+                        AgentProtocol.permissionDefaults.keys.forEach { model.setBridgePermission(it, true) }
+                    }
+                    model.bridge.describePlaylistDeletion = { "Synthetic playlist" }
+                    val token = withContext(Dispatchers.IO) { model.bridge.newToken() }
+                    assertSafRoutes(model, folder, token)
+                } finally {
+                    withContext(Dispatchers.Main) { owner.clear() }
+                    folder.deleteRecursively()
+                }
+            }
+        }
+
+    private suspend fun assertSafRoutes(
+        model: AmiViewModel,
+        folder: File,
+        token: String,
+    ) {
+        val native = model.library.agentActions
+        val seen = CopyOnWriteArrayList<String>()
+        val known = AgentProtocol.permissions.keys + AgentProtocol.uiOnlyActions
+        val missing = "fixture.absent"
+
+        suspend fun receive(
+            action: String,
+            payload: JSONObject,
+        ): AgentBridge.ActionResult {
+            seen += action
+            return if (AgentProtocol.isPlaylist(action) || action in native.handledActions) {
+                AgentBridge.ActionResult()
+            } else {
+                native.execute(action, payload)
+            }
+        }
+
+        for (action in known + missing) {
+            val id = "route-${action.replace('.', '-')}"
+            val payload = JSONObject().put("source", "local").put("target_request_id", "absent")
+            val result =
+                safRequest(model, folder, id, action, token, payload) {
+                    model.bridge.process(::receive)
+                    if (model.bridge.requestInfo().any { it.requestId == id && it.state == AgentProtocol.STATUS_REQUIRES_CONFIRMATION }) {
+                        model.bridge.confirm(id, true, ::receive)
+                    }
+                }
+            val expected =
+                when {
+                    AgentProtocol.requiresUi(action) -> AgentProtocol.STATUS_REQUIRES_UI
+                    action == "agent.cancel" -> AgentProtocol.STATUS_CONFLICT
+                    action == missing -> AgentProtocol.STATUS_UNKNOWN_ACTION
+                    else -> AgentProtocol.STATUS_SUCCESS
+                }
+            assertEquals(action, expected, result.getString("status"))
+            check(File(folder, "$id.result.json").delete())
+        }
+
+        val delegated = AgentProtocol.permissions.keys - "agent.cancel"
+        assertEquals(delegated, seen.toSet())
+        assertEquals(delegated.size, seen.size)
+        assertEquals(delegated.filterNot(AgentProtocol::isPlaylist).toSet(), native.handledActions)
+        assertEquals(AgentProtocol.STATUS_UNKNOWN_ACTION, native.execute("agent.cancel", JSONObject()).status)
+    }
+
     @Test fun safPlaylistDeleteRequiresTheAuthorizedTargetAndNativeApproval() =
         runBlocking {
             val writeGranted = AtomicBoolean(true)
@@ -588,6 +817,7 @@ class ExperienceOnlineMusicNativeTest {
         action: String,
         token: String,
         payload: JSONObject,
+        process: suspend () -> Unit = model::processBridge,
     ): JSONObject =
         withContext(Dispatchers.IO) {
             val request = File(folder, "$id.request.json")
@@ -603,7 +833,7 @@ class ExperienceOnlineMusicNativeTest {
             )
             withTimeout(5_000) {
                 while (request.exists() || result.length() == 0L) {
-                    model.processBridge()
+                    process()
                     delay(20)
                 }
             }
@@ -714,6 +944,18 @@ class ExperienceOnlineMusicNativeTest {
         fun queueExists() = context.noBackupFilesDir.resolve("netease-queue.json").exists()
 
         fun savedQueue() = context.noBackupFilesDir.resolve("netease-queue.json").readText()
+
+        suspend fun localPlayerSongs(): List<Song> =
+            withContext(Dispatchers.IO) {
+                val audio = root.resolve("routing.wav")
+                val source = Uri.parse("content://com.longzhousz.ami.test.fixtures/document/album.wav")
+                checkNotNull(app.contentResolver.openInputStream(source)).use { input -> audio.outputStream().use { input.copyTo(it) } }
+                val songs = (1..2).map { Song("routing-$it", Uri.fromFile(audio).toString(), folder = "routing", title = "Routing $it") }
+                songs.forEach(repository.db::upsert)
+                repository.load()
+                withTimeout(10_000) { repository.library.first { it.songsById.keys.containsAll(songs.map(Song::id)) } }
+                songs
+            }
 
         override fun close() {
             if (repositoryHolder.isInitialized()) {

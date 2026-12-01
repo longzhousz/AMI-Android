@@ -26,6 +26,19 @@ class AgentProtocolTest {
         assertTrue(AgentProtocol.permissionsFor("like.set")!!.isEmpty())
     }
 
+    @Test fun playbackPayloadPreservesWholeNumbersWithoutTruncatingFractionsOrOverflow() {
+        fun decode(value: Any) = AgentProtocol.playbackInteger(JSONObject().put("index", value), "index")
+        assertEquals(2L, decode(2))
+        assertEquals(2L, decode("2"))
+        assertEquals(2L, decode(2.0))
+        assertEquals(4_294_967_296L, decode(4_294_967_296L))
+        assertEquals(Long.MAX_VALUE, decode("9223372036854775807"))
+        assertNull(decode("9223372036854775808"))
+        assertNull(decode(0.9))
+        assertNull(decode("-0.9"))
+        assertNull(decode("NaN"))
+    }
+
     @Test fun onlineLibraryAndTrackReadsRequireOnlinePermission() {
         assertTrue(AgentProtocol.isKnown("online.library.read"))
         assertTrue(AgentProtocol.isKnown("online.tracks.read"))

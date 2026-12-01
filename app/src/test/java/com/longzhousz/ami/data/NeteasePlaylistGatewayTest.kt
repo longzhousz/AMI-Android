@@ -16,10 +16,15 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.io.IOException
 
 class NeteasePlaylistGatewayTest {
+    @get:Rule val temp = TemporaryFolder()
+
     @Test fun listAndMutationsKeepExactRecordingOrderAndProtectOtherPlaylists() =
         runBlocking {
             val fixture = Fixture()
@@ -87,19 +92,22 @@ class NeteasePlaylistGatewayTest {
     @Test fun lostPrivateCreateIsReconciledAfterCancellationAndProcessRestart() =
         runBlocking {
             val fixture = Fixture()
+            val file = temp.newFile()
             val context = context("create-once")
             val change = PlaylistChange.Create("Identical title")
             fixture.createFailure = CancellationException("fixture")
             try {
-                fixture.kernel().execute(NETEASE_HARNESS_SOURCE, PlaylistOperations.Edit, context, change)
+                fixture.kernel(diskJournal(file)).execute(NETEASE_HARNESS_SOURCE, PlaylistOperations.Edit, context, change)
                 fail("Cancellation swallowed")
             } catch (_: CancellationException) {
             }
             val staged = fixture.playlists.entries.single { it.value.name.startsWith("AMI-") }
             val stagedId = staged.key
             assertTrue(staged.value.isPrivate)
-            assertFalse(checkNotNull(fixture.receipts).contains("Identical title"))
-            val kernelAfterRestart = fixture.kernel()
+            assertFalse(file.readText().contains("Identical title"))
+            val key = checkNotNull(playlistCreateKey(context))
+            assertNull(diskJournal(file).find(key)?.id)
+            val kernelAfterRestart = fixture.kernel(diskJournal(file))
             fixture.owner = "303"
             assertEquals(
                 HarnessResult.Failed(HarnessFailure.STALE_CONTEXT),
@@ -107,13 +115,119 @@ class NeteasePlaylistGatewayTest {
             )
             assertEquals(listOf("playlist/create"), fixture.writes)
             fixture.owner = "101"
-            val sameAccountRestart = fixture.kernel()
+            val sameAccountRestart = fixture.kernel(diskJournal(file))
             val rotated = context.copy(sessionId = "bridge-after-restart")
             assertEquals(stagedId, complete(sameAccountRestart.execute(NETEASE_HARNESS_SOURCE, PlaylistOperations.Edit, rotated, change)).id)
-            assertEquals(stagedId, complete(fixture.kernel().execute(NETEASE_HARNESS_SOURCE, PlaylistOperations.Edit, context, change)).id)
+            val completed = fixture.kernel(diskJournal(file)).execute(NETEASE_HARNESS_SOURCE, PlaylistOperations.Edit, context, change)
+            assertEquals(stagedId, complete(completed).id)
+            assertEquals(stagedId, diskJournal(file).find(key)?.id)
+            assertTrue(checkNotNull(diskJournal(file).find(key)).finalized)
             assertEquals("Identical title", fixture.playlists.getValue(stagedId).name)
             assertEquals(3, fixture.playlists.values.count { it.name == "Identical title" })
             assertEquals(listOf("playlist/create", "playlist/update/name"), fixture.writes)
+        }
+
+    @Test fun interruptionAfterPersistingStagingNameLeavesNoRemoteCreateToRepeat() =
+        runBlocking {
+            val fixture = Fixture()
+            val file = temp.newFile()
+            val context = context("before-post")
+            val change = PlaylistChange.Create("Awaiting reconciliation")
+            val interrupted = diskJournal(file) { throw CancellationException("fixture interrupted after write") }
+            try {
+                fixture.kernel(interrupted).execute(NETEASE_HARNESS_SOURCE, PlaylistOperations.Edit, context, change)
+                fail("Cancellation swallowed")
+            } catch (_: CancellationException) {
+            }
+
+            val key = checkNotNull(playlistCreateKey(context))
+            val persisted = checkNotNull(diskJournal(file).find(key))
+            assertTrue(persisted.marker.startsWith("AMI-"))
+            assertTrue(persisted.accepts(change.name))
+            assertNull(persisted.id)
+            assertFalse(persisted.finalized)
+            assertTrue(fixture.writes.isEmpty())
+
+            val reopened = fixture.kernel(diskJournal(file))
+            val unknown = HarnessResult.Failed(HarnessFailure.UNKNOWN_OUTCOME)
+            assertEquals(unknown, reopened.execute(NETEASE_HARNESS_SOURCE, PlaylistOperations.Edit, context, change))
+            assertEquals(unknown, reopened.execute(NETEASE_HARNESS_SOURCE, PlaylistOperations.Edit, context, change))
+            assertEquals(persisted, diskJournal(file).find(key))
+            assertTrue(fixture.writes.isEmpty())
+        }
+
+    @Test fun lostReplyWithIncompleteReadbackReconcilesTheSameRemoteCreateFromDisk() =
+        runBlocking {
+            val fixture = Fixture()
+            val file = temp.newFile()
+            val context = context("lost-reply")
+            val change = PlaylistChange.Create("Recovered playlist")
+            fixture.createFailure = IOException("fixture lost reply")
+            fixture.truncatedList = true
+            val original = fixture.kernel(diskJournal(file))
+            val unknown = HarnessResult.Failed(HarnessFailure.UNKNOWN_OUTCOME)
+            assertEquals(unknown, original.execute(NETEASE_HARNESS_SOURCE, PlaylistOperations.Edit, context, change))
+            val key = checkNotNull(playlistCreateKey(context))
+            val ticket = checkNotNull(diskJournal(file).find(key))
+            val staged = fixture.playlists.entries.single { it.value.name == ticket.marker }
+            assertNull(ticket.id)
+            assertTrue(staged.value.isPrivate)
+            assertEquals(unknown, original.execute(NETEASE_HARNESS_SOURCE, PlaylistOperations.Edit, context, change))
+            assertEquals(listOf("playlist/create"), fixture.writes)
+
+            fixture.truncatedList = false
+            val reopened = fixture.kernel(diskJournal(file))
+            val result = reopened.execute(NETEASE_HARNESS_SOURCE, PlaylistOperations.Edit, context, change)
+            assertEquals(staged.key, complete(result).id)
+            assertEquals(change.name, staged.value.name)
+            assertEquals(ticket.copy(id = staged.key, finalized = true), diskJournal(file).find(key))
+            assertEquals(result, fixture.kernel(diskJournal(file)).execute(NETEASE_HARNESS_SOURCE, PlaylistOperations.Edit, context, change))
+            assertEquals(listOf("playlist/create", "playlist/update/name"), fixture.writes)
+        }
+
+    @Test fun fullLegacyJournalRejectsNewCreatesAndCompletesItsPinnedTicketAfterRestart() =
+        runBlocking {
+            val fixture = Fixture()
+            val file = temp.newFile()
+            seedLegacyJournal(file)
+            fixture.playlists[LEGACY_ID] = Fixture.Entry(LEGACY_MARKER, emptyList(), isPrivate = true)
+            val legacy = context("legacy-create")
+            val change = PlaylistChange.Create("Legacy mix")
+            val last = context("last-slot")
+            val lastChange = PlaylistChange.Create("Last slot")
+            assertEquals(1023, JSONObject(file.readText()).length())
+            val added = fixture.gateway(diskJournal(file)).mutate(last, lastChange)
+            assertEquals(lastChange.name, complete(added).name)
+            assertEquals(1024, JSONObject(file.readText()).length())
+            val full = file.readText()
+            val overflow = context("over-limit")
+            val limit = HarnessResult.Failed(HarnessFailure.REQUEST_LIMIT)
+            assertEquals(limit, fixture.gateway(diskJournal(file)).mutate(overflow, PlaylistChange.Create("Overflow")))
+            assertEquals(added, fixture.gateway(diskJournal(file)).mutate(last.copy(sessionId = "new-session"), lastChange))
+            assertEquals(
+                HarnessResult.Failed(HarnessFailure.REQUEST_CONFLICT),
+                fixture.gateway(diskJournal(file)).mutate(legacy, PlaylistChange.Create("Wrong name")),
+            )
+            fixture.owner = "303"
+            assertEquals(
+                HarnessResult.Failed(HarnessFailure.STALE_CONTEXT),
+                fixture.gateway(diskJournal(file)).mutate(legacy.copy(account = 6L), change),
+            )
+            assertEquals(full, file.readText())
+            assertEquals(listOf("playlist/create", "playlist/update/name"), fixture.writes)
+
+            fixture.owner = "101"
+            fixture.truncatedList = true
+            val resumed = fixture.gateway(diskJournal(file)).mutate(legacy, change)
+            assertEquals(LEGACY_ID, complete(resumed).id)
+            assertEquals(change.name, fixture.playlists.getValue(LEGACY_ID).name)
+            val ticket = checkNotNull(diskJournal(file).find(LEGACY_KEY))
+            assertTrue(ticket.finalized)
+            assertEquals(LEGACY_ID, ticket.id)
+            assertEquals(1024, JSONObject(file.readText()).length())
+            assertEquals(resumed, fixture.gateway(diskJournal(file)).mutate(legacy, change))
+            assertEquals(limit, fixture.gateway(diskJournal(file)).mutate(overflow, PlaylistChange.Create("Overflow")))
+            assertEquals(listOf("playlist/create", "playlist/update/name", "playlist/update/name"), fixture.writes)
         }
 
     @Test fun uncertainCreateWithoutMarkerAndIncompleteDeleteReadbackFailClosed() =
@@ -173,9 +287,9 @@ class NeteasePlaylistGatewayTest {
         var rejectedBeforeCreate = false
         var truncatedList = false
         var afterDetail: () -> Unit = {}
-        var receipts: String? = null
+        private var receipts: String? = null
 
-        fun gateway() =
+        fun gateway(journal: NeteasePlaylistCreateJournal = memoryJournal()) =
             NeteasePlaylistGateway(
                 openSession = { caller, authorize ->
                     NeteasePlaylistSession(
@@ -197,12 +311,14 @@ class NeteasePlaylistGatewayTest {
                         authorize,
                     )
                 },
-                creates = NeteasePlaylistCreateJournal({ receipts }, { receipts = it }),
+                creates = journal,
                 invalidate = { _, _ -> },
                 publish = { _, _, _ -> },
             )
 
-        fun kernel() = HarnessKernel(listOf(PlaylistOperations.register(HarnessProvider(NETEASE_HARNESS_SOURCE, "网易云", emptyList()), gateway())))
+        fun kernel(journal: NeteasePlaylistCreateJournal = memoryJournal()) = HarnessKernel(listOf(PlaylistOperations.register(HarnessProvider(NETEASE_HARNESS_SOURCE, "网易云", emptyList()), gateway(journal))))
+
+        private fun memoryJournal() = NeteasePlaylistCreateJournal({ receipts }, { receipts = it })
 
         private fun list(): JSONObject =
             JSONObject()
@@ -297,4 +413,36 @@ class NeteasePlaylistGatewayTest {
     private fun context(request: String) = HarnessContext(HarnessCaller.Bridge, "bridge", 5L, { true }, requestId = request)
 
     private fun <T> complete(result: HarnessResult<T>): T = (result as HarnessResult.Complete).value
+
+    private fun diskJournal(
+        file: File,
+        afterWrite: () -> Unit = {},
+    ) = NeteasePlaylistCreateJournal(
+        { file.readText().takeIf(String::isNotEmpty) },
+        {
+            file.writeText(it)
+            afterWrite()
+        },
+    )
+
+    private fun seedLegacyJournal(file: File) {
+        // Freeze the on-disk JSON shape and the original Bridge key for legacy-create.
+        val pinned =
+            JSONObject()
+                .put("account", "digest-101")
+                .put("name", "dc52117c159e4ff67ee505027b2d759f26c3a9706b223c2f421cf9037ec7b4c8")
+                .put("marker", LEGACY_MARKER)
+                .put("id", LEGACY_ID)
+                .put("finalized", false)
+        val settled = JSONObject(pinned.toString()).put("finalized", true)
+        val receipts = JSONObject().put(LEGACY_KEY, pinned)
+        repeat(1022) { number -> receipts.put(number.toString(16).padStart(64, '0'), settled) }
+        file.writeText(receipts.toString())
+    }
+
+    private companion object {
+        const val LEGACY_KEY = "bcdf59eeb150d73c5daf404c7bc0998458f2817e25f04c6ca5be06c2abb76bd8"
+        const val LEGACY_MARKER = "AMI-12345678-1234-1234-1234-123456789012"
+        const val LEGACY_ID = "41"
+    }
 }
