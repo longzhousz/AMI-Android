@@ -588,7 +588,7 @@ private fun PlayerControls(
                         }
 
                         PlayerControlSection.Timeline -> {
-                            PlayerTimeline(song.id, duration, playback.buffering, position, actions.seek, actions.canSeek)
+                            PlayerTimeline(song.id, duration, playback.buffering, position, actions.seek, seekEnabled = actions.canSeek)
                         }
 
                         PlayerControlSection.Transport -> {
@@ -894,8 +894,8 @@ internal fun PlayerTimeline(
     buffering: Boolean,
     position: () -> Long,
     onSeek: (Long) -> Unit,
-    seekEnabled: Boolean = true,
     modifier: Modifier = Modifier,
+    seekEnabled: Boolean = true,
 ) {
     var seeking by remember(songId) { mutableStateOf<Float?>(null) }
     val interaction = remember { MutableInteractionSource() }

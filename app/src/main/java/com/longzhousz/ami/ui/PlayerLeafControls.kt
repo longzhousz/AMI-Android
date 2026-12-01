@@ -108,7 +108,7 @@ internal fun PlayerLeafContent(
     actions: PlayerActions,
     duration: Long,
     position: () -> Long,
-    selection: Modifier,
+    modifier: Modifier,
     onSelect: (() -> Unit)?,
     onLyrics: (() -> Unit)?,
     translating: Boolean,
@@ -128,22 +128,22 @@ internal fun PlayerLeafContent(
                 }
             Text(
                 if (title) song.title else song.artist,
-                selection.then(if (title) Modifier.semantics { heading() } else Modifier),
+                modifier.then(if (title) Modifier.semantics { heading() } else Modifier),
                 style = if (emphasized) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyMedium,
                 color = if (emphasized) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
         PlayerLeaf.Timeline -> {
-            PlayerTimeline(song.id, duration, playback.buffering, position, actions.seek, actions.canSeek, selection)
+            PlayerTimeline(song.id, duration, playback.buffering, position, actions.seek, modifier, actions.canSeek)
         }
 
         PlayerLeaf.Favorite -> {
-            if (!actions.external) PlayerFavorite(song, actions, selection)
+            if (!actions.external) PlayerFavorite(song, actions, modifier)
         }
 
         PlayerLeaf.LyricsJump -> {
-            if (onLyrics != null) ActionIcon(Icons.Rounded.Lyrics, stringResource(R.string.experience_player_show_lyrics), onLyrics, modifier = selection, glass = false)
+            if (onLyrics != null) ActionIcon(Icons.Rounded.Lyrics, stringResource(R.string.experience_player_show_lyrics), onLyrics, modifier = modifier, glass = false)
         }
 
         PlayerLeaf.Translation -> {
@@ -151,7 +151,7 @@ internal fun PlayerLeafContent(
         }
 
         PlayerLeaf.Previous, PlayerLeaf.Play, PlayerLeaf.Next, PlayerLeaf.Mode, PlayerLeaf.Queue -> {
-            PlayerTransportControl(leaf.shellControl, playback, actions, 48.dp, 72.dp, selection)
+            PlayerTransportControl(leaf.shellControl, playback, actions, 48.dp, 72.dp, modifier)
         }
     }
 }
