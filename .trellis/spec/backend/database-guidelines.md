@@ -75,6 +75,14 @@
 - 文件、SAF、网络读取必须在写事务外完成；`LyricImporter` 先读内容再开事务，注释明确“内容提供者和 JSON 解码不得持有数据库写锁”（`LyricImporter.kt:77-90`）。
 - 异常时不要吞掉后继续写：`CancellationException` 必须重新抛出；只在异步写边界捕获 `SQLiteException`，保留内存最新值等下次检查点重试（`PlaybackStore.kt:53-59`）。
 
+### 本地收藏与快照发布
+
+`LibraryRepository.favorite(song)` 由 `LibraryDatabase.toggleFavorite(id)` 读取当前值并切换。显式的 `setFavorite(id, favorite)` 以 `LibraryDatabase.favorite(id, value)` 的返回值确认行存在，再用 `LibrarySnapshot.withFavorite` 更新快照。两条路径在后台与 `reload()` 共用同一个 Repository 监视器，锁顺序为 Repository → Database。扫描和备份在释放各自的 DB 事务后调用 `reload()`。
+
+未请求加载时只写 SQLite。重复设值复用相同快照，更新收藏无需查全库。DB 抛错或找不到行时跳过发布。进入临界区后检查取消，写入成功后完成发布再由调用方观察取消。歌曲、专辑与收藏筛选从同一个主快照派生。只消费歌曲列表的旧订阅可以使用兼容流。
+
+`FavoriteUpdateTest` 用暂停点交错显式设值、切换和 reload，检查 SQLite、两份只读流、专辑和收藏筛选。把 SQL 写入与快照派生放在同一个同步段，才能避免较早读取的快照覆盖较新结果。
+
 ## Query Patterns
 
 - `LibraryDatabase` 的公开读写方法都标 `@Synchronized`（30 处）；生产环境只有一个 `LibraryRepository.db` 实例，跨线程写入靠它串行化。原因：单实例加方法锁，避免多个 writer 竞争。
@@ -104,7 +112,7 @@
 ## Known Debt
 
 - R4：`playbackSongs()`（`LibraryDatabase.kt:295-306`）没有取 `netease_id` 和 `album_artist`，冷启动从本地队列恢复后，同一首 NCM 的 `listeningTrack().key` 可能从 `netease:<id>` 退化为 `local:<digest>`，专辑聚合 key 也会变化。改播放恢复或统计链路时一并补齐字段，并加“恢复后 key/albumKey 与正常播放一致”的测试；修好前不要声称恢复路径已一致。
-- R5：手动收藏、排序、删除和手动歌词关联不持 `importLock`，只有扫描与备份持锁。改这些路径时不要假设已串行化，也不要另开第二个曲库 writer。
+- R5：排序、删除和手动歌词关联与扫描仍可能交错。扫描与备份持有 `importLock`，收藏写入与重载发布共用 Repository 监视器。
 
 ## Forbidden Patterns
 

@@ -416,9 +416,7 @@ class LibraryDatabase(
     @Synchronized fun favorite(
         id: String,
         value: Boolean,
-    ) {
-        writableDatabase.update("songs", ContentValues().apply { put("favorite", if (value) 1 else 0) }, "id=?", arrayOf(id))
-    }
+    ): Boolean = writableDatabase.update("songs", ContentValues().apply { put("favorite", if (value) 1 else 0) }, "id=?", arrayOf(id)) != 0
 
     @Synchronized fun toggleFavorite(id: String): Boolean? {
         val before =

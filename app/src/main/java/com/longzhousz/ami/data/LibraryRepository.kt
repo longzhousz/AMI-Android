@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -30,9 +31,10 @@ data class ImportState(
 
 class LibraryRepository internal constructor(
     val context: Context,
+    private val beforeSnapshotPublish: ((LibrarySnapshot) -> Unit)? = null,
     cloudFactory: (Context) -> CloudMusic,
 ) {
-    constructor(context: Context) : this(context, { CloudMusic(it) })
+    constructor(context: Context) : this(context, cloudFactory = { CloudMusic(it) })
 
     internal val onlineCache by lazy { OnlineAudioCache(context, budget = { audioCacheLimit.value }) }
     private val cloudHolder = lazy { cloudFactory(context) }
@@ -56,8 +58,10 @@ class LibraryRepository internal constructor(
     val playback = PlaybackStore(db, prefs, scope)
     val listeningStats by lazy { ListeningStatsStore(db, scope) }
     val lyrics = LyricStore(db)
-    val songs = MutableStateFlow<List<Song>>(emptyList())
-    val library = MutableStateFlow(LibrarySnapshot(emptyList()))
+    private val _songs = MutableStateFlow<List<Song>>(emptyList())
+    val songs = _songs.asStateFlow()
+    private val _library = MutableStateFlow(LibrarySnapshot(emptyList()))
+    val library = _library.asStateFlow()
     val loading = MutableStateFlow(true)
     val importState = MutableStateFlow(ImportState())
     val importLock = Mutex()
@@ -120,10 +124,14 @@ class LibraryRepository internal constructor(
         localPlaylists.invalidate()
         val fresh = db.songSummaries()
         if (fresh != library.value.songs) {
-            val snapshot = LibrarySnapshot(fresh)
-            library.value = snapshot
-            songs.value = fresh
+            publishSnapshot(LibrarySnapshot(fresh))
         }
+    }
+
+    private fun publishSnapshot(snapshot: LibrarySnapshot) {
+        beforeSnapshotPublish?.invoke(snapshot)
+        _library.value = snapshot
+        _songs.value = snapshot.songs
     }
 
     fun roots(): Set<String> = prefs.getStringSet("roots", emptySet())!!.toSet()
@@ -157,31 +165,25 @@ class LibraryRepository internal constructor(
         WorkManager.getInstance(context).cancelUniqueWork("library-import")
     }
 
-    suspend fun favorite(song: Song) = withContext(Dispatchers.IO) { updateFavorite(song.id) }
+    suspend fun favorite(song: Song) = changeFavorite(song.id) { db.toggleFavorite(song.id) }
 
     suspend fun setFavorite(
         id: String,
         favorite: Boolean,
+    ) = changeFavorite(id) { favorite.takeIf { db.favorite(id, it) } }
+
+    private suspend fun changeFavorite(
+        id: String,
+        write: () -> Boolean?,
     ) = withContext(Dispatchers.IO) {
-        db.favorite(id, favorite)
-        if (libraryRequested.get()) {
+        // Keep the SQLite result and its snapshot in the same order as reload().
+        synchronized(this@LibraryRepository) {
+            ensureActive()
+            val favorite = write() ?: return@synchronized
+            if (!libraryRequested.get()) return@synchronized
             val before = library.value
             val updated = before.withFavorite(id, favorite)
-            if (updated !== before) {
-                library.value = updated
-                songs.value = updated.songs
-            }
-        }
-    }
-
-    @Synchronized private fun updateFavorite(id: String) {
-        val favorite = db.toggleFavorite(id) ?: return
-        if (!libraryRequested.get()) return
-        val before = library.value
-        val updated = before.withFavorite(id, favorite)
-        if (updated !== before) {
-            library.value = updated
-            songs.value = updated.songs
+            if (updated !== before) publishSnapshot(updated)
         }
     }
 

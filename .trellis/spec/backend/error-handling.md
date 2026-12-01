@@ -85,6 +85,14 @@ Media3 的播放/解码/网络失败不走 `ErrorJournal`：`PlaybackService` �
 - 只允许资源清理型 `catch (Throwable)` 且必须重抛（现有两处：PersonalDataBackup.kt:145-150、OnlineArtworkCache.kt:180-183）；不要把取消或整批解析错误吞成空数据。可选资源（封面、会话预热、在线音频缓存预热、单个坏 Agent 请求）可以跳过，但不能影响主流程或掩盖真正的失败。
 - 重扫/导入失败不得删改已有用户数据：`upsert` 的 UPDATE 不含 `favorite`、`user_order`、`imported_at`，单文件失败只跳过该文件（见 [第 8 节不变量](../../../docs/LOCAL_IMPORT_CLOUD_MAP.md#8-重构必须保持的不变量)）。
 
+### 本地播放授权复核
+
+本地歌单和本地 Agent 播放在提交时各调用一次 `LocalMediaAccess.submissionGrantCheck()`，用返回的检查函数过滤准备好的队列。一次提交内，同一个送检 URI 的允许和拒绝结果均复用。树内文档使用树 URI，单独授权的文档使用完整文档 URI。同一 authority 下的文档可能有不同权限，源 URI 与播放 URI 各自需要通过。文件可读性在后台准备时检查，未知 scheme 在提交时拒绝。
+
+准备和提交各自复核当时的权限。选中项失效时提交回调次数为零，其他失效项从本次队列去除并按保留顺序重新定位。Agent 还比对曲目 ID 和两种 URI。该来源本身在 `MusicCommit` 中复核曲目授权，因此注册时用 `recheckMusicAvailabilityOnCommit = false` 省去内核的宽泛来源探测。入口仍校验调用授权、上下文和单次提交身份。
+
+`LocalPlaybackPermissionTest` 验证撤权、重新授权及每个有效 URI 的查询次数。权限结果的使用范围限于本次提交，后续文件打开失败继续交由播放器处理。
+
 ## UI Presentation
 
 - 主应用提示走 `AmiViewModel` 的 `MutableStateFlow<String?>`：`showMessage()` 覆盖，`consumeMessage(value)` 用 `compareAndSet` 只清同一条，旧 Snackbar 结束不会吞掉新错误（AmiViewModel.kt:25-26, 47-53；AmiApp.kt:160-163）。手机随播的 `PhoneMusicViewModel` 另有自己的 `message` StateFlow。
