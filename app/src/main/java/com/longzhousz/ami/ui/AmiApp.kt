@@ -46,6 +46,7 @@ import com.longzhousz.ami.core.experience.EXPERIENCE_ASSISTANT
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.ExperiencePageDefaults
 import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
 import com.longzhousz.ami.core.experience.showsAlbumDetail
 import com.longzhousz.ami.core.isCloudSong
@@ -217,6 +218,7 @@ fun AmiApp(
                     experiencePage.id
                 }
             }
+        val pageDefaults = ExperiencePageDefaults(localSelected && stockLocalAlbums && !loading, lyricsPage.value, if (localFavoritesSelected) "local" else "netease")
         val stockComponents = defaultExperienceComponents(experiencePage, selectedAlbum != null, localSelected && stockLocalAlbums && !loading, lyricsPage.value)
         SideEffect {
             model.experienceRuntime.show(
@@ -225,6 +227,7 @@ fun AmiApp(
                 stockComponents,
                 stockOnly = atOriginalLibrary && experiencePage == ExperiencePage.LIBRARY,
                 revision = experience.revision,
+                defaults = pageDefaults,
             )
         }
         LaunchedEffect(experience.ready, localVisible, neteaseVisible, albumDetailAvailable) {
@@ -440,10 +443,15 @@ fun AmiApp(
         }
         val statsVisible = settingsLayout.hasControl("settings_content") && settingsLayout.hasControl("settings_listening")
         val activeDestination = AppDestination(page, selectedAlbum?.key?.takeUnless { localAlbumInline })
+        val groupReport =
+            remember(experiencePage, experienceRoute, experience.revision) {
+                { id: String, lines: Int, gap: Int -> model.experienceRuntime.reportGroupLayout(experiencePage, experience.revision, id, lines, gap) }
+            }
         CompositionLocalProvider(
             LocalGlassBackdrop provides contentBackdrop,
             LocalAssistantClearance provides clearance,
             LocalAssistantReturnFocus provides assistantFocus,
+            LocalExperienceGroupReport provides groupReport,
         ) {
             Box(Modifier.fillMaxSize()) {
                 GlassBackdropHost(contentBackdrop.capture(Modifier.fillMaxSize()), background = {
@@ -943,7 +951,7 @@ private fun defaultExperienceComponents(
             listOf(ExperienceComponent("settings", "native_settings"))
         }
 
-        ExperiencePage.SHELL, ExperiencePage.OTHER -> {
+        else -> {
             emptyList()
         }
     }

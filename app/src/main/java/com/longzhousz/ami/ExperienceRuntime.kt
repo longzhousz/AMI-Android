@@ -12,9 +12,14 @@ import com.longzhousz.ami.core.experience.ExperienceLayoutState
 import com.longzhousz.ami.core.experience.ExperienceLimits
 import com.longzhousz.ami.core.experience.ExperienceOutcome
 import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.ExperiencePageDefaults
 import com.longzhousz.ami.core.experience.ExperiencePageProjection
+import com.longzhousz.ami.core.experience.assistantLayoutDefaults
+import com.longzhousz.ami.core.experience.canNestOn
+import com.longzhousz.ami.core.experience.defaultPlayerExperienceComponents
 import com.longzhousz.ami.core.experience.hasOnlyExperienceFields
 import com.longzhousz.ami.core.experience.projectCustomPlayer
+import com.longzhousz.ami.core.experience.stockSurfaceComponents
 import com.longzhousz.ami.core.harness.HarnessCapability
 import com.longzhousz.ami.core.harness.HarnessFailure
 import com.longzhousz.ami.core.harness.MusicOperations
@@ -62,6 +67,24 @@ internal class ExperienceRuntime(
                 .topSongs
         }, accountCurrent = ::isAccountCurrent)
     private val pageSession = ExperiencePageSession(catalog)
+
+    fun editorTypes(page: ExperiencePage) = catalog.editableTypes(page)
+
+    fun editorPage(
+        page: ExperiencePage,
+        snapshot: ExperienceLayoutState,
+    ) = pageSession.project(snapshot, page)
+
+    val presentedPage: ExperiencePage get() = pageSession.presentedPage
+
+    fun reportGroupLayout(
+        page: ExperiencePage,
+        revision: Long,
+        id: String,
+        lines: Int,
+        gap: Int,
+    ) = pageSession.reportGroupLayout(page, revision, id, lines, gap)
+
     private val _management = MutableStateFlow(ExperienceManagementState())
     private val _openedAlbum = MutableStateFlow<ExperienceAlbum?>(null)
 
@@ -84,8 +107,9 @@ internal class ExperienceRuntime(
         stock: List<ExperienceComponent>,
         stockOnly: Boolean = false,
         revision: Long = store.state.value.revision,
+        defaults: ExperiencePageDefaults = ExperiencePageDefaults(),
     ) {
-        pageSession.show(page, route, stock, stockOnly, revision)
+        pageSession.show(page, route, stock, stockOnly, revision, defaults)
         pageSession.reconcileSelection(store.state.value)
     }
 
@@ -191,13 +215,16 @@ internal class ExperienceRuntime(
         }
         if (name == LOAD_SKILL) return loadSkill(arguments)
         if (!current(origin)) return ExperienceChatReceipt("stale_page")
+        if (name in layoutToolNames && !assistantPageCurrent(origin)) return ExperienceChatReceipt("stale_page")
         return when (name) {
             "get_capabilities" -> {
                 capabilities(arguments, origin)
             }
 
             "inspect_page" -> {
-                if (arguments.length() == 0) ExperienceChatReceipt("page", pageInfo(origin)) else invalidArguments()
+                if (!arguments.hasOnlyExperienceFields("area")) return invalidArguments()
+                val area = arguments.editArea() ?: return invalidArguments()
+                ExperienceChatReceipt("page", pageInfo(origin, area))
             }
 
             "edit_layout" -> {
@@ -309,7 +336,11 @@ internal class ExperienceRuntime(
         operation: String,
         target: String?,
         revision: Long,
-    ) = submitManagement(operation, revision) { manageLayout(operation, target, revision) { true } }
+    ) {
+        val visit = pageSession.visit
+        val account = model.cloud.likes.value.session
+        submitManagement(operation, revision) { manageLayout(operation, target, revision) { current(visit, account) } }
+    }
 
     @MainThread
     fun editShellInUi(
@@ -326,21 +357,15 @@ internal class ExperienceRuntime(
         preview: Boolean = false,
     ) {
         val snapshot = store.state.value
-        val projection = pageSession.project(snapshot)
-        val baseline =
-            when {
-                page == ExperiencePage.SHELL -> emptyList()
-                page in snapshot.layout.pages -> snapshot.layout.pages[page]
-                page == projection.page && projection.editable -> projection.editableInstances
-                else -> null
-            }
+        val projection = editorPage(page, snapshot)
+        val baseline = projection.editableInstances
         val visit = pageSession.visit
         val accountSession = model.cloud.likes.value.session
         submitManagement(if (page == ExperiencePage.SHELL) "edit_shell" else "edit_layout", revision) {
             when {
                 store.state.value.revision != revision -> ExperienceOutcome("stale_revision", false)
                 !current(visit, accountSession) -> ExperienceOutcome("stale_page", false)
-                baseline == null -> ExperienceOutcome("page_read_only", false)
+                !projection.editable -> ExperienceOutcome("page_read_only", false)
                 else -> applyLayoutEdits(page, baseline, revision, operations, preview) { current(visit, accountSession) }
             }
         }
@@ -388,17 +413,20 @@ internal class ExperienceRuntime(
         components: List<ExperienceComponent>,
         layout: ExperienceLayout = store.state.value.layout,
     ): List<ExperienceComponent> =
-        if (layout.showsPageContent(page)) {
-            components.map { if (catalog.isRenderable(page, it)) it else ExperienceComponent(it.id, "unavailable") }
-        } else {
-            emptyList()
-        }
+        ExperiencePageProjection(catalog, page, layout.copy(pages = layout.pages + (page to components)), emptyList(), false)
+            .displayedInstances
+            .map { if (catalog.isRenderable(page, it)) it else it.copy(type = "unavailable") }
 
     fun projectCustomPlayer(layout: ExperienceLayout) = catalog.projectCustomPlayer(layout)
 
-    private fun pageInfo(origin: ExperienceChatContext): JSONObject {
+    private fun JSONObject.editArea(): ExperiencePage? = if (!has("area")) presentedPage else ExperiencePage.entries.firstOrNull { it.editable && it.id == opt("area") }
+
+    private fun pageInfo(
+        origin: ExperienceChatContext,
+        area: ExperiencePage = presentedPage,
+    ): JSONObject {
         val snapshot = store.state.value
-        val projection = pageSession.project(snapshot)
+        val projection = editorPage(area, snapshot)
         return pageInfo(snapshot, projection, selectedForTurn(origin, snapshot, projection))
     }
 
@@ -408,7 +436,7 @@ internal class ExperienceRuntime(
         projection: ExperiencePageProjection,
     ): String? =
         origin.selectedInstanceId
-            ?.takeIf { snapshot.ready && !snapshot.readOnly && (snapshot.activeId ?: "default") == origin.info.opt("activeExperience") }
+            ?.takeIf { projection.page == presentedPage && snapshot.ready && !snapshot.readOnly && (snapshot.activeId ?: "default") == origin.info.opt("activeExperience") }
             ?.let(projection::selectableInstance)
             ?.id
 
@@ -419,6 +447,8 @@ internal class ExperienceRuntime(
     ): JSONObject =
         projection
             .describe()
+            .put("presentedPage", presentedPage.id)
+            .put("measuredGroups", pageSession.measuredGroups(projection, snapshot.revision))
             .put("visit", pageSession.visit)
             .put("revision", snapshot.revision)
             .put("layoutReady", snapshot.ready && !snapshot.readOnly)
@@ -462,21 +492,19 @@ internal class ExperienceRuntime(
         origin: ExperienceChatContext,
     ): ExperienceChatReceipt {
         if (!arguments.hasOnlyExperienceFields("revision", "visit", "operations", "preview", "area")) return invalidArguments()
-        val editShell = arguments.has("area")
-        if (editShell && arguments.opt("area") != "shell") return invalidArguments()
+        val page = arguments.editArea() ?: return invalidArguments()
         val snapshot = store.state.value
-        val projection = pageSession.project(snapshot)
+        val projection = editorPage(page, snapshot)
         val revision = arguments.integer("revision") ?: return invalidArguments()
         val visit = arguments.integer("visit") ?: return invalidArguments()
         val operations = arguments.optJSONArray("operations") ?: return invalidArguments()
         val preview = arguments.opt("preview") as? Boolean ?: return invalidArguments()
-        if (visit != origin.pageVisit) return ExperienceOutcome("stale_page", false).receipt(origin)
-        if (revision != snapshot.revision) return ExperienceOutcome("stale_revision", false).receipt(origin)
-        if (!editShell && !projection.editable) return ExperienceOutcome("page_read_only", false).receipt(origin)
-        val page = if (editShell) ExperiencePage.SHELL else projection.page
-        val baseline = if (editShell) emptyList() else projection.editableInstances
-        val outcome = applyLayoutEdits(page, baseline, revision, operations, preview) { current(origin) }
-        return outcome.receipt(origin, operations, editShell)
+        if (visit != origin.pageVisit) return ExperienceOutcome("stale_page", false).receipt(origin, area = page)
+        if (revision != snapshot.revision) return ExperienceOutcome("stale_revision", false).receipt(origin, area = page)
+        if (!projection.editable) return ExperienceOutcome("page_read_only", false).receipt(origin, area = page)
+        val baseline = projection.editableInstances
+        val outcome = applyLayoutEdits(page, baseline, revision, operations, preview) { current(origin) && assistantPageCurrent(origin) }
+        return outcome.receipt(origin, operations, page, baseline)
     }
 
     private suspend fun applyLayoutEdits(
@@ -486,20 +514,15 @@ internal class ExperienceRuntime(
         operations: JSONArray,
         preview: Boolean,
         guard: () -> Boolean,
-    ): ExperienceOutcome {
-        if (page != ExperiencePage.SHELL) unavailableSource(operations)?.let { return it }
-        return store.edit(page, baseline, revision, operations, preview, guard)
-    }
+    ): ExperienceOutcome = store.edit(page, baseline, revision, operations, preview, ::sourceEditError, guard)
 
-    private fun unavailableSource(operations: JSONArray): ExperienceOutcome? {
-        if (operations.length() > ExperienceLimits.OPERATIONS) return null
-        if (operations.asSequence().none { it.optJSONObject("properties")?.opt("source") == "netease" }) return null
-        return when {
-            !model.cloud.direct -> ExperienceOutcome("netease_unsupported", false)
-            !model.cloud.configured.value -> ExperienceOutcome("netease_sign_in", false)
+    private fun sourceEditError(source: String): String? =
+        when {
+            source != "netease" -> null
+            !model.cloud.direct -> "netease_unsupported"
+            !model.cloud.configured.value -> "netease_sign_in"
             else -> null
         }
-    }
 
     private suspend fun manage(
         arguments: JSONObject,
@@ -525,7 +548,7 @@ internal class ExperienceRuntime(
                     null
                 }
             }
-        return manageLayout(operation, target, revision) { current(origin) }.receipt(origin)
+        return manageLayout(operation, target, revision) { current(origin) && assistantPageCurrent(origin) }.receipt(origin)
     }
 
     private suspend fun manageLayout(
@@ -570,16 +593,28 @@ internal class ExperienceRuntime(
     private fun ExperienceOutcome.receipt(
         origin: ExperienceChatContext,
         operations: JSONArray? = null,
-        shellEdit: Boolean = false,
+        area: ExperiencePage = presentedPage,
+        before: List<ExperienceComponent> = emptyList(),
     ): ExperienceChatReceipt {
         val snapshot = store.state.value
-        val projection = pageSession.project(snapshot)
-        pageSession.reconcileSelection(snapshot, projection)
+        val projection = editorPage(area, snapshot)
+        pageSession.reconcileSelection(snapshot)
         if (!current(origin)) return ExperienceChatReceipt(code, JSONObject().put("applied", ok))
         val body = pageInfo(snapshot, projection, selectedForTurn(origin, snapshot, projection))
-        if (shellEdit) body.put("area", "shell")
+        body.put("area", area.id)
+        operationIndex?.let { body.put("operationIndex", it) }
+        instanceId?.let { body.put("instanceId", it) }
+        if (code == "invalid_placement" && operationIndex != null) {
+            val operation = operations?.optJSONObject(operationIndex)
+            val type = operation?.opt("type") as? String ?: before.firstOrNull { it.id == instanceId }?.type
+            if (type != null) {
+                val destinations = ExperiencePage.entries.filter { page -> catalog.editableTypes(page).any { it.id == type } }
+                body.put("validAreas", JSONArray(destinations.map(ExperiencePage::id)))
+                if (area in destinations && !type.canNestOn(area)) body.put("validParentIds", JSONArray().put(ExperienceLimits.ROOT))
+            }
+        }
         if (ok && operations != null) {
-            val instances = if (shellEdit) snapshot.layout.shell else projection.editableInstances
+            val instances = projection.editableInstances
             val ids = instances.mapTo(HashSet(), ExperienceComponent::id)
             val added =
                 operations
@@ -590,6 +625,7 @@ internal class ExperienceRuntime(
                     .distinct()
                     .toList()
             body.put("addedInstanceIds", JSONArray(added))
+            body.put("changedInstanceIds", JSONArray(changedInstanceIds(before, instances)))
         }
         return ExperienceChatReceipt(code, body.put("applied", ok))
     }
@@ -600,7 +636,37 @@ internal class ExperiencePageSession(
     private val catalog: ExperienceCatalog,
 ) {
     private var screen = Screen(ExperiencePage.OTHER, "", emptyList(), false)
+    private var defaults = ExperiencePageDefaults()
+    val presentedPage: ExperiencePage get() = screen.page
     private var displayedRevision: Long? = null
+    private val measured = mutableMapOf<Pair<ExperiencePage, String>, Pair<Int, Int>>()
+
+    fun reportGroupLayout(
+        page: ExperiencePage,
+        revision: Long,
+        id: String,
+        lines: Int,
+        gap: Int,
+    ) {
+        if (displayedRevision == revision && (page == screen.page || page == ExperiencePage.ASSISTANT)) {
+            measured[page to id] = lines to gap
+        }
+    }
+
+    fun measuredGroups(
+        projection: ExperiencePageProjection,
+        revision: Long,
+    ): JSONObject =
+        JSONObject().apply {
+            if (displayedRevision == revision) {
+                projection.displayedInstances.forEach { component ->
+                    measured[projection.page to component.id]?.let { (lines, gap) ->
+                        put(component.id, JSONObject().put("lines", lines).put("gapDp", gap))
+                    }
+                }
+            }
+        }
+
     private var selection: Selection? = null
     private val _selectedComponent = MutableStateFlow<ExperienceComponent?>(null)
     val selectedComponent = _selectedComponent.asStateFlow()
@@ -614,9 +680,13 @@ internal class ExperiencePageSession(
         stock: List<ExperienceComponent>,
         stockOnly: Boolean,
         revision: Long,
+        defaults: ExperiencePageDefaults = ExperiencePageDefaults(),
     ) {
         val current = Screen(page, route, stock, stockOnly)
-        if (current != screen) {
+        val newVisit = current != screen || defaults != this.defaults
+        if (newVisit || displayedRevision != revision) measured.clear()
+        if (newVisit) {
+            this.defaults = defaults
             screen = current
             visit++
             clearSelection()
@@ -624,7 +694,20 @@ internal class ExperiencePageSession(
         displayedRevision = revision
     }
 
-    fun project(snapshot: ExperienceLayoutState): ExperiencePageProjection = ExperiencePageProjection(catalog, screen.page, snapshot.layout, screen.stock, screen.stockOnly)
+    fun project(
+        snapshot: ExperienceLayoutState,
+        page: ExperiencePage = screen.page,
+    ): ExperiencePageProjection {
+        val here = page == screen.page
+        return ExperiencePageProjection(
+            catalog,
+            page,
+            snapshot.layout,
+            if (here) screen.stock else defaults.stock(page, snapshot.layout),
+            here && screen.stockOnly,
+            defaults.favoriteSource,
+        )
+    }
 
     fun selectComponent(
         page: ExperiencePage,
@@ -672,6 +755,8 @@ internal class ExperiencePageSession(
     )
 }
 
+private val layoutToolNames = setOf("inspect_page", "edit_layout", "manage_experience", "get_capabilities")
+
 private val musicActions = setOf(REPLAY_CURRENT_LINE, SHUFFLE_LOCAL_FAVORITES)
 
 private fun invalidArguments() = ExperienceChatReceipt("invalid_arguments")
@@ -694,3 +779,19 @@ private fun JSONObject.integer(name: String): Long? =
     }
 
 private fun JSONArray.asSequence() = (0 until length()).asSequence().mapNotNull(::optJSONObject)
+
+/** Also includes siblings whose position changed and nodes removed with their group. */
+private fun changedInstanceIds(
+    before: List<ExperienceComponent>,
+    after: List<ExperienceComponent>,
+): List<String> {
+    fun positions(nodes: List<ExperienceComponent>) =
+        nodes
+            .groupBy(ExperienceComponent::parentId)
+            .values
+            .flatMap { siblings -> siblings.mapIndexed { index, node -> node.id to (node to index) } }
+            .toMap()
+    val old = positions(before)
+    val new = positions(after)
+    return (old.keys + new.keys).filter { old[it] != new[it] }
+}

@@ -5,6 +5,7 @@ import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperienceLayoutState
 import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.ExperiencePageDefaults
 import com.longzhousz.ami.core.experience.projectCustomPlayer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,6 +20,22 @@ class ExperiencePageSessionTest {
     private val cover = ExperienceComponent("cover", "cover", mapOf("size" to "large"))
     private val stock = listOf(cover)
     private val initial = ExperienceLayoutState(ready = true, revision = 2)
+
+    @Test
+    fun offscreenFirstEditsUseTheSameNativeViewModesAndRetainBothFavoriteSources() {
+        val defaults = ExperiencePageDefaults(localAlbumShelf = false, lyricsVisible = true, favoriteSource = "local")
+        val library = ExperiencePage.LIBRARY
+        val favorites = ExperiencePage.FAVORITES
+        session.show(ExperiencePage.SETTINGS, "settings", emptyList(), false, initial.revision, defaults)
+        val away = session.project(initial, favorites)
+        assertFalse(away.displayedInstances.any { it.type == "favorite_artwork" })
+        assertTrue(away.editableInstances.any { it.type == "favorite_artwork" })
+        assertTrue(session.project(initial, library).editableInstances.isEmpty())
+        assertTrue(session.project(initial, player).editableInstances.any { it.type == "lyrics" })
+        session.show(favorites, "favorites", defaults.stock(favorites, initial.layout), false, initial.revision, defaults)
+        assertEquals(away.editableInstances, session.project(initial).editableInstances)
+        assertEquals(away.displayedInstances, session.project(initial).displayedInstances)
+    }
 
     @Test
     fun selectionRequiresThePresentedRevisionAndTheExactEditableInstance() {

@@ -9,3 +9,7 @@ description: 查看和修改 AMI 原生页面，给按钮绑定动作，预览�
 2. 用 `edit_layout` 成组编辑。添加重听按钮时绑定 `replay_current_line`。即时重听请求使用 `playback_action`，从现有播放位置定位当前行。
 3. 用户想先看看时设 `preview: true`。用户决定保留时，用最新修订调用 `manage_experience` 的 `save`。未命名且用户没有提供名称时先询问。
 4. 等到本机回执确认再汇报写入结果。预览回执确认本次界面草稿，`experience_saved` 确认保存。过期时重新读取，再根据用户当前请求操作。
+
+检查或编辑非当前页时，两次工具调用传同一个 area，例如 assistant 或 track_row。按照目录声明的放置范围组织组件。对 row / column 设置 gap、align。移动时明确 parentId 表示跨组，页面根为 `$root`，beforeId、afterId、index 只选一项，锚点必须位于目标父组。失败回执的 operationIndex 从零计数。检查回执的 measuredGroups 只包含已经在屏幕上测量到的组。
+
+用户要把喜欢放在播放右边时，先找到播放与喜欢实例。若当前只有原生 play_controls，可用 expand 预览展开，重新检查得到的实例 ID，再将喜欢 move 到播放所在 parentId，afterId 取播放实例。不修改音乐状态。用户明确需要完整通勤或歌词优先示例时，单独使用 player_sample，name 取 commute 或 lyrics_first。恢复单页默认使用单条 reset_page。一次预览中后续编辑都可以用 cancel_preview 一次撤回。

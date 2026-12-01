@@ -59,11 +59,12 @@ internal class ExperienceStateHolder(
         revision: Long,
         operations: JSONArray,
         preview: Boolean,
+        sourceError: (String) -> String? = { null },
         guard: () -> Boolean = { true },
     ): ExperienceOutcome =
         mutate(revision, guard) { current ->
-            when (val result = catalog.editLayout(current.layout, page, baseline, operations)) {
-                is ExperienceEdit.Rejected -> failure(result.code)
+            when (val result = catalog.editLayout(current.layout, page, baseline, operations, sourceError)) {
+                is ExperienceEdit.Rejected -> ExperienceOutcome(result.code, false, result.operationIndex, result.instanceId)
                 is ExperienceEdit.Applied -> applyEdit(current, result.layout, preview, guard)
             }
         }

@@ -48,7 +48,7 @@ class ExperienceStateHolderTest {
                     ]
                     """.trimIndent(),
                 )
-            assertEquals(ExperienceOutcome("invalid_properties", false), holder.edit(library, baseline, initial.revision, badBatch, preview = false))
+            assertEquals(ExperienceOutcome("invalid_properties", false, 1, "qq"), holder.edit(library, baseline, initial.revision, badBatch, preview = false))
             assertEquals(initial, holder.state.value)
             var checks = 0
             val result = holder.edit(library, baseline, initial.revision, largeCover(), preview = false) { ++checks == 1 }
@@ -259,7 +259,7 @@ class ExperienceStateHolderTest {
         runBlocking {
             val invalidRecords =
                 listOf(
-                    """{"version":3,"saved":[],"activeId":null}""".toByteArray(),
+                    """{"version":4,"saved":[],"activeId":null}""".toByteArray(),
                     """{"version":1,"saved":[""".toByteArray(),
                     """{"version":1,"saved":[],"activeId":null} trailing""".toByteArray(),
                     byteArrayOf(0xc3.toByte()),
@@ -347,7 +347,7 @@ class ExperienceStateHolderTest {
             )
             assertEquals(original.pages.getValue(library), holder.state.value.layout.pages[library])
             assertEquals(ExperienceOutcome("experience_saved", true), holder.save(null, holder.revision()))
-            assertEquals(2, JSONObject(requireNotNull(disk.bytes).decodeToString()).getInt("version"))
+            assertEquals(3, JSONObject(requireNotNull(disk.bytes).decodeToString()).getInt("version"))
 
             val restarted = open(disk).state.value
             assertEquals("old", restarted.activeId)
@@ -361,6 +361,69 @@ class ExperienceStateHolderTest {
                     .last()
                     .properties["source"],
             )
+        }
+
+    @Test(timeout = 10000)
+    fun versionTwoPreviewAndDiskFailureKeepOldBytesUntilAnExplicitTreeSave() =
+        runBlocking {
+            val old =
+                """
+                {"version":2,"activeId":"old","saved":[{"id":"old","name":"旧播放器","hiddenSources":["netease"],"pages":{
+                  "library":[],"player":[
+                    {"id":"native","type":"play_controls","properties":{}},
+                    {"id":"first","type":"lyrics","properties":{}},
+                    {"id":"second","type":"lyrics","properties":{}},
+                    {"id":"future","type":"unavailable","properties":{"style":"legacy"}}
+                  ]}}]}
+                """.trimIndent().toByteArray()
+            val disk = Disk(old)
+            val holder = open(disk)
+            val original = holder.state.value.layout
+            val edit = JSONArray("""[{"op":"expand","id":"native"},{"op":"move","id":"native.favorite","parentId":"native.transport","afterId":"native.play"}]""")
+
+            suspend fun preview() = holder.edit(player, emptyList(), holder.revision(), edit, preview = true)
+            assertTrue(preview().ok)
+            val tree = holder.state.value.layout
+            val transport =
+                tree.pages
+                    .getValue(player)
+                    .filter { it.parentId == "native.transport" }
+                    .map { it.id }
+            assertEquals("native.favorite", transport[transport.indexOf("native.play") + 1])
+            assertEquals(original, open(disk).state.value.layout)
+            val extra = JSONArray("""[{"op":"configure","id":"native.transport","properties":{"gap":"tight"}}]""")
+            assertTrue(holder.edit(player, emptyList(), holder.revision(), extra, preview = true).ok)
+            assertTrue(holder.cancelPreview(holder.revision()).ok)
+            assertEquals(original, holder.state.value.layout)
+            assertEquals(0, disk.attempts.get())
+            assertArrayEquals(old, disk.bytes)
+
+            assertTrue(preview().ok)
+            disk.failWrites = true
+            val failed = holder.state.value
+            assertEquals(ExperienceOutcome("storage_failed", false), holder.save(null, holder.revision()))
+            assertEquals(failed, holder.state.value)
+            assertArrayEquals(old, disk.bytes)
+            disk.failWrites = false
+            assertTrue(holder.save(null, holder.revision()).ok)
+            val reopened = open(disk)
+            assertEquals("old", reopened.state.value.activeId)
+            assertEquals(tree, reopened.state.value.layout)
+            assertEquals(
+                listOf("first", "second", "future"),
+                tree.pages
+                    .getValue(player)
+                    .takeLast(3)
+                    .map { it.id },
+            )
+            assertEquals(setOf("netease"), tree.hiddenSources)
+            assertEquals(emptyList<ExperienceComponent>(), tree.pages[library])
+
+            val reset = JSONArray("""[{"op":"reset_page"}]""")
+            assertTrue(reopened.edit(player, emptyList(), reopened.revision(), reset, preview = false).ok)
+            assertFalse(player in reopened.state.value.layout.pages)
+            assertTrue(reopened.undo(reopened.revision()).ok)
+            assertEquals(tree, reopened.state.value.layout)
         }
 
     @Test(timeout = 10000)
