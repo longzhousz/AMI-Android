@@ -229,3 +229,29 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 9: 接入 QQ 音乐 Skills 个人查歌
+<!-- trellis-session: v=2 fp=c6992ad29d7246e5 -->
+
+**Date**: 2026-12-01
+**Task**: 接入 QQ 音乐 Skills 个人查歌
+**Branch**: `codex/ai-native-library-modularity`
+
+### Summary
+
+AMI Test 使用个人 Key 接入 QQ 音乐官方歌曲搜索，并从当前候选打开对应官方歌曲页。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `255a271` | Add QQ Music Skills search to AMI Test |
+
+### Testing
+
+- [OK] 235 项 JVM、14 项 API 36 仪器测试和同签覆盖安装通过。有效个人 Key 下的真实查询待验收。
+
+### Status
+
+[OK] **Completed**
