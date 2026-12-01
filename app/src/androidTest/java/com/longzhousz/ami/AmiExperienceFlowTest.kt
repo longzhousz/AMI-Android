@@ -49,6 +49,8 @@ import com.longzhousz.ami.ui.AmiApp
 import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.AssistantHistory
 import com.longzhousz.ami.ui.AssistantReadingState
+import com.longzhousz.ami.ui.SettingsScreen
+import com.longzhousz.ami.ui.SettingsSection
 import com.longzhousz.ami.ui.rememberAssistantReadingState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -312,6 +314,29 @@ class AmiExperienceFlowTest {
             pressSystemBack()
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("settings-storage").fetchSemanticsNodes().isNotEmpty() }
             storage.assertIsDisplayed()
+        }
+
+    @Test
+    fun visibleAccountsShortcutUsesLatestCallbackForSystemAndToolbarBack() =
+        withModel(SystemNavigationModel("login"), keyAvailable = false) { model, _ ->
+            val calls = mutableListOf<String>()
+            val exit = mutableStateOf<() -> Unit>({ calls += "initial" })
+            compose.setContent {
+                AmiTheme("light") {
+                    SettingsScreen(model, {}, {}, {}, {}, initialSection = SettingsSection.ACCOUNTS, onExitAccountsShortcut = exit.value)
+                }
+            }
+            val accounts = compose.onNodeWithTag("settings-accounts")
+            accounts.assertIsDisplayed()
+            compose.runOnIdle { exit.value = { calls += "system" } }
+            compose.waitForIdle()
+            pressSystemBack()
+            compose.runOnIdle { assertEquals(listOf("system"), calls) }
+
+            accounts.assertIsDisplayed()
+            compose.runOnIdle { exit.value = { calls += "toolbar" } }
+            compose.onNodeWithContentDescription("返回上一页").performClick()
+            compose.runOnIdle { assertEquals(listOf("system", "toolbar"), calls) }
         }
 
     private fun pressSystemBack() {

@@ -36,11 +36,12 @@ def wait_for(label, predicate, timeout=30):
 
 
 class Device:
-    def __init__(self, serial):
+    def __init__(self, serial, evidence_dir):
         if not re.fullmatch(r"emulator-\d+", serial):
             raise ValueError("Specify the ami-ai-native-qa emulator serial")
         self.adb = ["adb", "-s", serial]
         self.user = None
+        self.evidence_dir = evidence_dir
 
     def run(self, *args, check=True, timeout=45):
         proc = subprocess.run(self.adb + list(map(str, args)), capture_output=True, text=True, timeout=timeout)
@@ -100,6 +101,15 @@ class Device:
     def back(self):
         self.check_user()
         self.shell("input", "keyevent", "KEYCODE_BACK")
+
+    def capture(self, name):
+        self.check_user()
+        png = subprocess.check_output([*self.adb, "exec-out", "screencap", "-p"], timeout=20)
+        if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise RuntimeError("Missing screenshot at " + name)
+        self.evidence_dir.mkdir(parents=True, exist_ok=True)
+        (self.evidence_dir / name).write_bytes(png)
+        return name
 
 
 def _task_state(text, user, task=None):
@@ -220,7 +230,11 @@ def reclaim_and_resume(device, user):
         return pid if pid and pid != old and state() == task else None
 
     new = wait_for("replacement PID in the resumed original task", replacement)
-    return {"task": task, "oldPid": old, "newPid": new, "uid": uid,
+    resumed_task = state()
+    if resumed_task != task:
+        raise RuntimeError("Focus left the original task after recreation")
+    return {"task": task, "resumedTask": resumed_task,
+            "oldPid": old, "oldPidGone": True, "newPid": new, "uid": uid, "savedWhileStopped": True,
             "killMethod": method, "resumeMethod": resume}
 
 
@@ -229,6 +243,7 @@ def check_route(device, source, routes):
     routes.append(result)
     device.tap(ALBUM if source == "album" else SONG)
     device.screen(*SOURCE[source], OPEN)
+    result["sourceBeforeShortcut"] = device.capture(source + "-source-before.png")
     device.tap(OPEN)
     device.screen(*PANEL)
     receipt = device.shell("am", "broadcast", "--user", device.user, "--receiver-foreground",
@@ -236,13 +251,17 @@ def check_route(device, source, routes):
                            "-n", PACKAGE + "/.SettingsRecoveryShortcutReceiver", "--es", "source", source)
     if not re.search(r"Broadcast completed: result=1\b", receipt):
         raise RuntimeError(source + ": native login shortcut was not accepted")
+    result["shortcutBroadcastResult"] = 1
     device.screen(*ACCOUNTS, absent=PANEL)
+    result["accountsBefore"] = device.capture(source + "-accounts-before.png")
     result.update(reclaim_and_resume(device, device.user))
     device.screen(*ACCOUNTS, absent=PANEL)
     result["accountsRestored"] = True
+    result["accountsAfter"] = device.capture(source + "-accounts-after.png")
     device.back()
     device.screen(*SOURCE[source], OPEN, absent=ACCOUNTS + PANEL)
     result["returnedToSource"] = True
+    result["sourceAfterBack"] = device.capture(source + "-returned.png")
     # A second assistant visit must stay on the conversation without issuing another login request.
     device.tap(OPEN)
     device.screen(*PANEL, absent=ACCOUNTS)
@@ -251,7 +270,7 @@ def check_route(device, source, routes):
     result["reopenedWithoutReplay"] = True
 
 
-def run(device, report):
+def run(device, report, sources):
     if (device.run("emu", "avd", "name").splitlines()[0] != "ami-ai-native-qa"
             or device.shell("getprop", "ro.kernel.qemu") != "1" or device.shell("getprop", "ro.build.version.sdk") != "36"):
         raise RuntimeError("Expected the dedicated ami-ai-native-qa API 36 emulator")
@@ -291,10 +310,17 @@ def run(device, report):
         device.screen(OPEN)
         device.tap("曲库")
         device.screen(ALBUM, SONG, OPEN)
-        check_route(device, "album", report["routes"])
-        device.tap("返回曲库")
-        device.screen(ALBUM, SONG, OPEN, absent=("返回曲库",))
-        check_route(device, "player", report["routes"])
+        for source in sources:
+            check_route(device, source, report["routes"])
+            if source == "album" and "player" in sources:
+                device.tap("返回曲库")
+                device.screen(ALBUM, SONG, OPEN, absent=("返回曲库",))
+    except Exception as error:
+        # Preserve the failed checkpoint even if the emulator disconnects during cleanup.
+        report["failedCheck"] = str(error)
+        if device.current_user() == user:
+            report["failureScreen"] = device.capture("failed-screen.png")
+        raise
     finally:
         if device.current_user() == user:
             device.shell("am", "switch-user", "-w", original)
@@ -303,24 +329,26 @@ def run(device, report):
         if str(user) in users():
             device.shell("pm", "remove-user", user, check=False)
         wait_for("ephemeral user removal", lambda: str(user) not in users())
+        report["syntheticUserRemoved"] = True
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
+    parser.add_argument("--source", choices=SOURCE, help="Run one origin (default: both)")
     parser.add_argument("--report", type=Path, default=Path("artifacts/settings-task-recovery/report.json"))
     args = parser.parse_args()
     report = {"avd": "ami-ai-native-qa", "sdk": 36, "passed": False, "routes": []}
     try:
-        run(Device(args.serial), report)
+        run(Device(args.serial, args.report.parent), report, [args.source] if args.source else SOURCE)
         report["passed"] = True
     except (RuntimeError, ValueError) as error:
-        report["failedCheck"] = str(error)
+        report.setdefault("failedCheck", str(error))
         raise
     finally:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(report, indent=2) + "\n")
-    print("Both account shortcuts restored their original task. Report:", args.report)
+    print("Verified original task recovery from", ", ".join(r["source"] for r in report["routes"]), "in", args.report)
 
 
 if __name__ == "__main__":
