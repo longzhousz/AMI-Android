@@ -202,7 +202,7 @@ private fun PlayerCoverNode(
     component: ExperienceComponent,
     song: Song,
     limit: Dp,
-    selection: Modifier,
+    modifier: Modifier,
     selectable: Boolean,
 ) {
     val size =
@@ -212,7 +212,7 @@ private fun PlayerCoverNode(
             else -> 168.dp
         }.coerceAtMost(limit)
     val label = stringResource(R.string.experience_player_cover)
-    val artwork = if (selectable) selection.clearAndSetSemantics { contentDescription = label } else Modifier
+    val artwork = if (selectable) modifier.clearAndSetSemantics { contentDescription = label } else Modifier
     Cover(song.cover, song.album, artwork.size(size), animateChanges = true)
 }
 

@@ -310,7 +310,7 @@ private fun PlaylistMemberRow(
 ) {
     val song = member.song
     val slots = LocalTrackSlots.current
-    val target = if (customRow && slots.none { it.type == "row_heading" }) playlistPlaybackTarget(member, busy, onPlay) else Modifier
+    val target = if (customRow && slots.none { it.type == "row_heading" }) Modifier.playlistPlaybackTarget(member, busy, onPlay) else Modifier
     Row(Modifier.fillMaxWidth().then(target), verticalAlignment = Alignment.CenterVertically) {
         if (!customRow) {
             Box(Modifier.weight(1f)) { PlaylistMemberHeading(member, showArtist = true, busy, onPlay) }
@@ -345,11 +345,11 @@ private fun PlaylistMemberRow(
     }
 }
 
-private fun playlistPlaybackTarget(
+private fun Modifier.playlistPlaybackTarget(
     member: LocalPlaylistMember,
     busy: Boolean,
     onPlay: () -> Unit,
-): Modifier = Modifier.heightIn(min = 48.dp).clickable(enabled = member.song != null && !busy, onClick = onPlay).semantics { contentDescription = member.song?.title ?: member.title }
+): Modifier = heightIn(min = 48.dp).clickable(enabled = member.song != null && !busy, onClick = onPlay).semantics { contentDescription = member.song?.title ?: member.title }
 
 @Composable
 private fun PlaylistMemberHeading(
