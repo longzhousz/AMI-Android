@@ -22,4 +22,8 @@ Gradle Wrapper 使用 JDK 21、Gradle 9.6.0 和 API 37 平台。`spotlessCheck`�
 
 静置 60 秒的 UI 调用计数、真实进程回收及 TalkBack 播报、帧截止时间及 P95 留给集成设备验收。性能比较使用同设备、同刷新率、同优化配置和相同夹具，详见 [实施计划](implement.md#性能与交付证据)。
 
-子任务仍为 `in_progress`，待集成设备验收。总任务保持 `planning`。
+## 集成复跑
+
+`0.5.11-test / 69` 复跑 24 项界面用例，通过旧消息追加、面板重开、保存状态恢复、播放投影、返回和队列等场景。Bridge 待确认的三项用例与双入口播放同组通过。横屏、200% 字号下重复通过阅读锚点、助手面板和播放器返回三项。优化包启用 TalkBack 后核对触摸探索、设置入口的无障碍焦点和激活，以及账号和助手标签。
+
+设置界面直接订阅 `bridgePending`。默认关闭外部调用时，Agent 设置对话框前台静置 61.04 秒，同一 Debug 进程的完整 ART 跟踪中 `AgentBridge.requestInfo` 调用为零。设置导航在真实进程重建下的完整路径、TalkBack 完整播报及真机帧截止证据继续留在本任务。[五分支验收](../12-01-ami-architecture-optimization/verification.md)

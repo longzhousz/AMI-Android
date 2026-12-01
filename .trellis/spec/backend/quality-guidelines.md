@@ -17,7 +17,7 @@
 - 依赖手工装配而非容器：`AmiApplication.kt:27` 用 `lazy` 持有 `LibraryRepository`；`AmiViewModel.kt:16-20` 通过构造参数注入 `TranslationClient` 工厂与 `TranslationModelCatalog` 工厂，公开构造器只绑定真实实现。
 - 按职责落位：`core/` 放模型、协议与纯计算（如 `core/NeteaseWeb.kt:20` 的 Cookie 规范化），`data/` 放磁盘、数据库与 HTTP（`data/NeteaseTransport.kt:21`），`playback/` 放 Media3 服务，`ui/` 只放 Compose；新代码放进已有层，不新建“通用”层。
 - 依赖方向保持现有边界：`data/` 不 import `ui/`；`ui/` 不得新增直接持有 `LibraryDatabase`、调用 `WorkManager` 或直接写 `SharedPreferences` 的代码（既有 `SettingsScreen` 经 `model.repository` 只读 `repo.db`、调用 `repo.scan()`/`repo.forgetRoot()` 是已记录例外，见[目录结构](./directory-structure.md)的 Dependency Direction）；`core/` 不出现 `Context`／`Uri`／`android.*`。`core/LibrarySnapshot.kt` 的 `androidx.compose.runtime.Immutable` 是现存模型注解，不是新增 Android 依赖的理由。
-- SQLite 保持手写：`data/LibraryDatabase.kt:31-34` 仍是 `SQLiteOpenHelper`（当前 schema 6），schema 在 `onCreate`／升级路径内维护；迁移按 [数据库规范](./database-guidelines.md) 的 Migrations 执行，不要为局部查询引入 ORM。
+- SQLite 保持手写。`LibraryDatabase` 使用 `SQLiteOpenHelper`（当前 schema 8），在 `onCreate` 与升级路径中维护表结构。迁移按 [数据库规范](./database-guidelines.md) 执行。
 - 全应用只有一个 `LibraryRepository.db` 实例；新增功能复用它，不另开 `LibraryDatabase` 连接或第二个 writer，否则会绕过 `@Synchronized` 与事务（[数据库规范](./database-guidelines.md) Storage Map）。
 - 新增依赖前先看 `app/build.gradle.kts:81` 的现有清单，能用标准库或已装依赖完成就不要新增依赖。
 
@@ -47,7 +47,7 @@
 - Agent 确认请求只在专用界面由用户决策，执行仍走同一持有者路径；请求级取消只影响尚未写结果的在途请求，不要把取消扩展到已经写结果或已提交持久化的操作（[开发约束](../../../docs/ENGINEERING.md)）。
 - 播放持久化保持单写入者：`PlaybackStore.kt:18` 明确“一个进程一个 writer”，位置检查点不重写队列（`:39` 只在队列变化时写队列）；新增持久化不要开第二个 writer。
 - 备份导出／恢复共用 `repository.importLock`（`LibraryStateHolder.kt:103`）；扫描由 `ImportWorker` 持同一把锁（`data/ImportWorker.kt:45`）。手动收藏、排序、删除和歌词关联当前不持 `importLock`，这是已知边界（[本地导入与在线账号](../../../docs/LOCAL_IMPORT_CLOUD_MAP.md) R5）；改动这些路径时不要假设它们已串行化，也不要另开第二个曲库 writer。导出／恢复流式写临时文件，不把整库或整个备份载入内存。
-- 备份是 `ami.personal` / version 1 的固定表白名单与设置白名单，最大 64 MiB；曲目／关联／译文各最多 50,000 条，日／小时计数各最多 400,000 条，单文本字段最多 2,000,000 字符。新增可备份个人数据必须同时改 `PersonalDataBackup.tables` / `BackupSettings.keys` 与校验；不要加入 Cookie、API Key、Agent 令牌或调用权限、云端红心、在线歌单、音乐/封面文件、音源 URL、SAF 授权、原始路径、安装权限或播放队列。系统自动备份与设备迁移保持禁用（`allowBackup=false` 与 `data_extraction_rules` 全域 exclude），个人数据交换只走 `ami.personal` / version 1 的手动导出恢复（[备份恢复](../../../docs/DATA_BACKUP.md)）。
+- 备份是 `ami.personal` / version 2 的固定表白名单与设置白名单，最大 64 MiB；曲目／关联／译文各最多 50,000 条，日／小时计数各最多 400,000 条，单文本字段最多 2,000,000 字符。新增可备份个人数据必须同时改 `PersonalDataBackup.tables` / `BackupSettings.keys` 与校验；不要加入 Cookie、API Key、Agent 令牌或调用权限、云端红心、在线歌单、音乐/封面文件、音源 URL、SAF 授权、原始路径、安装权限或播放队列。系统自动备份与设备迁移保持禁用（`allowBackup=false` 与 `data_extraction_rules` 全域 exclude），个人数据交换只走 `ami.personal` 的手动导出恢复，保留 version 1 的读取兼容（[备份恢复](../../../docs/DATA_BACKUP.md)）。
 - 通过已登录账号读在线歌单、专辑、曲库及红心。远程写入限于红心和经授权的自建歌单操作。当前队列、封面、播放检查点及建单收据按各自规则保存在应用目录。[本地导入与在线账号](../../../docs/LOCAL_IMPORT_CLOUD_MAP.md)
 
 ## Diagnostics And Privacy

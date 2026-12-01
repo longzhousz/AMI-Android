@@ -28,6 +28,6 @@
 
 优先扩展现有 `ExperienceChatHolderTest`、`ExperienceMusicHarnessTest`、`HarnessKernelTest`、`HarnessPlaylistTest`、`NeteasePlaylistGatewayTest`。用真实注册表加假执行器核对契约，使用假时钟、确定性回调和计数器制造取消、并发、超限和丢回包。仪器路径从 `AmiExperienceFlowTest`、`ExperienceOnlineMusicNativeTest`、`AgentBridgeCancellationTest` 选取相关真实入口。执行受控夹具时指定专用模拟器。QQ 官方页若只验到可打开，证据记录到「打开」。真实网易云写入需已授权的测试账号，无账号时保留未验项。
 
-按 [本地开发](../../../docs/LOCAL_DEVELOPMENT.md) 用 JDK 21 及 Wrapper，先跑针对性类，再执行相关的 `spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`。仪器验证依照当前测试包与 runner 执行。记录每轮整目录构造数、每个 native 请求的构造数、每动作内部 JSON 往返数和实际 handler 调用次数。分别记录路由 p50/p95、首次可见结果的端到端分布及持久票据接近满额时的读写分布。不得把模型网络延时归因给本地查找。仅记录固定指标和合成规模。
+按 [本地开发](../../../../../docs/LOCAL_DEVELOPMENT.md) 用 JDK 21 及 Wrapper，先跑针对性类，再执行相关的 `spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`。仪器验证依照当前测试包与 runner 执行。记录每轮整目录构造数、每个 native 请求的构造数、每动作内部 JSON 往返数和实际 handler 调用次数。分别记录路由 p50/p95、首次可见结果的端到端分布及持久票据接近满额时的读写分布。不得把模型网络延时归因给本地查找。仅记录固定指标和合成规模。
 
 任何权限扩大、已知请求被重发、旧编号改变含义、QQ 被报为本机已播，都阻止该切片合入。路由变慢且超出同条件重复运行的波动，复测定位后回退对应索引或动作提交。只在无副作用的目录或参数解析阶段比较新旧输出。播放及远端写操作始终只执行一条路径。回退时沿用现有协议、收据文件与测试安装数据。

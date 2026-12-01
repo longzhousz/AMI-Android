@@ -3,7 +3,7 @@
   "name": "ami-architecture-optimization",
   "title": "AMI 全局架构与体验优化",
   "description": "基于已交付的多来源音乐与助手能力，收敛操作契约、数据所有权和界面状态，并以真实交互和性能基线验收。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -12,7 +12,7 @@
   "assignee": "loong",
   "createdAt": "2026-12-01",
   "completedAt": null,
-  "branch": null,
+  "branch": "codex/ai-native-library-modularity",
   "base_branch": "codex/ai-native-library-modularity",
   "worktree_path": null,
   "commit": null,
@@ -27,6 +27,8 @@
   ],
   "parent": null,
   "relatedFiles": [],
-  "notes": "",
-  "meta": {}
+  "notes": "五分支本地集成和 AssistantTest 0.5.11-test / 69 的可执行验收已完成。保留真机、耗电、帧时序与可访问性未覆盖项，详见 verification.md。",
+  "meta": {
+    "integration_commit": "67e6bab0eebbbd8808547e3e4c141ce5942634d4"
+  }
 }

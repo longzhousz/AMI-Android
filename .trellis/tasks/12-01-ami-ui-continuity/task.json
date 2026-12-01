@@ -21,6 +21,8 @@
   "children": [],
   "parent": "12-01-ami-architecture-optimization",
   "relatedFiles": [],
-  "notes": "",
-  "meta": {}
+  "notes": "已完成集成版模拟器回归、横屏 200% 字号、TalkBack 设置入口焦点以及默认状态下 61 秒待确认列表查询零次的跟踪。保留真实进程导航、完整播报及真机帧时序验收。",
+  "meta": {
+    "integration_commit": "67e6bab0eebbbd8808547e3e4c141ce5942634d4"
+  }
 }

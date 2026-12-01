@@ -2,7 +2,7 @@
 
 ## 基线、场景和样本
 
-现有内核归档曾测得离线热运行“首个可用结果”中位数/P95 从 3.66/13.81 ms 变为 4.64/20.99 ms，每版 130 个样本。另一组四个 DeepSeek 独立查歌、选曲样本中，输入恢复中位数则从约 2.39 s 变为 1.47 s。这两组同时成立。前者提示原生路径也有开销，后者说明减少一次模型往返会改善特定交互。它们测的是旧版，对当前 68 需重新采样。[历史验证与口径](../archive/2026-11/11-30-ami-harness-kernel/verification.md)
+现有内核归档曾测得离线热运行“首个可用结果”中位数/P95 从 3.66/13.81 ms 变为 4.64/20.99 ms，每版 130 个样本。另一组四个 DeepSeek 独立查歌、选曲样本中，输入恢复中位数则从约 2.39 s 变为 1.47 s。这两组同时成立。前者提示原生路径也有开销，后者说明减少一次模型往返会改善特定交互。它们测的是旧版，对当前 68 需重新采样。[历史验证与口径](../../2026-11/11-30-ami-harness-kernel/verification.md)
 
 | 场景编号 | 输入和可控条件 | 观察的终点 |
 | --- | --- | --- |
@@ -27,7 +27,7 @@
 | 动作开销 | 每轮目录构造、派发整表重建、系统权限查询、SQL 全表读取、模型请求和实际提交次数 | 为每一项声明分母，如每次发送、每次提交、每秒空闲。只在对应子任务计数 |
 | 恢复结果 | 恢复后的有序队列、当前出现序号、位置、来源/账号 | 文件写入、发出命令和播放器采用分开观测。敏感值只在内存夹具内做相等断言 |
 
-需要跨阶段定位时在合成测试中补固定名称的 trace 区间，按一次请求关联。真实运行时不记录原始模型文本、标题、账号、URL、路径、响应或异常消息。帧分析遵循 AndroidX 对指标和 API 的说明。[AndroidX Macrobenchmark 指标](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics) · [设备采样脚本](../../../.github/scripts/ami-device-check.py)
+需要跨阶段定位时在合成测试中补固定名称的 trace 区间，按一次请求关联。真实运行时不记录原始模型文本、标题、账号、URL、路径、响应或异常消息。帧分析遵循 AndroidX 对指标和 API 的说明。[AndroidX Macrobenchmark 指标](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics) · [设备采样脚本](../../../../../.github/scripts/ami-device-check.py)
 
 ## 取样与判定
 

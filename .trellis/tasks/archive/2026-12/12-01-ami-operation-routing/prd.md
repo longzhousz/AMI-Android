@@ -18,4 +18,4 @@
 - [x] 写入容量、重复请求、取消、丢回包、进程重建测试分别记录预期状态与真实副作用次数。同一网易云请求的创建调用次数上限为一。覆盖表注明真实设备、账号和网络实际验证范围。
 - [x] 以相同构建、夹具和设备条件比较路由成本与首次可用结果，保留样本数、冷暖条件和分位数。性能改善幅度由测量产生。结构计数和行为契约都可单独复验。
 
-[设计与源码入口](design.md) · [实施顺序与验收用例](implement.md) · [验收记录](verification.md) · [全局任务](../12-01-ami-architecture-optimization/prd.md)
+[设计与源码入口](design.md) · [实施顺序与验收用例](implement.md) · [验收记录](verification.md) · [全局任务](../../../12-01-ami-architecture-optimization/prd.md)

@@ -3,7 +3,7 @@
   "name": "ami-library-consistency",
   "title": "本地曲库更新与授权热路径",
   "description": "串行发布收藏快照，消除按曲重复授权检查的候选开销。",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -11,7 +11,7 @@
   "creator": "loong",
   "assignee": "loong",
   "createdAt": "2026-12-01",
-  "completedAt": null,
+  "completedAt": "2026-12-01",
   "branch": "codex/ami-library-consistency",
   "base_branch": "codex/ai-native-library-modularity",
   "worktree_path": null,
@@ -21,6 +21,8 @@
   "children": [],
   "parent": "12-01-ami-architecture-optimization",
   "relatedFiles": [],
-  "notes": "",
-  "meta": {}
+  "notes": "已随总任务验证并合入 AssistantTest 0.5.11-test / 69。整合证据见总任务 verification.md。",
+  "meta": {
+    "integration_commit": "67e6bab0eebbbd8808547e3e4c141ce5942634d4"
+  }
 }

@@ -103,6 +103,8 @@ AMI 是 agent-music-interface。Agent 通过用户显式授权的 SAF 交换文�
 
 `cache.cleanupApply`、`online.cache.cleanupApply`、`stats.clear`、`playlist.delete` 先返回 `requires_confirmation`，并在交换文件夹写出 `<request_id>.pending.json`。在 Agent 设置中确认或拒绝后，按当前权限处理并写最终结果，随后删除原请求。确认请求 15 分钟后超时；进程重启后遗留的 pending 文件也会在轮询中按超时或原请求缺失收尾。授权和确认由用户在原生界面完成。
 
+确认和原生播放提交都会复核扫描时的授权轮次。准备期间撤销目录授权、重置令牌或关闭 Bridge 时，`online.play`、`player.pause`、`player.seek`、`player.jump` 和待确认动作均会被拦截。目录仍可写时，结果文件的状态为 `blocked`。
+
 `agent.cancel` 用 `target_request_id` 取消尚未完成的执行，或取消尚待确认的歌单删除。被取消请求的结果为 `cancelled`。找不到目标时返回 `conflict`。`agent.requests` 返回待确认和执行中请求的 ID、动作、状态、时间与字节数。`online.prepare.cancel`、`library.scan.cancel` 分别取消对应的应用流程。
 
 登录、退出、Webview Cookie、令牌生成／重置、交换文件夹和曲库文件夹授权、手动关联歌词、备份导出／恢复、更新安装只允许在界面操作；其 action 若被 JSON 调用，返回 `requires_ui`。Bridge 不接受 JSON 调用方传入的 URI 或路径，只使用此前在界面授权的 SAF 目录；打开 `agentLibrary` 后，`library.scan` 会扫描已授权音乐与歌词根目录，`lyrics.import` 会扫描已授权歌词根目录。Bridge 不保存请求 payload 或令牌，不新增网络监听端口。

@@ -1,6 +1,6 @@
 # AMI 当前交接
 
-当前发布 **0.4.4 / versionCode 52**（`com.longzhousz.ami.musicpreview`，最低 Android 13）。开发分支 `codex/ai-native-library-modularity` 以 `origin/main@d421174` 为基线。助手测试版 **0.5.10-test / 68** 使用 `com.longzhousz.ami.assistanttest`，安装名 **AMI Test**，可与原版并存。
+当前发布 **0.4.4 / versionCode 52**（`com.longzhousz.ami.musicpreview`，最低 Android 13）。开发分支 `codex/ai-native-library-modularity` 以 `origin/main@d421174` 为基线。助手测试版 **0.5.11-test / 69** 使用 `com.longzhousz.ami.assistanttest`，安装名 **AMI Test**，可与原版并存。
 
 ## 当前方向
 
@@ -10,12 +10,14 @@ AMI 的应用内助手支持查歌与选曲、播放与队列控制、按来源�
 
 ## 验证范围
 
-`0.5.10-test` 的 `spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`、`assembleDebugAndroidTest` 和 `assembleAssistantTest` 已通过。JVM 235 项，API 36 新建测试模拟器 9 项定向仪器测试通过。原测试模拟器从 0.5.9-test 覆盖安装后保留首次安装时间，网易云显示已登录，QQ 音乐及 DeepSeek 的 Key 显示已加密保存。[账号和助手设置验收](../.trellis/tasks/archive/2026-12/12-01-ami-account-assistant-settings/verification.md)
+`0.5.11-test` 合入架构基线、动作路由、曲库一致性、播放队列恢复和界面连续性。仓库质量门通过，JVM 261 项，API 36 专用模拟器定向仪器 164 项。独立复跑了撤权拦截、旧消息阅读锚点、Media3 切换在线队列后的跨进程恢复，以及横屏 200% 字号和 TalkBack 设置焦点。
+
+从 `0.5.10-test / 68` 同签名覆盖升级，原授权测试安装保留首次安装时间，网易云仍显示已登录，QQ 音乐及 DeepSeek 的 Key 仍显示已加密保存。合成安装核验 schema 7 → 8、SAF 授权、收藏、手排曲序、混合队列和备份内容。真机帧时序、耗电、听感、原子岛及完整 TalkBack 播报待验证。[五分支集成验收](../.trellis/tasks/12-01-ami-architecture-optimization/verification.md) · [账号和助手设置验收](../.trellis/tasks/archive/2026-12/12-01-ami-account-assistant-settings/verification.md)
 
 `0.5.9-test` 使用真实个人 Key 查回 QQ 音乐歌曲，并在官方页面验证所选的《Hotel California (Live On MTV, 1994)》起播。原生播放和个人曲库读取缺少授权，QQ 接入子任务以「无法完成」归档。[QQ 音乐验收](../.trellis/tasks/archive/2026-12/11-30-ami-qq-music-provider/verification.md) · [能力覆盖表](../.trellis/tasks/archive/2026-12/11-30-ami-agent-capabilities/coverage.md)
 
 2026-12-01 在独立 API 36 模拟器上使用专用账号和真实 DeepSeek 对话验收网易云歌单。0.5.8-test 按第 2 首、第 1 首加入临时歌单，原生核对回执与独立远端读回一致，临时歌单已清理。建单、改名、加减歌曲、显式重排与删除确认另有上一版记录。[有序加歌回归](../.trellis/tasks/archive/2026-12/11-30-ami-agent-capabilities/verification.md#2026-12-01-指定加歌顺序回归) · [网易云初验](../.trellis/tasks/archive/2026-12/11-30-ami-netease-playlists/verification.md)
 
-安装包为 `artifacts/AMI-Android-0.5.10-test-68.apk`，SHA-256 为 `845fe953afe19868307afa40a8f59a575f4f4cb78365c90ad7b6ca67fbd8c774`。签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
+安装包为 `artifacts/AMI-Android-0.5.11-test-69.apk`，SHA-256 为 `5e00c4b094307b9e287fbb0441efb784bb4099cb95d3930ab0e599d8dbf9f7af`。签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
 
 0.4.4 的发布说明、行为清单与验证数字保留在 [0.4.4 归档](archive/LOCAL_HANDOFF_0.4.4.md)；更早记录见 Git 历史。构建、真机与测试边界见 [本地开发](LOCAL_DEVELOPMENT.md)。

@@ -92,17 +92,21 @@
 
 **账号约束**。提交前核对当前账号轮次。MediaSession 只为本应用 UID 的在线媒体条目绑定服务可读标记，账号摘要保留在 AMI 私有存储。退出或成功重新登录先撤销旧标记，再由同一个 Store 串行清除 BLOB。服务主线程只采用媒体条目和发布内存快照，编码与读写用 IO 调度。
 
+**冷读轮次**。`PlaybackService` 在读 SQLite 前捕获 `CloudMusic.queueRecoveryRevision()`，将它随曲序和 BLOB 传入 `recoverQueue(ids, onlinePayload, checkpointRevision)`。成功重新登录会变更该轮次，即使 UID 相同。服务采用时再次检查返回的 `OnlineQueueOrigin`。
+
 | 输入或故障 | 结果 |
 | --- | --- |
 | 新队列准备完成，控制器拒绝或服务尚未采用 | 上一份完整检查点仍可冷读 |
 | 服务已采用，写事务失败 | 继续播放已采用队列，下一个真实检查点重试 |
 | SQLite 有新格式行，但负载空、损坏、超限或账号不匹配 | 只恢复可用的本地条目 |
+| 读取检查点后成功重新登录或退出 | 丢弃已读取的旧在线负载，保留可用的本地条目 |
+| 读取期间登录失败，原账号继续有效 | 允许原检查点按既有授权恢复 |
 | SQLite 没有在线行 | 兼容读取旧 `netease-queue.json` 并核对 `account` 或旧 `radioAccount` |
 | 新格式成功重读 | 回收旧文件与旧队列偏好，空检查点也进入本分支 |
 
 **用例**。A 已提交后准备 B，在事务前可恢复 A。B 完整提交后可恢复 B。纯进度触发一个位置行写入，在线元数据沿用同一个对象。坏负载和跨账号输入按表中的降级处理。
 
-**断言**。`QueueRecoveryInterruptionTest` 使用新对象验证失败、提交、旧格式与账号边界。`PlaybackStoreTest` 对比 SQLite 行数并验证相同位置事件可以重试事务。`QueueRecoveryMediaSessionTest` 使用真实服务重建验证恢复和清空。
+**断言**。`QueueRecoveryInterruptionTest` 使用新对象验证失败、提交、旧格式与账号边界。`QueueRecoveryAccountTransitionTest` 覆盖已读取旧检查点后的同账号成功重登和失败登录。`PlaybackStoreTest` 对比 SQLite 行数并验证相同位置事件可以重试事务。`QueueRecoveryMediaSessionTest` 使用真实服务重建验证恢复和清空。专用模拟器的 `online-seed` 和 `online-verify` 仪器阶段跨进程核对已提交的替换队列。
 
 **调用纪律**。准备在线曲目只生成候选元数据。服务的实际时间线是唯一的发布入口，同一检查点内的三个部分共用一次事务。
 

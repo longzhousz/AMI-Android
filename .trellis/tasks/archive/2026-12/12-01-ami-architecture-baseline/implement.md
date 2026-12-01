@@ -2,7 +2,7 @@
 
 ## 1. 建立版本和数据清单
 
-固定父任务列出的提交和版本。如果实现窗口已有后续提交，在独立工作树保留原始对照，再记录候选提交。使用仓库指定的 JDK、Wrapper 和优化条件。登记应用 ID、编译类型、系统/API、真实或模拟设备类别、数据规模、冷暖和运行顺序。提交验证记录只包含公开或合成信息。[本地开发](../../../docs/LOCAL_DEVELOPMENT.md) · [构建配置](../../../app/build.gradle.kts)
+固定父任务列出的提交和版本。如果实现窗口已有后续提交，在独立工作树保留原始对照，再记录候选提交。使用仓库指定的 JDK、Wrapper 和优化条件。登记应用 ID、编译类型、系统/API、真实或模拟设备类别、数据规模、冷暖和运行顺序。提交验证记录只包含公开或合成信息。[本地开发](../../../../../docs/LOCAL_DEVELOPMENT.md) · [构建配置](../../../../../app/build.gradle.kts)
 
 选择 A01/A02 作纵向链，A03 作第一个一致性对照。保留已存在的夹具名称和断言语义。查清当前 instrumentation 已报告哪些事件，新增记录前检查是否已经存在可复用的时间戳、结果计数或设备脚本。
 
@@ -15,7 +15,7 @@ AMI_HARNESS_RUNTIME=kotlin AMI_HARNESS_MODE=offline \
   python3 qa/assistant-harness/instrument.py assistant-harness
 ```
 
-`AMI_HARNESS_EMULATOR` 由操作者预先导出为实际专用模拟器序列号。输出应为唯一的固定 JSON 汇总。核对测试总数大于零、全部执行、没有失败或跳过、存在时延样本且 `duplicateExecutions == 0`。夹具主动发出的重复尝试可以非零。它可验证 QQ 查询结果卡与原生提交计数。A02 的官方页面实际打开仍需独立界面证据。脚本执行失败、返回截断或测试没跑按实际状态记录。沿用已有 Promptfoo 配置的串行运行和关闭缓存策略，减少重复搭桥。[脚本](../../../qa/assistant-harness/instrument.py) · [回放配置](../../../qa/assistant-harness/promptfooconfig.yaml)
+`AMI_HARNESS_EMULATOR` 由操作者预先导出为实际专用模拟器序列号。输出应为唯一的固定 JSON 汇总。核对测试总数大于零、全部执行、没有失败或跳过、存在时延样本且 `duplicateExecutions == 0`。夹具主动发出的重复尝试可以非零。它可验证 QQ 查询结果卡与原生提交计数。A02 的官方页面实际打开仍需独立界面证据。脚本执行失败、返回截断或测试没跑按实际状态记录。沿用已有 Promptfoo 配置的串行运行和关闭缓存策略，减少重复搭桥。[脚本](../../../../../qa/assistant-harness/instrument.py) · [回放配置](../../../../../qa/assistant-harness/promptfooconfig.yaml)
 
 ## 3. 扩展采样，交给各窗口
 

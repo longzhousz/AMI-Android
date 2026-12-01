@@ -10,6 +10,7 @@
 - `HarnessKernel.catalog(context)` 按调用者、账号和当前授权返回能力。`execute(providerId, key, context, args)` 分发类型化调用，`executeModel` 通过已登记的 `HarnessModelBinding` 解码参数和编码结果。
 - 内核注册时按提供方建立键实例和模型别名索引，并保留声明顺序。`isAvailable(providerId, key, context)` 只核验指定能力。针对现有能力的执行、预检和写入确认均按当前调用上下文读取权限。
 - `prepareMusic(providerId, context, selection)` 生成一次性播放提交凭据。`commitMusic` 复核能力、来源和原调用上下文。助手在提交前解析当前可见批次，Bridge 在提交前复核动作权限和请求取消状态。
+- 注册索引需要保留提供方的 `recheckMusicAvailabilityOnCommit`。本地提供方由提交回调复核实际曲目及授权，回调之前仍校验原调用上下文和动作权限。
 - `HarnessReferences` 为当前调用者保留一批有序对象，发布、读取和解析使用同一 `HarnessContext`。`HarnessObject` 带来源、类型、稳定标识和账号访问轮次。
 
 ## 3. 数据与状态
@@ -74,6 +75,7 @@
 | 情况 | 行为 |
 | --- | --- |
 | Bridge 在读令牌后发生令牌轮换、交换文件夹变化或撤权 | 此轮请求不可借用下一轮授权 |
+| Bridge 播放已完成预检或请求已经待确认，此时撤销交换目录授权 | 提交或确认时拦截动作，实际执行零次。目录仍可写时写回 `blocked` |
 | 删除请求确认时账号、引用或目标摘要变化 | 重新读取后再获取确认，写入次数为零 |
 | 曲目批次过期或新读取改变序号 | 拒绝播放提交，保留当前队列 |
 | 执行期间取消 | 终止后续步骤；已提交但未结算的动作在下次用同一编号核验 |

@@ -9,7 +9,7 @@
 | 安装身份 | `0.5.10-test / 68`，`com.longzhousz.ami.assistanttest`，minSdk 33，targetSdk 37。常规对照包 SHA-256 `845fe953afe19868307afa40a8f59a575f4f4cb78365c90ad7b6ca67fbd8c774`，开发证书 SHA-256 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。 |
 | 工具链 | Homebrew OpenJDK `21.0.13.0.3`，Wrapper Gradle `9.6.0`，AGP `9.4.1`，SDK `android-37.0`，Build Tools `36.0.0`。AssistantTest 启用 R8 和资源缩减。 |
 | 测试安装 | `ami-architecture-baseline-qa`，`emulator-5582`。macOS `27.2.1` ARM64，Pixel 7 AVD，Android 16 / API 36 Google APIs ARM64，镜像 `BE2A.250530.026.F3`。4 vCPU、2 GiB RAM、1080 × 2400、420 dpi、60 Hz、宿主 GPU、模拟接电、虚拟热状态 0。 |
-| 回放 | Kotlin 助手、固定脚本模型与合成音乐。受控快照、数据规模、精确命令和阈值见[复跑说明](../../../qa/assistant-harness/README.md)。原始报告保存在本子任务工作树的 `artifacts/architecture-evidence/`。 |
+| 回放 | Kotlin 助手、固定脚本模型与合成音乐。受控快照、数据规模、精确命令和阈值见[复跑说明](../../../../../qa/assistant-harness/README.md)。原始报告保存在本子任务工作树的 `artifacts/architecture-evidence/`。 |
 
 ## 原始路径核对
 
@@ -75,7 +75,7 @@
 
 ## 历史样本
 
-旧内核 `1a05ced` 对照与 `81e069d / 0.5.6-test / 64` 试验使用另一台独立 API 36 ARM64 AVD，相同的 1080 × 2400 和 420 dpi。旧口径热运行各 130 次的首个结果中位数／P95 为 `3.66/13.81 → 4.64/20.99 ms`。DeepSeek 独立查歌、选曲各版 4 个样本的输入恢复中位数为 `2,392 → 1,468 ms`。[旧版记录](../archive/2026-11/11-30-ami-harness-kernel/verification.md)
+旧内核 `1a05ced` 对照与 `81e069d / 0.5.6-test / 64` 试验使用另一台独立 API 36 ARM64 AVD，相同的 1080 × 2400 和 420 dpi。旧口径热运行各 130 次的首个结果中位数／P95 为 `3.66/13.81 → 4.64/20.99 ms`。DeepSeek 独立查歌、选曲各版 4 个样本的输入恢复中位数为 `2,392 → 1,468 ms`。[旧版记录](../../2026-11/11-30-ami-harness-kernel/verification.md)
 
 ## 检查与合入
 
