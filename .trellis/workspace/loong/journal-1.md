@@ -173,3 +173,33 @@
 ### Next Steps
 
 - 专用网易云账号真实歌单写入验收，QQ 音乐取得正式接入授权。
+
+
+## Session 7: 真实网易云歌单写入验收
+<!-- trellis-session: v=2 fp=d27f300a696b844d -->
+
+**Date**: 2026-12-01
+**Task**: 真实网易云歌单写入验收
+**Branch**: `codex/ai-native-library-modularity`
+
+### Summary
+
+在原生 AMI Test 界面进行真实 DeepSeek 对话和专用网易云账号歌单测试，并读回确认清理完毕。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `59ded26` | Record live NetEase playlist acceptance |
+
+### Testing
+
+- [OK] API 36 模拟器同签名覆盖安装。两份同名临时歌单分别读回，核对改名、加减、顺序、取消、失效引用保护和确认删除；临时歌单剩余 0。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- QQ 音乐仍待正式目录和播放授权。
