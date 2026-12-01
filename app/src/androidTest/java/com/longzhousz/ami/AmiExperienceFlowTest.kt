@@ -1,7 +1,9 @@
 package com.longzhousz.ami
 
+import android.app.UiAutomation
 import android.net.Uri
 import android.view.WindowInsets
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inspector.WindowInspector
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
@@ -10,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -35,6 +38,7 @@ import com.longzhousz.ami.core.harness.HarnessProvider
 import com.longzhousz.ami.core.harness.HarnessReconciliation
 import com.longzhousz.ami.core.harness.HarnessResult
 import com.longzhousz.ami.core.harness.HarnessWritePolicy
+import com.longzhousz.ami.data.CloudMusic
 import com.longzhousz.ami.data.ExperienceChatCall
 import com.longzhousz.ami.data.ExperienceChatClient
 import com.longzhousz.ami.data.ExperienceChatCode
@@ -43,6 +47,7 @@ import com.longzhousz.ami.data.ExperienceChatReply
 import com.longzhousz.ami.data.ExperienceStore
 import com.longzhousz.ami.data.LibraryRepository
 import com.longzhousz.ami.data.LocalLibraryFixture
+import com.longzhousz.ami.data.NeteaseTransport
 import com.longzhousz.ami.data.TranslationClient
 import com.longzhousz.ami.playback.PlayMode
 import com.longzhousz.ami.ui.AmiApp
@@ -957,6 +962,260 @@ class AmiExperienceFlowTest {
             assertEquals(before, model.experiences.state.value)
             assertEquals("preview_applied", execute("edit_layout", edit, fresh).code)
             assertEquals(0, writes)
+        }
+    }
+
+    @Test
+    fun nativeLibraryHeaderMovesThroughChatAndManualPreviewWithoutChangingTheSourceOrView() {
+        val writes = AtomicInteger()
+        val network = AtomicInteger()
+        var saved: ByteArray? = null
+        val store =
+            ExperienceStore({ saved }, { bytes ->
+                saved = bytes
+                writes.incrementAndGet()
+            })
+        val client =
+            ExperienceChatClient { _, messages, _ ->
+                val last = messages.last()
+                if (last.optString("role") != "tool") {
+                    ExperienceChatReply(toolCalls = listOf(ExperienceChatCall("read-header", "inspect_page", "{}")))
+                } else {
+                    val receipt = JSONObject(last.getString("content"))
+                    if (receipt.getString("code") == "preview_applied") {
+                        ExperienceChatReply("已把专辑和歌曲放在来源上方。")
+                    } else {
+                        check(receipt.getString("code") == "page")
+                        val page = receipt.getJSONObject("body")
+                        val header = page.getJSONObject("libraryHeader")
+                        val controls = header.getJSONArray("controls")
+                        val view = (0 until controls.length()).map(controls::getJSONObject).single { it.getString("type") == "library_mode" }
+                        val source = (0 until controls.length()).map(controls::getJSONObject).single { it.getString("type") == "source_switch" }
+                        check(view.getBoolean("visible") && source.getBoolean("visible") && view.getString("anchorId") == source.getString("id"))
+                        val move = JSONObject().put("op", "move").put("id", view.getString("id")).put("beforeId", view.getString("anchorId"))
+                        val args =
+                            JSONObject()
+                                .put("area", header.getString("area"))
+                                .put("visit", page.getLong("visit"))
+                                .put("revision", page.getLong("revision"))
+                                .put("preview", true)
+                                .put("operations", JSONArray().put(move))
+                        ExperienceChatReply(toolCalls = listOf(ExperienceChatCall("move-view", "edit_layout", args.toString())))
+                    }
+                }
+            }
+        withHeaderLibrary(network) { repo ->
+            withModel(client, store = store, fixtureRepository = repo) { model, songs ->
+                val page = ExperiencePage.LIBRARY
+                val original = model.experiences.state.value
+                compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+                val songView = compose.onNodeWithTag("library-mode-songs")
+                songView.performClick()
+                compose.onNodeWithText(songs[1].title).assertIsDisplayed()
+                assertLibraryHeaderOrder(viewFirst = false)
+                assertLibraryHeaderTraversal("本地", "专辑")
+                openAssistant(model, page)
+                val visit = compose.runOnIdle { model.experienceRuntime.context() }
+                send(model, "把专辑和歌曲的切换放到本地和网易云的上面，先预览")
+                val preview = model.experiences.state.value
+                assertTrue(preview.previewing)
+                assertEquals(original.revision + 1, preview.revision)
+                assertEquals(
+                    listOf("library_mode", "source_switch"),
+                    preview.layout.shell
+                        .map { it.id }
+                        .filter { it == "library_mode" || it == "source_switch" },
+                )
+                compose.closeAssistant()
+                assertLibraryHeaderOrder(viewFirst = true)
+                assertLibraryHeaderTraversal("专辑", "本地")
+                songView.assertIsSelected()
+                compose.onNodeWithTag("library-source-local").assertIsSelected()
+                assertEquals(0, network.get())
+                assertEquals(0, writes.get())
+
+                openAssistant(model, page)
+                compose.onNodeWithTag("experience-cancel-preview").performClick()
+                compose.waitUntil(10_000) { model.experiences.state.value.layout == original.layout }
+                compose.closeAssistant()
+                assertLibraryHeaderOrder(viewFirst = false)
+                assertEquals(0, writes.get())
+
+                openEditor(model, page)
+                compose.onNodeWithTag("experience-editor-library").performClick()
+                changeLayout(model, "library-header-move-library_mode")
+                val manual = model.experiences.state.value
+                assertTrue(manual.previewing)
+                assertEquals(preview.layout, manual.layout)
+                compose.closeAssistant()
+                assertLibraryHeaderOrder(viewFirst = true)
+                songView.assertIsSelected()
+                compose.onNodeWithTag("library-source-local").assertIsSelected()
+                assertEquals(0, network.get())
+
+                compose.onNodeWithContentDescription("搜索本地音乐").performClick()
+                val field = compose.onNodeWithTag("library-search")
+                field.assertIsFocused().performTextInput(songs[1].title)
+                compose.waitUntil(10_000) { compose.onAllNodesWithText(songs.first().title).fetchSemanticsNodes().isEmpty() }
+                compose.onNode(hasText(songs[1].title) and hasAnyAncestor(hasTestTag("library-song-list"))).assertIsDisplayed()
+                field.performImeAction()
+                compose.onNodeWithContentDescription("收起搜索").performClick()
+                compose.onNodeWithTag("library-source-cloud").performClick()
+                compose.onNodeWithTag("library-source-cloud").assertIsSelected()
+                compose.onNodeWithText("登录网易云").assertIsDisplayed()
+                songView.assertDoesNotExist()
+                openAssistant(model, page)
+                assertNotEquals(visit.pageVisit, compose.runOnIdle { model.experienceRuntime.context().pageVisit })
+                val oldMove =
+                    JSONObject()
+                        .put("area", "shell")
+                        .put("visit", visit.pageVisit)
+                        .put("revision", manual.revision)
+                        .put("preview", true)
+                        .put("operations", JSONArray().put(JSONObject().put("op", "move").put("id", "source_switch").put("beforeId", "library_mode")))
+                val stale = runBlocking { withContext(Dispatchers.Main) { model.experienceRuntime.execute("edit_layout", oldMove, visit) } }
+                assertEquals("stale_page", stale.code)
+                assertEquals(manual, model.experiences.state.value)
+                compose.closeAssistant()
+                compose.onNodeWithTag("library-source-local").performClick()
+                songView.assertIsSelected()
+                compose.onNodeWithText(songs.first().title).assertIsDisplayed()
+                compose.onNodeWithTag("library-mode-albums").performClick()
+                compose.onNodeWithTag("local-album-grid").assertIsDisplayed()
+                assertEquals(0, writes.get())
+
+                openAssistant(model, page)
+                compose.onNodeWithTag("experience-quick-save").performClick()
+                compose.onNodeWithTag("experience-save-name").performTextReplacement("我的曲库顶部")
+                compose.onNodeWithTag("experience-save-confirm").performClick()
+                compose.waitUntil(10_000) { !model.experiences.state.value.hasUnsavedChanges }
+                assertEquals(1, writes.get())
+                assertEquals(manual.layout, runBlocking { store.load() }?.saved?.single()?.layout)
+                compose.onNodeWithTag("experience-manage").performClick()
+                compose.onNodeWithTag("experience-undo").performClick()
+                compose.waitUntil(10_000) { model.experiences.state.value.layout == original.layout }
+                compose.closeAssistant()
+                assertLibraryHeaderOrder(viewFirst = false)
+            }
+        }
+    }
+
+    @Test
+    fun offlineLibraryHeaderRestoresBothControlsAndOmitsTheSourceWhenOnlyLocalIsEnabled() {
+        val network = AtomicInteger()
+        val client = ExperienceChatClient { _, _, _ -> error("Offline editor requested a model") }
+        withHeaderLibrary(network) { repo ->
+            withModel(client, keyAvailable = false, fixtureRepository = repo) { model, songs ->
+                val library = ExperiencePage.LIBRARY
+                compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+                openEditor(model, library)
+                compose.onNodeWithTag("experience-editor-library").performClick()
+                changeLayout(model, "library-header-move-library_mode")
+                compose.closeAssistant()
+                assertLibraryHeaderOrder(viewFirst = true)
+                openEditor(model, library)
+                compose.onNodeWithTag("experience-editor-entry").performClick()
+                changeLayout(model, "experience-source-netease")
+                compose.closeAssistant()
+                compose.onNodeWithTag("library-source-local").assertDoesNotExist()
+                compose.onNodeWithTag("library-source-cloud").assertDoesNotExist()
+                compose.onNodeWithTag("library-mode-songs").assertHasClickAction().performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+                compose.onNodeWithText(songs[1].title).assertIsDisplayed()
+
+                openAssistant(model, library)
+                val runtime = model.experienceRuntime
+                val info = runBlocking { withContext(Dispatchers.Main) { runtime.execute("inspect_page", JSONObject(), runtime.context()) } }
+                val controls = info.body.getJSONObject("libraryHeader").getJSONArray("controls")
+                val source = (0 until controls.length()).map(controls::getJSONObject).single { it.getString("type") == "source_switch" }
+                assertFalse(source.getBoolean("visible"))
+                assertEquals("single_source", source.getString("hiddenReason"))
+                assertFalse(source.has("anchorId"))
+                compose.onNodeWithTag("experience-manage").performClick()
+                compose.onNodeWithTag("experience-edit-layout").performClick()
+                compose.onNodeWithTag("experience-editor-entry").performClick()
+                changeLayout(model, "experience-source-netease")
+                compose.closeAssistant()
+                assertLibraryHeaderOrder(viewFirst = true)
+                compose.onNodeWithTag("library-mode-songs").assertIsSelected()
+                repo.db.transaction {
+                    repeat(42) { index ->
+                        repo.db.upsert(songs[1].copy(id = "header-scroll-$index", title = "Scroll fixture $index"))
+                    }
+                }
+                repo.reload()
+                val firstTitle =
+                    repo.library.value
+                        .search("", onlyFavorites = false, recent = false)
+                        .songs
+                        .first()
+                        .title
+                val list = compose.onNodeWithTag("library-song-list")
+                list.performScrollToIndex(30)
+                list.dragLibraryContentBy(72.dp)
+                compose.onNodeWithText(firstTitle).assertDoesNotExist()
+                compose.onNodeWithContentDescription("曲库").performTouchInput { doubleClick() }
+                compose.onNodeWithText(firstTitle).assertIsDisplayed()
+                assertLibraryHeaderOrder(viewFirst = true)
+                assertEquals(0, network.get())
+            }
+        }
+    }
+
+    private fun withHeaderLibrary(
+        network: AtomicInteger,
+        test: (LibraryRepository) -> Unit,
+    ) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val transport =
+            NeteaseTransport(open = {
+                network.incrementAndGet()
+                throw IOException("Unexpected request from local library fixture")
+            })
+        LocalLibraryFixture(context) { base -> LibraryRepository(base) { CloudMusic(it, true, transport) } }.use { fixture ->
+            test(fixture.repository)
+        }
+    }
+
+    private fun assertLibraryHeaderOrder(viewFirst: Boolean) {
+        val local = compose.onNodeWithTag("library-source-local").assertIsDisplayed()
+        val albums = compose.onNodeWithTag("library-mode-albums").assertIsDisplayed()
+        val role = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+        local.assert(role).assertHasClickAction()
+        albums.assert(role).assertHasClickAction()
+        val source = local.fetchSemanticsNode().boundsInRoot
+        val view = albums.fetchSemanticsNode().boundsInRoot
+        if (viewFirst) {
+            assertTrue("The view selector should be above the source", view.bottom <= source.top)
+        } else {
+            assertTrue("The source should be above the view selector", source.bottom <= view.top)
+        }
+        compose.onNodeWithText("歌单").assertIsDisplayed()
+        compose.onNodeWithContentDescription("搜索本地音乐").assertIsDisplayed()
+    }
+
+    private fun assertLibraryHeaderTraversal(
+        firstLabel: String,
+        secondLabel: String,
+    ) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+
+        fun tab(
+            root: AccessibilityNodeInfo,
+            label: String,
+        ): AccessibilityNodeInfo? {
+            if (root.text?.toString() == label || root.contentDescription?.toString() == label) {
+                return generateSequence(root) { it.parent }.firstOrNull { it.isClickable }
+            }
+            return (0 until root.childCount).firstNotNullOfOrNull { index -> root.getChild(index)?.let { tab(it, label) } }
+        }
+
+        compose.waitUntil(10_000) {
+            val root = automation.rootInActiveWindow?.takeIf { it.packageName == instrumentation.targetContext.packageName } ?: return@waitUntil false
+            val first = tab(root, firstLabel) ?: return@waitUntil false
+            val second = tab(root, secondLabel) ?: return@waitUntil false
+            // Each Compose accessibility node points to the next node via Android's traversalBefore.
+            generateSequence(first.traversalBefore) { it.traversalBefore }.take(64).any { it == second }
         }
     }
 

@@ -29,8 +29,10 @@ import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperienceLayoutState
 import com.longzhousz.ami.core.experience.ExperienceLimits
 import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.LibraryHeaderProjection
 import com.longzhousz.ami.core.experience.experienceControlDefaults
 import com.longzhousz.ami.core.experience.experienceControlNames
+import com.longzhousz.ami.core.experience.libraryHeader
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -82,7 +84,9 @@ internal fun ExperienceLayoutEditor(
     var confirmClear by rememberSaveable { mutableStateOf(false) }
     val enabled = state.writable && !applying
     val layout = state.layout
-    val editShell: (JSONObject) -> Unit = { runtime.editShellInUi(JSONArray().put(it), state.revision, preview) }
+    val headerVisible by runtime.nativeLibraryHeaderVisible.collectAsState()
+    val header = remember(layout, headerVisible) { layout.libraryHeader(headerVisible) }
+    val editShell: (JSONObject) -> Unit = { runtime.editShellInUi(JSONArray().put(it), state.revision, preview, expectedVisit = editVisit) }
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             EditorSection.entries.forEach { option ->
@@ -110,7 +114,8 @@ internal fun ExperienceLayoutEditor(
         ExperienceNotice(notice)
         key(section, editVisit, selected?.id) {
             val selectedIndex = projection?.editableInstances?.indexOfFirst { it.id == selected?.id } ?: -1
-            val list = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex + 1)
+            val headerItems = if (section == EditorSection.LIBRARY && selectedIndex >= 0) header.controls.size + 1 else 0
+            val list = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex + 1 + headerItems)
             val drop = remember(state.revision, section) { mutableStateOf<EditorDrop?>(null) }
             LazyColumn(
                 Modifier.fillMaxWidth().weight(1f).testTag("experience-editor-list"),
@@ -121,6 +126,11 @@ internal fun ExperienceLayoutEditor(
                 if (section == EditorSection.ENTRY) {
                     entrySettings(layout, runtime.sourceNames, enabled, editShell) { confirmClear = true }
                 } else {
+                    if (section == EditorSection.LIBRARY) {
+                        libraryHeaderSettings(header, enabled, editShell) { operation ->
+                            runtime.editShellInUi(JSONArray().put(operation), state.revision, preview = true, expectedVisit = editVisit)
+                        }
+                    }
                     if (page != null && projection != null && projection.editable) {
                         compositionEditor(
                             page,
@@ -133,7 +143,7 @@ internal fun ExperienceLayoutEditor(
                             enabled,
                         ) { operation -> runtime.editLayoutInUi(page, JSONArray().put(operation), state.revision, preview, expectedVisit = editVisit) }
                     }
-                    editorControls(layout, section, enabled, editShell)
+                    editorControls(layout, section, header, enabled, editShell)
                 }
             }
         }
@@ -266,20 +276,63 @@ private val entryIcons =
         "music" to R.string.experience_entry_music,
     )
 
+private fun LazyListScope.libraryHeaderSettings(
+    header: LibraryHeaderProjection,
+    enabled: Boolean,
+    onEdit: (JSONObject) -> Unit,
+    onPreview: (JSONObject) -> Unit,
+) {
+    item {
+        EditorHeading(R.string.experience_library_header)
+        if (header.controls.any { it.hiddenReason == "different_surface" }) {
+            Text(stringResource(R.string.experience_header_off_page), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    header.controls.forEachIndexed { index, control ->
+        item(key = "header-${control.type}") {
+            val title = experienceControlNames.getValue(control.type)
+            Column {
+                EditorToggle(title, control.id != null, enabled, "experience-control-${control.type}") {
+                    val operation = control.id?.let { layoutOperation("remove", it) } ?: layoutOperation("add", control.restoreId).put("type", control.type)
+                    onEdit(operation)
+                }
+                val anchor = control.anchorId
+                if (anchor != null) {
+                    val group = stringResource(if (control.type == "source_switch") R.string.experience_header_sources else R.string.experience_header_views)
+                    val label = stringResource(if (index == 0) R.string.experience_header_preview_below else R.string.experience_header_preview_above, group)
+                    TextButton(
+                        {
+                            val field = if (index == 0) "afterId" else "beforeId"
+                            onPreview(layoutOperation("move", control.id).put(field, anchor))
+                        },
+                        Modifier.heightIn(min = 48.dp).testTag("library-header-move-${control.id}"),
+                        enabled = enabled,
+                    ) { Text(label) }
+                }
+                when (control.hiddenReason) {
+                    "single_source" -> Text(stringResource(R.string.experience_header_one_source))
+                    "source_hidden" -> Text(stringResource(R.string.experience_header_local_hidden))
+                }
+            }
+        }
+    }
+}
+
 private fun LazyListScope.editorControls(
     layout: ExperienceLayout,
     section: EditorSection,
+    header: LibraryHeaderProjection,
     enabled: Boolean,
     onEdit: (JSONObject) -> Unit,
 ) {
     val present = layout.shell.filter { it.type in experienceControlNames && controlSection(it.type) == section }
     val defaults = experienceControlDefaults.filter { controlSection(it.type) == section }
-    val entries = present + defaults.filter { candidate -> present.none { it.id == candidate.id } }
+    val entries = (present + defaults.filter { candidate -> present.none { it.id == candidate.id } }).filterNot { entry -> header.controls.any { it.type == entry.type } }
     items(entries, key = { it.id }) { component ->
         val included = layout.hasControl(component.type)
         val title = experienceControlNames.getValue(component.type)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            val reorderable = present.filter { shellOrderGroup(it.type) == shellOrderGroup(component.type) }
+            val reorderable = entries.filter { it in present && shellOrderGroup(it.type) == shellOrderGroup(component.type) }
             val index = reorderable.indexOf(component)
             if (index >= 0 && reorderable.size > 1 && shellOrderGroup(component.type) != null) {
                 ReorderComponent(title, reorderable, index, enabled, onEdit)
@@ -351,7 +404,7 @@ private fun shellOrderGroup(type: String): String? =
     when {
         type.startsWith("navigation_") -> "navigation"
         type == "mini_play" || type == "mini_next" -> "mini"
-        type in setOf("library_search", "library_playlists", "library_mode", "discover") -> "toolbar"
+        type in setOf("library_search", "library_playlists", "discover") -> "toolbar"
         type in setOf("discover_fm", "discover_daily", "discover_search") -> "discover"
         type in com.longzhousz.ami.core.experience.PlayerTransportTypes -> "transport"
         type == "player_close" || type == "player_more" -> "player_header"

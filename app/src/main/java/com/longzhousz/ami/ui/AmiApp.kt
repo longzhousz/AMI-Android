@@ -233,6 +233,9 @@ fun AmiApp(
                     experiencePage.id
                 }
             }
+        val nativeLibraryHeader = remember { mutableStateOf(false) }
+        val onLibrarySurface = experiencePage == ExperiencePage.LIBRARY || experiencePage == ExperiencePage.SEARCH
+        val headerVisible = page == 0 && localSelected && customLibrary == null && onLibrarySurface && nativeLibraryHeader.value
         val pageDefaults = ExperiencePageDefaults(localSelected && stockLocalAlbums && !loading, lyricsPage.value, if (localFavoritesSelected) "local" else "netease")
         val stockComponents = pageDefaults.stock(experiencePage, layout)
         SideEffect {
@@ -243,6 +246,7 @@ fun AmiApp(
                 stockOnly = atOriginalLibrary && experiencePage == ExperiencePage.LIBRARY,
                 revision = experience.revision,
                 defaults = pageDefaults,
+                nativeLibraryHeaderVisible = headerVisible,
             )
         }
         LaunchedEffect(experience.ready, localVisible, neteaseVisible, albumDetailAvailable) {
@@ -474,6 +478,7 @@ fun AmiApp(
             LocalExperienceGroupReport provides libraryGroupReport,
             LocalTrackSlots provides trackSlots,
             LocalSearchResultVisit provides searchVisit,
+            LocalNativeLibraryHeader provides nativeLibraryHeader,
         ) {
             Box(Modifier.fillMaxSize()) {
                 GlassBackdropHost(contentBackdrop.capture(Modifier.fillMaxSize()), background = {

@@ -36,6 +36,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -48,6 +50,7 @@ import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.libraryViewBeforeSources
 import com.longzhousz.ami.core.experience.searchSlots
 import com.longzhousz.ami.core.experience.showsSlot
 import com.longzhousz.ami.core.experience.surfaceSlots
@@ -526,6 +529,7 @@ private fun LocalLibraryToolbar(
     modifier: Modifier,
     onPlaylists: (() -> Unit)?,
 ) {
+    if (active && !favorites) ReportNativeLibraryHeader(toolbarVisibility.targetState)
     val focus = LocalFocusManager.current
     val searchFocus = remember { FocusRequester() }
     var requestFocus by remember { mutableStateOf(false) }
@@ -554,7 +558,11 @@ private fun LocalLibraryToolbar(
             null
         }
 
-    val hasPrimaryRow = sourceSelector != null || search != null
+    val view: (@Composable () -> Unit)? = if (showModeRow) ({ LocalLibraryModeRow(mode, favorites, onMode) }) else null
+    val viewFirst = !favorites && view != null && sourceSelector != null && layout.libraryViewBeforeSources()
+    val firstControl = if (viewFirst) view else sourceSelector
+    val secondControl = if (viewFirst) sourceSelector else view
+    val hasPrimaryRow = firstControl != null || search != null
     Column(
         modifier
             .fillMaxWidth()
@@ -563,14 +571,14 @@ private fun LocalLibraryToolbar(
     ) {
         ExperienceToolbar(
             layout,
-            Modifier.testTag("local-library-toolbar"),
-            sourceSelector = sourceSelector,
+            Modifier.testTag("local-library-toolbar").semantics { isTraversalGroup = true },
+            leadingControl = firstControl,
             search = search,
             visibility = toolbarVisibility,
             searchControl = librarySearchControl(favorites),
         )
-        if (!hasPrimaryRow && (showModeRow || onPlaylists != null)) Spacer(Modifier.height(clearance.libraryRowOffsetBelowEntry))
-        LocalLibrarySecondaryToolbar(toolbarVisibility, showModeRow, hasPrimaryRow, mode, favorites, onMode, onPlaylists)
+        if (!hasPrimaryRow && (secondControl != null || onPlaylists != null)) Spacer(Modifier.height(clearance.libraryRowOffsetBelowEntry))
+        LocalLibrarySecondaryToolbar(toolbarVisibility, secondControl, hasPrimaryRow, onPlaylists)
         if (search != null) {
             searchVisibility.LibrarySearchExpansion {
                 LibrarySearchField(query, onQuery, searchFocus, stringResource(R.string.local_library_search_hint), "library-search", Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp)) {
@@ -584,22 +592,19 @@ private fun LocalLibraryToolbar(
 @Composable
 private fun LocalLibrarySecondaryToolbar(
     visibility: Transition<Boolean>,
-    showModeRow: Boolean,
+    leadingControl: (@Composable () -> Unit)?,
     hasPrimaryRow: Boolean,
-    mode: Int,
-    favorites: Boolean,
-    onMode: (Int) -> Unit,
     onPlaylists: (() -> Unit)?,
 ) {
-    if (showModeRow || onPlaylists != null) {
+    if (leadingControl != null || onPlaylists != null) {
         LibraryFloatingToolbar(visibility) {
             FlowRow(
-                Modifier.padding(start = 24.dp, end = 24.dp, top = if (hasPrimaryRow) 8.dp else 0.dp),
+                Modifier.padding(start = 24.dp, end = 24.dp, top = if (hasPrimaryRow) 8.dp else 0.dp).semantics { isTraversalGroup = true },
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                if (showModeRow) LocalLibraryModeRow(mode, favorites, onMode)
+                leadingControl?.invoke()
                 if (onPlaylists != null) GlassButton(onPlaylists, Modifier.heightIn(min = 48.dp)) { Text("歌单") }
             }
         }

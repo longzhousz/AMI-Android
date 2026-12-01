@@ -20,6 +20,7 @@ import com.longzhousz.ami.core.experience.canNestOn
 import com.longzhousz.ami.core.experience.defaultPlayerExperienceComponents
 import com.longzhousz.ami.core.experience.groupStyle
 import com.longzhousz.ami.core.experience.hasOnlyExperienceFields
+import com.longzhousz.ami.core.experience.libraryHeader
 import com.longzhousz.ami.core.experience.nativePlayerLeaf
 import com.longzhousz.ami.core.experience.projectCustomPlayer
 import com.longzhousz.ami.core.experience.stockSurfaceComponents
@@ -41,6 +42,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
+
+private val libraryHeaderAreas = setOf(ExperiencePage.LIBRARY, ExperiencePage.SEARCH, ExperiencePage.SHELL)
 
 internal data class ExperienceManagementState(
     val running: Boolean = false,
@@ -71,6 +74,8 @@ internal class ExperienceRuntime(
                 .topSongs
         }, accountCurrent = ::isAccountCurrent)
     private val pageSession = ExperiencePageSession(catalog)
+    private val _nativeLibraryHeaderVisible = MutableStateFlow(false)
+    val nativeLibraryHeaderVisible = _nativeLibraryHeaderVisible.asStateFlow()
 
     fun editorTypes(page: ExperiencePage) = catalog.editableTypes(page)
 
@@ -116,7 +121,9 @@ internal class ExperienceRuntime(
         stockOnly: Boolean = false,
         revision: Long = store.state.value.revision,
         defaults: ExperiencePageDefaults = ExperiencePageDefaults(),
+        nativeLibraryHeaderVisible: Boolean = false,
     ) {
+        _nativeLibraryHeaderVisible.value = nativeLibraryHeaderVisible
         pageSession.show(page, route, stock, stockOnly, revision, defaults, playerAccess(page))
         pageSession.reconcileSelection(store.state.value)
     }
@@ -381,7 +388,8 @@ internal class ExperienceRuntime(
         operations: JSONArray,
         revision: Long,
         preview: Boolean = false,
-    ) = editLayoutInUi(ExperiencePage.SHELL, operations, revision, preview)
+        expectedVisit: Long = presentedVisit,
+    ) = editLayoutInUi(ExperiencePage.SHELL, operations, revision, preview, expectedVisit)
 
     @MainThread
     fun editLayoutInUi(
@@ -490,7 +498,9 @@ internal class ExperienceRuntime(
     ): JSONObject =
         projection
             .describe()
-            .put("presentedPage", presentedPage.id)
+            .apply {
+                if (projection.page in libraryHeaderAreas) put("libraryHeader", snapshot.layout.libraryHeader(nativeLibraryHeaderVisible.value).toJson())
+            }.put("presentedPage", presentedPage.id)
             .put("measuredGroups", pageSession.measuredGroups(projection, snapshot.revision))
             .put("visit", pageSession.visit)
             .put("revision", snapshot.revision)

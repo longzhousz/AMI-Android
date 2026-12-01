@@ -40,7 +40,7 @@ internal val layoutExperienceTools =
         ExperienceChatTool(
             "inspect_page",
             "查看当前显示的 instances、有序的 editableInstances 和 shell、各来源的可见性 sources、当前选中实例、访问轮次和布局修订。" +
-                "用 area 指定目标页。布局较大时返回实例索引，可传相同 area 和 instanceId 获取完整属性、绑定和可见性。measuredGroups 是实际测量到的组。",
+                "用 area 指定目标页。libraryHeader 给出本地曲库顶部分段的外壳 ID、实际可见性和相对移动锚点。布局较大时返回实例索引，可传相同 area 和 instanceId 获取完整属性、绑定和可见性。measuredGroups 是实际测量到的组。",
             objectSchema(mapOf("area" to editableAreas(), "instanceId" to type("string"))),
         ),
         ExperienceChatTool(

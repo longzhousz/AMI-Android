@@ -6,6 +6,7 @@ import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperienceLimits
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.experience.ExperiencePageProjection
+import com.longzhousz.ami.core.experience.libraryHeader
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -41,6 +42,17 @@ class ExperienceLayoutWireTest {
             assertEquals(catalog.describe(page).getJSONArray("components").types(), found)
             assertNull(catalog.describe(page).catalogWindow(page, found.size + 1))
         }
+    }
+
+    @Test fun aLargeShellInspectionStillExposesTheRealHeaderAnchors() {
+        val layout = ExperienceLayout()
+        val header = layout.libraryHeader(true).toJson()
+        val shell = ExperiencePageProjection(catalog, ExperiencePage.SHELL, layout, layout.shell, false).describe().put("libraryHeader", header)
+        val body = JSONObject(ExperienceChatReceipt("page", shell).modelPayload(3000)).getJSONObject("body")
+        assertEquals("instance_index", body.getString("layoutDetail"))
+        assertEquals(header.toString(), body.getJSONObject("libraryHeader").toString())
+        val detail = inspectExperienceInstance(shell, "library_mode").body
+        assertEquals(header.toString(), detail.getJSONObject("libraryHeader").toString())
     }
 
     @Test fun aMaximumPageRetainsEveryParentAndReceiptAndEachDetailCanBeReadBack() {

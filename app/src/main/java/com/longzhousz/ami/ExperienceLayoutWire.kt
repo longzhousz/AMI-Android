@@ -46,6 +46,9 @@ internal fun inspectExperienceInstance(
     val instance = JSONObject(node.toString()).put("editable", stored != null).put("visible", visible != null)
     visible?.opt("renderable")?.let { instance.put("renderable", it) }
     page.optJSONObject("measuredGroups")?.optJSONObject(id)?.let { instance.put("measuredGroup", it) }
+    if (page.optString("page") == ExperiencePage.SHELL.id && id in setOf("source_switch", "library_mode")) {
+        page.optJSONObject("libraryHeader")?.let { header.put("libraryHeader", it) }
+    }
     return ExperienceChatReceipt("page", header.put("instance", instance))
 }
 
@@ -62,6 +65,7 @@ internal fun ExperienceChatReceipt.modelPayload(maxChars: Int): String {
         if (code == "page") {
             header.put("editableInstances", compact.getJSONArray("editableInstances"))
             header.put("nativeInstances", compact.getJSONArray("nativeInstances"))
+            body.optJSONObject("libraryHeader")?.let { header.put("libraryHeader", it) }
             header.put("layoutDetail", "instance_index")
         }
         return envelope(header)

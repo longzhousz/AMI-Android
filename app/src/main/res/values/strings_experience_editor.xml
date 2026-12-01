@@ -39,4 +39,12 @@
     <string name="composition_group_occupied">请先移出组内成员</string>
     <string name="experience_adjust_selected_control">调整「%1$s」的位置</string>
     <string name="experience_favorite_control">喜欢</string>
+    <string name="experience_library_header">曲库顶部</string>
+    <string name="experience_header_preview_above">预览将%1$s移到上方</string>
+    <string name="experience_header_preview_below">预览将%1$s移到下方</string>
+    <string name="experience_header_sources">来源切换</string>
+    <string name="experience_header_views">视图切换</string>
+    <string name="experience_header_one_source">启用两个来源后显示来源切换</string>
+    <string name="experience_header_local_hidden">启用本地来源后可显示</string>
+    <string name="experience_header_off_page">在本地曲库顶部显示</string>
 </resources>
