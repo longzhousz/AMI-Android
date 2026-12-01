@@ -255,3 +255,25 @@ AMI Test 使用个人 Key 接入 QQ 音乐官方歌曲搜索，并从当前候�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 10: 账号与 AMI 助手设置
+<!-- trellis-session: v=2 fp=85aded9bd148a916 -->
+
+**Date**: 2026-12-01
+**Task**: 账号与 AMI 助手设置
+**Branch**: `codex/ai-native-library-modularity`
+
+### Summary
+
+统一账号与助手设置。默认隐藏助手按钮并持久化选择。API 36 模拟器完成定向回归和同签名覆盖验证。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a6403a7` | Consolidate music accounts and assistant settings |
+
+### Status
+
+[OK] **Completed**

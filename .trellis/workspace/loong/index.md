@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 9
+- **Total Sessions**: 10
 - **Last Active**: 2026-12-01
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~257 | Active |
+| `journal-1.md` | ~279 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 10 | 2026-12-01 | 账号与 AMI 助手设置 | `a6403a7` | `codex/ai-native-library-modularity` |
 | 9 | 2026-12-01 | 接入 QQ 音乐 Skills 个人查歌 | `255a271` | `codex/ai-native-library-modularity` |
 | 8 | 2026-12-01 | 修复助手指定加歌顺序误报 | `6bb0dee` | `codex/ai-native-library-modularity` |
 | 7 | 2026-12-01 | 真实网易云歌单写入验收 | `59ded26` | `codex/ai-native-library-modularity` |
