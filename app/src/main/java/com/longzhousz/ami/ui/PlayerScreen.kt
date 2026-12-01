@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -936,14 +937,15 @@ internal fun PlayerTimeline(
             // Bound the full-height thumb so the weighted artwork stage keeps its share of the player.
             modifier = modifier.fillMaxWidth().height(48.dp).testTag("playback-seek"),
         )
+        val labelColor = lerp(MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.onSurface, .8f)
         Row(Modifier.fillMaxWidth()) {
-            Text(durationLabel(displayed.toLong()), fontSize = 11.sp, color = Color.White.copy(alpha = .45f))
+            Text(durationLabel(displayed.toLong()), fontSize = 11.sp, color = labelColor)
             Spacer(Modifier.weight(1f))
             if (buffering) {
-                Text(stringResource(R.string.player_buffering), fontSize = 10.sp, color = Color.White.copy(alpha = .4f))
+                Text(stringResource(R.string.player_buffering), fontSize = 10.sp, color = labelColor)
                 Spacer(Modifier.weight(1f))
             }
-            Text(durationLabel(duration), fontSize = 11.sp, color = Color.White.copy(alpha = .45f))
+            Text(durationLabel(duration), fontSize = 11.sp, color = labelColor)
         }
     }
 }
