@@ -46,6 +46,7 @@ import com.longzhousz.ami.core.experience.EXPERIENCE_ASSISTANT
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.experience.ExperiencePageDefaults
 import com.longzhousz.ami.core.experience.showsAlbumDetail
 import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.core.showLocalFavorites
@@ -215,6 +216,7 @@ fun AmiApp(
                     experiencePage.id
                 }
             }
+        val pageDefaults = ExperiencePageDefaults(localSelected && stockLocalAlbums && !loading, lyricsPage.value, if (localFavoritesSelected) "local" else "netease")
         val stockComponents = defaultExperienceComponents(experiencePage, selectedAlbum != null, localSelected && stockLocalAlbums && !loading, lyricsPage.value)
         SideEffect {
             model.experienceRuntime.show(
@@ -223,6 +225,7 @@ fun AmiApp(
                 stockComponents,
                 stockOnly = atOriginalLibrary && experiencePage == ExperiencePage.LIBRARY,
                 revision = experience.revision,
+                defaults = pageDefaults,
             )
         }
         LaunchedEffect(experience.ready, localVisible, neteaseVisible, albumDetailAvailable) {
@@ -433,7 +436,11 @@ fun AmiApp(
         }
         val statsVisible = settingsLayout.hasControl("settings_content") && settingsLayout.hasControl("settings_listening")
         val activeDestination = AppDestination(page, selectedAlbum?.key?.takeUnless { localAlbumInline })
-        CompositionLocalProvider(LocalGlassBackdrop provides contentBackdrop, LocalAssistantClearance provides clearance) {
+        val groupReport =
+            remember(experiencePage, experienceRoute, experience.revision) {
+                { id: String, lines: Int, gap: Int -> model.experienceRuntime.reportGroupLayout(experiencePage, experience.revision, id, lines, gap) }
+            }
+        CompositionLocalProvider(LocalGlassBackdrop provides contentBackdrop, LocalAssistantClearance provides clearance,  LocalSearchResultVisit provides searchVisit, LocalExperienceGroupReport provides groupReport) {
             Box(Modifier.fillMaxSize()) {
                 GlassBackdropHost(contentBackdrop.capture(Modifier.fillMaxSize()), background = {
                     MaterialTheme(colorScheme = floatingColors) { GlassCanvas() }

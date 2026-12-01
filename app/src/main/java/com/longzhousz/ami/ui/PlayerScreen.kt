@@ -43,6 +43,7 @@ import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.experience.ExperiencePlayerProjection
+import com.longzhousz.ami.core.experience.PlayerLeaf
 import com.longzhousz.ami.core.experience.PlayerTransportTypes
 import com.longzhousz.ami.core.experience.playerTransportTypes
 import com.longzhousz.ami.core.isCloudSong
@@ -76,6 +77,8 @@ internal data class PlayerActions(
     val diagnose: (() -> Unit)? = null,
 )
 
+private val timelineComponents = setOf("play_controls", PlayerLeaf.Timeline.type)
+
 @Composable internal fun PlayerScreen(
     song: Song,
     model: AmiViewModel,
@@ -107,7 +110,7 @@ internal data class PlayerActions(
     val lyricsVisible = customPlayer?.let { it.lyricsIndex >= 0 } ?: layout.hasControl("player_lyrics")
     val timelineVisible =
         layout.hasControl("player_timeline") &&
-            customPlayer?.instances?.none { it.renderable && it.component.type == "play_controls" } != true
+            customPlayer?.instances?.any { it.renderable && it.component.type in timelineComponents } != false
     val clock = rememberPlaybackClock(model.player, playback, enabled = lyricsVisible || timelineVisible)
     val context = androidx.compose.ui.platform.LocalContext.current
     val diagnostics = model.cloud.playbackDiagnostics(song.id)
@@ -213,6 +216,11 @@ internal val PlayerColors =
                     seekSerial,
                 )
             }
+            val onTranslation = { if (translation != null) showTranslation = !showTranslation else actions.neteaseTranslation() }
+            val chooseTranslation: (Boolean) -> Unit = { netease ->
+                showTranslation = true
+                if (netease) actions.neteaseTranslation() else actions.translate()
+            }
             val controls: @Composable (Boolean, State<Float>?, Modifier?, (() -> Unit)?, Modifier) -> Unit = { lyricsMode, progress, thumbnail, onLyrics, playButtonModifier ->
                 PlayerControls(
                     song,
@@ -225,11 +233,10 @@ internal val PlayerColors =
                     translating,
                     translation != null,
                     showTranslation,
-                    onTranslation = { if (translation != null) showTranslation = !showTranslation else actions.neteaseTranslation() },
+                    onTranslation = onTranslation,
                     onChooseTranslation = { netease ->
-                        showTranslation = true
                         if (!lyricsMode) onLyrics?.invoke()
-                        if (netease) actions.neteaseTranslation() else actions.translate()
+                        chooseTranslation(netease)
                     },
                     onLyrics = onLyrics,
                     position = displayedPosition,
@@ -249,6 +256,28 @@ internal val PlayerColors =
                             header,
                             lyrics,
                             onSelectComponent,
+                            atom = { leaf, component, selection, select, showLyrics ->
+                                PlayerLeafContent(
+                                    leaf,
+                                    component,
+                                    song,
+                                    playback,
+                                    actions.copy(seek = seek),
+                                    duration,
+                                    displayedPosition,
+                                    selection,
+                                    select,
+                                    showLyrics,
+                                    translating,
+                                    translation != null,
+                                    showTranslation,
+                                    onTranslation,
+                                    onChooseTranslation = { netease ->
+                                        showLyrics?.invoke()
+                                        chooseTranslation(netease)
+                                    },
+                                )
+                            },
                             controls = { showLyrics, playButtonModifier -> controls(false, null, null, showLyrics, playButtonModifier) },
                         )
                     }
@@ -621,14 +650,7 @@ private fun PlayerTrackHeader(
                     }
 
                     "player_favorite" -> {
-                        ActionIcon(
-                            if (song.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            if (song.favorite) stringResource(R.string.player_unlike) else stringResource(R.string.player_like),
-                            actions.favorite,
-                            tint = if (song.favorite) FavoriteRed else Color.White.copy(alpha = .55f),
-                            enabled = actions.canFavorite,
-                            glass = false,
-                        )
+                        PlayerFavorite(song, actions)
                     }
                 }
             }
@@ -709,55 +731,7 @@ private fun PlayerTransport(
     val buttons: @Composable () -> Unit = {
         types.forEach { type ->
             key(type) {
-                when (type) {
-                    "player_mode" -> {
-                        PlayerModeControl(actions.external, PlayMode.from(playback.shuffle, playback.repeat), actions.mode)
-                    }
-
-                    "player_previous" -> {
-                        TransportButton(
-                            Icons.Rounded.SkipPrevious,
-                            stringResource(R.string.player_previous),
-                            actions.previous,
-                            enabled = actions.canPrevious,
-                            size = skipSize,
-                            iconSize = 34.dp,
-                        )
-                    }
-
-                    "player_play" -> {
-                        TransportButton(
-                            if (playback.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            if (playback.playing) stringResource(R.string.player_pause) else stringResource(R.string.player_play),
-                            actions.toggle,
-                            modifier = playButtonModifier,
-                            enabled = actions.canToggle,
-                            primary = true,
-                            size = playSize,
-                            iconSize = 40.dp,
-                        )
-                    }
-
-                    "player_next" -> {
-                        TransportButton(
-                            Icons.Rounded.SkipNext,
-                            stringResource(R.string.player_next),
-                            actions.next,
-                            enabled = actions.canNext,
-                            size = skipSize,
-                            iconSize = 34.dp,
-                        )
-                    }
-
-                    "player_queue" -> {
-                        TransportButton(
-                            if (actions.external) Icons.Rounded.OpenInNew else Icons.Rounded.QueueMusic,
-                            if (actions.external) stringResource(R.string.player_open_netease) else stringResource(R.string.player_queue),
-                            actions.queue,
-                            tint = Color.White.copy(alpha = .65f),
-                        )
-                    }
-                }
+                PlayerTransportControl(type, playback, actions, skipSize, playSize, if (type == "player_play") playButtonModifier else Modifier)
             }
         }
     }
@@ -777,17 +751,18 @@ private fun PlayerTransport(
 }
 
 @Composable
-private fun PlayerModeControl(
+internal fun PlayerModeControl(
     external: Boolean,
     mode: PlayMode,
     onMode: (PlayMode) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var menu by remember { mutableStateOf(false) }
     if (external) {
         Spacer(Modifier.size(48.dp))
     } else {
         Box {
-            TransportButton(mode.icon(), stringResource(R.string.player_mode, mode.label), { menu = true }, tint = Color.White.copy(alpha = .65f))
+            TransportButton(mode.icon(), stringResource(R.string.player_mode, mode.label), { menu = true }, modifier, tint = Color.White.copy(alpha = .65f))
             GlassDropdownMenu(menu, { menu = false }) {
                 PlayMode.entries.forEach { option ->
                     DropdownMenuItem(
@@ -806,13 +781,14 @@ private fun PlayerModeControl(
 }
 
 @Composable
-private fun TranslationControl(
+internal fun TranslationControl(
     song: Song,
     translating: Boolean,
     translated: Boolean,
     showTranslation: Boolean,
     onTranslation: () -> Unit,
     onChooseTranslation: (Boolean) -> Unit,
+    onSelectComponent: (() -> Unit)? = null,
 ) {
     var menu by remember(song.id) { mutableStateOf(false) }
     Box {
@@ -839,6 +815,12 @@ private fun TranslationControl(
                 menu = false
                 onChooseTranslation(true)
             }, leadingIcon = { Icon(Icons.Rounded.LibraryMusic, null) })
+            if (onSelectComponent != null) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.experience_player_select_component)) }, onClick = {
+                    menu = false
+                    onSelectComponent()
+                })
+            }
         }
     }
 }
@@ -851,7 +833,7 @@ private fun PlayMode.icon(): ImageVector =
     }
 
 /** A single solid primary button; the four supporting controls have no individual frames. */
-@Composable private fun TransportButton(
+@Composable internal fun TransportButton(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
@@ -906,13 +888,14 @@ private data class SeekPreview(
 /** Frame-clock reads stop here: artwork, buttons and the library never observe each tick. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PlayerTimeline(
+internal fun PlayerTimeline(
     songId: String,
     duration: Long,
     buffering: Boolean,
     position: () -> Long,
     onSeek: (Long) -> Unit,
     seekEnabled: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
     var seeking by remember(songId) { mutableStateOf<Float?>(null) }
     val interaction = remember { MutableInteractionSource() }
@@ -950,7 +933,7 @@ private fun PlayerTimeline(
                     trackInsideCornerSize = 0.dp,
                 )
             },
-            modifier = Modifier.fillMaxWidth().height(40.dp).testTag("playback-seek"),
+            modifier = modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("playback-seek"),
         )
         Row(Modifier.fillMaxWidth()) {
             Text(durationLabel(displayed.toLong()), fontSize = 11.sp, color = Color.White.copy(alpha = .45f))

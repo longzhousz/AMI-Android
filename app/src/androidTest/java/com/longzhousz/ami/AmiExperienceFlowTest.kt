@@ -590,6 +590,163 @@ class AmiExperienceFlowTest {
         }
 
     @Test
+    fun dismissedAssistantCannotEditOrSaveFromItsOldVisitOnTheSamePage() {
+        var writes = 0
+        withModel(ExperienceChatClient { _, _, _ -> error("unused client") }, beforeExperienceWrite = { writes++ }) { model, _ ->
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            openAssistant(model, ExperiencePage.LIBRARY)
+            val runtime = model.experienceRuntime
+            val old = compose.runOnIdle { runtime.context() }
+            val before = model.experiences.state.value
+            val player = ExperiencePage.PLAYER.id
+            val edit =
+                JSONObject()
+                    .put("area", player)
+                    .put("revision", before.revision)
+                    .put("visit", old.pageVisit)
+                    .put("preview", true)
+                    .put("operations", JSONArray("""[{"op":"player_sample","name":"commute"}]"""))
+            val save = JSONObject().put("operation", "save").put("revision", before.revision).put("name", "旧窗口")
+
+            fun execute(
+                tool: String,
+                args: JSONObject,
+                origin: ExperienceChatContext,
+            ) = runBlocking { withContext(Dispatchers.Main) { runtime.execute(tool, args, origin) } }
+
+            compose.closeAssistant()
+            assertEquals("stale_page", execute("edit_layout", edit, old).code)
+            assertEquals("stale_page", execute("manage_experience", save, old).code)
+            assertEquals(before, model.experiences.state.value)
+            assertEquals(0, writes)
+
+            openAssistant(model, ExperiencePage.LIBRARY)
+            val fresh = compose.runOnIdle { runtime.context() }
+            assertEquals(old.pageVisit, fresh.pageVisit)
+            assertNotEquals(old.assistantVisit, fresh.assistantVisit)
+            assertEquals("stale_page", execute("edit_layout", edit, old).code)
+            val inspection = execute("inspect_page", JSONObject().put("area", player), fresh)
+            assertEquals("page", inspection.code)
+            assertEquals(player, inspection.body.getString("page"))
+            assertEquals(ExperiencePage.LIBRARY.id, inspection.body.getString("presentedPage"))
+            val stale = execute("edit_layout", JSONObject(edit.toString()).put("revision", before.revision + 1), fresh)
+            assertEquals("stale_revision", stale.code)
+            assertEquals(player, stale.body.getString("area"))
+            assertEquals(player, stale.body.getString("page"))
+            assertEquals(before, model.experiences.state.value)
+            assertEquals("preview_applied", execute("edit_layout", edit, fresh).code)
+            assertEquals(0, writes)
+        }
+    }
+
+    @Test
+    fun manualAndAssistantMoveTheSameFavoriteWhileTheLegacyExperienceKeepsPlaying() {
+        val legacy = """{"version":2,"activeId":"commuter","saved":[{"id":"commuter","name":"通勤","pages":{"player":[{"id":"controls","type":"play_controls","properties":{}}]},"hiddenSources":["netease"]}]}""".toByteArray()
+        val file = File.createTempFile("experience-layout-", ".json", InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
+        val operations = """[{"op":"expand","id":"controls"},{"op":"move","id":"controls.favorite","parentId":"controls.transport","afterId":"controls.play"}]"""
+        val client =
+            ExperienceChatClient { _, messages, _ ->
+                if (messages.last().optString("role") == "tool") {
+                    ExperienceChatReply("已预览。")
+                } else {
+                    val page = JSONObject(messages.first().getString("content").substringAfter("Current AMI page data:\n"))
+                    val args =
+                        JSONObject()
+                            .put("visit", page.getLong("visit"))
+                            .put("revision", page.getLong("revision"))
+                            .put("preview", true)
+                            .put("operations", JSONArray(operations))
+                    ExperienceChatReply(toolCalls = listOf(ExperienceChatCall("move", "edit_layout", args.toString())))
+                }
+            }
+
+        fun readStore() = ExperienceStore(file::readBytes, file::writeBytes)
+        try {
+            file.writeBytes(legacy)
+            withModel(client, store = readStore()) { model, songs ->
+                val player = ExperiencePage.PLAYER
+                val original = model.experiences.state.value.layout
+                compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+                compose.waitUntil(10_000) { model.player.state.value.connected }
+                compose.runOnIdle { model.play(songs) }
+                compose.waitUntil(10_000) { model.player.state.value.playing && model.player.state.value.id == songs.first().id }
+                compose.runOnIdle { model.player.mode(PlayMode.One) }
+                compose.onNodeWithTag("mini-player").performClick()
+                openAssistant(model, player)
+                send(model, "把喜欢放到播放右边，先预览")
+                val assistant = model.experiences.state.value
+                assertTrue(assistant.previewing)
+                val transport =
+                    assistant.layout.pages
+                        .getValue(player)
+                        .filter { it.parentId == "controls.transport" }
+                        .map { it.id }
+                assertEquals("controls.favorite", transport[transport.indexOf("controls.play") + 1])
+                compose.onNodeWithTag("experience-cancel-preview").performClick()
+                compose.waitUntil(10_000) { model.experiences.state.value.layout == original }
+                assertArrayEquals(legacy, file.readBytes())
+                compose.closeAssistant()
+
+                openEditor(model, player)
+                compose.onNodeWithTag("experience-editor-player").performClick()
+                compose.onNodeWithText("预览编辑").performClick()
+
+                fun editNode(id: String) {
+                    val tag = "edit-node-$id"
+                    compose.onNodeWithTag("experience-editor-list").performScrollToNode(hasTestTag(tag))
+                    compose.onNodeWithTag(tag).performClick()
+                }
+                editNode("controls")
+                compose.onNodeWithTag("expand-controls").performClick()
+                compose.waitUntil(10_000) { model.experiences.state.value.previewing }
+                editNode("controls.favorite")
+                compose.onNodeWithText("移到组件之后").performScrollTo().performClick()
+                compose.onNodeWithTag("choose-controls.play").performScrollTo().performClick()
+                compose.waitUntil(10_000) { model.experiences.state.value.layout == assistant.layout }
+                compose.closeAssistant()
+                val page = compose.onNodeWithTag("experience-player-layout")
+                page.performScrollToNode(hasContentDescription("加入喜欢"))
+                val heart = compose.onNodeWithContentDescription("加入喜欢")
+                val playBounds = compose.onNodeWithContentDescription("暂停").fetchSemanticsNode().boundsInRoot
+                val favoriteBounds = heart.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertEquals(playBounds.center.y, favoriteBounds.center.y, 1f)
+                assertTrue(favoriteBounds.left >= playBounds.right)
+                assertEquals(songs.map { it.id }, model.player.state.value.queue)
+                assertEquals(songs.first().id, model.player.state.value.id)
+                assertFalse(
+                    model.repository.library.value.songsById
+                        .getValue(songs.first().id)
+                        .favorite,
+                )
+                heart.performClick()
+                compose.waitUntil(10_000) {
+                    model.repository.library.value.songsById
+                        .getValue(songs.first().id)
+                        .favorite
+                }
+                val position = compose.runOnIdle { model.player.currentPosition(songs.first().id) }
+                compose.waitUntil(5_000) { runBlocking(Dispatchers.Main) { model.player.currentPosition(songs.first().id) } != position }
+                assertTrue(model.player.state.value.playing)
+
+                openAssistant(model, player)
+                compose.onNodeWithTag("experience-quick-save").performClick()
+                compose.waitUntil(10_000) { !model.experiences.state.value.hasUnsavedChanges }
+                val reloaded = checkNotNull(runBlocking { readStore().load() })
+                assertEquals("commuter", reloaded.activeId)
+                assertEquals(assistant.layout, reloaded.saved.single().layout)
+                assertEquals(3, JSONObject(file.readText()).getInt("version"))
+                compose.onNodeWithTag("experience-manage").performClick()
+                compose.onNodeWithTag("experience-undo").performClick()
+                compose.waitUntil(10_000) { model.experiences.state.value.layout == original }
+                assertEquals(songs.first().id, model.player.state.value.id)
+                assertTrue(model.player.state.value.playing)
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun unconfirmedSaveKeepsPreviewAvailableForNativeSaveAndRetry() {
         val failFirstWrite = AtomicBoolean(true)
         val writeStarted = CountDownLatch(1)
@@ -851,6 +1008,7 @@ class AmiExperienceFlowTest {
         beforeExperienceWrite: () -> Unit = {},
         keyAvailable: Boolean = true,
         assistantPreference: Boolean? = true,
+        store: ExperienceStore? = null,
         test: (AmiViewModel, List<Song>) -> Unit,
     ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -887,7 +1045,7 @@ class AmiExperienceFlowTest {
                         experienceChatClient = client,
                         readExperienceKey = { if (keyAvailable) "fixture-key" else null },
                         experienceStore =
-                            ExperienceStore({ raw }, {
+                            store ?: ExperienceStore({ raw }, {
                                 beforeExperienceWrite()
                                 raw = it
                             }),

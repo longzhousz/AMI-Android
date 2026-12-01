@@ -60,6 +60,7 @@ import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.ExperienceChatMessage
 import com.longzhousz.ami.ExperienceChatMessageKind
 import com.longzhousz.ami.ExperienceChatState
+import com.longzhousz.ami.ExperienceManagementState
 import com.longzhousz.ami.ExperienceTrackResults
 import com.longzhousz.ami.ONLINE_PLAY_ALREADY_DECIDED
 import com.longzhousz.ami.ONLINE_PLAY_INTENT_REQUIRED
@@ -71,6 +72,7 @@ import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayoutState
 import com.longzhousz.ami.core.experience.ExperienceLimits
+import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.data.ExperienceChatCode
 import kotlinx.coroutines.flow.filterNotNull
 
@@ -113,35 +115,24 @@ internal fun ExperienceAssistantPanel(
     reading: AssistantReadingState,
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit,
+    manageOnly: Boolean = false,
 ) {
     val chat by model.experienceChat.state.collectAsStateWithLifecycle()
     val layout by model.experiences.state.collectAsStateWithLifecycle()
     val hasKey by model.hasKey.collectAsStateWithLifecycle()
     val runtime = model.experienceRuntime
-    DisposableEffect(model) {
-        runtime.setAssistantVisible(true)
-        onDispose {
-            runtime.setAssistantVisible(false)
-            model.experienceChat.finishConfirmation(false)
-        }
-    }
+    AssistantVisitEffect(model, manageOnly)
     val selected by runtime.selectedComponent.collectAsStateWithLifecycle()
     val management by runtime.management.collectAsStateWithLifecycle()
-    var manage by rememberSaveable { mutableStateOf(false) }
+    var manage by rememberSaveable(manageOnly) { mutableStateOf(manageOnly) }
     var editing by rememberSaveable { mutableStateOf(false) }
+    var editCurrentPage by rememberSaveable { mutableStateOf(false) }
     var namingRevision by rememberSaveable(layout.activeId) { mutableStateOf<Long?>(null) }
     var input by rememberSaveable { mutableStateOf("") }
     val noticeCode = management.outcome?.code?.takeIf { management.revision == layout.revision }
     val panelNotice = noticeCode.takeIf { namingRevision == null }
 
-    LaunchedEffect(management) {
-        val result = management.outcome ?: return@LaunchedEffect
-        if (management.operation != "save" || namingRevision == null) return@LaunchedEffect
-        when {
-            result.ok -> namingRevision = null
-            result.code == "stale_revision" -> namingRevision = management.revision
-        }
-    }
+    LaunchedEffect(management) { namingRevision = management.nextNamingRevision(namingRevision) }
 
     val manageLayout = { operation: String, target: String? -> runtime.manageInUi(operation, target, layout.revision) }
     val nameLayout = {
@@ -151,7 +142,7 @@ internal fun ExperienceAssistantPanel(
     val back = {
         when {
             editing -> editing = false
-            manage -> manage = false
+            manage && !manageOnly -> manage = false
             else -> onDismiss()
         }
     }
@@ -178,6 +169,7 @@ internal fun ExperienceAssistantPanel(
             ) {
                 // Reclaim vertical margins before the IME can compress the text field.
                 val compact = maxHeight < 152.dp
+                val optionalHeaderHeight = (maxHeight * 0.28f).coerceAtMost(160.dp)
                 val shape = RoundedCornerShape(28.dp)
                 Column(
                     Modifier.padding(vertical = if (compact) 0.dp else 8.dp).widthIn(max = 560.dp).fillMaxWidth(),
@@ -208,10 +200,20 @@ internal fun ExperienceAssistantPanel(
                             if (editing) {
                                 ExperienceLayoutEditor(
                                     layout,
-                                    runtime.sourceNames,
+                                    runtime,
                                     panelNotice,
                                     management.running,
-                                    onEdit = { area, operations -> runtime.editLayoutInUi(area, operations, layout.revision) },
+                                    selected,
+                                    runtime.presentedPage.takeIf { editCurrentPage || selected != null },
+                                    !manageOnly,
+                                    onViewPage = { area ->
+                                        if (area == ExperiencePage.ASSISTANT && !manageOnly) {
+                                            editing = false
+                                            manage = false
+                                        } else {
+                                            onDismiss()
+                                        }
+                                    },
                                     Modifier.weight(1f),
                                 )
                             } else {
@@ -221,22 +223,31 @@ internal fun ExperienceAssistantPanel(
                                     management.running,
                                     nameLayout,
                                     manageLayout,
-                                    { editing = true },
+                                    {
+                                        editCurrentPage = false
+                                        editing = true
+                                    },
                                     Modifier.weight(1f),
                                 )
                             }
                         } else {
-                            // Give the composer room first when the keyboard shrinks the panel.
-                            Column(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
-                                AssistantTitle(manage, editing, selected)
-                                AssistantHistory(chat, Modifier.weight(1f), reading, model::openResultPage)
-                                ExperienceNotice(panelNotice)
-                                if (layout.hasUnsavedChanges) {
-                                    PendingExperienceLayout(layout, !management.running, manageLayout) {
-                                        if (layout.activeId == null) nameLayout() else manageLayout("save", null)
-                                    }
-                                }
-                            }
+                            AssistantConversationLayout(
+                                model,
+                                layout,
+                                chat,
+                                reading,
+                                selected,
+                                optionalHeaderHeight,
+                                panelNotice,
+                                management.running,
+                                onEdit = {
+                                    editCurrentPage = true
+                                    manage = true
+                                    editing = true
+                                },
+                                onManage = manageLayout,
+                                onName = nameLayout,
+                            )
                             AssistantComposer(chat.running, hasKey, compact, input, { input = it }, {
                                 if (chat.confirmationLabel == null) reading.followLatest()
                                 model.experienceChat.send(input)
@@ -258,10 +269,18 @@ internal fun ExperienceAssistantPanel(
                     { runtime.manageInUi("save", it, revision) },
                 )
             }
-            AssistantConfirmationDialog(chat.confirmationLabel, chat.running, model.experienceChat::finishConfirmation)
+            if (!manageOnly) AssistantConfirmationDialog(chat.confirmationLabel, chat.running, model.experienceChat::finishConfirmation)
         }
     }
 }
+
+private fun ExperienceManagementState.nextNamingRevision(current: Long?): Long? =
+    when {
+        current == null || operation != "save" -> current
+        outcome?.ok == true -> null
+        outcome?.code == "stale_revision" -> revision
+        else -> current
+    }
 
 @Composable
 private fun AssistantConfirmationDialog(
@@ -320,7 +339,7 @@ private fun AssistantActions(
 }
 
 @Composable
-private fun AssistantTitle(
+internal fun AssistantTitle(
     manage: Boolean,
     editing: Boolean,
     selected: ExperienceComponent?,
@@ -345,13 +364,43 @@ private fun AssistantTitle(
 @Composable
 internal fun selectedComponentLabel(component: ExperienceComponent): String =
     when (component.type) {
-        "album_shelf" -> stringResource(R.string.experience_selected_album_shelf)
-        "cover" -> stringResource(R.string.experience_selected_cover)
-        "lyrics" -> stringResource(R.string.experience_selected_lyrics)
-        "play_controls" -> stringResource(R.string.experience_selected_player_controls)
-        "track_duration" -> stringResource(R.string.experience_selected_duration)
-        "action_button" -> component.properties["label"].orEmpty().ifBlank { stringResource(R.string.experience_selected_button) }
-        else -> component.id
+        "album_shelf" -> {
+            stringResource(R.string.experience_selected_album_shelf)
+        }
+
+        "cover" -> {
+            stringResource(R.string.experience_selected_cover)
+        }
+
+        "lyrics" -> {
+            stringResource(R.string.experience_selected_lyrics)
+        }
+
+        "play_controls" -> {
+            stringResource(R.string.experience_selected_player_controls)
+        }
+
+        "track_duration" -> {
+            stringResource(R.string.experience_selected_duration)
+        }
+
+        "action_button" -> {
+            component.properties["label"].orEmpty().ifBlank { stringResource(R.string.experience_selected_button) }
+        }
+
+        "row" -> {
+            "横向组 · " + component.id
+        }
+
+        "column" -> {
+            "纵向组 · " + component.id
+        }
+
+        else -> {
+            com.longzhousz.ami.core.experience.PlayerLeaf
+                .of(component.type)
+                ?.let { it.label + " · " + component.id } ?: component.id
+        }
     }
 
 @Composable
@@ -630,7 +679,7 @@ private fun AssistantComposer(
 }
 
 @Composable
-private fun PendingExperienceLayout(
+internal fun PendingExperienceLayout(
     state: ExperienceLayoutState,
     idle: Boolean,
     onChange: (String, String?) -> Unit,
@@ -746,7 +795,7 @@ private fun ExperienceSaveDialog(
 }
 
 @Composable
-private fun ExperienceRevertButton(
+internal fun ExperienceRevertButton(
     state: ExperienceLayoutState,
     enabled: Boolean,
     onChange: (String, String?) -> Unit,
@@ -802,6 +851,11 @@ private fun ExperienceChoice(
 internal fun experienceStatus(code: String): Int =
     when (code) {
         "layout_updated" -> R.string.experience_layout_changed
+        "invalid_parent" -> R.string.composition_parent_error
+        "layout_cycle" -> R.string.composition_cycle_error
+        "layout_depth" -> R.string.composition_depth_error
+        "group_not_empty" -> R.string.composition_group_occupied
+        "duplicate_component" -> R.string.composition_duplicate_slot
         "invalid_index" -> R.string.experience_invalid_index
         "invalid_anchor" -> R.string.experience_invalid_anchor
         "unknown_instance" -> R.string.experience_unknown_instance

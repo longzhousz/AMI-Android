@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -20,6 +21,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.longzhousz.ami.ExperienceRuntime
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.EXPERIENCE_ASSISTANT
 import com.longzhousz.ami.core.experience.ExperienceComponent
@@ -34,12 +36,20 @@ import org.json.JSONObject
 
 private enum class EditorSection(
     @param:StringRes val title: Int,
+    val page: ExperiencePage? = null,
 ) {
     ENTRY(R.string.experience_editor_entry),
-    LIBRARY(R.string.experience_page_library),
+    LIBRARY(R.string.experience_page_library, ExperiencePage.LIBRARY),
     NAVIGATION(R.string.experience_editor_navigation),
-    PLAYER(R.string.experience_page_player),
-    SETTINGS(R.string.experience_page_settings),
+    PLAYER(R.string.experience_page_player, ExperiencePage.PLAYER),
+    ASSISTANT(R.string.experience_assistant, ExperiencePage.ASSISTANT),
+    FAVORITES(R.string.composition_favorites, ExperiencePage.FAVORITES),
+    ALBUM(R.string.composition_album, ExperiencePage.ALBUM),
+    TRACK_ROW(R.string.composition_track_row, ExperiencePage.TRACK_ROW),
+    SEARCH(R.string.composition_search, ExperiencePage.SEARCH),
+    QUEUE(R.string.composition_queue, ExperiencePage.QUEUE),
+    LISTENING(R.string.composition_listening, ExperiencePage.LISTENING),
+    SETTINGS(R.string.experience_page_settings, ExperiencePage.SETTINGS),
 }
 
 private fun controlSection(type: String): EditorSection =
@@ -54,17 +64,23 @@ private fun controlSection(type: String): EditorSection =
 @Composable
 internal fun ExperienceLayoutEditor(
     state: ExperienceLayoutState,
-    sourceNames: Map<String, String>,
+    runtime: ExperienceRuntime,
     notice: String?,
     applying: Boolean,
-    onEdit: (ExperiencePage, JSONArray) -> Unit,
+    selected: ExperienceComponent?,
+    initialPage: ExperiencePage?,
+    canViewAssistant: Boolean,
+    onViewPage: (ExperiencePage) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var section by rememberSaveable { mutableStateOf(EditorSection.ENTRY) }
+    var section by rememberSaveable {
+        mutableStateOf(EditorSection.entries.firstOrNull { it.page != null && it.page == initialPage } ?: EditorSection.ENTRY)
+    }
+    var preview by rememberSaveable { mutableStateOf(false) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
     val enabled = state.writable && !applying
     val layout = state.layout
-    val editShell: (JSONObject) -> Unit = { onEdit(ExperiencePage.SHELL, JSONArray().put(it)) }
+    val editShell: (JSONObject) -> Unit = { runtime.editShellInUi(JSONArray().put(it), state.revision, preview) }
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             EditorSection.entries.forEach { option ->
@@ -76,26 +92,43 @@ internal fun ExperienceLayoutEditor(
                 )
             }
         }
+        val page = section.page
+        val projection = page?.let { runtime.editorPage(it, state) }
+        if (page != null) {
+            EditorPreviewActions(
+                preview,
+                state,
+                enabled,
+                page == runtime.presentedPage || (canViewAssistant && page == ExperiencePage.ASSISTANT),
+                onPreview = { preview = !preview },
+                onView = { onViewPage(page) },
+                onManage = { action, id -> runtime.manageInUi(action, id, state.revision) },
+            )
+        }
         ExperienceNotice(notice)
         key(section) {
+            val selectedIndex = projection?.editableInstances?.indexOfFirst { it.id == selected?.id } ?: -1
+            val list = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex + 1)
             LazyColumn(
                 Modifier.fillMaxWidth().weight(1f).testTag("experience-editor-list"),
+                state = list,
                 contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (section == EditorSection.ENTRY) {
-                    entrySettings(layout, sourceNames, enabled, editShell) { confirmClear = true }
+                    entrySettings(layout, runtime.sourceNames, enabled, editShell) { confirmClear = true }
                 } else {
-                    editorControls(layout, section, enabled, editShell)
-                    val page =
-                        when (section) {
-                            EditorSection.LIBRARY -> ExperiencePage.LIBRARY
-                            EditorSection.PLAYER -> ExperiencePage.PLAYER
-                            else -> null
-                        }
-                    if (page != null) {
-                        pageComponents(layout.pages[page].orEmpty(), enabled) { onEdit(page, JSONArray().put(it)) }
+                    if (page != null && projection != null && projection.editable) {
+                        compositionEditor(
+                            page,
+                            projection.editableInstances,
+                            runtime.editorTypes(page),
+                            state,
+                            selected?.id,
+                            enabled,
+                        ) { operation -> runtime.editLayoutInUi(page, JSONArray().put(operation), state.revision, preview) }
                     }
+                    editorControls(layout, section, enabled, editShell)
                 }
             }
         }
@@ -115,6 +148,23 @@ internal fun ExperienceLayoutEditor(
             },
             dismissButton = { TextButton({ confirmClear = false }) { Text(stringResource(android.R.string.cancel)) } },
         )
+    }
+}
+
+@Composable
+private fun EditorPreviewActions(
+    preview: Boolean,
+    state: ExperienceLayoutState,
+    enabled: Boolean,
+    canView: Boolean,
+    onPreview: () -> Unit,
+    onView: () -> Unit,
+    onManage: (String, String?) -> Unit,
+) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+        FilterChip(preview || state.previewing, onPreview, { Text("预览编辑") }, enabled = enabled && !state.previewing)
+        ExperienceRevertButton(state, enabled, onManage)
+        if (canView) TextButton(onView) { Text("查看页面") }
     }
 }
 
@@ -218,15 +268,15 @@ private fun LazyListScope.editorControls(
     onEdit: (JSONObject) -> Unit,
 ) {
     val present = layout.shell.filter { it.type in experienceControlNames && controlSection(it.type) == section }
-    val reorderable = present.filter { it.type.startsWith("navigation_") }
     val defaults = experienceControlDefaults.filter { controlSection(it.type) == section }
-    val entries = if (reorderable.isEmpty()) defaults else reorderable + defaults.filter { it !in reorderable }
+    val entries = present + defaults.filter { candidate -> present.none { it.id == candidate.id } }
     items(entries, key = { it.id }) { component ->
         val included = layout.hasControl(component.type)
         val title = experienceControlNames.getValue(component.type)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val reorderable = present.filter { shellOrderGroup(it.type) == shellOrderGroup(component.type) }
             val index = reorderable.indexOf(component)
-            if (index >= 0) {
+            if (index >= 0 && reorderable.size > 1 && shellOrderGroup(component.type) != null) {
                 ReorderComponent(title, reorderable, index, enabled, onEdit)
             }
             EditorToggle(title, included, enabled, "experience-control-${component.type}", Modifier.weight(1f)) {
@@ -240,27 +290,8 @@ private fun LazyListScope.editorControls(
     }
 }
 
-private fun LazyListScope.pageComponents(
-    components: List<ExperienceComponent>,
-    enabled: Boolean,
-    onEdit: (JSONObject) -> Unit,
-) {
-    if (components.isEmpty()) return
-    item { EditorHeading(R.string.experience_editor_custom_components) }
-    items(components, key = { "page-${it.id}" }) { component ->
-        val name = selectedComponentLabel(component)
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            ReorderComponent(name, components, components.indexOf(component), enabled, onEdit)
-            Text(name, Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.bodyMedium)
-            TextButton({ onEdit(layoutOperation("remove", component.id)) }, enabled = enabled) {
-                Text(stringResource(R.string.experience_editor_remove))
-            }
-        }
-    }
-}
-
 @Composable
-private fun ReorderComponent(
+internal fun ReorderComponent(
     title: String,
     components: List<ExperienceComponent>,
     index: Int,
@@ -306,7 +337,18 @@ private fun EditorHeading(
     Text(stringResource(title), Modifier.padding(start = 4.dp, top = 8.dp), style = MaterialTheme.typography.titleSmall)
 }
 
-private fun layoutOperation(
+internal fun layoutOperation(
     op: String,
     id: String? = null,
 ): JSONObject = JSONObject().put("op", op).apply { if (id != null) put("id", id) }
+
+private fun shellOrderGroup(type: String): String? =
+    when {
+        type.startsWith("navigation_") -> "navigation"
+        type == "mini_play" || type == "mini_next" -> "mini"
+        type in setOf("library_search", "library_playlists", "library_mode", "discover") -> "toolbar"
+        type in setOf("discover_fm", "discover_daily", "discover_search") -> "discover"
+        type in com.longzhousz.ami.core.experience.PlayerTransportTypes -> "transport"
+        type == "player_close" || type == "player_more" -> "player_header"
+        else -> null
+    }

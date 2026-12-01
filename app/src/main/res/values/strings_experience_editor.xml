@@ -26,4 +26,15 @@
     <string name="experience_editor_move_down">下移%1$s</string>
     <string name="experience_entry_required">布局需要保留一个 AMI 对话入口</string>
     <string name="experience_source_unknown">当前安装没有这个音乐来源</string>
+    <string name="composition_favorites">我喜欢</string>
+    <string name="composition_album">专辑与歌单</string>
+    <string name="composition_track_row">歌曲行</string>
+    <string name="composition_listening">我的聆听</string>
+    <string name="composition_search">搜索结果</string>
+    <string name="composition_queue">播放队列</string>
+    <string name="composition_parent_error">请选择当前页面中可以容纳此组件的分组</string>
+    <string name="composition_cycle_error">分组不能移入自身或子组</string>
+    <string name="composition_depth_error">分组嵌套超过上限，请选择更外层的位置</string>
+    <string name="composition_duplicate_slot">这个原生区域在本页只能出现一次</string>
+    <string name="composition_group_occupied">请先移出组内成员</string>
 </resources>

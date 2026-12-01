@@ -1,5 +1,6 @@
 package com.longzhousz.ami
 
+import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.harness.HarnessCapability
 import com.longzhousz.ami.core.harness.HarnessEffect
 import com.longzhousz.ami.core.harness.HarnessKey
@@ -21,6 +22,14 @@ internal const val FINISH_AFTER_RESULT = "finishAfterResult"
 internal const val LOAD_SKILL = "load_skill"
 internal val experienceSkillIds = listOf("find-and-play-music", "edit-layout")
 
+private fun editableAreas() =
+    choices(
+        *ExperiencePage.entries
+            .filter(ExperiencePage::editable)
+            .map(ExperiencePage::id)
+            .toTypedArray(),
+    )
+
 internal val layoutExperienceTools =
     listOf(
         ExperienceChatTool(
@@ -31,8 +40,8 @@ internal val layoutExperienceTools =
         ExperienceChatTool(
             "inspect_page",
             "查看当前显示的 instances、有序的 editableInstances 和 shell、各来源的可见性 sources、当前选中实例、访问轮次和布局修订。" +
-                "曲库首次有效编辑进入自定义显示。native_browse 表示从普通曲库入口进入的只读内容视图。",
-            objectSchema(),
+                "可用 area 指定目录中的页面或编辑助手面板。measuredGroups 是本轮已经测量到的组。",
+            objectSchema(mapOf("area" to editableAreas())),
         ),
         ExperienceChatTool(
             LOAD_SKILL,
@@ -41,17 +50,17 @@ internal val layoutExperienceTools =
         ),
         ExperienceChatTool(
             "edit_layout",
-            "按最新 visit/revision 成组编辑。省略 area 编辑当前曲库或播放页的 editableInstances，新增自选唯一短 ID。" +
+            "按最新 visit/revision 成组编辑。省略 area 编辑当前页，指定 area 编辑对应页面的 editableInstances，新增自选唯一短 ID。" +
                 "area=shell 编辑 inspect_page 的有序 shell。用相同 id/type add 恢复内置控件。clear_optional 无 id，只保留助手。" +
                 "hide_source/show_source 的 id 是已登记来源。用 configure 的 position 改变 ami_assistant 在所有页面的固定位置。icon 和 label 控制外观，空 label 恢复图标。" +
-                "add 默认追加。move 和 add 可用 beforeId、afterId 或从 0 开始的最终位置 index。configure 合并属性。" +
+                "row/column 可分组。expand 展开 play_controls 后重新检查实际子项。parentId 指定目标父组，\$root 指页面根。move 和 add 可用 beforeId、afterId 或从 0 开始的最终位置 index。configure 合并属性。" +
                 "对页面内容，replace 保留 ID，add 和 bind 可设点击动作，bind 的 null 清除绑定。预览请求用 preview=true。",
             objectSchema(
                 mapOf(
                     "visit" to type("integer"),
                     "revision" to type("integer"),
                     "preview" to type("boolean"),
-                    "area" to choices("shell"),
+                    "area" to editableAreas(),
                     "operations" to type("array").put("items", editOperationSchema()),
                 ),
                 "visit",
@@ -197,11 +206,13 @@ private fun HarnessKey<*, *>.musicTool(
 private fun editOperationSchema() =
     objectSchema(
         mapOf(
-            "op" to choices("add", "move", "configure", "replace", "remove", "bind", "hide_source", "show_source", "clear_optional"),
+            "op" to choices("add", "move", "configure", "replace", "remove", "bind", "hide_source", "show_source", "clear_optional", "expand", "reset_page", "player_sample"),
             "id" to type("string"),
             "type" to type("string"),
             "index" to type("integer"),
             "beforeId" to type("string"),
+            "parentId" to type("string"),
+            "name" to choices("commute", "lyrics_first"),
             "afterId" to type("string"),
             "properties" to type("object").put("additionalProperties", type("string")),
             "binding" to JSONObject().put("type", JSONArray(listOf("string", "null"))),

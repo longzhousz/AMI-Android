@@ -8,10 +8,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -35,14 +38,12 @@ import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.durationLabel
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperiencePlayerProjection
+import com.longzhousz.ami.core.experience.PlayerLeaf
 import kotlinx.coroutines.launch
 
 internal fun defaultPlayerExperienceComponents(lyricsVisible: Boolean): List<ExperienceComponent> =
-    buildList {
-        add(ExperienceComponent(id = "cover", type = "cover", properties = mapOf("size" to if (lyricsVisible) "small" else "large")))
-        if (lyricsVisible) add(ExperienceComponent(id = "lyrics", type = "lyrics"))
-        add(ExperienceComponent(id = "controls", type = "play_controls"))
-    }
+    com.longzhousz.ami.core.experience
+        .defaultPlayerExperienceComponents(lyricsVisible)
 
 @Composable
 internal fun ExperiencePlayerLayout(
@@ -53,24 +54,38 @@ internal fun ExperiencePlayerLayout(
     header: @Composable () -> Unit,
     lyrics: @Composable () -> Unit,
     onSelectComponent: ((ExperienceComponent) -> Unit)? = null,
+    atom: @Composable (PlayerLeaf, ExperienceComponent, Modifier, (() -> Unit)?, (() -> Unit)?) -> Unit,
     controls: @Composable (showLyrics: (() -> Unit)?, playButtonModifier: Modifier) -> Unit,
 ) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val showLyrics: (() -> Unit)? =
-        remember(list, scope, projection.lyricsIndex) {
-            projection.lyricsIndex.takeIf { it >= 0 }?.let { index ->
-                { scope.launch { list.animateScrollToItem(index) } }
-            }
+    val children = remember(projection) { projection.instances.groupBy { it.component.parentId } }
+    val roots = children[null].orEmpty()
+    val firstLyrics = projection.instances.getOrNull(projection.lyricsIndex)?.component
+    val lyricsRequester = remember { BringIntoViewRequester() }
+    val lyricsRootIndex =
+        remember(projection) {
+            val byId = projection.instances.associateBy { it.component.id }
+            val root = generateSequence(firstLyrics) { node -> byId[node.parentId]?.component }.lastOrNull()
+            roots.indexOfFirst { it.component.id == root?.id }
         }
-
+    val showLyrics: (() -> Unit)? =
+        if (lyricsRootIndex >= 0) {
+            {
+                scope.launch {
+                    list.animateScrollToItem(lyricsRootIndex)
+                    lyricsRequester.bringIntoView()
+                }
+            }
+        } else {
+            null
+        }
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         header()
-        if (projection.instances.isEmpty()) return@Column
+        if (roots.isEmpty()) return@Column
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val contentWidth = maxWidth.coerceAtMost(600.dp)
             val coverLimit = minOf(contentWidth - 32.dp, maxHeight.coerceAtLeast(180.dp), 360.dp).coerceAtLeast(0.dp)
-            // Leave room to scroll the page around the nested lyric list, including in landscape.
             val lyricsHeight = (maxHeight * .70f).coerceAtMost(460.dp)
             LazyColumn(
                 Modifier.fillMaxSize().testTag("experience-player-layout"),
@@ -79,74 +94,53 @@ internal fun ExperiencePlayerLayout(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                items(
-                    projection.instances,
-                    key = { it.component.id },
-                    contentType = { instance -> instance.component.type.takeIf { instance.renderable } },
-                ) { (component, renderable) ->
-                    val onSelect = onSelectComponent?.let { select -> { select(component) } }
-                    val selection = Modifier.selectExperienceComponent(R.string.experience_player_select_component, onSelect.takeIf { renderable })
-                    Box(Modifier.widthIn(max = contentWidth).testTag("experience-player-${component.id}"), contentAlignment = Alignment.Center) {
-                        when (component.type.takeIf { renderable }) {
-                            "cover" -> {
-                                val size =
-                                    when (component.properties["size"]) {
-                                        "small" -> 72.dp
-                                        "large" -> coverLimit
-                                        else -> 168.dp
-                                    }.coerceAtMost(coverLimit)
-                                val artwork =
-                                    if (onSelect != null) {
-                                        val label = stringResource(R.string.experience_player_cover)
-                                        selection.clearAndSetSemantics { contentDescription = label }
-                                    } else {
-                                        Modifier
-                                    }
-                                Cover(song.cover, song.album, artwork.size(size), animateChanges = true)
-                            }
-
-                            "lyrics" -> {
-                                Column {
-                                    if (onSelect != null) {
-                                        Box(
-                                            Modifier.padding(horizontal = 30.dp).then(selection).semantics { heading() },
-                                            contentAlignment = Alignment.CenterStart,
-                                        ) {
-                                            Text(stringResource(R.string.experience_player_lyrics), style = MaterialTheme.typography.titleMedium)
-                                        }
-                                    }
-                                    Box(Modifier.fillMaxWidth().height(lyricsHeight)) { lyrics() }
+                items(roots, key = { it.component.id }, contentType = { it.component.type }) { root ->
+                    Box(Modifier.widthIn(max = contentWidth), contentAlignment = Alignment.Center) {
+                        PlayerNode(root, children, atFullWidth = true) { component, renderable ->
+                            val select = onSelectComponent?.takeIf { renderable }?.let { { it(component) } }
+                            val selection = Modifier.selectExperienceComponent(R.string.experience_player_select_component, select)
+                            val leaf = PlayerLeaf.of(component.type)
+                            when {
+                                !renderable -> {
+                                    Text(stringResource(R.string.experience_player_component_unavailable), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                            }
 
-                            "play_controls" -> {
-                                controls(showLyrics, selection)
-                            }
+                                leaf != null -> {
+                                    atom(leaf, component, selection, select, showLyrics)
+                                }
 
-                            "action_button" -> {
-                                ExperienceActionButton(
-                                    component,
-                                    onClick = { onAction(component) },
-                                    modifier = Modifier.padding(horizontal = 16.dp).then(selection),
-                                )
-                            }
+                                component.type == "cover" -> {
+                                    PlayerCoverNode(component, song, coverLimit, selection, select != null)
+                                }
 
-                            "track_duration" -> {
-                                Text(
-                                    stringResource(R.string.experience_player_track_duration, durationLabel(duration)),
-                                    selection.padding(horizontal = 16.dp, vertical = 10.dp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
+                                component.type == "lyrics" -> {
+                                    val target = if (component == firstLyrics) Modifier.bringIntoViewRequester(lyricsRequester) else Modifier
+                                    Column(target) {
+                                        if (select != null) {
+                                            Box(Modifier.padding(horizontal = 24.dp).then(selection).semantics { heading() }, contentAlignment = Alignment.CenterStart) {
+                                                Text(stringResource(R.string.experience_player_lyrics), style = MaterialTheme.typography.titleMedium)
+                                            }
+                                        }
+                                        Box(Modifier.fillMaxWidth().height(lyricsHeight)) { lyrics() }
+                                    }
+                                }
 
-                            else -> {
-                                Text(
-                                    stringResource(R.string.experience_player_component_unavailable),
-                                    Modifier.padding(16.dp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
+                                component.type == "play_controls" -> {
+                                    controls(showLyrics, selection)
+                                }
+
+                                component.type == "action_button" -> {
+                                    ExperienceActionButton(component, onClick = { onAction(component) }, modifier = selection)
+                                }
+
+                                component.type == "track_duration" -> {
+                                    Text(
+                                        stringResource(R.string.experience_player_track_duration, durationLabel(duration)),
+                                        selection,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
                             }
                         }
                     }
@@ -154,6 +148,48 @@ internal fun ExperiencePlayerLayout(
             }
         }
     }
+}
+
+@Composable
+private fun PlayerNode(
+    instance: ExperiencePlayerProjection.Instance,
+    children: Map<String?, List<ExperiencePlayerProjection.Instance>>,
+    atFullWidth: Boolean,
+    leaf: @Composable (ExperienceComponent, Boolean) -> Unit,
+) {
+    val component = instance.component
+    val tag = Modifier.testTag("experience-player-${component.id}")
+    if (instance.renderable && component.isGroup) {
+        val width = if (atFullWidth) Modifier.fillMaxWidth() else Modifier
+        val inset = if (component.parentId == null) 24.dp else 0.dp
+        ExperienceGroup(component, tag.then(width).padding(horizontal = inset)) {
+            for (child in children[component.id].orEmpty()) {
+                key(child.component.id) { PlayerNode(child, children, atFullWidth = component.type == "column", leaf) }
+            }
+        }
+    } else {
+        val inset = if (component.parentId == null && PlayerLeaf.of(component.type) != null) 24.dp else 0.dp
+        Box(tag.padding(horizontal = inset), contentAlignment = Alignment.Center) { leaf(component, instance.renderable) }
+    }
+}
+
+@Composable
+private fun PlayerCoverNode(
+    component: ExperienceComponent,
+    song: Song,
+    limit: Dp,
+    selection: Modifier,
+    selectable: Boolean,
+) {
+    val size =
+        when (component.properties["size"]) {
+            "small" -> 72.dp
+            "large" -> limit
+            else -> 168.dp
+        }.coerceAtMost(limit)
+    val label = stringResource(R.string.experience_player_cover)
+    val artwork = if (selectable) selection.clearAndSetSemantics { contentDescription = label } else Modifier
+    Cover(song.cover, song.album, artwork.size(size), animateChanges = true)
 }
 
 @Composable

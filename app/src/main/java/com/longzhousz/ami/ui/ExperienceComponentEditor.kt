@@ -1,0 +1,251 @@
+package com.longzhousz.ami.ui
+
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.longzhousz.ami.core.experience.*
+import org.json.JSONObject
+
+internal fun LazyListScope.compositionEditor(
+    page: ExperiencePage,
+    components: List<ExperienceComponent>,
+    types: List<ExperienceCatalog.ComponentType>,
+    state: ExperienceLayoutState,
+    selectedId: String?,
+    enabled: Boolean,
+    onEdit: (JSONObject) -> Unit,
+) {
+    val byType = types.associateBy { it.id }
+    val occupied =
+        state.layout.pages.values
+            .flatten()
+            .mapTo(mutableSetOf()) { it.id } + components.map { it.id }
+    val insertable = if (page in nativeSlotPages) types.filter { type -> components.none { it.type == type.id } } else types
+    item(key = "compose-actions") {
+        FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            InsertComponent(insertable, occupied, enabled, onEdit)
+            if (page == ExperiencePage.PLAYER) {
+                ChoiceMenu("播放器样例", listOf("commute" to "通勤播放器", "lyrics_first" to "歌词优先"), enabled) {
+                    onEdit(JSONObject().put("op", "player_sample").put("name", it))
+                }
+            }
+            if (page in state.layout.pages) {
+                TextButton({ onEdit(JSONObject().put("op", "reset_page")) }, enabled = enabled) { Text("恢复此页默认") }
+            }
+        }
+    }
+    items(components, key = { "node-" + it.id }) { node ->
+        val siblings = components.filter { it.parentId == node.parentId }
+        var adjusting by rememberSaveable(node.id) { mutableStateOf(node.id == selectedId) }
+        val depth = generateSequence(node) { child -> components.firstOrNull { it.id == child.parentId } }.take(ExperienceLimits.DEPTH).count() - 1
+        val title = componentName(node, byType)
+        Row(Modifier.fillMaxWidth().padding(start = (depth * 8).dp), verticalAlignment = Alignment.CenterVertically) {
+            ReorderComponent(title, siblings, siblings.indexOf(node), enabled, onEdit)
+            TextButton(
+                { adjusting = true },
+                Modifier.weight(1f).testTag("edit-node-" + node.id).pointerInput(node, siblings, enabled) {
+                    if (!enabled) return@pointerInput
+                    var displacement = 0f
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { displacement = 0f },
+                        onDragEnd = {
+                            val offset = (displacement / 48.dp.toPx()).toInt()
+                            val from = siblings.indexOf(node)
+                            val to = (from + offset).coerceIn(siblings.indices)
+                            if (from != to) onEdit(layoutOperation("move", node.id).put("index", to))
+                        },
+                    ) { change, amount ->
+                        change.consume()
+                        displacement += amount.y
+                    }
+                },
+                enabled = enabled,
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text(title, style = MaterialTheme.typography.bodyMedium)
+                    if (title != node.id) Text(node.id, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+        if (adjusting) {
+            AdjustComponent(page, node, components, byType, insertable, occupied, enabled, { adjusting = false }, onEdit)
+        }
+    }
+}
+
+@Composable
+private fun AdjustComponent(
+    page: ExperiencePage,
+    node: ExperienceComponent,
+    components: List<ExperienceComponent>,
+    types: Map<String, ExperienceCatalog.ComponentType>,
+    insertable: List<ExperienceCatalog.ComponentType>,
+    occupied: Set<String>,
+    enabled: Boolean,
+    dismiss: () -> Unit,
+    onEdit: (JSONObject) -> Unit,
+) {
+    val send: (JSONObject) -> Unit = { operation ->
+        dismiss()
+        onEdit(operation)
+    }
+    val candidates =
+        components.filter { other ->
+            generateSequence(other) { child -> components.firstOrNull { it.id == child.parentId } }.none { it.id == node.id }
+        }
+    val nestable = node.type.canNestOn(page)
+    val targets = candidates.filter { nestable || it.parentId == null }.map { it.id to componentName(it, types) + " · " + it.id }
+
+    fun relocate(
+        anchor: String,
+        field: String,
+    ) {
+        val parent = candidates.first { it.id == anchor }.parentId ?: ExperienceLimits.ROOT
+        send(layoutOperation("move", node.id).put("parentId", parent).put(field, anchor))
+    }
+    GlassAlertDialog(
+        dismiss,
+        title = { Text(componentName(node, types)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(node.id, style = MaterialTheme.typography.labelMedium)
+                if (node.type == "play_controls") {
+                    TextButton({ send(layoutOperation("expand", node.id)) }, Modifier.testTag("expand-" + node.id), enabled = enabled) { Text("展开原生播放控件") }
+                }
+                val groups = candidates.filter { it.isGroup }.map { it.id to componentName(it, types) + " · " + it.id }
+                if (nestable && (groups.isNotEmpty() || node.parentId != null)) {
+                    ChoiceMenu("移入分组", listOf(ExperienceLimits.ROOT to "页面根") + groups, enabled) {
+                        send(layoutOperation("move", node.id).put("parentId", it))
+                    }
+                }
+                ChoiceMenu("移到组件之前", targets, enabled) { relocate(it, "beforeId") }
+                ChoiceMenu("移到组件之后", targets, enabled) { relocate(it, "afterId") }
+                InsertComponent(insertable, occupied, enabled, send, "在上方插入", node.parentId, "beforeId", node.id)
+                InsertComponent(insertable, occupied, enabled, send, "在下方插入", node.parentId, "afterId", node.id)
+                if (node.isGroup) InsertComponent(insertable, occupied, enabled, send, "添加到组内", node.id)
+                types[node.type]?.let { ComponentProperties(node, it, enabled, send) }
+                TextButton({ send(layoutOperation("remove", node.id)) }, enabled = enabled) {
+                    Text(if (node.isGroup) "移除分组和组内成员" else "移除组件")
+                }
+            }
+        },
+        confirmButton = { TextButton(dismiss) { Text("完成") } },
+    )
+}
+
+@Composable
+private fun ComponentProperties(
+    node: ExperienceComponent,
+    type: ExperienceCatalog.ComponentType,
+    enabled: Boolean,
+    onEdit: (JSONObject) -> Unit,
+) {
+    for ((key, spec) in type.properties) {
+        val value = node.properties[key] ?: spec.default
+        val set: (String) -> Unit = {
+            onEdit(layoutOperation("configure", node.id).put("properties", JSONObject().put(key, it)))
+        }
+        if (spec.options.isNotEmpty()) {
+            ChoiceMenu(propertyNames[key].orEmpty().ifEmpty { spec.description } + " · " + (optionNames[value] ?: value), spec.options.map { it to (optionNames[it] ?: it) }, enabled, set)
+        } else {
+            var input by rememberSaveable(node.id, key, value) { mutableStateOf(value) }
+            OutlinedTextField(input, { if (it.length <= ExperienceLimits.TEXT) input = it }, label = { Text(spec.description) }, singleLine = true)
+            TextButton({ set(input) }, enabled = enabled && spec.accepts(input) && input != value) { Text("应用文字") }
+        }
+    }
+    if (type.clickActions.isNotEmpty()) {
+        ChoiceMenu("点击动作", listOf("" to "清除绑定") + type.clickActions.map { it to (optionNames[it] ?: it) }, enabled) {
+            onEdit(layoutOperation("bind", node.id).put("binding", it.takeIf(String::isNotEmpty) ?: JSONObject.NULL))
+        }
+    }
+}
+
+private val propertyNames = mapOf("gap" to "间距", "align" to "对齐", "surface" to "表面", "size" to "大小", "emphasis" to "强调", "artist" to "艺人", "source" to "来源", "cover" to "封面")
+private val optionNames =
+    mapOf(
+        "tight" to "紧密 · 4 dp",
+        "compact" to "紧凑",
+        "regular" to "常规",
+        "section" to "段落 · 24 dp",
+        "start" to "起始",
+        "center" to "居中",
+        "end" to "末端",
+        "plain" to "平面",
+        "card" to "卡片",
+        "small" to "小",
+        "medium" to "中",
+        "large" to "大",
+        "quiet" to "弱",
+        "default" to "标准",
+        "strong" to "强",
+        "visible" to "显示",
+        "hidden" to "隐藏",
+        "local" to "本地",
+        "netease" to "网易云",
+        "replay_current_line" to "重听当前歌词",
+        "shuffle_local_favorites" to "随机播放本地收藏",
+    )
+
+private fun typeName(type: ExperienceCatalog.ComponentType): String =
+    when (type.id) {
+        "row" -> "横向组"
+        "column" -> "纵向组"
+        else -> type.description.removeSuffix("。")
+    }
+
+private fun componentName(
+    node: ExperienceComponent,
+    types: Map<String, ExperienceCatalog.ComponentType>,
+): String = node.properties["label"]?.takeIf(String::isNotBlank) ?: types[node.type]?.let(::typeName) ?: node.type + "（不可用）"
+
+@Composable
+private fun InsertComponent(
+    types: List<ExperienceCatalog.ComponentType>,
+    occupied: Set<String>,
+    enabled: Boolean,
+    onEdit: (JSONObject) -> Unit,
+    label: String = "添加组件",
+    parent: String? = null,
+    anchorField: String? = null,
+    anchor: String? = null,
+) {
+    ChoiceMenu(label, types.filter { parent == null || it.id != "album_shelf" }.map { it.id to typeName(it) }, enabled) { type ->
+        val id = generateSequence(1, Int::inc).map { type.take(32) + "_" + it }.first { it !in occupied }
+        val operation = layoutOperation("add", id).put("type", type)
+        parent?.let { operation.put("parentId", it) }
+        if (anchorField != null) operation.put(anchorField, anchor)
+        onEdit(operation)
+    }
+}
+
+@Composable
+private fun ChoiceMenu(
+    label: String,
+    items: List<Pair<String, String>>,
+    enabled: Boolean,
+    onChoose: (String) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton({ open = true }, enabled = enabled && items.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp)) { Text(label) }
+        DropdownMenu(open, { open = false }) {
+            for ((id, name) in items) {
+                DropdownMenuItem(text = { Text(name) }, onClick = {
+                    open = false
+                    onChoose(id)
+                }, modifier = Modifier.testTag("choose-" + id))
+            }
+        }
+    }
+}
