@@ -78,7 +78,10 @@ import kotlinx.coroutines.withContext
     return { login.launch(Intent(context, NeteaseLoginActivity::class.java)) }
 }
 
-internal data class LibraryNetworkQuery(val text: String, val albums: Boolean)
+internal data class LibraryNetworkQuery(
+    val text: String,
+    val albums: Boolean,
+)
 
 @Composable internal fun OnlineLibraryScreen(
     model: AmiViewModel,
@@ -607,8 +610,14 @@ internal fun OnlineLibraryContent(
                                             query = personal.query.trim()
                                             savedSearchExpanded = true
                                         }
-                                        "discover_fm" -> onDiscover("fm")
-                                        "discover_daily" -> onDiscover("daily")
+
+                                        "discover_fm" -> {
+                                            onDiscover("fm")
+                                        }
+
+                                        "discover_daily" -> {
+                                            onDiscover("daily")
+                                        }
                                     }
                                 }
                             }
@@ -655,33 +664,37 @@ internal fun OnlineLibraryContent(
                         if (globalSearchAvailable) {
                             AnimatedVisibility(!favorites && selected == null && searchExpanded, enter = expandVertically(), exit = shrinkVertically()) {
                                 Column {
-                                LibrarySearchField(
-                                    query,
-                                    {
-                                        query = it
-                                        if (it.isEmpty()) {
-                                            submitted = ""
-                                            offset = 0
-                                            error = null
-                                        }
-                                    },
-                                    searchFocus,
-                                    stringResource(R.string.online_global_search_hint),
-                                    "online-search",
-                                    Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
-                                ) {
-                                    focus.clearFocus()
-                                    submitted = query.trim()
-                                    selectedKey = null
-                                    offset = 0
-                                    reload++
-                                }
+                                    LibrarySearchField(
+                                        query,
+                                        {
+                                            query = it
+                                            if (it.isEmpty()) {
+                                                submitted = ""
+                                                offset = 0
+                                                error = null
+                                            }
+                                        },
+                                        searchFocus,
+                                        stringResource(R.string.online_global_search_hint),
+                                        "online-search",
+                                        Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
+                                    ) {
+                                        focus.clearFocus()
+                                        submitted = query.trim()
+                                        selectedKey = null
+                                        offset = 0
+                                        reload++
+                                    }
                                     if (cloud.direct && showMode) {
                                         Box(Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) {
                                             LibrarySegments(
                                                 listOf(stringResource(R.string.online_search_songs), stringResource(R.string.online_collection_album)),
-                                                if (albumSearch) 1 else 0, listOf("global-search-songs", "global-search-albums"),
-                                            ) { albumSearch = it == 1; offset = 0 }
+                                                if (albumSearch) 1 else 0,
+                                                listOf("global-search-songs", "global-search-albums"),
+                                            ) {
+                                                albumSearch = it == 1
+                                                offset = 0
+                                            }
                                         }
                                     }
                                 }
@@ -809,7 +822,8 @@ internal fun OnlineLibraryContent(
                                                     PersonalSearchStatus(personalResults, waitingForLibrary, personal::retryFailed)
                                                     val emptyMode = if (personal.mode == 1 && showMode) personalResults.collections.isEmpty() else personalResults.tracks.isEmpty()
                                                     if (globalSearchAvailable && emptyMode && !personalResults.loading && !waitingForLibrary &&
-                                                        personalResults.failedOffsets.isEmpty() && libraryFailure == null) {
+                                                        personalResults.failedOffsets.isEmpty() && libraryFailure == null
+                                                    ) {
                                                         TextButton(onClick = {
                                                             query = personal.query.trim()
                                                             albumSearch = showMode && personal.mode == 1
@@ -875,7 +889,10 @@ internal fun OnlineLibraryContent(
                                         }
                                     } else if (searching && albumSearch && destination == null) {
                                         PublicAlbumResults(cloud, session, submitted, searchTop, bottomInset, active, searchLayout) { card ->
-                                            if (albumDetailAvailable) { searchAlbum = card; select(card) }
+                                            if (albumDetailAvailable) {
+                                                searchAlbum = card
+                                                select(card)
+                                            }
                                         }
                                     } else if (!favorites && destination == null && !searching) {
                                         if (showContent) {

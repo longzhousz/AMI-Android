@@ -4,8 +4,8 @@ import com.longzhousz.ami.core.CloudLikes
 import com.longzhousz.ami.core.CloudPlaylist
 import com.longzhousz.ami.core.CloudTrack
 import com.longzhousz.ami.core.CloudTracks
-import com.longzhousz.ami.core.MusicQuery
 import com.longzhousz.ami.core.ErrorCode
+import com.longzhousz.ami.core.MusicQuery
 import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.persistentListOf
@@ -75,11 +75,13 @@ internal fun CloudMusic.searchPersonalLibrary(
     }
 
     requireSearchSession(session)
-    emit(result.copy(
-        loading = false,
-        tracks = query.ranked(result.tracks.asSequence(), result.tracks.size) { query.rank(it.title, it.artist) }.toPersistentList(),
-        collections = query.ranked(result.collections.asSequence(), result.collections.size) { query.rank(it.title, it.artist) }.toPersistentList(),
-    ))
+    emit(
+        result.copy(
+            loading = false,
+            tracks = query.ranked(result.tracks.asSequence(), result.tracks.size) { query.rank(it.title, it.artist) }.toPersistentList(),
+            collections = query.ranked(result.collections.asSequence(), result.collections.size) { query.rank(it.title, it.artist) }.toPersistentList(),
+        ),
+    )
 }.flowOn(Dispatchers.IO).buffer(0)
 
 private data class SearchSource(

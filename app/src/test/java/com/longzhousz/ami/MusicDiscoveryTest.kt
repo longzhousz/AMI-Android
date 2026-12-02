@@ -21,53 +21,85 @@ class MusicDiscoveryTest {
         assertEquals(listOf(3, 3, 2), query.ranked(sequenceOf(1, 2, 3, 2, 3, 1), 3) { it })
     }
 
-    @Test fun directoryLayersUseRealKindsAndMixedSelectionsCommitOneProviderQueue() = runBlocking {
-        val reads = mutableListOf<String>()
-        var committed = emptyList<String>()
-        fun provider(source: String) = HarnessProvider(source, source, listOf(
-            HarnessOperation(MusicOperations.LibrarySearch) { ctx, req ->
-                reads += "$source/${req.tier}"
-                val matches = when (req.query) {
-                    "个人" -> req.tier == MusicTier.Personal
-                    "红心" -> source == "netease" && req.tier == MusicTier.Favorites
-                    "故障" -> return@HarnessOperation HarnessResult.Failed("music_library_incomplete")
-                    else -> false
-                }
-                val row = MusicCandidate(HarnessObject(source, req.kind, "1", ctx.account), req.query, source, "", true)
-                HarnessResult.Complete(MusicSearchPage(if (matches) listOf(row, row) else emptyList()))
-            },
-            HarnessOperation(MusicOperations.Search) { ctx, req ->
-                reads += "$source/public"
-                HarnessResult.Complete(MusicSearchPage(listOf(MusicCandidate(HarnessObject(source, "track", "2", ctx.account), req.query, source, "", true))))
-            },
-            HarnessOperation(MusicOperations.AlbumSearch) { ctx, req ->
-                reads += "$source/public-album"
-                HarnessResult.Complete(MusicSearchPage(listOf(MusicCandidate(HarnessObject(source, "album", "2", ctx.account), req.query, source, "", false))))
-            },
-            HarnessOperation(MusicOperations.PreparePlay) { _, choice ->
-                HarnessResult.Complete(MusicCommit { committed = choice.tracks.map { it.target.providerId }; HarnessResult.Submitted(Unit) })
-            },
-        ))
-        val harness = ExperienceMusicHarness(HarnessKernel(listOf(provider("local"), provider("netease")))) { true }
-        suspend fun find(q: String, kind: String = "track", source: String? = null): ExperienceChatReceipt {
-            reads.clear()
-            return harness.search(JSONObject().put("query", q).put("kind", kind).put("source", source), 1)
+    @Test fun directoryLayersUseRealKindsAndMixedSelectionsCommitOneProviderQueue() =
+        runBlocking {
+            val reads = mutableListOf<String>()
+            var committed = emptyList<String>()
+
+            fun provider(source: String) =
+                HarnessProvider(
+                    source,
+                    source,
+                    listOf(
+                        HarnessOperation(MusicOperations.LibrarySearch) { ctx, req ->
+                            reads += "$source/${req.tier}"
+                            val matches =
+                                when (req.query) {
+                                    "个人" -> req.tier == MusicTier.Personal
+                                    "红心" -> source == "netease" && req.tier == MusicTier.Favorites
+                                    "故障" -> return@HarnessOperation HarnessResult.Failed("music_library_incomplete")
+                                    else -> false
+                                }
+                            val row = MusicCandidate(HarnessObject(source, req.kind, "1", ctx.account), req.query, source, "", true)
+                            HarnessResult.Complete(MusicSearchPage(if (matches) listOf(row, row) else emptyList()))
+                        },
+                        HarnessOperation(MusicOperations.Search) { ctx, req ->
+                            reads += "$source/public"
+                            HarnessResult.Complete(MusicSearchPage(listOf(MusicCandidate(HarnessObject(source, "track", "2", ctx.account), req.query, source, "", true))))
+                        },
+                        HarnessOperation(MusicOperations.AlbumSearch) { ctx, req ->
+                            reads += "$source/public-album"
+                            HarnessResult.Complete(MusicSearchPage(listOf(MusicCandidate(HarnessObject(source, "album", "2", ctx.account), req.query, source, "", false))))
+                        },
+                        HarnessOperation(MusicOperations.PreparePlay) { _, choice ->
+                            HarnessResult.Complete(
+                                MusicCommit {
+                                    committed = choice.tracks.map { it.target.providerId }
+                                    HarnessResult.Submitted(Unit)
+                                },
+                            )
+                        },
+                    ),
+                )
+            val harness = ExperienceMusicHarness(HarnessKernel(listOf(provider("local"), provider("netease")))) { true }
+
+            suspend fun find(
+                q: String,
+                kind: String = "track",
+                source: String? = null,
+            ): ExperienceChatReceipt {
+                reads.clear()
+                return harness.search(JSONObject().put("query", q).put("kind", kind).put("source", source), 1)
+            }
+            val mixed = requireNotNull(find("个人").searchResults)
+            assertEquals(listOf("local", "netease"), mixed.tracks.map { it.source })
+            assertEquals(listOf("local/Personal", "netease/Personal"), reads)
+            val play = harness.preparePlay(JSONObject().put("batchId", mixed.id).put("number", 2), 1, mixed.id)
+            assertEquals("online_play_submitted", play().code)
+            assertEquals(listOf("netease"), committed)
+            assertEquals(
+                "netease",
+                find("红心")
+                    .searchResults!!
+                    .tracks
+                    .single()
+                    .source,
+            )
+            assertTrue(reads.none { "public" in it })
+            assertEquals(
+                "album",
+                find("远方", "album")
+                    .searchResults!!
+                    .tracks
+                    .single()
+                    .kind,
+            )
+            assertEquals(1, reads.count { "public" in it })
+            assertEquals("online_search_empty", find("远方", source = "local").code)
+            assertTrue(reads.all { it.startsWith("local/") })
+            assertEquals("music_library_incomplete", find("故障").code)
+            assertTrue(reads.none { "public" in it })
         }
-        val mixed = requireNotNull(find("个人").searchResults)
-        assertEquals(listOf("local", "netease"), mixed.tracks.map { it.source })
-        assertEquals(listOf("local/Personal", "netease/Personal"), reads)
-        val play = harness.preparePlay(JSONObject().put("batchId", mixed.id).put("number", 2), 1, mixed.id)
-        assertEquals("online_play_submitted", play().code)
-        assertEquals(listOf("netease"), committed)
-        assertEquals("netease", find("红心").searchResults!!.tracks.single().source)
-        assertTrue(reads.none { "public" in it })
-        assertEquals("album", find("远方", "album").searchResults!!.tracks.single().kind)
-        assertEquals(1, reads.count { "public" in it })
-        assertEquals("online_search_empty", find("远方", source = "local").code)
-        assertTrue(reads.all { it.startsWith("local/") })
-        assertEquals("music_library_incomplete", find("故障").code)
-        assertTrue(reads.none { "public" in it })
-    }
 
     @Test fun onlyExplicitNamedPlayCanChooseAUniqueRecording() {
         val requested = requireNotNull(explicitNamedTrackRequest("播放北岸的《晴夜列车》"))

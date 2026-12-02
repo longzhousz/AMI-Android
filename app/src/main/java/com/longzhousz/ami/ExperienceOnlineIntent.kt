@@ -1,7 +1,7 @@
 package com.longzhousz.ami
 
-import com.longzhousz.ami.core.MusicTitleQuery
 import com.longzhousz.ami.core.MusicQuery
+import com.longzhousz.ami.core.MusicTitleQuery
 
 private val chineseTrackRequest =
     Regex(
@@ -48,17 +48,32 @@ private fun trackDigit(text: String): Int? = text.singleOrNull()?.let { CHINESE_
 
 internal fun requestsReadOnlyPreview(input: String): Boolean = readOnlyPhrases.any(input::contains) || searchOnlyRequest.containsMatchIn(input)
 
-internal data class NamedTrackRequest(val title: String, val artist: String?, val source: String?, val splitUnquoted: Boolean = false) {
+internal data class NamedTrackRequest(
+    val title: String,
+    val artist: String?,
+    val source: String?,
+    val splitUnquoted: Boolean = false,
+) {
     val target = MusicTitleQuery(title, artist, splitUnquoted)
     val query get() = target.query
 
-    fun arguments() = org.json.JSONObject().put("query", query).put("limit", 10).also { args -> source?.let { args.put("source", it) } }
+    fun arguments() =
+        org.json
+            .JSONObject()
+            .put("query", query)
+            .put("limit", 10)
+            .also { args -> source?.let { args.put("source", it) } }
 
     fun reliableNumber(results: ExperienceTrackResults): Int? {
-        val matches = results.tracks.withIndex().filter { (_, row) ->
-            row.kind == "track" && (source == null || row.source == source) && target.matches(row.title, row.artist)
-        }
-        return matches.singleOrNull()?.takeIf { target.matches(it.value.title, it.value.artist, exact = true) }?.index?.plus(1)
+        val matches =
+            results.tracks.withIndex().filter { (_, row) ->
+                row.kind == "track" && (source == null || row.source == source) && target.matches(row.title, row.artist)
+            }
+        return matches
+            .singleOrNull()
+            ?.takeIf { target.matches(it.value.title, it.value.artist, exact = true) }
+            ?.index
+            ?.plus(1)
     }
 }
 
@@ -76,11 +91,12 @@ internal fun explicitNamedTrackRequest(input: String): NamedTrackRequest? {
     if (quoted == null && (target.any { it in "《》" } || reservedPlayTarget.containsMatchIn(target))) return null
     val artist = (quoted?.groupValues?.get(1) ?: english?.groupValues?.get(2)).orEmpty().trim().ifBlank { null }
     val title = (quoted?.groupValues?.get(2) ?: target).trim()
-    val source = when (chinese?.groupValues?.get(1)?.lowercase()) {
-        "本地", "本地曲库" -> "local"
-        "网易云", "网易云音乐" -> "netease"
-        "qq音乐", "qq 音乐" -> com.longzhousz.ami.data.QQ_MUSIC_SKILLS_SOURCE
-        else -> null
-    }
+    val source =
+        when (chinese?.groupValues?.get(1)?.lowercase()) {
+            "本地", "本地曲库" -> "local"
+            "网易云", "网易云音乐" -> "netease"
+            "qq音乐", "qq 音乐" -> com.longzhousz.ami.data.QQ_MUSIC_SKILLS_SOURCE
+            else -> null
+        }
     return NamedTrackRequest(title, artist, source, splitUnquoted = chinese != null && quoted == null && '的' in title).takeIf { it.query.length in 1..100 && MusicQuery.normalize(title).isNotEmpty() }
 }

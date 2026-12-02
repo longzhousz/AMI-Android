@@ -28,20 +28,26 @@ internal object MusicOperations {
                 args.limit in 1..1000 && args.offset in 0..10_000
         }
 
-    val LibrarySearch = HarnessKey<MusicSearch, MusicSearchPage>(
-        "music.library_search", HarnessEffect.Read,
-        acceptsResult = { provider, ctx, page -> validObjects(provider, ctx, page.tracks) },
-    )
+    val LibrarySearch =
+        HarnessKey<MusicSearch, MusicSearchPage>(
+            "music.library_search",
+            HarnessEffect.Read,
+            acceptsResult = { provider, ctx, page -> validObjects(provider, ctx, page.tracks) },
+        )
 
-    val AlbumSearch = HarnessKey<MusicSearch, MusicSearchPage>(
-        "music.album_search", HarnessEffect.Read,
-        acceptsResult = { provider, ctx, page -> validObjects(provider, ctx, page.tracks, ALBUM_TYPE) },
-    )
+    val AlbumSearch =
+        HarnessKey<MusicSearch, MusicSearchPage>(
+            "music.album_search",
+            HarnessEffect.Read,
+            acceptsResult = { provider, ctx, page -> validObjects(provider, ctx, page.tracks, ALBUM_TYPE) },
+        )
 
-    val AlbumTracks = HarnessKey<MusicCandidate, MusicSearchPage>(
-        "music.album_tracks", HarnessEffect.Read,
-        acceptsResult = { provider, ctx, page -> validObjects(provider, ctx, page.tracks, TRACK_TYPE) },
-    ) { provider, ctx, album -> validObjects(provider, ctx, listOf(album), ALBUM_TYPE) }
+    val AlbumTracks =
+        HarnessKey<MusicCandidate, MusicSearchPage>(
+            "music.album_tracks",
+            HarnessEffect.Read,
+            acceptsResult = { provider, ctx, page -> validObjects(provider, ctx, page.tracks, TRACK_TYPE) },
+        ) { provider, ctx, album -> validObjects(provider, ctx, listOf(album), ALBUM_TYPE) }
 
     val PreparePlay =
         HarnessKey<MusicSelection, MusicCommit>(

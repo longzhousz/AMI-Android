@@ -236,8 +236,10 @@ internal class ExperienceRuntime(
             addAll(capabilities.mapNotNull(HarnessCapability::nativeTool))
         }
 
-    override suspend fun searchNamed(request: NamedTrackRequest, origin: ExperienceChatContext): ExperienceChatReceipt =
-        harness.search(request.arguments(), origin.accountSession, origin.capabilities, named = request.target) { musicContextCurrent(origin) }
+    override suspend fun searchNamed(
+        request: NamedTrackRequest,
+        origin: ExperienceChatContext,
+    ): ExperienceChatReceipt = harness.search(request.arguments(), origin.accountSession, origin.capabilities, named = request.target) { musicContextCurrent(origin) }
 
     override suspend fun execute(
         name: String,
@@ -457,7 +459,11 @@ internal class ExperienceRuntime(
     private fun current(origin: ExperienceChatContext) = current(origin.pageVisit, origin.accountSession)
 
     private fun musicContextCurrent(origin: ExperienceChatContext): Boolean =
-        assistantPageCurrent(origin) && origin.capabilities.filter { it.key == MusicOperations.Search }.all { store.state.value.layout.showsSource(it.providerId) }
+        assistantPageCurrent(origin) &&
+            origin.capabilities.filter { it.key == MusicOperations.Search }.all {
+                store.state.value.layout
+                    .showsSource(it.providerId)
+            }
 
     private fun assistantPageCurrent(origin: ExperienceChatContext) = origin.pageVisit == pageSession.visit && origin.assistantVisit == assistantVisit
 

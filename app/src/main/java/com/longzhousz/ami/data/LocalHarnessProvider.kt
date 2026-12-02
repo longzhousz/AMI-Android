@@ -19,8 +19,8 @@ import com.longzhousz.ami.core.harness.MusicCommit
 import com.longzhousz.ami.core.harness.MusicOperations
 import com.longzhousz.ami.core.harness.MusicSearch
 import com.longzhousz.ami.core.harness.MusicSearchPage
-import com.longzhousz.ami.core.harness.MusicTier
 import com.longzhousz.ami.core.harness.MusicSelection
+import com.longzhousz.ami.core.harness.MusicTier
 import com.longzhousz.ami.core.isCloudSong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -66,8 +66,11 @@ private class LocalMusicOperations(
         val library = repository.library.value
         val access = LocalMediaAccess(repository.context)
         return targets.all { target ->
-            if (target.type == MusicOperations.ALBUM_TYPE) library.albumsByKey[target.id]?.songs?.any(access::hasCurrentGrants) == true
-            else library.songsById[target.id]?.let(access::hasCurrentGrants) == true
+            if (target.type == MusicOperations.ALBUM_TYPE) {
+                library.albumsByKey[target.id]?.songs?.any(access::hasCurrentGrants) == true
+            } else {
+                library.songsById[target.id]?.let(access::hasCurrentGrants) == true
+            }
         }
     }
 
@@ -81,35 +84,62 @@ private class LocalMusicOperations(
             val access = LocalMediaAccess(repository.context)
             val library = repository.library.value
             val query = MusicQuery(request.query)
+
             fun readable(song: Song) = !song.isCloudSong() && access.canRead(song.sourceUri) && access.canRead(song.uri)
-            val matches = if (request.kind == MusicOperations.ALBUM_TYPE) {
-                library.matchingAlbums(request.query).filter { album -> ensureActive(); album.songs.any(::readable) }.map {
-                    MusicCandidate(HarnessObject(LOCAL_HARNESS_SOURCE, MusicOperations.ALBUM_TYPE, it.key, context.account),
-                        it.title, it.artist, "", available = false)
+            val matches =
+                if (request.kind == MusicOperations.ALBUM_TYPE) {
+                    library
+                        .matchingAlbums(request.query)
+                        .filter { album ->
+                            ensureActive()
+                            album.songs.any(::readable)
+                        }.map {
+                            MusicCandidate(
+                                HarnessObject(LOCAL_HARNESS_SOURCE, MusicOperations.ALBUM_TYPE, it.key, context.account),
+                                it.title,
+                                it.artist,
+                                "",
+                                available = false,
+                            )
+                        }
+                } else {
+                    library
+                        .matchingSongs(request.query)
+                        .filter { song ->
+                            ensureActive()
+                            (request.tier != MusicTier.Favorites || song.favorite) && request.named?.matches(song.title, song.artist) != false && readable(song)
+                        }.map { it.candidate(context.account) }
                 }
-            } else {
-                library.matchingSongs(request.query).filter { song ->
-                    ensureActive()
-                    (request.tier != MusicTier.Favorites || song.favorite) && request.named?.matches(song.title, song.artist) != false && readable(song)
-                }.map { it.candidate(context.account) }
-            }
             val ranked = query.ranked(matches, request.offset + request.limit + 1) { query.rank(it.title, it.artist) }
             HarnessResult.Complete(MusicSearchPage(ranked.drop(request.offset).take(request.limit), more = ranked.size > request.offset + request.limit))
         }
 
-    suspend fun albumTracks(context: HarnessContext, candidate: MusicCandidate): HarnessResult<MusicSearchPage> =
+    suspend fun albumTracks(
+        context: HarnessContext,
+        candidate: MusicCandidate,
+    ): HarnessResult<MusicSearchPage> =
         withContext(Dispatchers.IO) {
             val album = repository.library.value.albumsByKey[candidate.target.id] ?: return@withContext HarnessResult.Failed("local_access_unavailable")
             val access = LocalMediaAccess(repository.context)
-            val rows = album.songs.asSequence().filter {
-                !it.isCloudSong() && access.canRead(it.sourceUri) && access.canRead(it.uri)
-            }.take(11).map { it.candidate(context.account) }.toList()
+            val rows =
+                album.songs
+                    .asSequence()
+                    .filter {
+                        !it.isCloudSong() && access.canRead(it.sourceUri) && access.canRead(it.uri)
+                    }.take(11)
+                    .map { it.candidate(context.account) }
+                    .toList()
             HarnessResult.Complete(MusicSearchPage(rows.take(10), more = rows.size > 10))
         }
 
-    private fun Song.candidate(account: Long) = MusicCandidate(
-        HarnessObject(LOCAL_HARNESS_SOURCE, MusicOperations.TRACK_TYPE, id, account), title, artist, album, available = true,
-    )
+    private fun Song.candidate(account: Long) =
+        MusicCandidate(
+            HarnessObject(LOCAL_HARNESS_SOURCE, MusicOperations.TRACK_TYPE, id, account),
+            title,
+            artist,
+            album,
+            available = true,
+        )
 
     suspend fun preparePlay(selection: MusicSelection): HarnessResult<MusicCommit> =
         withContext(Dispatchers.IO) {

@@ -19,8 +19,14 @@ import kotlinx.coroutines.CancellationException
 
 @Composable
 internal fun PublicAlbumResults(
-    cloud: CloudMusic, session: Long, term: String, top: Dp, bottom: Dp, active: Boolean,
-    layout: List<ExperienceComponent>?, select: (CloudPlaylist) -> Unit,
+    cloud: CloudMusic,
+    session: Long,
+    term: String,
+    top: Dp,
+    bottom: Dp,
+    active: Boolean,
+    layout: List<ExperienceComponent>?,
+    select: (CloudPlaylist) -> Unit,
 ) = key(cloud, session, term) {
     val grid = rememberLazyGridState()
     var cards by remember { mutableStateOf(emptyList<CloudPlaylist>()) }
@@ -40,18 +46,37 @@ internal fun PublicAlbumResults(
             next = if (more && page.isNotEmpty() && offset + page.size < 1000) offset + page.size else 0
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
+        } catch (
+            @Suppress("TooGenericExceptionCaught") error: Exception,
+        ) {
             failed = true
         } finally {
             loading = false
         }
     }
-    val nearEnd by remember { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >= cards.size - 5 } }
+    val nearEnd by remember {
+        derivedStateOf {
+            (
+                grid.layoutInfo.visibleItemsInfo
+                    .lastOrNull()
+                    ?.index ?: -1
+            ) >= cards.size - 5
+        }
+    }
     LaunchedEffect(nearEnd, next, active) { if (active && nearEnd && !failed && next > offset) offset = next }
     Column {
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (failed) TextButton({ retry++ }) { Text(stringResource(R.string.music_album_retry)) }
-        OnlineCollectionShelf(cards, grid, top, bottom, active, select, Modifier.testTag("global-album-results"),
-            stringResource(R.string.music_album_empty).takeIf { !loading && !failed }, layout) { Modifier }
+        OnlineCollectionShelf(
+            cards,
+            grid,
+            top,
+            bottom,
+            active,
+            select,
+            Modifier.testTag("global-album-results"),
+            stringResource(R.string.music_album_empty).takeIf { !loading && !failed },
+            layout,
+        ) { Modifier }
     }
 }

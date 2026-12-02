@@ -13,9 +13,9 @@ import com.longzhousz.ami.AmiApplication
 import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.BridgeFixtureDocumentsProvider
 import com.longzhousz.ami.ExperienceChatContext
-import com.longzhousz.ami.core.CloudLibraryState
 import com.longzhousz.ami.ExperienceMusicHarness
 import com.longzhousz.ami.OnlinePlaySubmission
+import com.longzhousz.ami.core.CloudLibraryState
 import com.longzhousz.ami.core.PlaybackSnapshot
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.harness.HarnessCaller
@@ -64,39 +64,55 @@ import kotlin.io.path.createTempDirectory
 
 @RunWith(AndroidJUnit4::class)
 class ExperienceOnlineMusicNativeTest {
-    @Test fun personalHeartsSavedAndPublicAlbumsUseSeparateCountedDirectories() = runBlocking {
-        Fixture().use { fixture ->
-            fixture.discoveryData = true
-            fixture.signIn(77)
-            val cloud = fixture.cloud
-            val session = cloud.likes.value.session
-            val provider = neteaseHarnessProvider(cloud, { CloudLibraryState() }) { _, _ -> error("Read changed playback") }
-            val harness = ExperienceMusicHarness(HarnessKernel(listOf(provider))) { cloud.isAgentAccountCurrent(it) }
-            suspend fun find(query: String, kind: String = "track") =
-                requireNotNull(harness.search(args(query).put("kind", kind), session).searchResults)
-            assertEquals("晴夜列车", find("乐团 102 晴夜").tracks.single().title)
-            assertEquals(0, fixture.searchReads.get())
-            assertEquals("红心海湾", find("海湾").tracks.single().title)
-            assertEquals(0, fixture.searchReads.get())
-            val album = find("midnihgt", "album")
-            assertEquals("album", album.tracks.single().kind)
-            assertEquals("Midnight Atlas", album.tracks.single().title)
-            assertEquals(0, fixture.searchReads.get())
-            val origin = ExperienceChatContext(1, session, JSONObject(), searchBatchId = album.id, capabilities = harness.catalog(session))
-            val details = harness.albumTracks(album.id, 1, origin) { true }
-            assertEquals("收藏专辑曲目", details.searchResults!!.tracks.single().title)
-            assertEquals(0, fixture.searchReads.get())
-            assertEquals("晴天", find("只在网络的曲目").tracks.first().title)
-            assertEquals(1, fixture.searchReads.get())
-            val webAlbum = find("只在网络的专辑", "album")
-            assertEquals("公共专辑", webAlbum.tracks.single().title)
-            assertEquals(2, fixture.searchReads.get())
-            assertEquals(listOf(1, 10), fixture.publicKinds.toList())
-            assertTrue(fixture.directoryReads.get() > 0)
-            val publicTracks = harness.albumTracks(webAlbum.id, 1, origin.copy(searchBatchId = webAlbum.id)) { true }
-            assertEquals("公共专辑曲目", publicTracks.searchResults!!.tracks.single().title)
+    @Test fun personalHeartsSavedAndPublicAlbumsUseSeparateCountedDirectories() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.discoveryData = true
+                fixture.signIn(77)
+                val cloud = fixture.cloud
+                val session = cloud.likes.value.session
+                val provider = neteaseHarnessProvider(cloud, { CloudLibraryState() }) { _, _ -> error("Read changed playback") }
+                val harness = ExperienceMusicHarness(HarnessKernel(listOf(provider))) { cloud.isAgentAccountCurrent(it) }
+
+                suspend fun find(
+                    query: String,
+                    kind: String = "track",
+                ) = requireNotNull(harness.search(args(query).put("kind", kind), session).searchResults)
+                assertEquals("晴夜列车", find("乐团 102 晴夜").tracks.single().title)
+                assertEquals(0, fixture.searchReads.get())
+                assertEquals("红心海湾", find("海湾").tracks.single().title)
+                assertEquals(0, fixture.searchReads.get())
+                val album = find("midnihgt", "album")
+                assertEquals("album", album.tracks.single().kind)
+                assertEquals("Midnight Atlas", album.tracks.single().title)
+                assertEquals(0, fixture.searchReads.get())
+                val origin = ExperienceChatContext(1, session, JSONObject(), searchBatchId = album.id, capabilities = harness.catalog(session))
+                val details = harness.albumTracks(album.id, 1, origin) { true }
+                assertEquals(
+                    "收藏专辑曲目",
+                    details.searchResults!!
+                        .tracks
+                        .single()
+                        .title,
+                )
+                assertEquals(0, fixture.searchReads.get())
+                assertEquals("晴天", find("只在网络的曲目").tracks.first().title)
+                assertEquals(1, fixture.searchReads.get())
+                val webAlbum = find("只在网络的专辑", "album")
+                assertEquals("公共专辑", webAlbum.tracks.single().title)
+                assertEquals(2, fixture.searchReads.get())
+                assertEquals(listOf(1, 10), fixture.publicKinds.toList())
+                assertTrue(fixture.directoryReads.get() > 0)
+                val publicTracks = harness.albumTracks(webAlbum.id, 1, origin.copy(searchBatchId = webAlbum.id)) { true }
+                assertEquals(
+                    "公共专辑曲目",
+                    publicTracks.searchResults!!
+                        .tracks
+                        .single()
+                        .title,
+                )
+            }
         }
-    }
 
     @Test fun assistantCollectionsAndDiscoveryPublishTheExactAccountScopedCandidates() =
         runBlocking {
@@ -1072,7 +1088,13 @@ class ExperienceOnlineMusicNativeTest {
             .put("al", JSONObject().put("name", "现场 $id"))
             .put("privilege", JSONObject().put("st", if (id == 103) -200 else 0))
 
-        private fun album(id: Int, title: String) = JSONObject().put("id", id).put("name", title).put("size", 1)
+        private fun album(
+            id: Int,
+            title: String,
+        ) = JSONObject()
+            .put("id", id)
+            .put("name", title)
+            .put("size", 1)
             .put("artists", JSONArray().put(JSONObject().put("name", "北岸")))
 
         private fun publicSearch(request: JSONObject): JSONObject {
@@ -1179,7 +1201,7 @@ class ExperienceOnlineMusicNativeTest {
 
                     "/weapi/v6/playlist/detail" -> {
                         val id = JSONObject(request.toString("UTF-8")).getString("id")
-                        check(id == "41" || discoveryData && id == "42")
+                        check(id == "41" || (discoveryData && id == "42"))
                         val tracks = JSONArray().put(JSONObject().put("id", 102))
                         if (id == "42") tracks.put(JSONObject().put("id", 101))
                         JSONObject().put("playlist", JSONObject().put("trackIds", tracks))

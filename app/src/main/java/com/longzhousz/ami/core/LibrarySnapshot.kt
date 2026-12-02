@@ -77,11 +77,15 @@ class LibrarySnapshot private constructor(
             if (query.isBlank() && (!onlyFavorites || !recent)) {
                 source
             } else {
-                val filtered = source.asSequence().filter {
-                    (!onlyFavorites || it.favorite) && (query.isBlank() || term.matches(data.index.songTerms.getValue(it.id)))
-                }
-                if (query.isBlank()) filtered.toList().toPersistentList() else
+                val filtered =
+                    source.asSequence().filter {
+                        (!onlyFavorites || it.favorite) && (query.isBlank() || term.matches(data.index.songTerms.getValue(it.id)))
+                    }
+                if (query.isBlank()) {
+                    filtered.toList().toPersistentList()
+                } else {
                     term.ranked(filtered, source.size) { term.rank(it.title, it.artist) }.toPersistentList()
+                }
             }
         val sourceAlbums = if (recent) recentAlbums else albums
         val matchedAlbums =

@@ -2323,9 +2323,12 @@ class OnlineLibraryTest {
                     }
 
                     "cloudsearch/pc" -> {
-                        val result = if (body.getInt("type") == 10) {
-                            JSONObject().put("albums", JSONArray().put(album(1021, "遥远唱片"))).put("albumCount", 1)
-                        } else JSONObject().put("songs", JSONArray().put(song(301))).put("songCount", 1)
+                        val result =
+                            if (body.getInt("type") == 10) {
+                                JSONObject().put("albums", JSONArray().put(album(1021, "遥远唱片"))).put("albumCount", 1)
+                            } else {
+                                JSONObject().put("songs", JSONArray().put(song(301))).put("songCount", 1)
+                            }
                         JSONObject().put("result", result)
                     }
 

@@ -696,9 +696,12 @@ fun AmiApp(
                                                         active = destination.page == page,
                                                         showSourceSwitch = sourceSwitchVisible,
                                                         onPresentation = { stockLocalAlbums = it },
-                                                        onNetworkSearch = if (neteaseVisible && cloudConfigured && layout.hasControl("discover") && layout.hasControl("discover_search")) {
-                                                            { term, albums -> networkQuery = LibraryNetworkQuery(term, albums) }
-                                                        } else null,
+                                                        onNetworkSearch =
+                                                            if (neteaseVisible && cloudConfigured && layout.hasControl("discover") && layout.hasControl("discover_search")) {
+                                                                { term, albums -> networkQuery = LibraryNetworkQuery(term, albums) }
+                                                            } else {
+                                                                null
+                                                            },
                                                         layout = layout,
                                                         albumList = localAlbumList,
                                                     )

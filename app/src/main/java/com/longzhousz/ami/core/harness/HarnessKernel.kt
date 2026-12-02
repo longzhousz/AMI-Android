@@ -228,13 +228,14 @@ internal class HarnessKernel(
         context: HarnessContext,
         candidates: List<MusicCandidate>,
     ): Boolean {
-        return candidates.isNotEmpty() && candidates.groupBy { it.target.providerId }.all { (providerId, rows) ->
-            val operation = resolve(providerId, MusicOperations.Search) ?: return@all false
-            val targets = rows.map(MusicCandidate::target)
-            access(context, providerId, operation) == null &&
-                targets.all { it.account == context.account && (it.type == MusicOperations.TRACK_TYPE || it.type == MusicOperations.ALBUM_TYPE) } &&
-                providers.getValue(providerId).canReference(context, targets)
-        }
+        return candidates.isNotEmpty() &&
+            candidates.groupBy { it.target.providerId }.all { (providerId, rows) ->
+                val operation = resolve(providerId, MusicOperations.Search) ?: return@all false
+                val targets = rows.map(MusicCandidate::target)
+                access(context, providerId, operation) == null &&
+                    targets.all { it.account == context.account && (it.type == MusicOperations.TRACK_TYPE || it.type == MusicOperations.ALBUM_TYPE) } &&
+                    providers.getValue(providerId).canReference(context, targets)
+            }
     }
 
     suspend fun prepareMusic(

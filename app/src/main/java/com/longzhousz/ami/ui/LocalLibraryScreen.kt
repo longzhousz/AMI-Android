@@ -373,25 +373,25 @@ private fun LocalLibraryHome(
         hasToolbar = sourceSelector != null || searchAvailable || showModeRow || onPlaylists != null,
         toolbar = { toolbarModifier ->
             Column {
-            LocalLibraryToolbar(
-                layout,
-                sourceSelector,
-                toolbarVisibility,
-                searchVisibility,
-                searchAvailable,
-                active,
-                query,
-                onQuery,
-                searchExpanded,
-                onSearchExpanded,
-                closeSearch,
-                showModeRow,
-                mode,
-                favorites,
-                { savedMode = it },
-                toolbarModifier,
-                onPlaylists,
-            )
+                LocalLibraryToolbar(
+                    layout,
+                    sourceSelector,
+                    toolbarVisibility,
+                    searchVisibility,
+                    searchAvailable,
+                    active,
+                    query,
+                    onQuery,
+                    searchExpanded,
+                    onSearchExpanded,
+                    closeSearch,
+                    showModeRow,
+                    mode,
+                    favorites,
+                    { savedMode = it },
+                    toolbarModifier,
+                    onPlaylists,
+                )
                 if (active && onNetworkSearch != null && !loading && query.isNotBlank() && localModeEmpty(mode, results, favoriteLayout)) {
                     TextButton({ onNetworkSearch(query.trim(), mode == 0) }, Modifier.testTag("local-search-online")) {
                         Text(stringResource(R.string.music_search_online))

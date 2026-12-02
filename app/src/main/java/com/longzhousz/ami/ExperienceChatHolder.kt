@@ -72,8 +72,10 @@ internal interface ExperienceChatHost {
         origin: ExperienceChatContext,
     ): ExperienceChatReceipt
 
-    suspend fun searchNamed(request: NamedTrackRequest, origin: ExperienceChatContext): ExperienceChatReceipt =
-        execute(ONLINE_SEARCH, request.arguments(), origin)
+    suspend fun searchNamed(
+        request: NamedTrackRequest,
+        origin: ExperienceChatContext,
+    ): ExperienceChatReceipt = execute(ONLINE_SEARCH, request.arguments(), origin)
 
     /** Finish cancellable reads here, then return a short commit that rechecks the native guards. */
     suspend fun prepareMutation(
@@ -255,10 +257,18 @@ internal class ExperienceChatHolder(
         }
 
     @MainThread
-    fun openResultAlbum(messageId: Long, batchId: String, number: Int): Boolean {
+    fun openResultAlbum(
+        messageId: Long,
+        batchId: String,
+        number: Int,
+    ): Boolean {
         val state = _state.value
         val message = state.messages.firstOrNull { it.id == messageId } ?: return false
-        val album = message.searchResults?.takeIf { it.id == batchId }?.tracks?.getOrNull(number - 1) ?: return false
+        val album =
+            message.searchResults
+                ?.takeIf { it.id == batchId }
+                ?.tracks
+                ?.getOrNull(number - 1) ?: return false
         if (album.kind != "album") return false
         if (state.running || confirmation != null) return true
         val origin = visibleContext(host.context())
@@ -267,13 +277,17 @@ internal class ExperienceChatHolder(
             return true
         }
         val turn = Turn("", origin, "")
-        val pending = scope.launch(start = CoroutineStart.LAZY) {
-            val receipt = nativeResult { host.execute(READ_RESULT_ALBUM, JSONObject().put("batchId", batchId).put("number", number), origin) }
-            if (host.isAccountCurrent(origin.accountSession)) publishReceipt(turn, ONLINE_SEARCH, receipt)
-        }
+        val pending =
+            scope.launch(start = CoroutineStart.LAZY) {
+                val receipt = nativeResult { host.execute(READ_RESULT_ALBUM, JSONObject().put("batchId", batchId).put("number", number), origin) }
+                if (host.isAccountCurrent(origin.accountSession)) publishReceipt(turn, ONLINE_SEARCH, receipt)
+            }
         job = pending
         _state.update { it.copy(running = true) }
-        pending.invokeOnCompletion { job = null; _state.update { it.copy(running = false) } }
+        pending.invokeOnCompletion {
+            job = null
+            _state.update { it.copy(running = false) }
+        }
         pending.start()
         return true
     }
@@ -347,9 +361,16 @@ internal class ExperienceChatHolder(
         }
     }
 
-    private suspend fun playNamedTrack(turn: Turn, request: NamedTrackRequest) {
-        val search = if (ONLINE_SEARCH in turn.tools) nativeResult { host.searchNamed(request, turn.origin) }
-            else ExperienceChatReceipt("music_source_unavailable")
+    private suspend fun playNamedTrack(
+        turn: Turn,
+        request: NamedTrackRequest,
+    ) {
+        val search =
+            if (ONLINE_SEARCH in turn.tools) {
+                nativeResult { host.searchNamed(request, turn.origin) }
+            } else {
+                ExperienceChatReceipt("music_source_unavailable")
+            }
         checkTurn(turn)
         publishReceipt(turn, ONLINE_SEARCH, search)
         val results = search.searchResults ?: return

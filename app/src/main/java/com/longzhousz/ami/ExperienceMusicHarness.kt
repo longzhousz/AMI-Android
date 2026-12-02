@@ -1,7 +1,7 @@
 package com.longzhousz.ami
 
-import com.longzhousz.ami.core.MusicTitleQuery
 import com.longzhousz.ami.core.ListeningRank
+import com.longzhousz.ami.core.MusicTitleQuery
 import com.longzhousz.ami.core.experience.hasOnlyExperienceFields
 import com.longzhousz.ami.core.harness.HarnessBatch
 import com.longzhousz.ami.core.harness.HarnessCaller
@@ -120,7 +120,7 @@ internal class ExperienceMusicHarness(
         val kind = arguments.optString("kind", MusicOperations.TRACK_TYPE)
         val scope = arguments.optString("scope", "auto")
         if (kind !in setOf(MusicOperations.TRACK_TYPE, MusicOperations.ALBUM_TYPE) || scope !in setOf("auto", "public")) return ExperienceChatReceipt("invalid_arguments")
-        val unavailable = if (source == NETEASE_HARNESS_SOURCE || source == null && catalog.none { it.key == MusicOperations.Search }) "online_login_required" else "music_source_unavailable"
+        val unavailable = if (source == NETEASE_HARNESS_SOURCE || (source == null && catalog.none { it.key == MusicOperations.Search })) "online_login_required" else "music_source_unavailable"
         return when (val queryResult = kernel.discover(MusicSearch(query, limit, kind = kind, named = named), context, catalog, source, scope == "public")) {
             is HarnessResult.Complete -> {
                 currentCoroutineContext().ensureActive()
@@ -144,13 +144,21 @@ internal class ExperienceMusicHarness(
         }
     }
 
-    suspend fun albumTracks(batchId: String, number: Int, origin: ExperienceChatContext, current: () -> Boolean): ExperienceChatReceipt {
+    suspend fun albumTracks(
+        batchId: String,
+        number: Int,
+        origin: ExperienceChatContext,
+        current: () -> Boolean,
+    ): ExperienceChatReceipt {
         val context = caller(origin.accountSession, current)
         val selected = (references.resolve(context, batchId, number) as? HarnessResult.Complete)?.value ?: return ExperienceChatReceipt(ONLINE_STALE_RESULTS)
         val album = selected.batch.items[selected.index]
         val provider = album.target.providerId
         if (album.target.type != MusicOperations.ALBUM_TYPE || !origin.capabilities.includes(provider, MusicOperations.AlbumTracks) ||
-            !kernel.canReferenceMusic(context, listOf(album))) return ExperienceChatReceipt(ONLINE_STALE_RESULTS)
+            !kernel.canReferenceMusic(context, listOf(album))
+        ) {
+            return ExperienceChatReceipt(ONLINE_STALE_RESULTS)
+        }
         val ticket = references.begin(context) ?: return ExperienceChatReceipt(ONLINE_STALE_ACCOUNT)
         return when (val page = kernel.execute(provider, MusicOperations.AlbumTracks, context, album)) {
             is HarnessResult.Complete -> publish(context, ticket, page.value.tracks, origin.capabilities)
@@ -481,17 +489,36 @@ internal class ExperienceMusicHarness(
         catalog: List<HarnessCapability>,
         context: HarnessContext,
     ): ExperienceTrackResults {
-        val rows = items.map { item ->
-            val source = item.target.providerId
-            val label = catalog.firstOrNull { it.providerId == source }?.providerLabel?.presentationText().orEmpty()
-            val canPlay = catalog.includes(source, MusicOperations.PreparePlay) && kernel.isAvailable(source, MusicOperations.PreparePlay, context)
-            ExperienceTrackRow(
-                item.title.presentationText(), item.artist.presentationText(), item.album.presentationText(),
-                available = item.target.type == MusicOperations.TRACK_TYPE && canPlay && item.available,
-                canOpenInProvider = item.native is QqMusicSongPage, kind = item.target.type, source = source, providerLabel = label,
-            )
-        }
-        return ExperienceTrackResults(id, rows, rows.map { it.providerLabel }.distinct().singleOrNull()?.takeIf(String::isNotBlank))
+        val rows =
+            items.map { item ->
+                val source = item.target.providerId
+                val label =
+                    catalog
+                        .firstOrNull { it.providerId == source }
+                        ?.providerLabel
+                        ?.presentationText()
+                        .orEmpty()
+                val canPlay = catalog.includes(source, MusicOperations.PreparePlay) && kernel.isAvailable(source, MusicOperations.PreparePlay, context)
+                ExperienceTrackRow(
+                    item.title.presentationText(),
+                    item.artist.presentationText(),
+                    item.album.presentationText(),
+                    available = item.target.type == MusicOperations.TRACK_TYPE && canPlay && item.available,
+                    canOpenInProvider = item.native is QqMusicSongPage,
+                    kind = item.target.type,
+                    source = source,
+                    providerLabel = label,
+                )
+            }
+        return ExperienceTrackResults(
+            id,
+            rows,
+            rows
+                .map { it.providerLabel }
+                .distinct()
+                .singleOrNull()
+                ?.takeIf(String::isNotBlank),
+        )
     }
 
     private fun caller(

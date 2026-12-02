@@ -273,11 +273,19 @@ internal class NeteaseAccount(
 
     private fun albumCard(row: JSONObject): JSONObject {
         val artists = row.optJSONArray("artists") ?: JSONArray()
-        val artist = (0 until artists.length()).mapNotNull { artists.optJSONObject(it)?.optString("name") }
-            .filter(String::isNotBlank).joinToString(" / ").ifBlank { row.optJSONObject("artist")?.optString("name").orEmpty() }
-        return JSONObject().put("id", neteaseId(row.optString("id")))
-            .put("title", row.optString("name").take(200)).put("cover", picture(row.optString("picUrl")))
-            .put("count", row.optInt("size").coerceAtLeast(0)).put("kind", "album").put("artist", artist.take(200))
+        val artist =
+            (0 until artists.length())
+                .mapNotNull { artists.optJSONObject(it)?.optString("name") }
+                .filter(String::isNotBlank)
+                .joinToString(" / ")
+                .ifBlank { row.optJSONObject("artist")?.optString("name").orEmpty() }
+        return JSONObject()
+            .put("id", neteaseId(row.optString("id")))
+            .put("title", row.optString("name").take(200))
+            .put("cover", picture(row.optString("picUrl")))
+            .put("count", row.optInt("size").coerceAtLeast(0))
+            .put("kind", "album")
+            .put("artist", artist.take(200))
     }
 
     @Suppress("TooGenericExceptionCaught") // Legacy lyric fallback covers invalid, rejected and interrupted HTTP responses.

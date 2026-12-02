@@ -512,11 +512,12 @@ private fun AssistantSearchResults(
                 val artist = track.artist.ifBlank { stringResource(R.string.experience_search_unknown_artist) }
                 val album = track.album.ifBlank { stringResource(R.string.experience_search_unknown_album) }
                 val isAlbum = track.kind == "album"
-                val description = when {
-                    isAlbum -> stringResource(R.string.music_result_album, artist)
-                    track.canOpenInProvider && track.album.isBlank() -> artist
-                    else -> stringResource(R.string.experience_search_metadata, artist, album)
-                }
+                val description =
+                    when {
+                        isAlbum -> stringResource(R.string.music_result_album, artist)
+                        track.canOpenInProvider && track.album.isBlank() -> artist
+                        else -> stringResource(R.string.experience_search_metadata, artist, album)
+                    }
                 val metadata = if (results.sourceLabel == null && track.providerLabel.isNotBlank()) "${track.providerLabel} · $description" else description
                 Text(
                     metadata,
