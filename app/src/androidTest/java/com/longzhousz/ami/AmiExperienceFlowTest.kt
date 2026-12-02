@@ -1,5 +1,6 @@
 package com.longzhousz.ami
 
+import android.accessibilityservice.AccessibilityService
 import android.app.UiAutomation
 import android.net.Uri
 import android.view.WindowInsets
@@ -22,7 +23,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelStore
 import androidx.test.espresso.Espresso.closeSoftKeyboard
-import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.core.Song
@@ -349,7 +349,8 @@ class AmiExperienceFlowTest {
         }
 
     private fun pressSystemBack() {
-        pressBack()
+        // Dispatch to the focused Android window, including native dialogs and the IME.
+        assertTrue(InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
         compose.waitForIdle()
     }
 
@@ -525,9 +526,9 @@ class AmiExperienceFlowTest {
         withAssistantEvidence("panel-handle") { model, evidence ->
             val panel = compose.onNodeWithTag("experience-panel")
             val handle = compose.onNodeWithTag("experience-panel-handle")
-            val close = compose.onNodeWithTag("experience-close")
+            val toolbar = compose.onNodeWithTag("experience-manage")
             val initial = panel.fetchSemanticsNode().boundsInRoot
-            val actionsTop = close.fetchSemanticsNode().boundsInRoot.top
+            val actionsTop = toolbar.fetchSemanticsNode().boundsInRoot.top
             val visit = compose.runOnIdle { model.experienceRuntime.context().assistantVisit }
             handle.performTouchInput {
                 down(center)
@@ -535,7 +536,7 @@ class AmiExperienceFlowTest {
             }
             val shift = panel.fetchSemanticsNode().boundsInRoot.top - initial.top
             assertTrue("The panel should follow while the pointer is still down", shift > 1f)
-            assertEquals(shift, close.fetchSemanticsNode().boundsInRoot.top - actionsTop, 1f)
+            assertEquals(shift, toolbar.fetchSemanticsNode().boundsInRoot.top - actionsTop, 1f)
             evidence?.screen("short-drag-held")
             handle.performTouchInput {
                 advanceEventTime(250)
@@ -782,21 +783,21 @@ class AmiExperienceFlowTest {
     }
 
     @Test
-    fun assistantActionsAreAboveThePanelWithStandardSpacing() =
+    fun centeredPanelGripSupportsTapAndLeavesManagementBackReachable() =
         withModel(ExperienceChatClient { _, _, _ -> error("Empty assistant called the model") }, keyAvailable = false) { model, _ ->
             compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
             openAssistant(model, ExperiencePage.LIBRARY)
             val panel = compose.onNodeWithTag("experience-panel").getUnclippedBoundsInRoot()
             val manage = compose.onNodeWithTag("experience-manage").getUnclippedBoundsInRoot()
-            val close = compose.onNodeWithTag("experience-close").getUnclippedBoundsInRoot()
-
-            for (button in listOf(manage, close)) {
-                assertEquals(48f, (button.right - button.left).value, .5f)
-                assertEquals(48f, (button.bottom - button.top).value, .5f)
-                assertEquals(8f, (panel.top - button.bottom).value, .5f)
-            }
-            assertEquals(8f, (close.left - manage.right).value, .5f)
-            assertEquals(16f, (panel.right - close.right).value, .5f)
+            val grip = compose.onNodeWithTag("experience-panel-handle")
+            val hit = grip.getUnclippedBoundsInRoot()
+            assertEquals((panel.left + panel.right).value / 2, (hit.left + hit.right).value / 2, .5f)
+            assertEquals(panel.top.value, hit.top.value, .5f)
+            assertTrue(hit.right - hit.left >= 48.dp && hit.bottom - hit.top >= 48.dp && hit.right <= manage.left)
+            compose.onNodeWithTag("experience-close").assertDoesNotExist()
+            grip.performTouchInput { click() }
+            compose.onNodeWithTag("experience-panel").assertDoesNotExist()
+            openAssistant(model, ExperiencePage.LIBRARY)
             compose.onNodeWithTag("experience-page").assertDoesNotExist()
             compose.onNodeWithText("想怎么听歌？").assertDoesNotExist()
             compose.onNodeWithText("发送时，DeepSeek 会收到", substring = true).assertDoesNotExist()
@@ -805,7 +806,7 @@ class AmiExperienceFlowTest {
             compose.onNodeWithTag("experience-panel-back").performClick()
             compose.onNodeWithTag("experience-manage").assertIsDisplayed().performClick()
             compose.onNodeWithTag("experience-edit-layout").performClick()
-            compose.onNodeWithTag("experience-panel-handle").assertDoesNotExist()
+            compose.onNodeWithTag("experience-panel-handle").assertIsDisplayed().assertHasClickAction()
             pressSystemBack()
             compose.onNodeWithTag("experience-edit-layout").assertIsDisplayed()
             compose.closeAssistant()
@@ -1710,13 +1711,9 @@ class AmiExperienceFlowTest {
             assertTrue(preview.previewing)
             send(model, "就这样吧")
             assertEquals(preview, model.experiences.state.value)
-            compose.onNodeWithText(unsupportedClaim).assertDoesNotExist()
-            compose
-                .onAllNodesWithTag("experience-assistant-detail")
-                .onLast()
-                .assertIsDisplayed()
-                .performClick()
             compose.onNodeWithText(unsupportedClaim).assertIsDisplayed()
+            compose.onNodeWithText("收起助手说明").assertDoesNotExist()
+            assertTrue(model.experiences.state.value.hasUnsavedChanges)
             compose.onNodeWithTag("experience-quick-save").assertIsDisplayed().assertIsEnabled()
 
             send(model, "以后都用这个布局")
@@ -1863,6 +1860,255 @@ class AmiExperienceFlowTest {
             compose.waitUntil(10_000) { model.player.state.value.queue == listOf(songs[1].id) && model.player.state.value.shuffle }
         }
 
+    @Test
+    fun historyScrollReclaimsTitleSpaceAndOnlyTheNewTurnOpensItsExplanation() =
+        withModel(
+            ExperienceChatClient { _, messages, _ ->
+                val request = messages.last { it.optString("role") == "user" }.getString("content")
+                ExperienceChatReply((1..16).joinToString("\n") { "$request · 合成说明 $it" })
+            },
+        ) { model, _ ->
+            val restoration = StateRestorationTester(compose)
+            restoration.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            openAssistant(model, ExperiencePage.LIBRARY)
+            val history = compose.onNodeWithTag("experience-history")
+            val title = compose.onNode(hasText("AMI 助手") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+            fun reply(text: String) = compose.onNodeWithText("$text · 合成说明 1", substring = true)
+            send(model, "第一轮")
+            reply("第一轮").assertIsDisplayed()
+            compose.onNodeWithText("收起助手说明").assertDoesNotExist()
+            compose.onNodeWithContentDescription("收起助手说明").assertDoesNotExist()
+            restoration.emulateSavedInstanceStateRestore()
+            reply("第一轮").assertIsDisplayed()
+            history.performScrollToIndex(0)
+            title.assertIsDisplayed()
+
+            fun historyHeight() = history.getUnclippedBoundsInRoot().let { it.bottom - it.top }
+            val withTitle = historyHeight()
+            val evidence = MaterialEvidence.open("panel-title", "state,heightDp")
+            evidence?.row("title", withTitle.value)
+            evidence?.screen("title-visible")
+            history.performTouchInput { swipeUp(startY = height * .8f, endY = height * .35f, durationMillis = 380) }
+            title.assertDoesNotExist()
+            assertTrue(historyHeight() > withTitle + 12.dp)
+            evidence?.row("scrolled", historyHeight().value)
+            evidence?.screen("title-collapsed")
+            compose.onNodeWithTag("experience-panel-handle").assertIsDisplayed()
+            compose.onNodeWithTag("experience-input").assertIsDisplayed()
+            history.performScrollToIndex(0)
+            title.assertIsDisplayed()
+            assertEquals(withTitle.value, historyHeight().value, 1f)
+
+            send(model, "第二轮")
+            // The native IME hides asynchronously after Send and changes the short landscape viewport.
+            compose.waitUntil(5_000) { !imeVisible() }
+            try {
+                compose.waitUntil(5_000) { reply("第二轮").isDisplayed() }
+            } finally {
+                evidence?.screen("new-turn")
+            }
+            reply("第二轮").assertIsDisplayed()
+            history.performScrollToNode(hasTestTag("experience-assistant-detail"))
+            reply("第一轮").assertDoesNotExist()
+            compose.onNodeWithTag("experience-assistant-detail").performClick()
+            reply("第一轮").assertIsDisplayed()
+            compose.closeAssistant()
+            openAssistant(model, ExperiencePage.LIBRARY)
+            val lastId =
+                model.experienceChat.state.value.messages
+                    .last()
+                    .id
+            history.performScrollToNode(hasTestTag("experience-message-$lastId"))
+            reply("第二轮").assertDoesNotExist()
+            compose.onNode(hasTestTag("experience-assistant-detail") and hasAnyAncestor(hasTestTag("experience-message-$lastId"))).performClick()
+            reply("第二轮").assertIsDisplayed()
+        }
+
+    @Test
+    fun longPressAndAccessibilityDeleteOnlyTheConfirmedExperienceAcrossDiskReopen() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory =
+            java.nio.file.Files
+                .createTempDirectory(context.cacheDir.toPath(), "manager-delete")
+                .toFile()
+        val isolated =
+            object : android.content.ContextWrapper(context) {
+                override fun getApplicationContext(): android.content.Context = this
+
+                override fun getNoBackupFilesDir() = directory
+            }
+        try {
+            withModel(ExperienceChatClient { _, _, _ -> error("Deletion is offline") }, keyAvailable = false, store = ExperienceStore(isolated)) { model, _ ->
+                val holder = model.experiences
+                runBlocking { listOf("Keep", "Other", "Active").forEach { assertTrue(holder.save(it, holder.state.value.revision).ok) } }
+                val entries =
+                    holder.state.value.saved
+                        .associate { it.name to it.id }
+
+                fun choice(name: String) = compose.onNodeWithTag("experience-choice-${entries.getValue(name)}")
+
+                fun document() = runBlocking { checkNotNull(ExperienceStore(isolated).load()) }
+                compose.setContent { AmiApp(model, {}, {}, {}, {}, {}, initialPage = 2) }
+                compose.onNodeWithText("我的体验").performScrollTo().performClick()
+                compose.onNodeWithTag("experience-default-choice").assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnLongClick))
+                choice("Other").performClick()
+                compose.waitUntil(5_000) { holder.state.value.activeId == entries["Other"] }
+                choice("Active").performClick()
+                compose.waitUntil(5_000) { holder.state.value.activeId == entries["Active"] }
+                runBlocking {
+                    assertTrue(
+                        holder
+                            .edit(
+                                ExperiencePage.ASSISTANT,
+                                com.longzhousz.ami.core.experience.assistantLayoutDefaults,
+                                holder.state.value.revision,
+                                JSONArray("""[{"op":"remove","id":"assistantTitle"}]"""),
+                                preview = true,
+                            ).ok,
+                    )
+                }
+                val preview = holder.state.value
+                choice("Other").performTouchInput { longClick() }
+                compose.onNodeWithText("删除「Other」").performClick()
+                compose.onNodeWithText("取消").performClick()
+                assertEquals(preview, holder.state.value)
+                assertEquals(3, document().saved.size)
+                choice("Other").performSemanticsAction(SemanticsActions.OnLongClick)
+                compose.onNodeWithText("删除「Other」").performClick()
+                compose.onNodeWithTag("experience-delete-confirm").performClick()
+                compose.waitUntil(5_000) { holder.state.value.saved.size == 2 }
+                assertTrue(holder.state.value.previewing)
+                assertEquals(preview.layout, holder.state.value.layout)
+                assertEquals(entries["Active"], document().activeId)
+                choice("Active").performSemanticsAction(SemanticsActions.OnLongClick)
+                compose.onNodeWithText("删除「Active」").performClick()
+                compose.onNodeWithText("当前未保存的调整也会丢弃", substring = true).assertIsDisplayed()
+                compose.onNodeWithTag("experience-delete-confirm").performClick()
+                compose.waitUntil(5_000) { holder.state.value.activeId == null }
+                compose.onNodeWithTag("experience-default-choice").assertIsSelected()
+                assertFalse(holder.state.value.hasUnsavedChanges)
+                val reopened = document()
+                assertNull(reopened.activeId)
+                assertEquals(listOf("Keep"), reopened.saved.map { it.name })
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun platformActionsCollapseThePanelAndOpenTheNamedDeletionMenu() =
+        withModel(ExperienceChatClient { _, _, _ -> error("Accessibility management is offline") }, keyAvailable = false) { model, _ ->
+            val name = "Studio platform"
+            runBlocking { assertTrue(model.experiences.save(name, model.experiences.state.value.revision).ok) }
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            openAssistant(model, ExperiencePage.LIBRARY)
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+
+            fun platformAction(
+                label: String,
+                id: Int,
+            ) {
+                var button: AccessibilityNodeInfo? = null
+                compose.waitUntil(10_000) {
+                    val root = automation.rootInActiveWindow
+                    if (root?.packageName == instrumentation.targetContext.packageName) {
+                        fun find(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+                            if (node.actionList.any { it.id == id && it.label?.toString() == label }) return node
+                            for (index in 0 until node.childCount) node.getChild(index)?.let { child -> find(child)?.let { return it } }
+                            return null
+                        }
+                        button = find(root)
+                    }
+                    button != null
+                }
+                assertTrue(requireNotNull(button).performAction(id))
+            }
+            platformAction("收起助手", AccessibilityNodeInfo.ACTION_CLICK)
+            compose.onNodeWithTag("experience-panel").assertDoesNotExist()
+            openAssistant(model, ExperiencePage.LIBRARY)
+            platformAction("收起助手", AccessibilityNodeInfo.ACTION_DISMISS)
+            compose.onNodeWithTag("experience-panel").assertDoesNotExist()
+            openAssistant(model, ExperiencePage.LIBRARY)
+            compose.onNodeWithTag("experience-manage").performClick()
+            platformAction("删除「$name」", AccessibilityNodeInfo.ACTION_LONG_CLICK)
+            compose.onNodeWithText("删除「$name」").assertIsDisplayed().performClick()
+            compose.onNodeWithText("取消").performClick()
+            assertEquals(
+                listOf(name),
+                model.experiences.state.value.saved
+                    .map { it.name },
+            )
+        }
+
+    @Test
+    fun settingsExperienceManagerUsesReadableRoles() = checkManagerRoute(fromPlayer = false)
+
+    @Test
+    fun fullPlayerExperienceManagerUsesReadableRoles() = checkManagerRoute(fromPlayer = true)
+
+    private fun checkManagerRoute(fromPlayer: Boolean) {
+        val saving = AtomicBoolean()
+        val release = CountDownLatch(1)
+        withModel(ExperienceChatClient { _, _, _ -> error("Management is offline") }, keyAvailable = false, beforeExperienceWrite = {
+            if (saving.get()) check(release.await(60, TimeUnit.SECONDS))
+        }) { model, songs ->
+            val originalTheme = model.theme.value
+            val holder = model.experiences
+            try {
+                compose.runOnIdle { model.setTheme("system") }
+                runBlocking {
+                    for (name in listOf("Studio A", "Studio B")) assertTrue(holder.save(name, holder.state.value.revision).ok)
+                    assertTrue(
+                        holder
+                            .edit(
+                                ExperiencePage.ASSISTANT,
+                                com.longzhousz.ami.core.experience.assistantLayoutDefaults,
+                                holder.state.value.revision,
+                                JSONArray("""[{"op":"remove","id":"assistantTitle"}]"""),
+                                preview = true,
+                            ).ok,
+                    )
+                }
+                compose.setContent { AmiApp(model, {}, {}, {}, {}, {}, initialPage = if (fromPlayer) 0 else 2) }
+                if (fromPlayer) {
+                    compose.runOnIdle { model.play(songs) }
+                    compose.waitUntil(10_000) { model.player.state.value.id == songs.first().id }
+                    compose.runOnIdle { model.player.pause() }
+                    compose.onNodeWithTag("mini-player").performClick()
+                    openAssistant(model, ExperiencePage.PLAYER)
+                    compose.onNodeWithTag("experience-manage").performClick()
+                } else {
+                    compose.onNodeWithText("我的体验").performScrollTo().performClick()
+                }
+                val route = if (fromPlayer) "player" else "settings"
+                val failures = managerContrastFailures(compose, route).toMutableList()
+                val row = compose.onNodeWithTag("experience-choice-${holder.state.value.saved.first().id}")
+                compose.mainClock.autoAdvance = false
+                try {
+                    row.performTouchInput { down(center) }
+                    compose.mainClock.advanceTimeBy(150)
+                    failures += managerContrastFailures(compose, "$route-pressed")
+                } finally {
+                    row.performTouchInput { cancel() }
+                    compose.mainClock.autoAdvance = true
+                }
+                saving.set(true)
+                compose.runOnIdle { model.experienceRuntime.manageInUi("save", null, holder.state.value.revision) }
+                compose.waitUntil(5_000) { model.experienceRuntime.management.value.running }
+                compose.onNodeWithTag("experience-manage-save").assertIsNotEnabled()
+                failures += managerContrastFailures(compose, "$route-busy")
+                assertTrue("Actual manager text and icon contrast: $failures", failures.isEmpty())
+            } finally {
+                release.countDown()
+                compose.waitUntil(10_000) { !model.experienceRuntime.management.value.running }
+                compose.runOnIdle { model.setTheme(originalTheme) }
+            }
+        }
+    }
+
     private fun openAssistant(
         model: AmiViewModel,
         page: ExperiencePage,
@@ -1908,7 +2154,7 @@ class AmiExperienceFlowTest {
         compose.waitUntil(10_000) { model.experiences.state.value.revision > previous && !model.experienceRuntime.management.value.running }
     }
 
-    private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.closeAssistant() = onNodeWithTag("experience-close").performClick()
+    private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.closeAssistant() = onNodeWithTag("experience-panel-handle").performClick()
 
     private fun send(
         model: AmiViewModel,

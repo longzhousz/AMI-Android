@@ -8,6 +8,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
@@ -18,6 +22,7 @@ import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayoutState
 import com.longzhousz.ami.core.experience.ExperiencePage
+import kotlinx.coroutines.flow.first
 
 /** Only this optional portion participates in edits. History, composer and recovery keep their owner. */
 @Composable
@@ -89,6 +94,7 @@ internal fun ColumnScope.AssistantConversationLayout(
     layout: ExperienceLayoutState,
     chat: ExperienceChatState,
     reading: AssistantReadingState,
+    enteredAfter: Long,
     selected: ExperienceComponent?,
     optionalHeaderHeight: Dp,
     notice: String?,
@@ -111,16 +117,41 @@ internal fun ColumnScope.AssistantConversationLayout(
         } else {
             null
         }
+    val list = rememberAssistantHistoryList(chat, reading)
+    val hideTitle = reading.titleHidden
+    val userScroll =
+        remember(list) {
+            object : NestedScrollConnection {
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource,
+                ): Offset {
+                    if (source == NestedScrollSource.UserInput && consumed.y != 0f) {
+                        reading.stopFollowingTurn()
+                        if (list.canScrollBackward) reading.showTitle(false)
+                    }
+                    return Offset.Zero
+                }
+            }
+        }
+    LaunchedEffect(list, hideTitle) {
+        if (hideTitle) {
+            snapshotFlow { list.layoutInfo.totalItemsCount > 0 && !list.canScrollBackward }.first { it }
+            reading.showTitle(true)
+        }
+    }
+    val tools = remember(components, hideTitle) { if (hideTitle) assistantToolsWithoutTitle(components) else components }
     // Reserve the composer's height before allocating space to optional tools and conversation history.
     Column(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
         CompositionLocalProvider(
             LocalExperienceGroupReport provides { id, lines, gap -> runtime.reportGroupLayout(ExperiencePage.ASSISTANT, layout.revision, id, lines, gap) },
         ) {
-            AssistantLayoutHeader(layout, components, optionalHeaderHeight, onEdit, { onManage("undo", null) }, nativeControl) {
+            AssistantLayoutHeader(layout, tools, optionalHeaderHeight, onEdit, { onManage("undo", null) }, nativeControl) {
                 AssistantTitle(false, false, selected)
             }
         }
-        AssistantHistory(chat, Modifier.weight(1f), reading, model::openResultPage)
+        AssistantHistory(chat, Modifier.weight(1f).nestedScroll(userScroll), reading, list, enteredAfter, model::openResultPage)
         ExperienceNotice(notice)
         if (layout.hasUnsavedChanges) {
             PendingExperienceLayout(layout, !running, onManage) {
@@ -128,4 +159,15 @@ internal fun ColumnScope.AssistantConversationLayout(
             }
         }
     }
+}
+
+// Retain only ancestors of visible controls so a nested title cannot leave an empty glass group.
+private fun assistantToolsWithoutTitle(components: List<ExperienceComponent>): List<ExperienceComponent> {
+    val byId = components.associateBy { it.id }
+    val keep = mutableSetOf<String>()
+    for (leaf in components.filter { !it.isGroup && it.type != "assistant_title" }) {
+        var node: ExperienceComponent? = leaf
+        while (node != null && keep.add(node.id)) node = byId[node.parentId]
+    }
+    return components.filter { it.id in keep }
 }

@@ -3,6 +3,7 @@ package com.longzhousz.ami.ui
 import android.view.WindowManager
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -31,6 +32,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.semantics
@@ -42,7 +44,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import com.longzhousz.ami.R
-import com.longzhousz.ami.core.experience.ExperienceSpacing
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -105,7 +106,7 @@ private fun Modifier.dragAssistantPanel(
         val flingThreshold = 800.dp.toPx()
         try {
             awaitEachGesture {
-                val down = awaitFirstDown()
+                val down = awaitFirstDown(requireUnconsumed = false)
                 motion.interrupt()
                 val tracker = VelocityTracker()
                 var travel = Offset.Zero
@@ -130,7 +131,10 @@ private fun Modifier.dragAssistantPanel(
                         motion.drag(delta.y)
                         change.consume()
                     } else if (travel.getDistance() > viewConfiguration.touchSlop) {
-                        if (abs(travel.x) >= abs(travel.y) || (travel.y < 0f && motion.fraction == 0f)) break
+                        if (abs(travel.x) >= abs(travel.y) || (travel.y < 0f && motion.fraction == 0f)) {
+                            change.consume()
+                            break
+                        }
                         dragging = true
                         val overSlop = travel * (1f - viewConfiguration.touchSlop / travel.getDistance())
                         motion.drag(overSlop.y)
@@ -154,9 +158,10 @@ private suspend fun AwaitPointerEventScope.stationaryRelease(down: PointerInputC
 
 @Composable
 private fun AssistantPanelGrip(modifier: Modifier = Modifier) {
-    Box(modifier, contentAlignment = Alignment.Center) {
+    Box(modifier, contentAlignment = Alignment.TopCenter) {
         Box(
             Modifier
+                .padding(top = 8.dp)
                 .width(32.dp)
                 .height(6.dp)
                 .background(MaterialTheme.colorScheme.surface, CircleShape)
@@ -174,7 +179,7 @@ internal fun AssistantPanelDialog(
     dragEnabled: Boolean,
     onDismiss: () -> Unit,
     onBack: (() -> Unit)?,
-    actions: @Composable (Modifier, dismiss: () -> Unit) -> Unit,
+    actions: @Composable (Modifier) -> Unit,
     overlays: @Composable () -> Unit,
     content: @Composable ColumnScope.(availableHeight: Dp) -> Unit,
 ) {
@@ -216,20 +221,18 @@ internal fun AssistantPanelDialog(
         val currentClose by rememberUpdatedState(close)
         val collapse = stringResource(R.string.experience_collapse_assistant)
         val handle =
-            if (dragEnabled) {
-                Modifier.testTag("experience-panel-handle").dragAssistantPanel(motion) { currentClose() }.semantics {
+            Modifier
+                .testTag("experience-panel-handle")
+                .clickable(onClickLabel = collapse, role = Role.Button, onClick = close)
+                .then(if (dragEnabled) Modifier.dragAssistantPanel(motion) { currentClose() } else Modifier)
+                .semantics {
                     contentDescription = collapse
                     dismiss(collapse) {
                         currentClose()
                         true
                     }
                 }
-            } else {
-                null
-            }
         var panelBounds by remember { mutableStateOf<Rect?>(null) }
-        var actionsBounds by remember { mutableStateOf<Rect?>(null) }
-        var gripBounds by remember { mutableStateOf<Rect?>(null) }
         val outsideTap by rememberUpdatedState(onBack ?: close)
         CompositionLocalProvider(LocalGlassBackdrop provides backdrop, LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             BoxWithConstraints(
@@ -240,9 +243,7 @@ internal fun AssistantPanelDialog(
                         awaitEachGesture {
                             val down = awaitFirstDown()
 
-                            fun outside(position: Offset): Boolean =
-                                panelBounds?.contains(position) == false && actionsBounds?.contains(position) == false &&
-                                    gripBounds?.contains(position) != true
+                            fun outside(position: Offset): Boolean = panelBounds?.contains(position) == false
                             if (outside(down.position) && stationaryRelease(down)?.let(::outside) == true) outsideTap()
                         }
                     }.safeDrawingPadding()
@@ -261,17 +262,7 @@ internal fun AssistantPanelDialog(
                         // Placement keeps pointer hits, popup backdrop sampling and toolbar in the same screen coordinates.
                         .offset { IntOffset(0, (motion.height * motion.fraction).roundToInt()) }
                         .padding(vertical = if (compact) 0.dp else 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(ExperienceSpacing.Compact.groupDp.dp),
                 ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                        if (handle != null) {
-                            DisposableEffect(Unit) { onDispose { gripBounds = null } }
-                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                AssistantPanelGrip(handle.width(80.dp).height(48.dp).onGloballyPositioned { gripBounds = it.boundsInRoot() })
-                            }
-                        }
-                        actions(Modifier.onGloballyPositioned { actionsBounds = it.boundsInRoot() }, close)
-                    }
                     WindowGlassPanel(
                         shape,
                         Modifier
@@ -281,7 +272,13 @@ internal fun AssistantPanelDialog(
                             .testTag("experience-panel")
                             .onGloballyPositioned { panelBounds = it.boundsInRoot() },
                     ) { surface ->
-                        Column(surface.clip(shape).padding(horizontal = 16.dp)) { content(availableHeight) }
+                        Column(surface.clip(shape)) {
+                            Box(Modifier.fillMaxWidth()) {
+                                AssistantPanelGrip(handle.align(Alignment.TopCenter).size(width = 80.dp, height = 48.dp))
+                                actions(Modifier.align(Alignment.CenterEnd))
+                            }
+                            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) { content(availableHeight) }
+                        }
                     }
                 }
             }

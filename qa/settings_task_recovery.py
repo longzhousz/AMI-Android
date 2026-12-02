@@ -21,7 +21,7 @@ SONG = "AMI recovery fixture"
 ALBUM = "未知专辑"
 OPEN = "打开 AMI 对话"
 ACCOUNTS = ("返回上一页", "网易云账号")
-PANEL = ("我的体验", "关闭")
+PANEL = ("我的体验", "收起助手")
 SOURCE = {"album": ("返回曲库", ALBUM, SONG + "的更多操作"), "player": ("收起播放页", "播放队列", SONG)}
 
 
@@ -265,7 +265,7 @@ def check_route(device, source, routes):
     # A second assistant visit must stay on the conversation without issuing another login request.
     device.tap(OPEN)
     device.screen(*PANEL, absent=ACCOUNTS)
-    device.tap("关闭")
+    device.tap("收起助手")
     device.screen(*SOURCE[source], OPEN, absent=ACCOUNTS + PANEL)
     result["reopenedWithoutReplay"] = True
 

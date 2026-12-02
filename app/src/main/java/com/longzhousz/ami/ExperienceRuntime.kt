@@ -392,6 +392,21 @@ internal class ExperienceRuntime(
     }
 
     @MainThread
+    fun deleteSavedInUi(
+        id: String,
+        revision: Long,
+        visit: Long,
+        account: Long,
+    ) {
+        submitManagement("delete", revision) {
+            val wasActive = store.state.value.activeId == id
+            store.deleteSaved(id, revision) { current(visit, account) }.also { outcome ->
+                if (outcome.ok && wasActive) clearSelection()
+            }
+        }
+    }
+
+    @MainThread
     fun editShellInUi(
         operations: JSONArray,
         revision: Long,
