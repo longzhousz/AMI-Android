@@ -337,3 +337,37 @@ AMI Test 使用个人 Key 接入 QQ 音乐官方歌曲搜索，并从当前候�
 ### Next Steps
 
 - 继续曲库顶部控件与账号快捷设置的进程恢复验证。真机帧时序、听感、耗电和完整读屏单列。
+
+
+## Session 13: 曲库顶部编排与歌词可读性验收
+<!-- trellis-session: v=2 fp=9d90c21f9f4a245e -->
+
+**Date**: 2026-12-02
+**Task**: 曲库顶部编排与歌词可读性验收
+**Branch**: `codex/ai-native-library-modularity`
+
+### Summary
+
+交付 AssistantTest 0.5.14-test / 72。原生曲库支持通过助手和手动编辑调整顶部两行。修复连续变更来源后编辑失效及进程重建后账号页返回错误。另一窗口完成了合成歌词的离线对比度测量。
+
+### Main Changes
+
+- 曲库换位支持预览、取消、保存和撤销，保留原生搜索焦点、当前来源和视图。最终安装包和模拟器验收证据存于本机 artifacts/。
+- 歌词阅读区三行实测为 2.33∶1、10.07∶1、3.33∶1。原图、采样脚本和改进建议位于 artifacts/lyrics-readability/，译文和其他封面背景属于估算。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f4d9593` | Record verified AssistantTest 72 upgrade, layout and account recovery |
+| `bc66040` | Refresh editor actions when source changes replace the underlying visit |
+| `416f899` | Use the latest source state when returning from account settings |
+
+### Testing
+
+- [OK] JVM 292/292、API 36 模拟器定向 10/10、完整仪器 343/343。最终 R8 包从 71 同签升级，设备读回的 APK 摘要一致。
+- [OK] 合成数据验证账号页进程重建后一次返回。200% 字号横屏与 TalkBack 的 Tab 焦点顺序通过，完整触摸播报、实体手机和真实云账号尚待验证。离线歌词报告重新计算后与留档逐字节一致。
+
+### Status
+
+[OK] **Completed**
