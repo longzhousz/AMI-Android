@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "分层验证、夹具及证据要求"}
+{"file": ".trellis/spec/backend/online-library-search.md", "reason": "检验搜索范围、分页、失败重试和账号隔离"}
+{"file": ".trellis/spec/backend/harness-kernel.md", "reason": "检验候选身份、权限和提交时机"}
+{"file": "docs/UI_DESIGN.md", "reason": "几何、对比度及无障碍动作"}
+{"file": "docs/LOCAL_DEVELOPMENT.md", "reason": "专用设备、质量门及 AssistantTest 同签覆盖"}
+{"file": "docs/PRODUCT_CONSTRAINTS.md", "reason": "歌曲身份、可播放来源和播放状态的产品契约"}

@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/ami-experiences.md", "reason": "命名体验持久化、视图投影及助手动作校验"}
+{"file": ".trellis/spec/backend/harness-kernel.md", "reason": "音乐来源能力、批次身份及播放准备/提交"}
+{"file": ".trellis/spec/backend/online-library-search.md", "reason": "个人曲库搜索、红心分页及换账号取消"}
+{"file": "docs/UI_DESIGN.md", "reason": "顶栏、阅读空间、材质、触控面积和颜色角色"}
+{"file": "docs/USER_GUIDE.md", "reason": "当前个人查找、发现入口与我的体验的产品行为"}
+{"file": "docs/AGENT_BRIDGE.md", "reason": "沿用已有 Bridge 音乐能力及旧客户端语义"}
