@@ -18,6 +18,10 @@
 
 最终签名包上，专辑实际排列为 Maple 74、Cedar 74。长按 Cedar 74、Maple 74，再添加一次 Cedar 74，助手保留两首及所选顺序，原暂停曲目保持不变。发送「把这些歌整理成歌单」，助手回执与系统文件选择器导出的备份均为 Cedar 74、Maple 74。已有同名测试歌单及成员保留，助手入口恢复原设置。[操作与回执](../../../artifacts/interface-model-providers/playlist-063/journey.json) · [导出曲序](../../../artifacts/interface-model-providers/playlist-063/official-export.json)
 
+## Android 轮廓文字
+
+在最终签名包开启 Android 36 的轮廓文字，按同样字体、曲目和位置复拍厂商选择器、艺人和歌词。厂商行的深色笔画出现白色衬边，艺人和当前歌词的浅色笔画出现黑边，对应字芯与邻边示例均达到 20.86:1；下一行半透明歌词的示例为 9.78:1。关闭开关后，厂商行恢复原始像素。以上是对应字芯与轮廓的抽样值。系统设置、字号与主题均已恢复。[像素与系统设置对照](../../../artifacts/interface-model-providers/high-contrast-063/report.md)
+
 ## 构建
 
 仓库 Wrapper 的格式、detekt、JVM 测试、Android lint、Debug、仪器 APK 和 MusicPreview 打包通过。JVM 319/319，零失败、零跳过。Android lint 为 0 个错误、105 个警告。[构建记录](../../../artifacts/interface-model-providers/063-gates.log)
