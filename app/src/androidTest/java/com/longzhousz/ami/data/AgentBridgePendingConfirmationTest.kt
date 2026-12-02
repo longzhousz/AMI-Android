@@ -69,8 +69,11 @@ class AgentBridgePendingConfirmationTest {
                 val agentSettings = app.getString(R.string.settings_agent)
                 compose.onNodeWithText(agentSettings).performScrollTo().performClick()
                 val pendingLabel = "待确认 · 清除聆听统计"
+                // The foreground scan delays on the Compose clock. SAF writes still run on real IO.
+                val scanWindowMillis = 3_200L
 
                 fixture.request("foreground", action = "stats.clear")
+                compose.mainClock.advanceTimeBy(scanWindowMillis)
                 compose.waitUntil(7_000) { compose.onAllNodesWithText(pendingLabel).fetchSemanticsNodes().isNotEmpty() }
                 compose
                     .onNodeWithContentDescription("拒绝清除聆听统计")
@@ -82,6 +85,9 @@ class AgentBridgePendingConfirmationTest {
 
                 compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
                 fixture.request("after-resume", action = "stats.clear")
+                compose.mainClock.advanceTimeBy(scanWindowMillis)
+                assertTrue(File(fixture.folder, "after-resume.request.json").isFile)
+                assertFalse(File(fixture.folder, "after-resume.pending.json").exists())
                 compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
                 compose.waitUntil(7_000) { compose.onAllNodesWithText(pendingLabel).fetchSemanticsNodes().isNotEmpty() }
                 compose
