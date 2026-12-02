@@ -103,10 +103,11 @@ private suspend fun CloudMusic.searchDirectory(
             val saved = state?.takeIf { it.playlistsLoaded && it.playlistsError == null }
             val lists = if (saved != null) saved.createdPlaylists + listOfNotNull(saved.library.liked) else playlists(session)
             val collections = if (favorites) lists.filter { it.kind == "liked" } else lists.filter { it.kind == "created" }
-            val pages = buildList {
-                if (collections.isNotEmpty()) add(searchPersonalLibrary(collections, request.query, session, favorites = favorites).last())
-                if (favorites && albums.isNotEmpty()) add(searchPersonalLibrary(albums, request.query, session, favorites = false).last())
-            }
+            val pages =
+                buildList {
+                    if (collections.isNotEmpty()) add(searchPersonalLibrary(collections, request.query, session, favorites = favorites).last())
+                    if (favorites && albums.isNotEmpty()) add(searchPersonalLibrary(albums, request.query, session, favorites = false).last())
+                }
             request.directoryTracks(pages, session)
         }
     requireAgentAccount(session)
@@ -114,14 +115,23 @@ private suspend fun CloudMusic.searchDirectory(
 }
 
 internal fun MusicSearch.directoryTracks(
-    pages: List<CloudLibrarySearchResult>, session: Long,
+    pages: List<CloudLibrarySearchResult>,
+    session: Long,
 ): HarnessResult<MusicSearchPage> {
-    val matches = pages.asSequence().flatMap { it.tracks.asSequence() }.distinctBy { it.id }.map { it.harnessCandidate(session) }
+    val matches =
+        pages
+            .asSequence()
+            .flatMap { it.tracks.asSequence() }
+            .distinctBy { it.id }
+            .map { it.harnessCandidate(session) }
     val incomplete = pages.any { it.failedOffsets.isNotEmpty() || it.tracksLimited }
     return directoryPage(matches, incomplete)
 }
 
-private fun MusicSearch.directoryPage(matches: Sequence<MusicCandidate>, incomplete: Boolean = false): HarnessResult<MusicSearchPage> {
+private fun MusicSearch.directoryPage(
+    matches: Sequence<MusicCandidate>,
+    incomplete: Boolean = false,
+): HarnessResult<MusicSearchPage> {
     val terms = MusicQuery(query)
     val ranked = terms.ranked(matches.filter { named?.matches(it.title, it.artist) != false }, limit + 1) { terms.rank(it.title, it.artist) }
     if (incomplete && ranked.isEmpty()) return HarnessResult.Failed("music_library_incomplete")

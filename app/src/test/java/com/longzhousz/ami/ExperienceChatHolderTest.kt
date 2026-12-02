@@ -189,25 +189,37 @@ class ExperienceChatHolderTest {
         }
 
     @Test
-    fun aPartialNamedLookupDisplaysTheKnownRowWithoutSubmittingPlayback() = runBlocking {
-        val row = ExperienceTrackRow("第一天", "北岸", "清晨", true)
-        val results = ExperienceTrackResults("partial", listOf(row), incomplete = true)
-        val calls = mutableListOf<String>()
-        val host = object : TestHost({ name, _, _ ->
-            calls += name
-            ExperienceChatReceipt("online_search_results", results.toToolJson(), results)
-        }) {
-            override val tools = experienceTools
+    fun aPartialNamedLookupDisplaysTheKnownRowWithoutSubmittingPlayback() =
+        runBlocking {
+            val row = ExperienceTrackRow("第一天", "北岸", "清晨", true)
+            val results = ExperienceTrackResults("partial", listOf(row), incomplete = true)
+            val calls = mutableListOf<String>()
+            val host =
+                object : TestHost({ name, _, _ ->
+                    calls += name
+                    ExperienceChatReceipt("online_search_results", results.toToolJson(), results)
+                }) {
+                    override val tools = experienceTools
+                }
+            val client = ScriptedClient()
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+            holder.send("播放第一天")
+            holder.awaitIdle()
+            assertEquals(listOf(ONLINE_SEARCH), calls)
+            assertTrue(client.requests.isEmpty())
+            assertEquals(
+                results,
+                holder.state.value.messages
+                    .single { it.searchResults != null }
+                    .searchResults,
+            )
+            assertEquals(
+                "music_named_choose",
+                holder.state.value.messages
+                    .last()
+                    .code,
+            )
         }
-        val client = ScriptedClient()
-        val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
-        holder.send("播放第一天")
-        holder.awaitIdle()
-        assertEquals(listOf(ONLINE_SEARCH), calls)
-        assertTrue(client.requests.isEmpty())
-        assertEquals(results, holder.state.value.messages.single { it.searchResults != null }.searchResults)
-        assertEquals("music_named_choose", holder.state.value.messages.last().code)
-    }
 
     @Test
     fun successfulStandaloneNativeResultsFinishWithoutAnotherModelRequest() =

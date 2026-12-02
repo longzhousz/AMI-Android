@@ -64,25 +64,26 @@ import kotlin.io.path.createTempDirectory
 
 @RunWith(AndroidJUnit4::class)
 class ExperienceOnlineMusicNativeTest {
-    @Test fun interruptedSecondDirectoryPagePreservesTheFirstPageMatchAndSuppressesPublicSearch() = runBlocking {
-        Fixture().use { fixture ->
-            fixture.discoveryData = true
-            fixture.failLastDirectoryPage = true
-            fixture.signIn(77)
-            val session = fixture.cloud.likes.value.session
-            val provider = neteaseHarnessProvider(fixture.cloud, { CloudLibraryState() }) { _, _ -> error("Read started playback") }
-            val harness = ExperienceMusicHarness(HarnessKernel(listOf(provider))) { fixture.cloud.isAgentAccountCurrent(it) }
-            val partial = requireNotNull(harness.search(args("晴夜列车"), session).searchResults)
-            assertEquals("晴夜列车", partial.tracks.single().title)
-            assertTrue(partial.incomplete)
-            assertEquals("music_library_incomplete", harness.search(args("查无此歌"), session).code)
-            fixture.failLastDirectoryPage = false
-            val complete = requireNotNull(harness.search(args("晴夜列车"), session).searchResults)
-            assertFalse(complete.incomplete)
-            assertEquals(partial.tracks, complete.tracks)
-            assertEquals(0, fixture.searchReads.get())
+    @Test fun interruptedSecondDirectoryPagePreservesTheFirstPageMatchAndSuppressesPublicSearch() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.discoveryData = true
+                fixture.failLastDirectoryPage = true
+                fixture.signIn(77)
+                val session = fixture.cloud.likes.value.session
+                val provider = neteaseHarnessProvider(fixture.cloud, { CloudLibraryState() }) { _, _ -> error("Read started playback") }
+                val harness = ExperienceMusicHarness(HarnessKernel(listOf(provider))) { fixture.cloud.isAgentAccountCurrent(it) }
+                val partial = requireNotNull(harness.search(args("晴夜列车"), session).searchResults)
+                assertEquals("晴夜列车", partial.tracks.single().title)
+                assertTrue(partial.incomplete)
+                assertEquals("music_library_incomplete", harness.search(args("查无此歌"), session).code)
+                fixture.failLastDirectoryPage = false
+                val complete = requireNotNull(harness.search(args("晴夜列车"), session).searchResults)
+                assertFalse(complete.incomplete)
+                assertEquals(partial.tracks, complete.tracks)
+                assertEquals(0, fixture.searchReads.get())
+            }
         }
-    }
 
     @Test fun personalHeartsSavedAndPublicAlbumsUseSeparateCountedDirectories() =
         runBlocking {
@@ -1042,6 +1043,7 @@ class ExperienceOnlineMusicNativeTest {
         private val repositoryHolder = lazy { LibraryRepository(context) { cloud } }
         val repository by repositoryHolder
         var discoveryData = false
+
         @Volatile var failLastDirectoryPage: Boolean? = null
         val publicKinds = CopyOnWriteArrayList<Int>()
         val directoryReads = AtomicInteger()
