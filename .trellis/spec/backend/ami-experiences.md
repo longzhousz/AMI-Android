@@ -27,8 +27,8 @@
 | `edit_layout` | `visit`、`revision`、`preview`、`operations`。一次编辑一个目标页。组类型、原生槽及可配置属性通过目录发现。普通页最多 32 个节点，根成员为第 1 层，最多 4 层。外壳最多 64 个节点，每批最多 24 个操作。 |
 | `manage_experience` | `operation`、`revision`。可用用户给出的 `name` 保存，已有名称时可省略，未命名布局需由用户命名。切换须带 `id`，`default` 表示默认。应用写入成功并发布对应状态后返回回执。 |
 | `playback_action` | `action` 仅接受登记的语义动作。即时重听捕获发送时的行首。界面按钮在点按时读取行首或本地收藏。`line_replayed` 回传 `positionMs` 和跳转时的 `playRequested`，播放或暂停状态保持。 |
-| `online_search` | `query` 为 1–100 字符，`limit` 为 1–10 的整数，缺省为 3。`source` 可选，使用 `musicSources` 中的来源 ID。非空时返回 `online_search_results` 和 `{batchId, tracks:[{number,title,artist,album,available}]}`，空时返回 `online_search_empty`。`available` 表示 AMI 内部播放可用。有官方歌曲页可打开的候选同时提供 `canOpenInProvider=true`。 |
-| `online_play` | `batchId` 必须匹配发送此轮时仍可见的候选批次，`number` 为从 1 开始的显示序号，且必须与用户明确说出的序号一致。没有候选时可省略批次以取得拒绝回执。准备阶段复查所选歌曲权限。提交阶段复查会话与批次。原生入口接收后回传 `online_play_submitted`，播放器状态负责汇报起播。 |
+| `online_search` | `query` 为 1–100 字符，`limit` 为 1–10 的整数，缺省为 3。`source` 可选，使用 `musicSources` 中的来源 ID。`kind` 可为 `track` 或 `album`，`scope` 可为默认的 `auto` 或显式的 `public`。非空时返回 `online_search_results` 和 `{batchId, tracks:[{number,type,source,title,artist,album,available}]}`，空时返回 `online_search_empty`。`available` 表示 AMI 内部播放可用。有官方歌曲页可打开的候选同时提供 `canOpenInProvider=true`。 |
+| `online_play` | `batchId` 必须匹配发送此轮时仍可见的候选批次，`number` 从 1 开始。模型按序号选曲时必须与用户明确说出的序号一致。对明确的按名点歌，原生层可以在同一轮从新的已展示批次中解析唯一吻合的曲目，再提交该曲目的序号。没有候选时可省略批次以取得拒绝回执。准备阶段复查所选歌曲权限。提交阶段复查会话与批次。原生入口接收后回传 `online_play_submitted`，播放器状态负责汇报起播。 |
 | `load_skill` | `name` 只接受 `find-and-play-music` 或 `edit-layout`。从 `assets/assistant-skills/<name>/SKILL.md` 读取工作流，返回 `skill_loaded`。 |
 
 模型可为独立的查歌、选曲或指定相对顺序的加歌调用设置 `finishAfterResult=true`。唯一实质操作发布原生结束回执后，Kotlin 运行时直接结束该轮。查歌与选曲的结束回执分别为 `online_search_results` 和 `online_play_submitted`。顺序加歌的结束回执为 `playlist_order_verified` 或 `playlist_order_unverified`，都直接展示原生的曲序核对状态。[歌单曲序契约](harness-kernel.md#自建歌单与组合整理)
@@ -74,13 +74,13 @@
 - `library_search` 管理曲库搜索，`favorites_search` 管理「我喜欢」内的搜索，`discover_search` 管理发现菜单里的网络搜索。两种自定义页面分别由 `library_content` 和 `player_content` 管理。重新启用导航或设置入口时沿用对应内容容器的显隐选择。
 - 体验文件加载完成后呈现体验中的页面内容。在隐藏来源导致详情退场时，旧详情留在自己的转场分支，避免和曲库首页共享同一个 `SaveableStateProvider` 键。移除播放队列入口会关闭队列面板，实际队列保留原索引。
 - 长按选中绑定到当前访问轮次和实例 ID。布局重排保留目标身份。页面切换、体验切换、移除目标或关闭对话时清除选择。
-- `ExperienceLayoutState.hasUnsavedChanges` 统一判断预览和草稿。无已确认的写操作、写操作失败或仍有未保存修改时，原生回执在前，模型自由文本归入可展开的 `ASSISTANT_DETAIL`。发送时已有待保存修改的对话需要本轮获得保存回执才恢复普通答复。无写操作时，会话历史包含固定 `no_operation` 状态供下一轮核对。
+- `ExperienceLayoutState.hasUnsavedChanges` 统一判断预览和草稿。无已确认的写操作、写操作失败或仍有未保存修改时，原生回执在前，模型自由文本归入 `ASSISTANT_DETAIL`。本次打开面板后新发起一轮的说明直接显示，历史说明默认折叠并可按条展开。发送时已有待保存修改的对话需要本轮获得保存回执才恢复普通答复。无写操作时，会话历史包含固定 `no_operation` 状态供下一轮核对。
 - 有名称的待保存布局可直接更新当前体验。首次保存打开命名输入，提交时沿用打开时的修订号。`manageInUi` 把预期修订交给状态持有者校验，`management` 流公开提交中状态及结果修订，重新打开面板可继续读取。布局已变化时保留名称并提示重试。显式提交预览须完成写入，已存布局与预览碰巧相同时同样适用。
-- 取消预览恢复预览前的布局，撤销恢复上一组修改前的布局。再次点选当前已保存体验会保留撤销。默认体验固定在「我的体验」的首行。
+- 取消预览恢复预览前的布局，撤销恢复上一组修改前的布局。再次点选当前已保存体验会保留撤销。默认体验固定在「我的体验」的首行。命名体验可长按并确认删除，持有者按 ID 和修订号提交。删除其他条目保留当前布局、撤销与预览基线。删除当前条目时，在同一次持久化更新中清除选中 ID 并回到默认。
 - 唱片架配置 `source=netease`，底部按钮绑定 `shuffle_local_favorites`，展示与点按时的播放来源各自独立。
 - 模型返回带旧 `visit` 的 `move` 时，整组编辑保持原状，当前界面可继续交互。
 - 当前页面数据的 `musicSearch` 保留最近一批的短编号与展示字段。原始曲目、账号与音源资料留在本机。收起助手或取消未完成的同账号重搜后，仍可引用最近展示且未过期的一批。新结果替换旧批次，空结果使旧批次失效。原序号以展示顺序为准，构建队列时再过滤不可播放项。[Harness 能力契约](harness-kernel.md)
-- 搜索所在轮以原生候选展示结果。同一轮内，模型换关键词重试并收到相同的搜索状态时，界面只展示一条提示，每次调用仍向模型返回原生回执。后续轮可以提交一次指定项，重复参数复用既有回执。出现拒绝时不替换歌曲。同一轮的已提交回执和列表直接显示，起播以播放器状态为准。
+- 查找按真实来源和类型发布原生候选。个人曲库、红心和收藏、公开目录按顺序读取。选择混合来源中的歌曲时，播放队列只使用与所选歌曲同一来源的可播曲目。同一轮内，模型换关键词重试并收到相同的搜索状态时，界面只展示一条提示，每次调用仍向模型返回原生回执。后续轮可以提交一次指定项，重复参数复用既有回执。出现拒绝时不替换歌曲。同一轮的已提交回执和列表直接显示，起播以播放器状态为准。
 - QQ 音乐 Skills 查歌当前用于 Debug 和 AssistantTest 的应用内助手。用户点按「在 QQ 音乐打开」时，原生层按当前凭据轮次、批次号和显示序号重新解析，打开对应版本的官方 HTTPS 歌曲页。歌曲页地址、`songMid` 和个人 Key 留在原生接入层。登录、播放和权益判定在 QQ 音乐侧完成。
 - `CloudMusic.verifyAgentTrack` 固定网易云访问轮次，读取所选曲目的最新权限和实际时长。明确授权后才复用同账号完整音频缓存，否则用现有原生音源解析验证完整可播。准备阶段可取消，试听、短音源和拒绝回执保持当前队列。Bridge 在准备后于同一结算边界复查权限并提交。
 

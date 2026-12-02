@@ -1,6 +1,6 @@
 # AMI 当前交接
 
-当前发布 **0.4.4 / versionCode 52**（`com.longzhousz.ami.musicpreview`，最低 Android 13）。开发分支 `codex/ai-native-library-modularity` 以 `origin/main@d421174` 为基线。助手测试版 **0.5.14-test / 72** 使用 `com.longzhousz.ami.assistanttest`，安装名 **AMI Test**，可与原版并存。
+当前发布 **0.4.4 / versionCode 52**（`com.longzhousz.ami.musicpreview`，最低 Android 13）。开发分支 `codex/ai-native-library-modularity` 以 `origin/main@d421174` 为基线。助手测试版 **0.5.15-test / 73** 使用 `com.longzhousz.ami.assistanttest`，安装名 **AMI Test**，可与原版并存。
 
 ## 当前方向
 
@@ -9,6 +9,8 @@ AMI 的应用内助手支持查歌与选曲、播放与队列控制、按来源�
 「设置 → 账号」集中管理网易云登录，以及 AMI Test 的 QQ 音乐个人 Skills Key。「设置 → AMI 助手」集中管理助手按钮、DeepSeek API Key、AI 翻译及外部自动化。助手按钮默认关闭。QQ 音乐搜索结果可打开对应的官方歌曲页，歌曲的登录、权益和播放由 QQ 音乐页面处理。[接入核对](../.trellis/tasks/archive/2026-12/11-30-ami-qq-music-provider/verification.md)
 
 ## 验证范围
+
+`0.5.15-test / 73` 修复了展开个人搜索时指南针和取消键移位的问题。助手能按曲目或专辑先查个人曲库、红心与收藏，再查网络目录，也能按歌名同轮播放唯一匹配的曲目。面板从顶部中央把手收起，向下阅读时会收标题，本轮新说明直接显示。命名体验支持长按删除，深色管理页从设置和播放器两个入口均已按实际像素核对。300 项 JVM 测试及 API 36 专用模拟器的 352 项完整仪器测试通过。交付的优化包从助手输入框点播合成曲目后，系统媒体会话显示播放中，全屏播放器进度从 0:17 前进到 0:21。测试安装已从 72 同签覆盖到 73，设备读回的 APK 与交付文件一致。[八项验收与测试范围](../.trellis/tasks/12-02-ami-search-playback-panel/verification.md)
 
 `0.5.14-test` 在原生本地曲库支持将「本地／网易云」与「专辑／歌曲」两行换位。助手和「我的体验 → 编辑布局 → 曲库」共用同一项编辑，支持预览、取消、保存及撤销。71 → 72 同签覆盖后已在优化包验证实际换位、搜索聚焦与过滤、未保存预览冷启丢弃、命名布局冷启保留，以及在同一编辑器内连续关闭并恢复两个来源。JVM 292/292、API 36 专用模拟器完整仪器 343/343 通过。此版同时修复从账号页返回原页面的导航。Debug 在专辑和播放器两条入口均验证了进程重建后一次返回，最终优化包另从曲库登录入口完成相同的进程恢复与返回。[曲库顶部与账号返回验收](../.trellis/tasks/archive/2026-12/12-02-ami-library-header-layout/verification.md)
 
