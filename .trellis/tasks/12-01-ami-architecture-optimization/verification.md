@@ -8,7 +8,7 @@
 | B 路由 | `dfe4047` | `d703d3a` | [能力和写入回执](../archive/2026-12/12-01-ami-operation-routing/verification.md) |
 | C 曲库 | `ebda4c0` | `58d098d` | [收藏和授权](../archive/2026-12/12-01-ami-library-consistency/verification.md) |
 | D 队列 | `f80ed80` | `8efca07` | [检查点和恢复](../archive/2026-12/12-01-ami-queue-recovery/verification.md) |
-| E 界面 | `07a5803` | `da1faed` | [阅读和返回](../12-01-ami-ui-continuity/verification.md) |
+| E 界面 | `07a5803` | `da1faed` | [阅读和返回](../archive/2026-12/12-01-ami-ui-continuity/verification.md) |
 
 ## 集成验收
 
@@ -87,6 +87,6 @@
 
 Debug 的 Agent 设置对话框在默认关闭外部调用时前台空闲 61.04 秒。设备时钟和同一 PID 确定采集区间。完整 ART 方法跟踪记录中的 `AgentBridge.requestInfo` 为零次。启用外部调用后的新请求、领取、取消及返回前台另由仪器测试核对。
 
-总任务保留在执行中。A–D 本地验收归档。E 在播放器编辑候选上完成 2/2 条账号设置真实进程重建路径。旧进程退出后，专辑详情和全屏播放器均在同一任务恢复，再开助手没有重放快捷操作。完整读屏和真机验收继续跟踪。[账号快捷设置的进程重建](../12-01-ami-ui-continuity/verification.md#2026-12-02-账号快捷设置的进程重建)
+E 在播放器编辑候选上完成 2/2 条账号设置真实进程重建路径。旧进程退出后，专辑详情和全屏播放器均在同一任务恢复，再开助手没有重放快捷操作。2026-12-02 用户接受已有证据，界面验收结项，完整 TalkBack 播报与真机帧时序未实测。A–E 均已归档，总任务在 `main` 继续跟踪真机耗电、听感和原子岛等未覆盖项。[账号快捷设置的进程重建](../archive/2026-12/12-01-ami-ui-continuity/verification.md#2026-12-02-账号快捷设置的进程重建)
 
 复跑用仓库 Wrapper 构建 `assembleDebug assembleDebugAndroidTest`。在专用测试安装通过 `RecoverySeedInstrumentation` 运行 `-e phase online-seed`，从宿主显式 force-stop 后运行 `-e phase online-verify`，核对两次 PID 不同。A/B 回放见 [架构夹具说明](../../../qa/assistant-harness/README.md)。本机原始记录位于忽略目录 `artifacts/architecture-integration/`。

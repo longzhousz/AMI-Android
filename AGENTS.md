@@ -17,7 +17,7 @@
 
 ## 检查与交付
 
-- `codex/ai-native-library-modularity` 分支用独立的 AssistantTest 包验收。验证后默认本地提交，推送与发布由用户另行授权。
+- 在本地 `main` 开发助手功能，用独立的 AssistantTest 包验收。验证后默认本地提交，推送与发布由用户另行授权。
 - 每次交付更新的 AssistantTest APK 时，递增测试版的 `versionName` 补丁号和 `versionCode`，保留 `-test` 后缀。正式版版本独立管理。
 - 使用仓库 Wrapper；工具链版本以 Gradle 文件和本地开发说明为准。提交前运行与改动相关的 `spotlessCheck`、`detekt`、`testDebugUnitTest`、`lintDebug`、`assembleDebug`；优化包验证按本地开发说明执行。
 - 格式化与行为修改分开提交。保留格式规则；detekt 只对明确理由做局部抑制，不用刷新整个基线来隐藏新增问题。

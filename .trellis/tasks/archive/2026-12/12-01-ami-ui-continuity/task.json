@@ -3,7 +3,7 @@
   "name": "ami-ui-continuity",
   "title": "界面状态、返回路径与助手阅读体验",
   "description": "收敛返回状态、保留阅读位置，将待确认操作改为事件驱动。",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -11,7 +11,7 @@
   "creator": "loong",
   "assignee": "loong",
   "createdAt": "2026-12-01",
-  "completedAt": null,
+  "completedAt": "2026-12-02",
   "branch": "codex/ami-ui-continuity",
   "base_branch": "codex/ai-native-library-modularity",
   "worktree_path": null,
@@ -21,7 +21,7 @@
   "children": [],
   "parent": "12-01-ami-architecture-optimization",
   "relatedFiles": [],
-  "notes": "已完成集成版模拟器回归、横屏 200% 字号、TalkBack 设置入口焦点以及默认状态下 61 秒待确认列表查询零次的跟踪。专辑和播放器两条账号快捷设置路径均已通过真实进程重建与原任务恢复。保留完整播报及真机帧时序验收。",
+  "notes": "已完成集成版模拟器回归、横屏 200% 字号、TalkBack 设置入口焦点以及默认状态下 61 秒待确认列表查询零次的跟踪。专辑和播放器两条账号快捷设置路径均已通过真实进程重建与原任务恢复。2026-12-02 用户接受现有验证范围并确认结项。完整 TalkBack 播报与真机帧时序未实测。",
   "meta": {
     "integration_commit": "67e6bab0eebbbd8808547e3e4c141ce5942634d4"
   }

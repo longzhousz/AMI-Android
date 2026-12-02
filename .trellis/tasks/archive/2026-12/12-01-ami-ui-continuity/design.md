@@ -9,7 +9,7 @@
 | 消息列表 | `AssistantHistory` 观察末条消息，每次直接请求显示最后一项。`itemsIndexed` 没有显式稳定键，展开详情按当时下标定位。`ExperienceChatHolder` 按会话轮次裁剪并按账号过滤。 | 让持有者为展示消息分配稳定身份，由 Compose 管理视窗。 |
 | 外部请求 | `SettingsScreen` 在 RESUMED 时每秒读取 `bridgePending`，按钮执行后也手动再读。`AgentBridge` 已独占待确认与领取集合。 | 从 Bridge 的原有状态变化发布最小只读快照。 |
 
-[页面投影](../../../app/src/main/java/com/longzhousz/ami/core/experience/ExperiencePageProjection.kt#L55) · [自定义播放器](../../../app/src/main/java/com/longzhousz/ami/ui/ExperiencePlayerLayout.kt#L60) · [播放器渲染分支](../../../app/src/main/java/com/longzhousz/ami/ui/PlayerScreen.kt#L243) · [设置往返](../../../app/src/main/java/com/longzhousz/ami/ui/AmiApp.kt#L365) · [消息列表](../../../app/src/main/java/com/longzhousz/ami/ui/ExperienceAssistant.kt#L359) · [消息持有者](../../../app/src/main/java/com/longzhousz/ami/ExperienceChatHolder.kt#L536) · [Bridge 对话框](../../../app/src/main/java/com/longzhousz/ami/ui/SettingsScreen.kt#L589)。
+[页面投影](../../../../../app/src/main/java/com/longzhousz/ami/core/experience/ExperiencePageProjection.kt#L55) · [自定义播放器](../../../../../app/src/main/java/com/longzhousz/ami/ui/ExperiencePlayerLayout.kt#L60) · [播放器渲染分支](../../../../../app/src/main/java/com/longzhousz/ami/ui/PlayerScreen.kt#L243) · [设置往返](../../../../../app/src/main/java/com/longzhousz/ami/ui/AmiApp.kt#L365) · [消息列表](../../../../../app/src/main/java/com/longzhousz/ami/ui/ExperienceAssistant.kt#L359) · [消息持有者](../../../../../app/src/main/java/com/longzhousz/ami/ExperienceChatHolder.kt#L536) · [Bridge 对话框](../../../../../app/src/main/java/com/longzhousz/ami/ui/SettingsScreen.kt#L589)。
 
 ## 1. 让助手看到用户看到的组件
 
@@ -29,7 +29,7 @@
 | 助手请求发出后快速关闭面板、旋转或重复点击 | 维持消费一次与面板开启检查，不从后台弹起界面。 |
 | 全部导航隐藏且助手关闭 | 用户仍可通过原生设置恢复助手。 |
 
-将安全的页面 ID、分区、返回意图留在 `rememberSaveable` 级别。IME、焦点、动画和手势归 Compose。曲目归播放器，账号归现有账号持有者，布局修订归 Runtime。配置重建可从原状态恢复。进程重建只恢复仍有意义的界面位置。会话正文、候选、账号和一次性操作不进入 Bundle。[系统返回](../../../app/src/main/java/com/longzhousz/ami/ui/AmiApp.kt#L395) · [系统动作消费](../../../app/src/main/java/com/longzhousz/ami/ui/AmiApp.kt#L842)。
+将安全的页面 ID、分区、返回意图留在 `rememberSaveable` 级别。IME、焦点、动画和手势归 Compose。曲目归播放器，账号归现有账号持有者，布局修订归 Runtime。配置重建可从原状态恢复。进程重建只恢复仍有意义的界面位置。会话正文、候选、账号和一次性操作不进入 Bundle。[系统返回](../../../../../app/src/main/java/com/longzhousz/ami/ui/AmiApp.kt#L395) · [系统动作消费](../../../../../app/src/main/java/com/longzhousz/ami/ui/AmiApp.kt#L842)。
 
 ## 3. 用户决定什么时候继续往下读
 
@@ -37,10 +37,10 @@
 - 列表记录发生追加前是否贴底、第一条可见消息标识和像素偏移。贴底时跟随。手动上滑、读屏浏览、展开旧详情期间保持位置。视口之外收到消息时提供一个“查看新消息”按钮，点后滚到底并清除提示。使用者主动发送可恢复跟随。展开详情按当前消息标识定位，用户滑动优先于自动定位。
 - 裁剪或账号过滤后，锚点仍在就保留。锚点消失则落到同会话最近的保留消息，新会话从当前有效内容开始。会话存活期间可按不含正文的会话标识、消息标识和偏移恢复，消息本身不写磁盘。搜索结果继续绑定原结果批次和候选身份，由执行端再次校验。
 - 保留简洁文本对话和已有原生结果行。只在需要行动时显示源、操作结果与可用下一步。确认显示动作及对象。部分成功显示已完成与待处理数量，复用已有可重试动作。外部音乐跳转显示“已打开官方页面”等已知事实。操作中同一入口不可重复提交。状态文本由已有结果码生成，缺少可靠数据时保留原有反馈。
-- 遵循现有语义色、48 dp 触区、24 dp 图标、正文最低 4.5∶1 和关键图标 3∶1。每个结果行与操作提供可读名称和状态。同一批到达的状态只礼貌播报一次，不自动转移无障碍焦点。横屏与大字体允许按钮换行。软键盘展开时输入和发送仍可达。沿用一层面板材质与主题文字规格。[界面设计规范](../../../docs/UI_DESIGN.md) · [会话状态](../../../app/src/main/java/com/longzhousz/ami/ExperienceChatHolder.kt#L38)
+- 遵循现有语义色、48 dp 触区、24 dp 图标、正文最低 4.5∶1 和关键图标 3∶1。每个结果行与操作提供可读名称和状态。同一批到达的状态只礼貌播报一次，不自动转移无障碍焦点。横屏与大字体允许按钮换行。软键盘展开时输入和发送仍可达。沿用一层面板材质与主题文字规格。[界面设计规范](../../../../../docs/UI_DESIGN.md) · [会话状态](../../../../../app/src/main/java/com/longzhousz/ami/ExperienceChatHolder.kt#L38)
 
 ## 4. Bridge 主动通知设置界面
 
 沿用 `pending` 与 `resolvingPending` 作为事实来源。在添加、成功领取、完成、超时清理等改变待确认可见集合的同步边界，根据当前集合发布不可变 `StateFlow`。保持快照与修改同序，避免并发发布旧列表覆盖新列表。仅含页面所需的请求引用、动作和现有安全展示字段，不加入 payload、令牌、文件 URI 或原始错误。原有 `requestInfo()` 的诊断和运行中语义独立保留。UI 通过 Holder 暴露的只读流按生命周期收集，按钮只提交已有确认或拒绝意图。
 
-恢复前台直接读当前值。对过期、授权失效或已被另一入口领取的项仍在真正执行前复核，UI 更新不能赋予操作权限。跨进程后按现有 Bridge 文件扫尾与终态规则处理。前台 SAF 交换目录的三秒扫描属于**请求发现**，本次收敛的是**设置对话框的一秒刷新**。使用相同交换目录夹具验证连续两次请求可被发现，确认不会重复执行。[待确认快照](../../../app/src/main/java/com/longzhousz/ami/LibraryStateHolder.kt#L203) · [领取与完成](../../../app/src/main/java/com/longzhousz/ami/data/AgentBridge.kt#L480) · [新增与清理](../../../app/src/main/java/com/longzhousz/ami/data/AgentBridge.kt#L541) · [前台扫描循环](../../../app/src/main/java/com/longzhousz/ami/ui/AmiApp.kt#L260)
+恢复前台直接读当前值。对过期、授权失效或已被另一入口领取的项仍在真正执行前复核，UI 更新不能赋予操作权限。跨进程后按现有 Bridge 文件扫尾与终态规则处理。前台 SAF 交换目录的三秒扫描属于**请求发现**，本次收敛的是**设置对话框的一秒刷新**。使用相同交换目录夹具验证连续两次请求可被发现，确认不会重复执行。[待确认快照](../../../../../app/src/main/java/com/longzhousz/ami/LibraryStateHolder.kt#L203) · [领取与完成](../../../../../app/src/main/java/com/longzhousz/ami/data/AgentBridge.kt#L480) · [新增与清理](../../../../../app/src/main/java/com/longzhousz/ami/data/AgentBridge.kt#L541) · [前台扫描循环](../../../../../app/src/main/java/com/longzhousz/ami/ui/AmiApp.kt#L260)

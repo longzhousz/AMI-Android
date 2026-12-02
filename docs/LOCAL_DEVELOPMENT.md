@@ -88,7 +88,7 @@ Windows PowerShell：
 
 当前云端交付使用 MusicPreview 包，输出为 `app/build/outputs/apk/musicPreview/app-musicPreview.apk`。0.3 起发布文件名为 `AMI-Android-<version>.apk`，标签为 `android-v<version>`，版本名不再附加 preview；0.2.14 及更早版本需手动覆盖安装一次。无需电脑服务、局域网权限或通知使用权；官方登录操作由用户在手机上完成，不通过 ADB 输入或导出登录凭据。详细流程与边界见 [使用说明](USER_GUIDE.md)。其余试验构建类型仍保留源码，历史使用和验证记录统一位于 [archive/](archive/README.md)。
 
-在助手功能分支运行 `./gradlew assembleAssistantTest`，产物在 `app/build/outputs/apk/assistantTest/`。安装名为 **AMI Test**，使用本机开发签名，拥有独立的曲库、文件夹授权和密钥设置，可与原版并存。正式更新入口由 MusicPreview 提供。该分支验证后默认本地提交，推送和发布等用户另行授权。
+在本地 `main` 运行 `./gradlew assembleAssistantTest`，产物在 `app/build/outputs/apk/assistantTest/`。安装名为 **AMI Test**，使用本机开发签名，拥有独立的曲库、文件夹授权和密钥设置，可与原版并存。正式更新入口由 MusicPreview 提供。验证后默认本地提交，推送与发布由用户另行授权。
 
 Preview 使用本机开发签名。不同电脑或云端的开发签名通常不同，`adb install -r` 也不能绕过签名检查。Debug 与现有 Preview 包名不同，通常可以并存；如果手机已经有同包名的正式版，也要先核对签名。
 
