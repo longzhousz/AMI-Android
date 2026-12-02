@@ -59,10 +59,13 @@ internal fun LibrarySearchField(
                 .fillMaxWidth()
                 .liquidGlass(shape, ExperienceSurfaceRole.Panel)
                 .focusRequester(focus)
-                .semantics { if (query.isNotEmpty()) contentDescription = placeholder }
                 .testTag(tag),
             placeholder = { Text(placeholder) },
-            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+            leadingIcon = {
+                // The editor must expose the query itself for Android cursor movement and selection.
+                val scope = if (query.isEmpty()) Modifier else Modifier.semantics { contentDescription = placeholder }
+                Icon(Icons.Rounded.Search, null, scope)
+            },
             trailingIcon = {
                 if (query.isNotEmpty()) ActionIcon(Icons.Rounded.Close, stringResource(R.string.library_search_clear), { onQuery("") }, glass = false)
             },

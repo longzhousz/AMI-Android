@@ -1,5 +1,8 @@
 package com.longzhousz.ami
 
+import android.app.UiAutomation
+import android.os.Bundle
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Spacer
@@ -14,14 +17,20 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.GlassBackdropHost
 import com.longzhousz.ami.ui.LibrarySearchField
 import com.longzhousz.ami.ui.PersonalLibrarySearchLayout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -41,10 +50,46 @@ class LibrarySearchFieldTest {
         }
         val field = compose.onNodeWithTag("search")
         field.assertContentDescriptionEquals(scope).assertTextEquals("Maple")
-        compose.onNodeWithContentDescription("清空搜索").assertHasClickAction().performClick()
+        field.performClick().assertIsFocused()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        val appPackage = instrumentation.targetContext.packageName
+
+        fun focusedEditor() =
+            automation.rootInActiveWindow?.takeIf { it.packageName == appPackage }?.findNode {
+                it.packageName == appPackage && it.className == "android.widget.EditText" && it.isEditable && it.isFocused && it.text.toString() == "Maple"
+            }
+        compose.waitUntil(5_000) { focusedEditor() != null }
+        val editor = requireNotNull(focusedEditor())
+        val selection =
+            Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 1)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, 4)
+            }
+        assertTrue(editor.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection))
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(1, 4)))
+        assertTrue(editor.refresh())
+        assertEquals(1, editor.textSelectionStart)
+        assertEquals(4, editor.textSelectionEnd)
+        val scopeNode = requireNotNull(editor.findNode { it.contentDescription?.toString() == scope })
+        assertTrue(scopeNode.isVisibleToUser)
+        assertFalse(scopeNode.isScreenReaderFocusable || scopeNode.isFocusable || scopeNode.isClickable)
+        compose.onNodeWithContentDescription("清空搜索").assertHasClickAction()
+        val clear = requireNotNull(editor.findNode { it.contentDescription?.toString() == "清空搜索" })
+        val clearButton = generateSequence(clear) { it.parent }.first { it.isClickable }
+        assertNotEquals(editor, clearButton)
+        assertTrue(clearButton.performAction(AccessibilityNodeInfo.ACTION_CLICK))
         field.assert(hasSetTextAction())
         compose.onNodeWithText(scope).assertIsDisplayed()
         compose.onNodeWithContentDescription("清空搜索").assertDoesNotExist()
+    }
+
+    private fun AccessibilityNodeInfo.findNode(matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        if (matches(this)) return this
+        for (index in 0 until childCount) {
+            getChild(index)?.findNode(matches)?.let { return it }
+        }
+        return null
     }
 
     @Test fun searchGlassSoftensMarksDrawnOnATransparentShelf() {

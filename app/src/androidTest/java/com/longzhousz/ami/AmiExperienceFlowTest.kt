@@ -326,28 +326,31 @@ class AmiExperienceFlowTest {
 
     @Test
     fun assistantButtonDefaultsOffAndCanBeToggledFromSettings() =
-        withModel(ExperienceChatClient { _, _, _ -> error("Settings called the model") }, keyAvailable = false, assistantPreference = null) { model, _ ->
-            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
-            compose.onNodeWithTag("experience-open").assertDoesNotExist()
-            compose.onNodeWithContentDescription("设置").performClick()
-            compose.onNodeWithText("AMI 助手").performScrollTo().performClick()
-            val toggle = compose.onNodeWithTag("settings-assistant-toggle")
-            toggle.assertIsOff().performClick()
-            compose.onNodeWithTag("experience-open").assertIsDisplayed().performClick()
-            compose.onNodeWithText("设置模型密钥").performClick()
-            compose.onNodeWithTag("experience-panel").assertDoesNotExist()
-            compose.onNodeWithTag("settings-assistant").assertIsDisplayed()
-            compose.onNodeWithTag("experience-open").assertIsNotFocused()
-            compose.onNodeWithContentDescription("返回设置").performClick()
-            compose.onNodeWithText("存储与数据").performScrollTo().performClick()
-            compose.onNodeWithTag("experience-open").performClick()
-            compose.onNodeWithText("设置模型密钥").performClick()
-            compose.onNodeWithTag("settings-assistant").assertIsDisplayed()
-            assertTrue(model.repository.prefs.getBoolean("assistantButtonEnabled", false))
-            toggle.assertIsOn().performClick()
-            compose.onNodeWithTag("experience-open").assertDoesNotExist()
-            compose.onNodeWithText("DeepSeek API Key").assertIsDisplayed()
-            assertFalse(model.repository.prefs.getBoolean("assistantButtonEnabled", true))
+        LocalLibraryFixture(InstrumentationRegistry.getInstrumentation().targetContext).use { fixture ->
+            assertFalse(fixture.repository.secrets.configured())
+            withModel(ExperienceChatClient { _, _, _ -> error("Settings called the model") }, keyAvailable = false, assistantPreference = null, fixtureRepository = fixture.repository) { model, _ ->
+                compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+                compose.onNodeWithTag("experience-open").assertDoesNotExist()
+                compose.onNodeWithContentDescription("设置").performClick()
+                compose.onNodeWithText("AMI 助手").performScrollTo().performClick()
+                val toggle = compose.onNodeWithTag("settings-assistant-toggle")
+                toggle.assertIsOff().performClick()
+                compose.onNodeWithTag("experience-open").assertIsDisplayed().performClick()
+                compose.onNodeWithText("设置模型密钥").assertIsDisplayed().performClick()
+                compose.onNodeWithTag("experience-panel").assertDoesNotExist()
+                compose.onNodeWithTag("settings-assistant").assertIsDisplayed()
+                compose.onNodeWithTag("experience-open").assertIsNotFocused()
+                compose.onNodeWithContentDescription("返回设置").performClick()
+                compose.onNodeWithText("存储与数据").performScrollTo().performClick()
+                compose.onNodeWithTag("experience-open").performClick()
+                compose.onNodeWithText("设置模型密钥").assertIsDisplayed().performClick()
+                compose.onNodeWithTag("settings-assistant").assertIsDisplayed()
+                assertTrue(model.repository.prefs.getBoolean("assistantButtonEnabled", false))
+                toggle.assertIsOn().performClick()
+                compose.onNodeWithTag("experience-open").assertDoesNotExist()
+                compose.onNodeWithText("DeepSeek API Key").assertIsDisplayed()
+                assertFalse(model.repository.prefs.getBoolean("assistantButtonEnabled", true))
+            }
         }
 
     @Test
