@@ -138,27 +138,31 @@ class TranslationClient internal constructor(
         return key?.takeUnless(String::isBlank) ?: error("请先在设置中保存 ${origin.provider.displayName} API Key")
     }
 
-    private suspend fun ensureCurrent(origin: TranslationModelState) {
+    private suspend fun ensureCurrent(
+        origin: TranslationModelState,
+        checkTranslationSelection: Boolean = false,
+    ) {
         currentCoroutineContext().ensureActive()
         val active = models.state.value
-        if (active.generation != origin.generation || origin.updatingKey) throw CancellationException("Model configuration changed")
+        val matches = if (checkTranslationSelection) origin.sameTranslationConfiguration(active) else active.generation == origin.generation
+        if (origin.updatingKey || !matches) throw CancellationException("Model configuration changed")
     }
 
-    suspend fun testConnection() {
-        val origin = models.state.value
+    suspend fun testConnection(origin: TranslationModelState = models.state.value) {
         withContext(Dispatchers.IO) {
+            require(origin.selection.isNotBlank()) { "请先填写翻译模型或推理接入点 ID" }
+            val model = TranslationModels.resolve(origin.selection, models.refresh(false, origin).models).id
             val apiKey = keyFor(origin)
-            require(origin.provider.acceptsModel(origin.chatModel)) { "请先填写助手模型或推理接入点 ID" }
-            ensureCurrent(origin)
+            ensureCurrent(origin, checkTranslationSelection = true)
             (api ?: DeepSeekHttpApi(origin.provider)).complete(
                 apiKey,
                 JSONObject()
-                    .put("model", origin.chatModel)
+                    .put("model", model)
                     .put("thinking", JSONObject().put("type", "disabled"))
                     .put("max_tokens", 16)
                     .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Reply OK"))),
             )
-            ensureCurrent(origin)
+            ensureCurrent(origin, checkTranslationSelection = true)
         }
     }
 }

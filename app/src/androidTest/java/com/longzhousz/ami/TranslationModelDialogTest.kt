@@ -6,10 +6,12 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.longzhousz.ami.core.ModelProvider
 import com.longzhousz.ami.core.TranslationModel
 import com.longzhousz.ami.core.TranslationModels
 import com.longzhousz.ami.data.TranslationModelState
 import com.longzhousz.ami.ui.AmiTheme
+import com.longzhousz.ami.ui.ProviderChoiceDialog
 import com.longzhousz.ami.ui.TranslationModelDialog
 import org.junit.Assert.*
 import org.junit.Rule
@@ -20,6 +22,17 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class TranslationModelDialogTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun reopeningProviderListStartsWithTheCurrentChoiceInView() {
+        val current = ModelProvider.entries.last()
+        val first = ModelProvider.entries.first()
+        var selected: ModelProvider? = null
+        compose.setContent { AmiTheme("light") { ProviderChoiceDialog(current, { selected = it }, {}) } }
+        compose.onNodeWithText(current.displayName).assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithTag("model-providers").performScrollToKey(first.id)
+        compose.onNodeWithText(first.displayName).performClick()
+        assertEquals(first, selected)
+    }
 
     @Test fun failedKeySaveKeepsTheDraftForRetry() {
         val provider = com.longzhousz.ami.core.ModelProvider.ALIBABA

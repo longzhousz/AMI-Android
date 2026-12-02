@@ -86,11 +86,15 @@ class AmiViewModel internal constructor(
                 val config = playback.translationModels.state.value
                 ChatModelConnection(
                     experienceChatClient ?: DeepSeekExperienceChatClient(DeepSeekHttpApi(config.provider), config.chatModel),
-                    readExperienceKey ?: { if (config.updatingKey) null else repository.modelSecret(config.provider).read() },
+                    readExperienceKey ?: { playback.readChatKey(config) },
                     config.provider.supportsTools,
                 )
             },
-            modelGeneration = { playback.translationModels.state.value.generation },
+            modelGeneration = { playback.translationModels.state.value.chatGeneration },
+            requestGeneration = {
+                playback.translationModels.state.value
+                    .run { generation.takeUnless { updatingKey } }
+            },
         )
     val player get() = playback.player
     val playerSelection get() = playback.playerSelection

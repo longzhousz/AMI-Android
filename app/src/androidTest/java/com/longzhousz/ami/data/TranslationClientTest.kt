@@ -7,6 +7,7 @@ import com.longzhousz.ami.core.ModelProvider
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.TranslationModels
 import com.longzhousz.ami.core.digest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -49,6 +50,32 @@ class TranslationClientTest {
                     }.toString()
             }
             runBlocking { test(repository, client, catalog, api, song) }
+        }
+
+    @Test fun probeResolvesAutomaticSelectionAndUsesTheSeparateTranslationEndpoint() =
+        scenario { _, client, catalog, api, _ ->
+            api.completion = { "OK" }
+            catalog.select(TranslationModels.AUTO_PRO)
+            client.testConnection()
+            catalog.selectProvider(ModelProvider.KUAISHOU)
+            catalog.selectChatModel("ep-chat")
+            assertTrue(runCatching { client.testConnection() }.exceptionOrNull() is IllegalArgumentException)
+            catalog.select("ep-translation")
+            client.testConnection()
+            assertEquals(listOf("deepseek-v4-pro", "ep-translation"), api.completions.map { it.getString("model") })
+        }
+
+    @Test fun returningToTheSameTranslationSelectionDiscardsTheFirstProbesReply() =
+        scenario { _, client, catalog, api, _ ->
+            catalog.selectProvider(ModelProvider.KUAISHOU)
+            catalog.select("ep-first")
+            api.completion = {
+                catalog.select("ep-second")
+                catalog.select("ep-first")
+                "OK"
+            }
+            assertTrue(runCatching { client.testConnection() }.exceptionOrNull() is CancellationException)
+            assertEquals("ep-first", api.completions.single().getString("model"))
         }
 
     @Test fun explicitRetranslationBypassesTheOldCacheAndUsesTheOfficialAlias() =

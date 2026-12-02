@@ -10,6 +10,7 @@ import com.longzhousz.ami.AmiApplication
 import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.SYSTEM_TOOL
 import com.longzhousz.ami.core.LocalLyrics
+import com.longzhousz.ami.core.ModelProvider
 import com.longzhousz.ami.core.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -82,6 +83,37 @@ class PlaybackContinuityTest {
             activity.close()
         }
     }
+
+    @Test fun repeatedTranslationConnectionChecksShareOneRequestAndFailureCanBeRetried() =
+        scenario { model, _, api ->
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            api.completion = {
+                entered.countDown()
+                check(release.await(15, TimeUnit.SECONDS))
+                throw java.io.IOException()
+            }
+            try {
+                instrumentation.runOnMainSync {
+                    model.selectModelProvider(ModelProvider.KUAISHOU)
+                    model.testConnection()
+                    assertEquals("请先在翻译模型中填写推理接入点 ID", model.message.value)
+                    model.selectTranslationModel("ep-translation")
+                    model.testConnection()
+                    model.testConnection()
+                }
+                assertTrue(entered.await(15, TimeUnit.SECONDS))
+                instrumentation.runOnMainSync { model.testConnection() }
+            } finally {
+                release.countDown()
+            }
+            await("Failure should allow retry") { model.playback.connectionTest.value == null && model.message.value?.startsWith("翻译连接未完成") == true }
+            assertEquals(1, api.completions.size)
+            api.completion = { "OK" }
+            instrumentation.runOnMainSync { model.testConnection() }
+            await("Retry should succeed") { model.playback.connectionTest.value == null && model.message.value == "快手万擎 翻译连接正常" }
+            assertEquals(listOf("ep-translation", "ep-translation"), api.completions.map { it.getString("model") })
+        }
 
     @Test fun assistantTranslationUsesTheCapturedTrackAndPublishesOnlyItsTranslation() =
         scenario { model, songs, api ->

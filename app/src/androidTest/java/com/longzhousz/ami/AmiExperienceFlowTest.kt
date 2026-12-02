@@ -26,6 +26,8 @@ import androidx.lifecycle.ViewModelStore
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.harness.HarnessEffect
@@ -76,6 +78,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -453,7 +456,7 @@ class AmiExperienceFlowTest {
     @Test
     fun visibleAccountsShortcutUsesLatestCallbackForSystemAndToolbarBack() =
         withModel(SystemNavigationModel("login"), keyAvailable = false) { model, _ ->
-            val calls = mutableListOf<String>()
+            val calls = CopyOnWriteArrayList<String>()
             val exit = mutableStateOf<() -> Unit>({ calls += "initial" })
             compose.setContent {
                 AmiTheme("light") {
@@ -463,8 +466,9 @@ class AmiExperienceFlowTest {
             val accounts = compose.onNodeWithTag("settings-accounts")
             accounts.assertIsDisplayed()
             compose.runOnIdle { exit.value = { calls += "system" } }
-            compose.waitForIdle()
+            compose.waitUntil(5_000) { backWindowReady(dialog = false) }
             pressSystemBack()
+            compose.waitUntil(5_000) { calls.isNotEmpty() }
             compose.runOnIdle { assertEquals(listOf("system"), calls) }
 
             accounts.assertIsDisplayed()
@@ -850,7 +854,9 @@ class AmiExperienceFlowTest {
             openAssistant(model, ExperiencePage.LIBRARY)
             input.assertTextContains(draft).assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(2)))
             evidence?.screen("reopened-with-selection")
+            compose.waitUntil(5_000) { backWindowReady(dialog = true) }
             pressSystemBack()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("experience-panel").fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithTag("experience-panel").assertDoesNotExist()
         }
 
@@ -868,6 +874,14 @@ class AmiExperienceFlowTest {
         assertTrue("Send hitbox ${hit.top}..${hit.bottom} must stay above IME at $keyboardTop", hit.height > 0 && hit.bottom <= keyboardTop + 1)
         send.performTouchInput { click() }
     }
+
+    private fun backWindowReady(dialog: Boolean): Boolean =
+        compose.runOnIdle {
+            val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).singleOrNull() ?: return@runOnIdle false
+            WindowInspector.getGlobalWindowViews().any { view ->
+                (view !== activity.window.decorView) == dialog && view.hasWindowFocus() && view.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == false
+            }
+        }
 
     private fun imeVisible(): Boolean =
         compose.runOnIdle {

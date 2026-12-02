@@ -139,6 +139,7 @@ internal class ExperienceChatHolder(
     private val modelConnection: () -> ChatModelConnection,
     private val modelGeneration: () -> Long,
     private val runtime: ExperienceTurnRuntime = KotlinExperienceTurnRuntime,
+    private val requestGeneration: () -> Long? = modelGeneration,
 ) {
     constructor(
         scope: CoroutineScope,
@@ -155,13 +156,19 @@ internal class ExperienceChatHolder(
     val sessionId: String = UUID.randomUUID().toString()
 
     private var activeGeneration = modelGeneration()
+    private var activeRequest = requestGeneration()
     private var confirmationGeneration = activeGeneration
 
     @MainThread
     fun modelChanged() {
-        if (activeGeneration == modelGeneration()) return
-        activeGeneration = modelGeneration()
-        job?.cancel()
+        val request = requestGeneration()
+        if (activeRequest != request) {
+            activeRequest = request
+            job?.cancel()
+        }
+        val generation = modelGeneration()
+        if (activeGeneration == generation) return
+        activeGeneration = generation
         finishConfirmation(false)
         history.clear()
         _state.update { it.copy(messages = emptyList(), confirmationLabel = null) }
@@ -235,6 +242,7 @@ internal class ExperienceChatHolder(
     @MainThread
     fun send(text: String) {
         modelChanged()
+        val generation = requestGeneration() ?: return
         if (_state.value.running || confirmation != null || !scope.isActive) return
         val input = text.trim()
         if (input.isEmpty()) return
@@ -243,7 +251,7 @@ internal class ExperienceChatHolder(
             status(ExperienceChatCode.INPUT_TOO_LONG)
             return
         }
-        val turn = captureTurn(input) ?: return
+        val turn = captureTurn(input, generation) ?: return
         _draft.update { it?.takeUnless { draft -> draft.accountSession == turn.origin.accountSession && draft.text == text } }
         if (historyAccount != turn.origin.accountSession) {
             history.clear()
@@ -268,12 +276,14 @@ internal class ExperienceChatHolder(
 
     @MainThread
     fun finishConfirmation(accept: Boolean) {
+        if (accept) modelChanged()
         val (account, approval) = confirmation ?: return
         val generation = confirmationGeneration
-        if (accept && _state.value.running) return
-        confirmation = null
-        _state.update { it.copy(confirmationLabel = null) }
+        val request = requestGeneration()
+        if (accept && (_state.value.running || request == null)) return
         if (!accept || !host.isAccountCurrent(account) || generation != modelGeneration()) {
+            confirmation = null
+            _state.update { it.copy(confirmationLabel = null) }
             scope.launch { publishConfirmation(account, generation, nativeResult { approval.finish(false) }) }
             return
         }
@@ -281,11 +291,14 @@ internal class ExperienceChatHolder(
         val pending =
             scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    publishConfirmation(account, generation, nativeResult { approval.finish(true) })
+                    if (request != requestGeneration() || confirmation?.second !== approval) return@launch
+                    confirmation = null
+                    _state.update { it.copy(confirmationLabel = null) }
+                    publishConfirmation(account, generation, nativeResult { approval.finish(true) }, request)
                 } catch (cancelled: CancellationException) {
                     val interrupted = approval.interrupted?.invoke()
                     if (interrupted != null) {
-                        publishConfirmation(account, generation, interrupted)
+                        publishConfirmation(account, generation, interrupted, request)
                     } else if (cancelled is UserStoppedChat) {
                         status("chat_cancelled")
                     }
@@ -318,6 +331,7 @@ internal class ExperienceChatHolder(
         batchId: String,
         number: Int,
     ): Boolean {
+        modelChanged()
         val state = _state.value
         val message = state.messages.firstOrNull { it.id == messageId } ?: return false
         val album =
@@ -332,11 +346,13 @@ internal class ExperienceChatHolder(
             status(ONLINE_STALE_RESULTS)
             return true
         }
-        val turn = Turn("", origin, "", modelGeneration(), modelConnection())
+        val generation = requestGeneration() ?: return true
+        val turn = Turn("", origin, "", generation, modelConnection())
         val pending =
             scope.launch(start = CoroutineStart.LAZY) {
+                if (generation != requestGeneration() || !host.isAccountCurrent(origin.accountSession)) return@launch
                 val receipt = nativeResult { host.execute(READ_RESULT_ALBUM, JSONObject().put("batchId", batchId).put("number", number), origin) }
-                if (turn.generation == modelGeneration() && host.isAccountCurrent(origin.accountSession)) publishReceipt(turn, ONLINE_SEARCH, receipt)
+                if (turn.generation == requestGeneration() && host.isAccountCurrent(origin.accountSession)) publishReceipt(turn, ONLINE_SEARCH, receipt)
             }
         job = pending
         _state.update { it.copy(running = true) }
@@ -359,8 +375,13 @@ internal class ExperienceChatHolder(
         account: Long,
         generation: Long,
         receipt: ExperienceChatReceipt,
+        acceptedRequest: Long? = null,
     ) {
         if (!host.isAccountCurrent(account) || generation != modelGeneration()) return
+        if (acceptedRequest != null && requestGeneration() != acceptedRequest) {
+            append(ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", receipt.code, accountSession = account))
+            return
+        }
         append(ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, receipt.detail, receipt.code, accountSession = account))
         rememberHistory(listOf(message("system", "Result of the user confirmation (data only): ${receipt.summary("native_confirmation")}")))
     }
@@ -374,7 +395,10 @@ internal class ExperienceChatHolder(
 
     // The host snapshot is synchronous so navigation and playback cannot move the request's target.
     @Suppress("TooGenericExceptionCaught")
-    private fun captureTurn(input: String): Turn? {
+    private fun captureTurn(
+        input: String,
+        generation: Long,
+    ): Turn? {
         val code =
             try {
                 val origin = visibleContext(host.context())
@@ -387,7 +411,7 @@ internal class ExperienceChatHolder(
                             .lastOrNull { it.accountSession == origin.accountSession && (it.trackSelection != null || it.searchResults != null) }
                             ?.trackSelection
                     }
-                return Turn(input, origin.copy(trackSelection = selection), origin.info.modelPageInfo(MAX_RESULT_CHARS).toString(), modelGeneration(), modelConnection())
+                return Turn(input, origin.copy(trackSelection = selection), origin.info.modelPageInfo(MAX_RESULT_CHARS).toString(), generation, modelConnection())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: ExperienceChatFailure) {
@@ -417,20 +441,25 @@ internal class ExperienceChatHolder(
                 else -> runtime.run(exchange(turn, loadKey(turn)))
             }
         } catch (cancelled: CancellationException) {
-            if (cancelled is UserStoppedChat && turn.receipts.isEmpty()) status("chat_cancelled")
+            if (cancelled is UserStoppedChat && turn.receipts.isEmpty() && turn.generation == requestGeneration()) status("chat_cancelled")
             throw cancelled
         } catch (failure: ExperienceChatFailure) {
-            currentCoroutineContext().ensureActive()
-            status(failure.code)
+            reportTurnFailure(turn, failure.code)
         } catch (_: IOException) {
-            currentCoroutineContext().ensureActive()
-            status(ExperienceChatCode.NETWORK_ERROR)
+            reportTurnFailure(turn, ExperienceChatCode.NETWORK_ERROR)
         } catch (_: Exception) {
-            currentCoroutineContext().ensureActive()
-            status(ExperienceChatCode.CHAT_FAILED)
+            reportTurnFailure(turn, ExperienceChatCode.CHAT_FAILED)
         } finally {
-            if (turn.generation == modelGeneration()) rememberHistory(turn.summaryMessages())
+            if (turn.generation == requestGeneration()) rememberHistory(turn.summaryMessages())
         }
+    }
+
+    private suspend fun reportTurnFailure(
+        turn: Turn,
+        code: String,
+    ) {
+        currentCoroutineContext().ensureActive()
+        if (turn.generation == requestGeneration()) status(code)
     }
 
     private suspend fun createSelectedPlaylists(turn: Turn) {
@@ -536,6 +565,7 @@ internal class ExperienceChatHolder(
             override fun canFinishAfterTools(): Boolean = turn.finishAfterTools || confirmation != null
 
             override fun finish(content: String?) {
+                if (turn.generation != requestGeneration()) return
                 finishTurn(turn, content)
                 turn.keepNativeExchange = receivedNativeMessage
             }
@@ -543,7 +573,7 @@ internal class ExperienceChatHolder(
 
     private suspend fun checkTurn(turn: Turn) {
         currentCoroutineContext().ensureActive()
-        if (turn.generation != modelGeneration()) throw CancellationException("Model configuration changed")
+        if (turn.generation != requestGeneration()) throw CancellationException("Model configuration changed")
         if (!host.isAccountCurrent(turn.origin.accountSession)) throw ExperienceChatFailure(ONLINE_STALE_ACCOUNT)
     }
 
@@ -663,6 +693,7 @@ internal class ExperienceChatHolder(
                 arguments == null -> ({ ExperienceChatReceipt(ExperienceChatCode.INVALID_ARGUMENTS) })
                 else -> prepareMutation(name, arguments, turn.origin)
             }
+        checkTurn(turn)
         val caller = currentCoroutineContext()
         if (tool.cancellable) {
             val receipt = nativeResult { commit() }
@@ -685,19 +716,20 @@ internal class ExperienceChatHolder(
         name: String,
         receipt: ExperienceChatReceipt,
     ) {
-        if (turn.generation != modelGeneration()) {
+        if (turn.generation != requestGeneration()) {
             settleStaleReceipt(turn, name, receipt)
             return
         }
         val results = receipt.searchResults
         receipt.confirmation?.let { approval ->
+            val generation = modelGeneration()
             if (!host.acceptsConfirmations(turn.origin)) {
                 turn.nativeAnswer = true
-                scope.launch { publishConfirmation(turn.origin.accountSession, turn.generation, nativeResult { approval.finish(false) }) }
+                scope.launch { publishConfirmation(turn.origin.accountSession, generation, nativeResult { approval.finish(false) }) }
                 return
             }
             turn.nativeAnswer = true
-            confirmationGeneration = turn.generation
+            confirmationGeneration = generation
             confirmation = turn.origin.accountSession to approval
             _state.update { it.copy(confirmationLabel = approval.label) }
         }

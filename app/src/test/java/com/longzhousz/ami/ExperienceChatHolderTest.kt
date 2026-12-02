@@ -29,6 +29,98 @@ import java.io.IOException
 private val experienceTools by lazy { layoutExperienceTools + musicSearchTool() + musicPlayTool() }
 
 class ExperienceChatHolderTest {
+    @Test fun writingAKeyRejectsLateToolsAndPreservesEarlierConversationAfterFailure() =
+        runBlocking {
+            var request: Long? = 0L
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            var writes = 0
+            val requests = mutableListOf<List<JSONObject>>()
+            val client =
+                ExperienceChatClient { _, messages, _ ->
+                    requests += messages
+                    if (requests.size == 2) {
+                        started.complete(Unit)
+                        release.await()
+                        calls(call("old-write", "edit_layout"))
+                    } else {
+                        ExperienceChatReply("ordinary reply")
+                    }
+                }
+            val host =
+                TestHost { _, _, _ ->
+                    writes++
+                    ExperienceChatReceipt("layout_applied")
+                }
+            val holder = ExperienceChatHolder(this, host, { ChatModelConnection(client, { "fixture" }) }, { 0L }, requestGeneration = { request })
+            holder.send("finished-before-save")
+            holder.awaitIdle()
+            holder.send("started-before-save")
+            withTimeout(5_000) { started.await() }
+            request = null
+            // The old reply returns before the UI collector gets an opportunity to cancel its job.
+            release.complete(Unit)
+            holder.awaitIdle()
+            assertEquals(0, writes)
+            holder.updateDraft(81, "during-write", 0, 0)
+            holder.sendDraft(81)
+            assertEquals("during-write", holder.draft.value?.text)
+            assertEquals(2, requests.size)
+            request = 2L
+            holder.send("after-failure")
+            holder.awaitIdle()
+            val next = requests.last().toString()
+            assertTrue(next.contains("finished-before-save"))
+            assertFalse(next.contains("started-before-save"))
+            assertFalse(next.contains("during-write"))
+        }
+
+    @Test fun pendingApprovalWaitsForTheKeyWriteAndSurvivesOnlyAFailedReplacement() =
+        runBlocking {
+            var identity = 0L
+            var request: Long? = 0L
+            val decisions = mutableListOf<Boolean>()
+            val cancelled = CompletableDeferred<Unit>()
+            val host =
+                TestHost { _, _, _ ->
+                    val approval =
+                        ExperienceApproval("确认修改") { accept ->
+                            decisions += accept
+                            if (!accept) cancelled.complete(Unit)
+                            ExperienceChatReceipt(if (accept) "layout_applied" else "cancelled")
+                        }
+                    ExperienceChatReceipt("requires_confirmation", confirmation = approval)
+                }
+            val client = ScriptedClient(calls(call("first", "edit_layout")), calls(call("second", "edit_layout")))
+            val holder = ExperienceChatHolder(this, host, { ChatModelConnection(client, { "fixture-key" }) }, { identity }, requestGeneration = { request })
+            holder.send("first proposal")
+            holder.awaitIdle()
+            request = null
+            holder.finishConfirmation(true)
+            assertEquals("确认修改", holder.state.value.confirmationLabel)
+            assertTrue(decisions.isEmpty())
+            request = 2L
+            holder.finishConfirmation(true)
+            holder.modelChanged()
+            holder.awaitIdle()
+            assertEquals(listOf(true), decisions)
+            holder.send("second proposal")
+            holder.awaitIdle()
+            request = null
+            holder.modelChanged()
+            holder.finishConfirmation(true)
+            assertEquals(listOf(true), decisions)
+            identity = 4L
+            request = identity
+            holder.finishConfirmation(true)
+            withTimeout(5_000) { cancelled.await() }
+            assertEquals(listOf(true, false), decisions)
+            assertTrue(
+                holder.state.value.messages
+                    .isEmpty(),
+            )
+        }
+
     @Test fun switchingModelSessionsDropsPreviousHistoryAndLateToolCallsEvenAfterSwitchingBack() =
         runBlocking {
             var generation = 0L

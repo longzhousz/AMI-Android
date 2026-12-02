@@ -1,7 +1,9 @@
 package com.longzhousz.ami
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -14,6 +16,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
@@ -39,18 +42,34 @@ class LiquidGlassTest {
 
     private fun capture(
         name: String,
-        system: Boolean = false,
+        bitmap: Bitmap = compose.onRoot().captureToImage().asAndroidBitmap(),
     ): Bitmap {
-        val bitmap =
-            if (system) {
-                requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
-            } else {
-                compose.onRoot().captureToImage().asAndroidBitmap()
-            }
         File(context.filesDir, "qa/$name.png").apply { parentFile!!.mkdirs() }.outputStream().use {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
         return bitmap
+    }
+
+    private fun captureMenu(
+        mode: String,
+        marker: Offset,
+        color: Color,
+    ): Bitmap {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val deadline = SystemClock.uptimeMillis() + 5_000
+        val x = marker.x.roundToInt()
+        val y = marker.y.roundToInt()
+        while (true) {
+            val frame = requireNotNull(automation.takeScreenshot())
+            val menuVisible = frame.getPixel(x, y) == color.toArgb()
+            if (menuVisible || SystemClock.uptimeMillis() >= deadline) {
+                capture("glass-menu-$mode", frame)
+                assertTrue("$mode: The system screenshot must contain the popup marker at ($x, $y)", menuVisible)
+                return frame
+            }
+            frame.recycle()
+            SystemClock.sleep(32)
+        }
     }
 
     private fun difference(
@@ -156,9 +175,11 @@ class LiquidGlassTest {
 
     @Test fun menuSoftensTheBackdropAtItsScreenPositionInBothThemes() {
         val colorBoundary = 200.dp
+        val markers = mapOf("light" to Color.Green, "dark" to Color.Magenta)
         var theme by mutableStateOf("light")
         var backdropOrigin = Offset.Unspecified
         var menuOrigin = Offset.Unspecified
+        var markerCenter = Offset.Unspecified
         compose.setContent {
             AmiTheme(theme) {
                 GlassBackdropHost(Modifier.fillMaxSize(), background = {
@@ -175,7 +196,18 @@ class LiquidGlassTest {
                             {},
                             Modifier.width(160.dp).onGloballyPositioned { menuOrigin = it.localToScreen(Offset.Zero) },
                         ) {
-                            DropdownMenuItem({ Text("默认") }, {})
+                            DropdownMenuItem(
+                                { Text("默认") },
+                                {},
+                                leadingIcon = {
+                                    // This foreground marker identifies the composited theme independently of the blur.
+                                    Spacer(
+                                        Modifier.size(8.dp).background(markers.getValue(theme)).onGloballyPositioned {
+                                            markerCenter = it.localToScreen(Offset(it.size.width / 2f, it.size.height / 2f))
+                                        },
+                                    )
+                                },
+                            )
                             DropdownMenuItem({ Text("随机") }, {})
                         }
                     }
@@ -183,13 +215,13 @@ class LiquidGlassTest {
             }
         }
         val density = context.resources.displayMetrics.density
-        for (mode in listOf("light", "dark")) {
+        for ((mode, color) in markers) {
             compose.runOnIdle { theme = mode }
             compose.mainClock.advanceTimeBy(500)
             compose.onNodeWithText("默认").assertIsDisplayed()
             compose.onNodeWithText("随机").assertIsDisplayed()
-            val (source, menu) = compose.runOnIdle { backdropOrigin to menuOrigin }
-            val bitmap = capture("glass-menu-$mode", system = true)
+            val (source, menu, marker) = compose.runOnIdle { Triple(backdropOrigin, menuOrigin, markerCenter) }
+            val bitmap = captureMenu(mode, marker, color)
             val x = (menu.x + 125 * density).roundToInt()
             val split = source.y + colorBoundary.value * density
 

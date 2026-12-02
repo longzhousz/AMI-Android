@@ -27,8 +27,12 @@ data class TranslationModelState(
     val generation: Long = 0,
     val translationRevision: Long = 0,
     internal val updatingKey: Boolean = false,
+    // Credential writes invalidate requests immediately. Conversation identity changes only on commit.
+    internal val chatGeneration: Long = generation,
 ) {
     internal val cacheModel: String get() = if (provider == ModelProvider.DEEPSEEK) selection else "${provider.id}|$selection"
+
+    internal fun sameTranslationConfiguration(other: TranslationModelState) = generation == other.generation && translationRevision == other.translationRevision
 
     fun resolved() = if (selection.isEmpty()) TranslationModel("", "填写推理接入点 ID") else TranslationModels.resolve(selection, models)
 
@@ -73,6 +77,9 @@ class TranslationModelCatalog internal constructor(
             key: String,
             provider: ModelProvider,
         ): String = if (provider == ModelProvider.DEEPSEEK) key else "${provider.id}.$key"
+
+        // SiliconFlow's old cache mixed chat, image, and embedding models.
+        private fun cacheKey(provider: ModelProvider) = setting(if (provider == ModelProvider.SILICONFLOW) "translationModels.chatCache.v2" else CACHE, provider)
     }
 
     private val requestLocks = ModelProvider.entries.associateWith { Mutex() }
@@ -85,7 +92,7 @@ class TranslationModelCatalog internal constructor(
         provider: ModelProvider,
         generation: Long,
     ): TranslationModelState {
-        val cached = runCatching { TranslationModels.parse(prefs.getString(setting(CACHE, provider), "")!!) }.getOrNull()
+        val cached = runCatching { TranslationModels.parse(prefs.getString(cacheKey(provider), "")!!) }.getOrNull()
         val name = setting(SELECTION, provider)
         val selection =
             prefs.getString(name, null)?.takeIf { validSelection(provider, it) }
@@ -121,7 +128,8 @@ class TranslationModelCatalog internal constructor(
         require(current.provider.acceptsModel(model)) { "模型 ID 格式不正确" }
         if (model == current.chatModel) return
         prefs.edit().putString(setting(CHAT_MODEL, current.provider), model).apply()
-        mutableState.value = current.copy(chatModel = model, generation = current.generation + 1, refreshing = false)
+        val next = current.generation + 1
+        mutableState.value = current.copy(chatModel = model, generation = next, chatGeneration = next, refreshing = false)
     }
 
     @Synchronized
@@ -160,11 +168,14 @@ class TranslationModelCatalog internal constructor(
     internal fun keyChange(
         provider: ModelProvider,
         writing: Boolean,
+        saved: Boolean = false,
     ) {
         if (writing) updatingKeys.add(provider) else updatingKeys.remove(provider)
         attemptedAt.remove(provider)
         val current = state.value
-        if (current.provider == provider) mutableState.value = current.copy(generation = current.generation + 1, refreshing = false, error = null, updatingKey = writing)
+        if (current.provider != provider) return
+        val next = current.generation + 1
+        mutableState.value = current.copy(generation = next, chatGeneration = if (saved) next else current.chatGeneration, refreshing = false, error = null, updatingKey = writing)
     }
 
     @Synchronized
@@ -218,8 +229,9 @@ class TranslationModelCatalog internal constructor(
                             val updated = now()
                             prefs
                                 .edit()
-                                .putString(setting(CACHE, provider), TranslationModels.encode(models))
+                                .putString(cacheKey(provider), TranslationModels.encode(models))
                                 .putLong(setting(UPDATED_AT, provider), updated)
+                                .also { if (provider == ModelProvider.SILICONFLOW) it.remove(setting(CACHE, provider)) }
                                 .apply()
                             it.copy(models = models, updatedAt = updated, error = null)
                         }

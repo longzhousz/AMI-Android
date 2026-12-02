@@ -907,7 +907,6 @@ fun AmiApp(
                 if (assistant != null && !queue && remove == null) {
                     MaterialTheme(colorScheme = if (playerBackdrop != null) PlayerColors else floatingColors) {
                         CompositionLocalProvider(LocalGlassBackdrop provides (playerBackdrop ?: contentBackdrop)) {
-                            FloatingExperienceEntry(assistant, onOpen = openAssistant, onSizeChanged = { assistantSize = it })
                             if (assistantOpen) {
                                 ExperienceAssistantPanel(
                                     model,
@@ -919,6 +918,8 @@ fun AmiApp(
                                     },
                                     onDismiss = { closeAssistant(restoreFocus = true) },
                                 )
+                            } else if (!layoutManagerOpen) {
+                                FloatingExperienceEntry(assistant, onOpen = openAssistant, onSizeChanged = { assistantSize = it })
                             }
                         }
                     }

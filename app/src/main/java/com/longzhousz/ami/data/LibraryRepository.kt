@@ -48,6 +48,7 @@ class LibraryRepository internal constructor(
     val db = LibraryDatabase(context)
     internal val localPlaylists = LocalPlaylistStore(db, context)
     val secrets = SecretStore(context)
+    internal val modelKeyMutex = Mutex()
     internal val modelCatalog by lazy { TranslationModelCatalog(this) }
     private val providerSecrets = mutableMapOf<ModelProvider, SecretStore>()
 

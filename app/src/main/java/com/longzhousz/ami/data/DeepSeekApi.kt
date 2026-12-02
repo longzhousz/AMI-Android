@@ -32,7 +32,8 @@ internal class DeepSeekHttpApi(
 
     override suspend fun models(apiKey: String): String {
         check(provider.supportsModelList) { "此服务使用手动选择的模型" }
-        return translationRequest(apiKey, "/models", null)
+        val path = if (provider == ModelProvider.SILICONFLOW) "/models?sub_type=chat" else "/models"
+        return translationRequest(apiKey, path, null)
     }
 
     override suspend fun complete(

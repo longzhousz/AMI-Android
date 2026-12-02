@@ -192,13 +192,23 @@ internal fun SettingsScreen(
                         SettingsGroup {
                             AssistantVisibilitySetting(assistantEnabled, model::setAssistantEnabled)
                             SettingRow(Icons.Rounded.Hub, "模型厂商 · ${modelState.provider.displayName}", { dialog = "provider" })
-                            SettingRow(Icons.Rounded.Tune, "助手模型", { dialog = "chatModel" })
+                            SettingRow(Icons.Rounded.Tune, "助手模型", {
+                                model.refreshModels()
+                                dialog = "chatModel"
+                            })
                             SettingRow(Icons.Rounded.Key, modelState.provider.credentialLabel(), { dialog = "key" })
-                            SettingRow(Icons.Rounded.NetworkCheck, stringResource(R.string.settings_test), { model.testConnection() })
                             SettingRow(Icons.Rounded.AutoAwesome, stringResource(R.string.settings_model), {
                                 model.refreshModels()
                                 dialog = "model"
                             })
+                            val connectionTest by model.playback.connectionTest.collectAsStateWithLifecycle()
+                            val testing = connectionTest?.sameTranslationConfiguration(modelState) == true
+                            SettingRow(
+                                Icons.Rounded.NetworkCheck,
+                                stringResource(if (testing) R.string.settings_testing else R.string.settings_test),
+                                model::testConnection,
+                                enabled = !testing && !modelState.updatingKey,
+                            )
                             SettingRow(Icons.Rounded.EditNote, stringResource(R.string.settings_style), { dialog = "style" })
                             SettingRow(Icons.Rounded.SmartToy, stringResource(R.string.settings_agent), { dialog = "agent" })
                         }
@@ -399,7 +409,7 @@ internal fun SettingsScreen(
         }
 
         "chatModel" -> {
-            ChatModelChoiceDialog(modelState.provider, modelState.chatModel, model::selectChatModel) { dialog = null }
+            ChatModelChoiceDialog(modelState, model::selectChatModel) { dialog = null }
         }
 
         "theme" -> {

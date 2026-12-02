@@ -11,12 +11,14 @@ import com.longzhousz.ami.data.AppDiagnostics
 import com.longzhousz.ami.data.LibraryRepository
 import com.longzhousz.ami.data.TranslationClient
 import com.longzhousz.ami.data.TranslationModelCatalog
+import com.longzhousz.ami.data.TranslationModelState
 import com.longzhousz.ami.playback.PlayerConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -33,7 +35,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
@@ -54,10 +55,12 @@ class PlaybackStateHolder internal constructor(
     private val _translating = MutableStateFlow(false)
     val translating = _translating.asStateFlow()
     private val _hasKey = MutableStateFlow(false)
-    private val saveKeyMutex = Mutex()
     private var keyStatusRevision = 0L
     val hasKey = _hasKey.asStateFlow()
     val translationModels = catalogFactory(repository)
+    private val activeConnectionTest = MutableStateFlow<TranslationModelState?>(null)
+    internal val connectionTest = activeConnectionTest.asStateFlow()
+    private var connectionTestJob: Job? = null
     private val _translationStyle = MutableStateFlow(repository.prefs.getString("style", TranslationClient.DEFAULT_STYLE)!!)
     val translationStyle = _translationStyle.asStateFlow()
     private val client = clientFactory(repository, translationModels)
@@ -299,7 +302,6 @@ class PlaybackStateHolder internal constructor(
         if (translationModels.state.value.provider == provider) return
         translationModels.selectProvider(provider)
         _hasKey.value = false
-        readKeyStatus()
     }
 
     private fun readKeyStatus() {
@@ -316,25 +318,32 @@ class PlaybackStateHolder internal constructor(
         translationModels.restore(values)
         if (previous.generation == translationModels.state.value.generation) return
         _hasKey.value = false
-        readKeyStatus()
     }
+
+    internal suspend fun readChatKey(origin: TranslationModelState): String? =
+        repository.modelKeyMutex.withLock {
+            if (origin.chatGeneration != translationModels.state.value.chatGeneration) throw CancellationException("Model configuration changed")
+            repository.modelSecret(origin.provider).read()
+        }
 
     suspend fun saveProviderKey(
         provider: ModelProvider,
         value: String,
     ): Boolean =
-        saveKeyMutex.withLock {
+        repository.modelKeyMutex.withLock {
             withContext(NonCancellable) {
                 translationModels.keyChange(provider, writing = true)
+                var saved = false
                 try {
                     withContext(Dispatchers.IO) { repository.modelSecret(provider).save(value) }
+                    saved = true
                 } catch (failure: Exception) {
                     if (failure is CancellationException) throw failure
                     AppDiagnostics.errors.record(ErrorCode.TRANSLATION_KEY, failure)
                     if (translationModels.state.value.provider == provider) message("密钥保存失败，请重试")
                     return@withContext false
                 } finally {
-                    translationModels.keyChange(provider, writing = false)
+                    translationModels.keyChange(provider, writing = false, saved = saved)
                 }
                 if (translationModels.state.value.provider == provider) {
                     keyStatusRevision++
@@ -348,25 +357,47 @@ class PlaybackStateHolder internal constructor(
 
     fun testConnection() {
         val origin = translationModels.state.value
-        if (origin.chatModel.isBlank()) {
-            message("请先在助手模型中填写推理接入点 ID")
+        if (activeConnectionTest.value?.sameTranslationConfiguration(origin) == true || origin.updatingKey) return
+        connectionTestJob?.cancel()
+        if (origin.selection.isBlank()) {
+            message("请先在翻译模型中填写推理接入点 ID")
             return
         }
-        scope.launch {
-            if (translationModels.state.value.generation != origin.generation) return@launch
-            message("正在测试连接…")
-            runCatching { client.testConnection() }
-                .onSuccess { if (translationModels.state.value.generation == origin.generation) message("${origin.provider.displayName} 连接正常") }
-                .onFailure {
-                    if (it is CancellationException) throw it
-                    AppDiagnostics.errors.record(ErrorCode.TRANSLATION_CONNECTION, it)
-                    if (translationModels.state.value.generation == origin.generation) message("连接未完成，请检查密钥与网络后重试")
+        activeConnectionTest.value = origin
+        connectionTestJob =
+            scope.launch {
+                try {
+                    client.testConnection(origin)
+                    if (origin.sameTranslationConfiguration(translationModels.state.value)) message("${origin.provider.displayName} 翻译连接正常")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    if (origin.sameTranslationConfiguration(translationModels.state.value)) {
+                        AppDiagnostics.errors.record(ErrorCode.TRANSLATION_CONNECTION, failure)
+                        message("翻译连接未完成，请检查模型、密钥与网络后重试")
+                    }
+                } finally {
+                    activeConnectionTest.compareAndSet(origin, null)
                 }
-        }
+            }
     }
 
     init {
-        readKeyStatus()
+        scope.launch {
+            translationModels.state
+                .map { it.chatGeneration }
+                .distinctUntilChanged()
+                .collect { readKeyStatus() }
+        }
+        scope.launch {
+            translationModels.state.collect {
+                val running = activeConnectionTest.value
+                if (running != null && !running.sameTranslationConfiguration(translationModels.state.value)) {
+                    activeConnectionTest.value = null
+                    connectionTestJob?.cancel()
+                }
+            }
+        }
         // The online home does not need to load a large local collection into memory.
         scope.launch {
             player.state.map { it.id }.distinctUntilChanged().collect { id ->

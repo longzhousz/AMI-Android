@@ -1,0 +1,114 @@
+package com.longzhousz.ami
+
+import androidx.lifecycle.ViewModelStore
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.longzhousz.ami.core.ModelProvider
+import com.longzhousz.ami.data.ExperienceChatClient
+import com.longzhousz.ami.data.ExperienceChatReply
+import com.longzhousz.ami.data.LocalLibraryFixture
+import com.longzhousz.ami.data.TranslationClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+@RunWith(AndroidJUnit4::class)
+class ModelKeyConversationTest {
+    @Test fun anotherWindowCannotReadTheReplacementWithTheOldConversationIdentity() =
+        runBlocking {
+            val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AmiApplication
+            LocalLibraryFixture(app).use { fixture ->
+                val repo = fixture.repository
+                val provider = ModelProvider.ALIBABA
+                repo.modelCatalog.selectProvider(provider)
+                val secret = repo.modelSecret(provider)
+                secret.save("first-fixture-key")
+                val owner = ViewModelStore()
+
+                fun window(name: String) =
+                    AmiViewModel(app, { repository, catalog -> TranslationClient(repository, catalog) }, repository = repo)
+                        .also { owner.put(name, it) }
+                val (writer, observer) = withContext(Dispatchers.Main) { window("writer") to window("observer") }
+                try {
+                    val original = observer.translationModels.state.value
+                    withTimeout(5_000) { observer.hasKey.first { it } }
+                    val (saving, reading) =
+                        synchronized(secret) {
+                            val write = async(Dispatchers.Main) { writer.saveProviderKey(provider, "replacement-fixture-key") }
+                            // Hold the real store before its disk write while the other window requests the old identity.
+                            runBlocking { withTimeout(5_000) { repo.modelCatalog.state.first { it.updatingKey } } }
+                            val read = async(start = CoroutineStart.UNDISPATCHED) { observer.playback.readChatKey(original) }
+                            assertFalse(read.isCompleted)
+                            write to read
+                        }
+                    assertTrue(saving.await())
+                    assertTrue(runCatching { reading.await() }.exceptionOrNull() is CancellationException)
+                    assertEquals("replacement-fixture-key", observer.playback.readChatKey(observer.translationModels.state.value))
+                    assertTrue(withContext(Dispatchers.Main) { writer.saveProviderKey(provider, "") })
+                    assertFalse(withTimeout(5_000) { observer.hasKey.first { !it } })
+                } finally {
+                    withContext(Dispatchers.Main) { owner.clear() }
+                }
+            }
+        }
+
+    @Test fun failedKeyReplacementKeepsTheConversationUntilTheReplacementSucceeds() =
+        runBlocking {
+            val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AmiApplication
+            LocalLibraryFixture(app).use { fixture ->
+                val provider = ModelProvider.ALIBABA
+                fixture.repository.modelCatalog.selectProvider(provider)
+                fixture.repository.modelSecret(provider).save("first-fixture-key")
+                val requests = mutableListOf<Pair<String, List<String>>>()
+                val client =
+                    ExperienceChatClient { key, messages, _ ->
+                        requests += key to messages.map { it.optString("content") }
+                        ExperienceChatReply("回复 ${requests.size}")
+                    }
+                withContext(Dispatchers.Main) {
+                    val owner = ViewModelStore()
+                    val model =
+                        AmiViewModel(app, { repo, catalog -> TranslationClient(repo, catalog) }, experienceChatClient = client, repository = fixture.repository)
+                            .also { owner.put("test", it) }
+
+                    suspend fun send(input: String) {
+                        model.experienceChat.send(input)
+                        withTimeout(10_000) { model.experienceChat.state.first { !it.running } }
+                    }
+                    try {
+                        send("第一段对话")
+                        val original = model.experienceChat.state.value.messages
+                        assertTrue(original.any { it.text == "回复 1" })
+                        val blockedWrite = File(fixture.directory, "model-${provider.id}.enc.new")
+                        assertTrue(blockedWrite.mkdir())
+                        assertFalse(model.saveProviderKey(provider, "replacement-fixture-key"))
+                        assertEquals(original, model.experienceChat.state.value.messages)
+                        send("继续上一段")
+                        assertEquals("first-fixture-key", requests.last().first)
+                        assertTrue(requests.last().second.any { it.contains("第一段对话") })
+                        // AtomicFile.openRead may already have removed its failed temporary write.
+                        if (blockedWrite.exists()) assertTrue(blockedWrite.delete())
+                        assertTrue(model.saveProviderKey(provider, "replacement-fixture-key"))
+                        assertTrue(
+                            model.experienceChat.state.value.messages
+                                .isEmpty(),
+                        )
+                        send("新对话")
+                        assertEquals("replacement-fixture-key", requests.last().first)
+                        assertFalse(requests.last().second.any { it.contains("第一段对话") })
+                    } finally {
+                        owner.clear()
+                    }
+                }
+            }
+        }
+}

@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.core.ModelProvider
+import com.longzhousz.ami.core.TranslationModel
 import com.longzhousz.ami.core.TranslationModels
 import com.longzhousz.ami.data.TranslationModelState
 
@@ -27,18 +28,20 @@ internal fun TranslationModelDialog(
     select: (String) -> Unit,
     dismiss: () -> Unit,
 ) {
-    var selection by rememberSaveable(state.provider.id) { mutableStateOf(state.selection) }
+    var selection by rememberSaveable(state.provider.id) {
+        mutableStateOf(state.selection.takeIf { id -> id.startsWith("auto:") || state.models.any { it.id == id } })
+    }
     var updates by rememberSaveable(state.provider.id) { mutableStateOf(state.automaticUpdates) }
     var manual by rememberSaveable(state.provider.id) { mutableStateOf(!state.selection.startsWith("auto:")) }
     var custom by rememberSaveable(state.provider.id) { mutableStateOf(state.selection.takeUnless { it.startsWith("auto:") }.orEmpty()) }
     val choices =
-        remember(state.models, state.selection) {
-            val current = state.models.firstOrNull { it.id == state.selection }
-            if (current == null || state.models.firstOrNull() == current) state.models else listOf(current) + state.models.filter { it.id != current.id }
+        remember(state.models, state.selection, selection) {
+            val pending = selection?.takeIf { id -> state.provider.acceptsModel(id) && state.models.none { it.id == id } }?.let { TranslationModel(it) }
+            (listOfNotNull(pending) + state.models).sortedBy { it.id != state.selection }
         }
-    val selected = if (selection == "custom") custom.trim() else selection
+    val selected = selection ?: custom.trim()
     val validSelection =
-        if (state.provider == ModelProvider.DEEPSEEK && selected.startsWith("auto:")) {
+        if (state.provider == ModelProvider.DEEPSEEK && selection?.startsWith("auto:") == true) {
             runCatching { TranslationModels.resolve(selected, state.models) }.isSuccess
         } else {
             state.provider.acceptsModel(selected)
@@ -103,16 +106,12 @@ internal fun TranslationModelDialog(
                         ModelChoice(
                             "手动输入模型 ID",
                             "保留你的选择，不随预设刷新而切换",
-                            selection == "custom" ||
-                                (!selection.startsWith("auto:") && state.models.none { it.id == selection }),
-                        ) { selection = "custom" }
-                        if (selection == "custom" || (!selection.startsWith("auto:") && state.models.none { it.id == selection })) {
+                            selection == null,
+                        ) { selection = null }
+                        if (selection == null) {
                             OutlinedTextField(
                                 custom,
-                                {
-                                    custom = it
-                                    selection = "custom"
-                                },
+                                { custom = it },
                                 Modifier.fillMaxWidth().testTag("custom-model-id"),
                                 label = { Text(if (state.provider.models.isEmpty()) "填写推理接入点 ID" else "模型 ID") },
                                 singleLine = true,
@@ -124,7 +123,6 @@ internal fun TranslationModelDialog(
                     items(choices, key = { it.id }) { model ->
                         ModelChoice(model.name, model.id, selection == model.id) {
                             selection = model.id
-                            custom = model.id
                         }
                     }
                 }

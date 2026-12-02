@@ -76,7 +76,8 @@
     <string name="settings_model" formatted="false">翻译模型</string>
     <string name="settings_style" formatted="false">翻译风格</string>
     <string name="settings_style_summary" formatted="false">按顺序遵循你的表达偏好</string>
-    <string name="settings_test" formatted="false">测试连接</string>
+    <string name="settings_test" formatted="false">测试翻译连接</string>
+    <string name="settings_testing" formatted="false">正在测试翻译连接…</string>
     <string name="settings_test_summary" formatted="false">发送一条简短测试消息</string>
     <string name="settings_appearance_section" formatted="false">聆听与外观</string>
     <string name="settings_theme" formatted="false">外观</string>
@@ -95,7 +96,7 @@
     <string name="settings_back" formatted="false">返回设置</string>
     <string name="settings_sign_in" formatted="false">登录</string>
     <string name="settings_key_not_saved" formatted="false">尚未保存密钥</string>
-    <string name="settings_test_info" formatted="false">“测试连接”会使用已保存的密钥发送一条简短消息，检查翻译服务是否可用。</string>
+    <string name="settings_test_info" formatted="false">“测试翻译连接”会使用已保存的密钥，向所选翻译模型发送一条简短消息。</string>
     <string name="settings_notifications" formatted="false">导入进度通知</string>
     <string name="settings_import_result" formatted="false">最近导入结果</string>
     <string name="settings_local_info">%1$d 个已授权文件夹 · %2$d 首歌曲\n\n支持音频、LRC、CUE 与经典 NCM。只读取你选择的文件夹，保留已导入的曲库与收藏。开启导入进度通知后，可在后台查看导入进度。</string>

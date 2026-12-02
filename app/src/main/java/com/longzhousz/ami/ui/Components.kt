@@ -470,6 +470,7 @@ private fun LocalSongOptions(
     icon: ImageVector,
     title: String,
     onClick: () -> Unit,
+    enabled: Boolean = true,
     trailing: @Composable (() -> Unit)? = null,
 ) {
     Row(
@@ -477,7 +478,7 @@ private fun LocalSongOptions(
             .fillMaxWidth()
             .heightIn(min = 64.dp)
             .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

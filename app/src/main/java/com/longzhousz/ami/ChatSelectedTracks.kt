@@ -12,6 +12,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 internal const val CHAT_SELECTION_LIMIT = 50
+private const val SELECTION_METADATA_WIDTH = 64
 
 internal enum class ChatTrackAddResult { ADDED, ALREADY_ADDED, LIMIT_REACHED, UNAVAILABLE }
 
@@ -26,9 +27,9 @@ internal data class ChatSelectedTrack(
     fun playlistCandidate() =
         MusicCandidate(
             HarnessObject(source, MusicOperations.TRACK_TYPE, songId.removePrefix("netease:"), accountSession),
-            title,
-            artist,
-            album,
+            title.metadataPrefix(),
+            artist.metadataPrefix(),
+            album.metadataPrefix(),
             available = true,
         )
 
@@ -51,7 +52,7 @@ internal class ChatTrackSelection(
 ) {
     val sources = tracks.map(ChatSelectedTrack::source).distinct()
 
-    fun modelRows(width: Int = 64): JSONArray =
+    fun modelRows(width: Int = SELECTION_METADATA_WIDTH): JSONArray =
         JSONArray(
             tracks.mapIndexed { index, track ->
                 JSONObject()
@@ -71,7 +72,8 @@ internal class ChatTrackSelection(
     fun defaultName(tracksFromSource: List<ChatSelectedTrack>): String {
         val first = tracksFromSource.first()
         val album = first.album.takeIf { it.isNotBlank() && it != "未知专辑" && tracksFromSource.all { track -> track.album == it } }
-        return "${album ?: first.title.ifBlank { "对话" }}选曲"
+        val name = (album ?: first.title).metadataPrefix().ifBlank { "对话" }
+        return "${name}选曲"
     }
 }
 
@@ -80,6 +82,9 @@ internal fun String.requestsSelectedPlaylist() = SIMPLE_SELECTED_PLAYLIST.matche
 private val SIMPLE_SELECTED_PLAYLIST =
     Regex("""(?:请|帮我|请帮我)?(?:把|将)?(?:这些|这几首|选中的|所选的?)(?:歌曲?|曲目)(?:整理成|做成|建成|建|做)(?:一[个张份])?(?:新)?歌单[吧。！!]?""")
 
-private fun String.selectionText() = filterNot(Char::isISOControl).metadataPrefix(64)
+// A valid surrogate pair is one Unicode code point. Cs only matches orphan surrogate units.
+private val INVALID_METADATA = Regex("[\\p{Cc}\\p{Cs}]")
 
-private fun String.metadataPrefix(width: Int) = take(width).dropLastWhile(Char::isHighSurrogate)
+private fun String.selectionText() = replace(INVALID_METADATA, "")
+
+private fun String.metadataPrefix(width: Int = SELECTION_METADATA_WIDTH) = take(width.coerceAtMost(SELECTION_METADATA_WIDTH)).dropLastWhile(Char::isHighSurrogate)
