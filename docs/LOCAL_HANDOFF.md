@@ -1,6 +1,6 @@
 # AMI 当前交接
 
-当前发布 **0.4.4 / versionCode 52**（`com.longzhousz.ami.musicpreview`，最低 Android 13）。开发分支 `codex/ai-native-library-modularity` 以 `origin/main@d421174` 为基线。助手测试版 **0.5.13-test / 71** 使用 `com.longzhousz.ami.assistanttest`，安装名 **AMI Test**，可与原版并存。
+当前发布 **0.4.4 / versionCode 52**（`com.longzhousz.ami.musicpreview`，最低 Android 13）。开发分支 `codex/ai-native-library-modularity` 以 `origin/main@d421174` 为基线。助手测试版 **0.5.14-test / 72** 使用 `com.longzhousz.ami.assistanttest`，安装名 **AMI Test**，可与原版并存。
 
 ## 当前方向
 
@@ -9,6 +9,8 @@ AMI 的应用内助手支持查歌与选曲、播放与队列控制、按来源�
 「设置 → 账号」集中管理网易云登录，以及 AMI Test 的 QQ 音乐个人 Skills Key。「设置 → AMI 助手」集中管理助手按钮、DeepSeek API Key、AI 翻译及外部自动化。助手按钮默认关闭。QQ 音乐搜索结果可打开对应的官方歌曲页，歌曲的登录、权益和播放由 QQ 音乐页面处理。[接入核对](../.trellis/tasks/archive/2026-12/11-30-ami-qq-music-provider/verification.md)
 
 ## 验证范围
+
+`0.5.14-test` 在原生本地曲库支持将「本地／网易云」与「专辑／歌曲」两行换位。助手和「我的体验 → 编辑布局 → 曲库」共用同一项编辑，支持预览、取消、保存及撤销。71 → 72 同签覆盖后已在优化包验证实际换位、搜索聚焦与过滤、未保存预览冷启丢弃、命名布局冷启保留，以及在同一编辑器内连续关闭并恢复两个来源。JVM 292/292、API 36 专用模拟器完整仪器 343/343 通过。此版同时修复从账号页返回原页面的导航。Debug 在专辑和播放器两条入口均验证了进程重建后一次返回，最终优化包另从曲库登录入口完成相同的进程恢复与返回。[曲库顶部与账号返回验收](../.trellis/tasks/12-02-ami-library-header-layout/verification.md)
 
 `0.5.13-test` 支持从默认播放器长按喜欢、上一首、播放或暂停、下一首，然后用助手或手动菜单预览位置调整。JVM 287/287、API 36 专用模拟器完整仪器 337/337 通过。优化包从 70 号同签升级后保留原收藏、暂停状态与旧命名体验；未保存预览在冷启动时恢复默认。TalkBack 开启触摸探索时已验证系统长按动作。[现场编辑验收](../.trellis/tasks/archive/2026-12/12-01-ami-player-direct-edit/verification.md)
 
@@ -22,6 +24,6 @@ AMI 的应用内助手支持查歌与选曲、播放与队列控制、按来源�
 
 2026-12-01 在独立 API 36 模拟器上使用专用账号和真实 DeepSeek 对话验收网易云歌单。0.5.8-test 按第 2 首、第 1 首加入临时歌单，原生核对回执与独立远端读回一致，临时歌单已清理。建单、改名、加减歌曲、显式重排与删除确认另有上一版记录。[有序加歌回归](../.trellis/tasks/archive/2026-12/11-30-ami-agent-capabilities/verification.md#2026-12-01-指定加歌顺序回归) · [网易云初验](../.trellis/tasks/archive/2026-12/11-30-ami-netease-playlists/verification.md)
 
-当前测试安装包为 `artifacts/AMI-Android-0.5.13-test-71.apk`，SHA-256 为 `5b3ac347b04d8af49f79d3f56ea9adc236efe02b0317aae454d375ccc12313a3`。签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
+当前测试安装包为 `artifacts/AMI-Android-0.5.14-test-72.apk`，SHA-256 为 `e69aa0be23bb17d0e367691c9ff4457114b1ac0767c4f2d096b929ceb71f1a0b`。签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
 
 0.4.4 的发布说明、行为清单与验证数字保留在 [0.4.4 归档](archive/LOCAL_HANDOFF_0.4.4.md)；更早记录见 Git 历史。构建、真机与测试边界见 [本地开发](LOCAL_DEVELOPMENT.md)。
