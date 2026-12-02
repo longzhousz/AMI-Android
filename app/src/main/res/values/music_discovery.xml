@@ -7,4 +7,5 @@
     <string name="music_search_online">到网络继续搜索</string>
     <string name="music_album_retry">重新查找专辑</string>
     <string name="music_album_empty">没有找到专辑</string>
+    <string name="music_search_limited">目录仍有更多结果，请补充艺人或版本再查。</string>
 </resources>

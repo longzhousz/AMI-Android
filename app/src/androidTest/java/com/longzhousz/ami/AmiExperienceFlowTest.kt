@@ -27,6 +27,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.data.QqMusicSongPage
+import com.longzhousz.ami.core.harness.MusicSearchPage
+import com.longzhousz.ami.core.harness.MusicOperations
+import com.longzhousz.ami.core.harness.MusicCandidate
 import com.longzhousz.ami.core.harness.HarnessEffect
 import com.longzhousz.ami.core.harness.HarnessFailure
 import com.longzhousz.ami.core.harness.HarnessKey
@@ -361,7 +365,16 @@ class AmiExperienceFlowTest {
                     ExperienceChatReply(toolCalls = listOf(ExperienceChatCall("lookup", ONLINE_SEARCH, JSONObject().put("query", "晴夜列车").toString())))
                 }
             }
-        withModel(client) { model, songs ->
+        val publicReads = AtomicInteger()
+        val directory = HarnessProvider("external-fixture", "外站", listOf(HarnessOperation(MusicOperations.Search) { context, request ->
+            publicReads.incrementAndGet()
+            val rows = if (request.query in setOf("外站曲目", "未授权版本")) {
+                val page = if (request.query == "外站曲目") QqMusicSongPage("https://i2.y.qq.com/a/song/fixture") else null
+                listOf(MusicCandidate(HarnessObject("external-fixture", "track", request.query, context.account), request.query, "北岸", "", available = page != null, native = page))
+            } else emptyList()
+            HarnessResult.Complete(MusicSearchPage(rows))
+        }))
+        withModel(client, providers = listOf(directory)) { model, songs ->
             val seeded =
                 songs.mapIndexed { index, song ->
                     song.copy(title = if (index == 0) "夜的第七章" else "晴夜列车", artist = if (index == 1) "北岸" else "南岸")
@@ -402,6 +415,13 @@ class AmiExperienceFlowTest {
                     .code,
             )
             assertOriginal()
+            assertEquals(0, publicReads.get())
+            for ((title, code) in listOf("外站曲目" to MUSIC_SOURCE_CANNOT_PLAY, "未授权版本" to "online_track_unavailable", "查无此歌" to "online_search_empty")) {
+                send(model, "播放《$title》")
+                assertEquals(code, model.experienceChat.state.value.messages.last().code)
+                assertOriginal()
+            }
+            assertEquals(3, publicReads.get())
             val callsBeforePlay = modelCalls.get()
             send(model, "播放北岸的《晴夜列车》")
             assertEquals(

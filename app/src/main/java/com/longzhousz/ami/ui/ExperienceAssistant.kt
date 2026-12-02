@@ -840,6 +840,7 @@ internal fun experienceStatus(code: String): Int =
         "netease_unsupported" -> R.string.experience_netease_unsupported
         "online_search_empty" -> R.string.experience_search_empty
         "music_named_choose" -> R.string.music_named_choose
+        "music_search_limited" -> R.string.music_search_limited
         "music_library_incomplete" -> R.string.music_library_incomplete
         "music_source_unavailable" -> R.string.experience_search_source_unavailable
         "music_source_cannot_play" -> R.string.experience_search_source_cannot_play
