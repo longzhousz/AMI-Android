@@ -4,8 +4,8 @@ import com.longzhousz.ami.core.MusicQuery
 import com.longzhousz.ami.core.harness.HarnessCapability
 import com.longzhousz.ami.core.harness.HarnessContext
 import com.longzhousz.ami.core.harness.HarnessFailure
-import com.longzhousz.ami.core.harness.HarnessKey
 import com.longzhousz.ami.core.harness.HarnessKernel
+import com.longzhousz.ami.core.harness.HarnessKey
 import com.longzhousz.ami.core.harness.HarnessResult
 import com.longzhousz.ami.core.harness.MusicCandidate
 import com.longzhousz.ami.core.harness.MusicOperations
@@ -47,27 +47,38 @@ internal suspend fun HarnessKernel.discover(
     }
 
 private suspend fun HarnessKernel.readDirectoryTier(
-    sources: List<String>, context: HarnessContext, request: MusicSearch,
+    sources: List<String>,
+    context: HarnessContext,
+    request: MusicSearch,
 ): HarnessResult<MusicSearchPage> {
     val rows = mutableListOf<MusicCandidate>()
     var more = false
     var failure: HarnessResult.Failed? = null
     for (provider in sources) {
-        val result = try {
-            execute(provider, MusicOperations.LibrarySearch, context, request)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
-            // An unread directory must not authorize a public fallback. Other sources may already have matches.
-            HarnessResult.Failed("music_library_incomplete")
-        }
+        val result =
+            try {
+                execute(provider, MusicOperations.LibrarySearch, context, request)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (
+                @Suppress("TooGenericExceptionCaught") error: Exception,
+            ) {
+                // An unread directory must not authorize a public fallback. Other sources may already have matches.
+                HarnessResult.Failed("music_library_incomplete")
+            }
         when (result) {
             is HarnessResult.Complete -> {
                 rows += result.value.tracks.filter { it.target.type == request.kind && request.named?.matches(it.title, it.artist) != false }
                 more = more || result.value.more
             }
-            is HarnessResult.Failed -> failure = result
-            else -> return HarnessResult.Failed("tool_failed")
+
+            is HarnessResult.Failed -> {
+                failure = result
+            }
+
+            else -> {
+                return HarnessResult.Failed("tool_failed")
+            }
         }
     }
     if (rows.isEmpty() && failure != null) return failure
@@ -77,7 +88,10 @@ private suspend fun HarnessKernel.readDirectoryTier(
 }
 
 private suspend fun HarnessKernel.readPublicDirectory(
-    provider: String, operation: HarnessKey<MusicSearch, MusicSearchPage>, context: HarnessContext, request: MusicSearch,
+    provider: String,
+    operation: HarnessKey<MusicSearch, MusicSearchPage>,
+    context: HarnessContext,
+    request: MusicSearch,
 ): HarnessResult<MusicSearchPage> {
     val named = request.named ?: return execute(provider, operation, context, request)
     val matches = mutableListOf<MusicCandidate>()

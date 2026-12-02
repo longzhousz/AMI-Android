@@ -27,10 +27,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.ExperiencePage
-import com.longzhousz.ami.data.QqMusicSongPage
-import com.longzhousz.ami.core.harness.MusicSearchPage
-import com.longzhousz.ami.core.harness.MusicOperations
-import com.longzhousz.ami.core.harness.MusicCandidate
 import com.longzhousz.ami.core.harness.HarnessEffect
 import com.longzhousz.ami.core.harness.HarnessFailure
 import com.longzhousz.ami.core.harness.HarnessKey
@@ -42,6 +38,9 @@ import com.longzhousz.ami.core.harness.HarnessProvider
 import com.longzhousz.ami.core.harness.HarnessReconciliation
 import com.longzhousz.ami.core.harness.HarnessResult
 import com.longzhousz.ami.core.harness.HarnessWritePolicy
+import com.longzhousz.ami.core.harness.MusicCandidate
+import com.longzhousz.ami.core.harness.MusicOperations
+import com.longzhousz.ami.core.harness.MusicSearchPage
 import com.longzhousz.ami.data.CloudMusic
 import com.longzhousz.ami.data.ExperienceChatCall
 import com.longzhousz.ami.data.ExperienceChatClient
@@ -52,6 +51,7 @@ import com.longzhousz.ami.data.ExperienceStore
 import com.longzhousz.ami.data.LibraryRepository
 import com.longzhousz.ami.data.LocalLibraryFixture
 import com.longzhousz.ami.data.NeteaseTransport
+import com.longzhousz.ami.data.QqMusicSongPage
 import com.longzhousz.ami.data.TranslationClient
 import com.longzhousz.ami.playback.PlayMode
 import com.longzhousz.ami.ui.AmiApp
@@ -366,14 +366,24 @@ class AmiExperienceFlowTest {
                 }
             }
         val publicReads = AtomicInteger()
-        val directory = HarnessProvider("external-fixture", "外站", listOf(HarnessOperation(MusicOperations.Search) { context, request ->
-            publicReads.incrementAndGet()
-            val rows = if (request.query in setOf("外站曲目", "未授权版本")) {
-                val page = if (request.query == "外站曲目") QqMusicSongPage("https://i2.y.qq.com/a/song/fixture") else null
-                listOf(MusicCandidate(HarnessObject("external-fixture", "track", request.query, context.account), request.query, "北岸", "", available = page != null, native = page))
-            } else emptyList()
-            HarnessResult.Complete(MusicSearchPage(rows))
-        }))
+        val directory =
+            HarnessProvider(
+                "external-fixture",
+                "外站",
+                listOf(
+                    HarnessOperation(MusicOperations.Search) { context, request ->
+                        publicReads.incrementAndGet()
+                        val rows =
+                            if (request.query in setOf("外站曲目", "未授权版本")) {
+                                val page = if (request.query == "外站曲目") QqMusicSongPage("https://i2.y.qq.com/a/song/fixture") else null
+                                listOf(MusicCandidate(HarnessObject("external-fixture", "track", request.query, context.account), request.query, "北岸", "", available = page != null, native = page))
+                            } else {
+                                emptyList()
+                            }
+                        HarnessResult.Complete(MusicSearchPage(rows))
+                    },
+                ),
+            )
         withModel(client, providers = listOf(directory)) { model, songs ->
             val seeded =
                 songs.mapIndexed { index, song ->
@@ -418,7 +428,12 @@ class AmiExperienceFlowTest {
             assertEquals(0, publicReads.get())
             for ((title, code) in listOf("外站曲目" to MUSIC_SOURCE_CANNOT_PLAY, "未授权版本" to "online_track_unavailable", "查无此歌" to "online_search_empty")) {
                 send(model, "播放《$title》")
-                assertEquals(code, model.experienceChat.state.value.messages.last().code)
+                assertEquals(
+                    code,
+                    model.experienceChat.state.value.messages
+                        .last()
+                        .code,
+                )
                 assertOriginal()
             }
             assertEquals(3, publicReads.get())
