@@ -703,6 +703,44 @@ class InterfaceTest {
         }
     }
 
+    @Test fun navigationRefreshUsesTheVisibleSourceAfterTheFirstLocalImport() =
+        withEmptyLibrary { model ->
+            compose.onNodeWithText("选择音乐来源").assertIsDisplayed()
+            val songs = (0 until 40).map { n -> Song("nav-source-$n", "file:///nav-$n", folder = "nav", title = "来源回顶 $n", importedAt = n.toLong()) }
+            songs.forEach { song ->
+                model.repository.db.upsert(song)
+                model.repository.db.favorite(song.id, true)
+            }
+            model.repository.reload()
+            compose.waitUntil(10_000) { compose.onNodeWithTag("library-source-local").isDisplayed() }
+            compose.onNodeWithTag("library-mode-songs").performClick()
+            val list = compose.onNodeWithTag("library-song-list")
+            val first = compose.onNodeWithText(songs.first().title)
+
+            fun refresh(tab: String) {
+                val actions = compose.onNodeWithContentDescription(tab).fetchSemanticsNode().config[SemanticsActions.CustomActions]
+                compose.runOnIdle { assertTrue(actions.single { it.label == "刷新$tab" }.action()) }
+            }
+            list.performScrollToIndex(30)
+            first.assertDoesNotExist()
+            refresh("曲库")
+            compose.waitUntil(5_000) { first.isDisplayed() }
+
+            list.performScrollToIndex(30)
+            compose.onNodeWithTag("library-source-cloud").performClick()
+            compose.onNodeWithText("登录网易云").assertIsDisplayed()
+            refresh("曲库")
+            compose.onNodeWithTag("library-source-local").performClick()
+            compose.onNodeWithText(songs[30].title).assertIsDisplayed()
+            first.assertDoesNotExist()
+
+            compose.onNodeWithContentDescription("我喜欢").performClick()
+            list.performScrollToIndex(30)
+            first.assertDoesNotExist()
+            refresh("我喜欢")
+            compose.waitUntil(5_000) { first.isDisplayed() }
+        }
+
     @Test fun singleTapPreservesLibraryScrollAndDoubleTapReturnsToTheTop() {
         val model = ViewModelProvider(compose.activity)[AmiViewModel::class.java]
         val songs =

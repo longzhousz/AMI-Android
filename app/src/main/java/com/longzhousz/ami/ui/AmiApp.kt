@@ -425,7 +425,7 @@ fun AmiApp(
 
         val openAccounts = { openSettingsVisit(SettingsSection.ACCOUNTS) }
 
-        fun refreshTab(index: Int) {
+        val refreshTab: (Int) -> Unit = { index ->
             navigate(index)
             when (index) {
                 0 -> if (localSelected) localLibraryRefresh++ else onlineLibraryRefresh++
@@ -816,7 +816,7 @@ fun AmiApp(
                                     index == 2 && recoverSettings && page != 2 -> openSettingsVisit()
                                     else -> navigate(index)
                                 }
-                            }, onRefresh = ::refreshTab)
+                            }, onRefresh = refreshTab)
                         }
                     }
                 }
