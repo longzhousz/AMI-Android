@@ -438,3 +438,25 @@ AMI Test 使用个人 Key 接入 QQ 音乐官方歌曲搜索，并从当前候�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 16: 专辑长按选曲与原版 AMI 0.5.0
+<!-- trellis-session: v=2 fp=b04cd7f0d3eb437e -->
+
+**Date**: 2026-12-02
+**Task**: 专辑长按选曲与原版 AMI 0.5.0
+**Branch**: `main`
+
+### Summary
+
+专辑长按选曲、助手按序建单、标题随正文滚动与限时提示。原版 52 至 53 同签覆盖及本地有序歌单读回通过，306 项 JVM、356 项完整仪器回归通过。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `df11b06` | Move album actions into long press and create playlists from chat selections |
+
+### Status
+
+[OK] **Completed**
