@@ -80,7 +80,8 @@ internal fun ExperienceLayoutEditor(
     }
     val directNativeSelection = initialPage == ExperiencePage.PLAYER && selected != null && initialPage !in state.layout.pages
     var preview by rememberSaveable { mutableStateOf(directNativeSelection) }
-    val editVisit = runtime.presentedVisit
+    // A source toggle can change the underlying route while this editor stays open.
+    val editVisit = runtime.presentedVisit.collectAsState().value
     var confirmClear by rememberSaveable { mutableStateOf(false) }
     val enabled = state.writable && !applying
     val layout = state.layout

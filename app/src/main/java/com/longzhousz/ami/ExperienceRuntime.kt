@@ -85,7 +85,7 @@ internal class ExperienceRuntime(
     ) = pageSession.project(snapshot, page, nativeLibraryHeaderVisible = nativeLibraryHeaderVisible.value)
 
     val presentedPage: ExperiencePage get() = pageSession.presentedPage
-    val presentedVisit: Long get() = pageSession.visit
+    val presentedVisit: StateFlow<Long> = pageSession.visits
 
     fun reportGroupLayout(
         page: ExperiencePage,
@@ -388,7 +388,7 @@ internal class ExperienceRuntime(
         operations: JSONArray,
         revision: Long,
         preview: Boolean = false,
-        expectedVisit: Long = presentedVisit,
+        expectedVisit: Long = presentedVisit.value,
     ) = editLayoutInUi(ExperiencePage.SHELL, operations, revision, preview, expectedVisit)
 
     @MainThread
@@ -397,7 +397,7 @@ internal class ExperienceRuntime(
         operations: JSONArray,
         revision: Long,
         preview: Boolean = false,
-        expectedVisit: Long = presentedVisit,
+        expectedVisit: Long = presentedVisit.value,
     ) {
         val snapshot = store.state.value
         val projection = editorPage(page, snapshot)
@@ -753,8 +753,9 @@ internal class ExperiencePageSession(
     private val _selectedComponent = MutableStateFlow<ExperienceComponent?>(null)
     val selectedComponent = _selectedComponent.asStateFlow()
 
-    @Volatile var visit = 0L
-        private set
+    private val _visits = MutableStateFlow(0L)
+    val visits = _visits.asStateFlow()
+    val visit: Long get() = _visits.value
 
     fun show(
         page: ExperiencePage,
@@ -769,13 +770,13 @@ internal class ExperiencePageSession(
         val invalidatePlayerSelection = selection?.nativeRevision != null && current.playerAccess != screen.playerAccess
         val newVisit = current.copy(playerAccess = screen.playerAccess) != screen || defaults != this.defaults || invalidatePlayerSelection
         if (newVisit || displayedRevision != revision) measured.clear()
-        if (newVisit) {
-            this.defaults = defaults
-            visit++
-            clearSelection()
-        }
         screen = current
         displayedRevision = revision
+        if (newVisit) {
+            this.defaults = defaults
+            clearSelection()
+            _visits.value++
+        }
     }
 
     fun project(
