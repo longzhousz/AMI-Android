@@ -93,16 +93,18 @@ private val englishPlaybackReference =
     )
 private val playbackQualifier = Regex("""[，。；;\n]|然后|接着|不要|先别|而不是|\b(?:do not|don't|without playing|show me first)\b""", RegexOption.IGNORE_CASE)
 
+private fun reservedPlaybackTarget(target: String): Boolean {
+    val literal = target.trimEnd('。', '.', '!', '！', '?', '？')
+    return target.any { it in "《》" } || playbackQualifier.containsMatchIn(target) || chinesePlaybackReference.matches(literal) || englishPlaybackReference.matches(literal)
+}
+
 internal fun explicitNamedTrackRequest(input: String): NamedTrackRequest? {
     if (input.length !in 3..128 || requestsReadOnlyPreview(input) || explicitOnlineTrackNumber(input) != null) return null
     val chinese = namedPlay.matchEntire(input)
     val english = if (chinese == null) englishNamedPlay.matchEntire(input) ?: return null else null
     val target = (chinese?.groupValues?.get(2) ?: english!!.groupValues[1]).trim()
     val quoted = quotedName.matchEntire(target)
-    if (quoted == null) {
-        val literal = target.trimEnd('。', '.', '!', '！', '?', '？')
-        if (target.any { it in "《》" } || playbackQualifier.containsMatchIn(target) || chinesePlaybackReference.matches(literal) || englishPlaybackReference.matches(literal)) return null
-    }
+    if (quoted == null && reservedPlaybackTarget(target)) return null
     val artist = (quoted?.groupValues?.get(1) ?: english?.groupValues?.get(2)).orEmpty().trim().ifBlank { null }
     val title = (quoted?.groupValues?.get(2) ?: target).trim()
     val source =

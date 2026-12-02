@@ -14,6 +14,7 @@ import com.longzhousz.ami.core.harness.HarnessResult
 import com.longzhousz.ami.core.harness.MusicCandidate
 import com.longzhousz.ami.core.harness.MusicOperations
 import com.longzhousz.ami.core.harness.MusicSearch
+import com.longzhousz.ami.core.harness.MusicSearchPage
 import com.longzhousz.ami.core.harness.MusicSelection
 import com.longzhousz.ami.core.harness.PlaylistSession
 import com.longzhousz.ami.core.harness.WeeklyPlaylistWorkflow
@@ -113,31 +114,18 @@ internal class ExperienceMusicHarness(
         named: MusicTitleQuery? = null,
         current: () -> Boolean = { true },
     ): ExperienceChatReceipt {
-        if (!arguments.hasOnlyExperienceFields("query", "limit", "source", "scope", "kind")) return ExperienceChatReceipt("invalid_arguments")
-        val query = (arguments.opt("query") as? String)?.trim()?.takeIf { it.length in 1..100 } ?: return ExperienceChatReceipt("invalid_arguments")
-        val limit = if (arguments.has("limit")) arguments.wholeNumber("limit", 1..10) else 3
-        if (limit == null) return ExperienceChatReceipt("invalid_arguments")
+        val request = arguments.musicSearch(named) ?: return ExperienceChatReceipt("invalid_arguments")
         val context = caller(session, current)
         val ticket = references.begin(context) ?: return ExperienceChatReceipt(ONLINE_STALE_ACCOUNT)
         val catalog = visibleCapabilities ?: kernel.catalog(context)
         val source = if (arguments.has("source")) (arguments.opt("source") as? String)?.takeIf(String::isNotBlank) ?: return ExperienceChatReceipt("invalid_arguments") else null
-        val kind = arguments.optString("kind", MusicOperations.TRACK_TYPE)
         val scope = arguments.optString("scope", "auto")
-        if (kind !in setOf(MusicOperations.TRACK_TYPE, MusicOperations.ALBUM_TYPE) || scope !in setOf("auto", "public")) return ExperienceChatReceipt("invalid_arguments")
+        if (scope !in setOf("auto", "public")) return ExperienceChatReceipt("invalid_arguments")
         val unavailable = if (source == NETEASE_HARNESS_SOURCE || (source == null && catalog.none { it.key == MusicOperations.Search })) "online_login_required" else "music_source_unavailable"
-        return when (val queryResult = kernel.discover(MusicSearch(query, limit, kind = kind, named = named), context, catalog, source, scope == "public")) {
+        return when (val queryResult = kernel.discover(request, context, catalog, source, scope == "public")) {
             is HarnessResult.Complete -> {
                 currentCoroutineContext().ensureActive()
-                val tracks =
-                    queryResult.value.tracks
-                        .distinctBy(MusicCandidate::target)
-                        .take(limit)
-                if (tracks.isNotEmpty() && !kernel.canReferenceMusic(context, tracks)) {
-                    return ExperienceChatReceipt(if (context.isCurrent()) "music_source_unavailable" else ONLINE_STALE_ACCOUNT)
-                }
-                publish(context, ticket, tracks, catalog, queryResult.value.incomplete).also {
-                    if (queryResult.value.more || queryResult.value.incomplete || queryResult.value.tracks.size > limit) it.body.put("more", true)
-                }
+                publishSearchPage(context, ticket, catalog, queryResult.value, request.limit)
             }
 
             is HarnessResult.Failed -> {
@@ -148,6 +136,31 @@ internal class ExperienceMusicHarness(
                 ExperienceChatReceipt(ExperienceChatCode.TOOL_FAILED)
             }
         }
+    }
+
+    private fun JSONObject.musicSearch(named: MusicTitleQuery?): MusicSearch? {
+        if (!hasOnlyExperienceFields("query", "limit", "source", "scope", "kind")) return null
+        val query = (opt("query") as? String)?.trim()?.takeIf { it.length in 1..100 } ?: return null
+        val limit = if (has("limit")) wholeNumber("limit", 1..10) ?: return null else 3
+        val kind = optString("kind", MusicOperations.TRACK_TYPE)
+        if (kind !in setOf(MusicOperations.TRACK_TYPE, MusicOperations.ALBUM_TYPE)) return null
+        return MusicSearch(query, limit, kind = kind, named = named)
+    }
+
+    private fun publishSearchPage(
+        context: HarnessContext,
+        ticket: Long,
+        catalog: List<HarnessCapability>,
+        page: MusicSearchPage,
+        limit: Int,
+    ): ExperienceChatReceipt {
+        val tracks = page.tracks.distinctBy(MusicCandidate::target).take(limit)
+        if (tracks.isNotEmpty() && !kernel.canReferenceMusic(context, tracks)) {
+            return ExperienceChatReceipt(if (context.isCurrent()) "music_source_unavailable" else ONLINE_STALE_ACCOUNT)
+        }
+        val receipt = publish(context, ticket, tracks, catalog, page.incomplete)
+        if (page.more || page.incomplete || page.tracks.size > limit) receipt.body.put("more", true)
+        return receipt
     }
 
     suspend fun albumTracks(
