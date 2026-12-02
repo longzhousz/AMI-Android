@@ -84,6 +84,128 @@ class AmiExperienceFlowTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
+    fun albumSelectionsCreateTheReviewedPlaylistInOrderWithoutAModelKey() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AmiApplication
+        LocalLibraryFixture(app).use { fixture ->
+            withModel(ExperienceChatClient { _, _, _ -> error("Explicit selection needs no model") }, keyAvailable = false, fixtureRepository = fixture.repository) { model, originals ->
+                val evidence = MaterialEvidence.open("album-selection", "image")
+
+                fun capture(name: String) {
+                    if (evidence == null) return
+                    compose.waitForIdle()
+                    // UiAutomation captures the system-composited Dialog and Popup windows.
+                    InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(600, 5_000)
+                    evidence.screen(name)
+                }
+                val tracks =
+                    originals.mapIndexed { index, song ->
+                        song.copy(
+                            id =
+                                com.longzhousz.ami.core
+                                    .digest("album-chat-$index"),
+                            title = "选曲 $index",
+                            album = "长按选曲测试",
+                            track = index + 1,
+                        )
+                    }
+                tracks.forEach(fixture.repository.db::upsert)
+                fixture.repository.reload()
+                compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+                compose.waitUntil(10_000) { compose.onAllNodesWithText(tracks.first().album).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText(tracks.first().album).performClick()
+                listOf(2, 0, 2, 1).forEachIndexed { step, index ->
+                    compose.onNodeWithTag("local-album-tracks").performScrollToKey(tracks[index].id)
+                    val row = compose.onNode(hasText(tracks[index].title) and hasAnyAncestor(hasTestTag("local-album-tracks")))
+                    row.assertIsDisplayed().performSemanticsAction(SemanticsActions.OnLongClick)
+                    if (step == 0) capture("track-menu")
+                    compose.onNodeWithText("添加到对话").performClick()
+                    compose.onNodeWithTag("experience-panel").assertDoesNotExist()
+                }
+                compose.onNodeWithTag("experience-open").performClick()
+                compose.onNodeWithText("已选 3 首歌").performClick()
+                capture("review")
+                compose.onNodeWithContentDescription("移除第 2 首《选曲 0》").performClick()
+                compose.onNodeWithContentDescription("返回对话").performClick()
+                compose.closeAssistant()
+                compose.onNodeWithTag("experience-open").performClick()
+                compose.onNodeWithText("已选 2 首歌").assertIsDisplayed()
+                capture("chat")
+                val instruction = "把这些歌整理成歌单"
+                compose.onNodeWithTag("experience-input").performClick().performTextInput(instruction)
+                tapSendAboveTheKeyboard()
+                compose.runOnIdle {
+                    assertTrue(
+                        "The touch must submit the selected songs",
+                        model.experienceChat.state.value.messages
+                            .any { it.kind == ExperienceChatMessageKind.USER && it.text.contains(instruction) },
+                    )
+                }
+                compose.waitUntil(15_000) {
+                    model.experienceChat.state.value
+                        .let { !it.running && it.messages.isNotEmpty() }
+                }
+                val store = fixture.repository.localPlaylists
+                val members =
+                    runBlocking {
+                        val playlist = store.load().playlists.single()
+                        store.select(playlist.id)
+                        store.load().selected!!.members
+                    }
+                assertEquals(listOf(tracks[2].id, tracks[1].id), members.map { it.song?.id })
+                compose.onNodeWithText("已选 2 首歌").assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test
+    fun selectedTrackReviewRestoresTheDraftAndTypingAfterSystemBack() =
+        withAssistantEvidence("selected-track-typing") { model, evidence ->
+            val session = model.cloud.likes.value.session
+            val sample = Song("selection", "", folder = "", title = "同名曲", album = "现场合辑")
+            compose.runOnIdle {
+                repeat(20) { index ->
+                    model.experienceChat.addTrack(session, sample.copy(id = "selection-$index", artist = "艺人 ${index + 1}"))
+                }
+            }
+            val input = compose.onNodeWithTag("experience-input")
+            val draft = "按我选的顺序"
+            input.performClick().performTextInput(draft)
+            input.performSemanticsAction(SemanticsActions.SetSelection) { set -> assertTrue(set(2, 2, false)) }
+            compose.waitUntil(5_000) { imeVisible() }
+            val picker = compose.onNodeWithTag("experience-review-tracks").assertIsDisplayed().assertContentDescriptionEquals("已选 20 首歌")
+            val send = compose.onNodeWithContentDescription("发送").assertIsDisplayed().assertIsEnabled()
+            val bounds = input.getUnclippedBoundsInRoot()
+            val action = picker.getUnclippedBoundsInRoot()
+            assertTrue(action.bottom <= bounds.top || action.right <= bounds.left)
+            assertTrue(bounds.right <= send.getUnclippedBoundsInRoot().left)
+
+            fun capture(name: String) {
+                if (evidence == null) return
+                InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(600, 5_000)
+                evidence.screen(name)
+            }
+            capture("typing")
+            picker.performClick()
+            compose.waitUntil(5_000) { !imeVisible() }
+            val review = compose.onNodeWithTag("experience-track-review").assertIsDisplayed()
+            compose.onAllNodes(isDialog()).assertCountEquals(1)
+            input.assertDoesNotExist()
+            capture("review")
+            review.performScrollToKey("selection-19")
+            compose.onNodeWithContentDescription("移除第 20 首《同名曲》").performClick()
+            assertEquals(19, model.experienceChat.state.value.selectedTracks.size)
+            pressSystemBack()
+            compose.waitUntil(5_000) { imeVisible() }
+            input
+                .assertIsDisplayed()
+                .assertIsFocused()
+                .assertTextContains(draft)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(2)))
+            compose.onNodeWithTag("experience-review-tracks").assertContentDescriptionEquals("已选 19 首歌")
+            capture("typing-restored")
+        }
+
+    @Test
     fun assistantShowsSearchCandidatesInNativeOrderWithVersionMetadata() {
         val results =
             ExperienceTrackResults(
@@ -671,7 +793,7 @@ class AmiExperienceFlowTest {
             val messages = model.experienceChat.state.value.messages
             val index = messages.indexOfFirst { it.text == "第 3 首合成曲目" }
             val message = compose.onNodeWithTag("experience-message-${messages[index].id}")
-            history.performScrollToIndex(index)
+            history.performScrollToKey(messages[index].id)
 
             fun offset() = (message.getUnclippedBoundsInRoot().top - history.getUnclippedBoundsInRoot().top).value
 
@@ -728,6 +850,21 @@ class AmiExperienceFlowTest {
             pressSystemBack()
             compose.onNodeWithTag("experience-panel").assertDoesNotExist()
         }
+
+    private fun tapSendAboveTheKeyboard() {
+        compose.waitUntil(5_000) { imeVisible() }
+        // Insets are animated by the native window after Compose has already finished its frame.
+        InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(400, 5_000)
+        val send = compose.onNodeWithContentDescription("发送").assertIsDisplayed().assertIsEnabled()
+        val hit = send.fetchSemanticsNode().boundsInWindow
+        val keyboardTop =
+            compose.runOnIdle {
+                val dialog = WindowInspector.getGlobalWindowViews().first { it.hasWindowFocus() && it.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true }
+                dialog.height - dialog.rootWindowInsets.getInsets(WindowInsets.Type.ime()).bottom
+            }
+        assertTrue("Send hitbox ${hit.top}..${hit.bottom} must stay above IME at $keyboardTop", hit.height > 0 && hit.bottom <= keyboardTop + 1)
+        send.performTouchInput { click() }
+    }
 
     private fun imeVisible(): Boolean =
         compose.runOnIdle {
@@ -967,6 +1104,7 @@ class AmiExperienceFlowTest {
             val selected = compose.onNodeWithTag("experience-component:second")
             selected.performSemanticsAction(SemanticsActions.OnLongClick) { assertTrue(it()) }
             compose.closeAssistant()
+            compose.waitUntil(5_000) { isFocused().matches(selected.fetchSemanticsNode()) }
             selected.assertIsFocused()
             compose.onNodeWithTag("experience-component:first").assertIsNotFocused()
 
@@ -977,7 +1115,9 @@ class AmiExperienceFlowTest {
             assertTrue(runBlocking { model.experiences.edit(page, state.layout.pages.getValue(page), state.revision, remove, preview = false).ok })
             compose.closeAssistant()
             selected.assertDoesNotExist()
-            compose.onNodeWithTag("experience-open").assertIsFocused()
+            val entry = compose.onNodeWithTag("experience-open")
+            compose.waitUntil(5_000) { isFocused().matches(entry.fetchSemanticsNode()) }
+            entry.assertIsFocused()
         }
 
     @Test
@@ -1326,7 +1466,7 @@ class AmiExperienceFlowTest {
         } else {
             assertTrue("The source should be above the view selector", source.bottom <= view.top)
         }
-        compose.onNodeWithText("歌单").assertIsDisplayed()
+        compose.onNodeWithText("歌单").assertDoesNotExist()
         compose.onNodeWithContentDescription("搜索本地音乐").assertIsDisplayed()
     }
 
@@ -1732,6 +1872,8 @@ class AmiExperienceFlowTest {
             compose.onNodeWithTag("experience-save-name").performTextReplacement("手动唱片架")
             compose.onNodeWithTag("experience-save-confirm").performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("体验未保存，请稍后重试").fetchSemanticsNodes().isNotEmpty() }
+            compose.mainClock.advanceTimeBy(3_200)
+            compose.onNodeWithText("体验未保存，请稍后重试").assertIsDisplayed()
             assertEquals(preview, model.experiences.state.value)
 
             try {
@@ -1746,6 +1888,8 @@ class AmiExperienceFlowTest {
             }
             compose.waitUntil(10_000) { model.experiences.state.value.activeId != null }
             compose.onNodeWithTag("experience-management-result").assertTextEquals("体验已保存")
+            compose.mainClock.advanceTimeBy(3_200)
+            compose.onNodeWithTag("experience-management-result").assertDoesNotExist()
             val saved = model.experiences.state.value
             assertEquals(preview.revision + 1, saved.revision)
             assertFalse(saved.hasUnsavedChanges)
@@ -1865,7 +2009,7 @@ class AmiExperienceFlowTest {
         }
 
     @Test
-    fun historyScrollReclaimsTitleSpaceAndOnlyTheNewTurnOpensItsExplanation() =
+    fun historyScrollMovesTheTitleWithItsMessagesAndOnlyTheNewTurnOpensItsExplanation() =
         withModel(
             ExperienceChatClient { _, messages, _ ->
                 val request = messages.last { it.optString("role") == "user" }.getString("content")
@@ -1888,21 +2032,28 @@ class AmiExperienceFlowTest {
             history.performScrollToIndex(0)
             title.assertIsDisplayed()
 
-            fun historyHeight() = history.getUnclippedBoundsInRoot().let { it.bottom - it.top }
-            val withTitle = historyHeight()
-            val evidence = MaterialEvidence.open("panel-title", "state,heightDp")
-            evidence?.row("title", withTitle.value)
+            val titleTop = title.getUnclippedBoundsInRoot().top
+            val historyBounds = history.getUnclippedBoundsInRoot()
+            val manageBounds = compose.onNodeWithTag("experience-manage").getUnclippedBoundsInRoot()
+            assertTrue(manageBounds.bottom <= historyBounds.top)
+            val firstMessage = compose.onNodeWithTag("experience-message-${model.experienceChat.state.value.messages.first().id}")
+            val messageTop = firstMessage.getUnclippedBoundsInRoot().top
+            val evidence = MaterialEvidence.open("panel-title", "state,titleTopDp")
+            evidence?.row("start", titleTop.value)
             evidence?.screen("title-visible")
+            history.performTouchInput { swipeUp(startY = height * .7f, endY = height * .7f - 24.dp.toPx(), durationMillis = 620) }
+            val travel = titleTop - title.getUnclippedBoundsInRoot().top
+            assertTrue("The heading should move with the finger", travel > 1.dp)
+            assertEquals(travel.value, (messageTop - firstMessage.getUnclippedBoundsInRoot().top).value, 1f)
             history.performTouchInput { swipeUp(startY = height * .8f, endY = height * .35f, durationMillis = 380) }
-            title.assertDoesNotExist()
-            assertTrue(historyHeight() > withTitle + 12.dp)
-            evidence?.row("scrolled", historyHeight().value)
-            evidence?.screen("title-collapsed")
+            title.assertIsNotDisplayed()
+            assertEquals(historyBounds, history.getUnclippedBoundsInRoot())
+            evidence?.screen("title-scrolled")
             compose.onNodeWithTag("experience-panel-handle").assertIsDisplayed()
             compose.onNodeWithTag("experience-input").assertIsDisplayed()
             history.performScrollToIndex(0)
             title.assertIsDisplayed()
-            assertEquals(withTitle.value, historyHeight().value, 1f)
+            assertEquals(titleTop.value, title.getUnclippedBoundsInRoot().top.value, 1f)
 
             send(model, "第二轮")
             // The native IME hides asynchronously after Send and changes the short landscape viewport.
@@ -1985,12 +2136,19 @@ class AmiExperienceFlowTest {
                 assertTrue(holder.state.value.previewing)
                 assertEquals(preview.layout, holder.state.value.layout)
                 assertEquals(entries["Active"], document().activeId)
+                compose.onNodeWithTag("experience-management-result").assertTextEquals("体验已删除")
+                compose.closeAssistant()
+                compose.onNodeWithText("我的体验").performScrollTo().performClick()
+                compose.onNodeWithTag("experience-management-result").assertDoesNotExist()
                 choice("Active").performSemanticsAction(SemanticsActions.OnLongClick)
                 compose.onNodeWithText("删除「Active」").performClick()
                 compose.onNodeWithText("当前未保存的调整也会丢弃", substring = true).assertIsDisplayed()
                 compose.onNodeWithTag("experience-delete-confirm").performClick()
                 compose.waitUntil(5_000) { holder.state.value.activeId == null }
                 compose.onNodeWithTag("experience-default-choice").assertIsSelected()
+                compose.onNodeWithTag("experience-management-result").assertTextEquals("体验已删除")
+                compose.mainClock.advanceTimeBy(3_200)
+                compose.onNodeWithTag("experience-management-result").assertDoesNotExist()
                 assertFalse(holder.state.value.hasUnsavedChanges)
                 val reopened = document()
                 assertNull(reopened.activeId)

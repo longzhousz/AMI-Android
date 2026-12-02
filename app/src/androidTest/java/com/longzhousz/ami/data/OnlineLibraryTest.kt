@@ -47,6 +47,7 @@ import com.longzhousz.ami.playback.withQueueOrigin
 import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.FloatingExperienceEntry
 import com.longzhousz.ami.ui.LibrarySourceSwitch
+import com.longzhousz.ami.ui.LocalAddSongToChat
 import com.longzhousz.ami.ui.LocalAssistantClearance
 import com.longzhousz.ami.ui.OnlineLibraryContent
 import com.longzhousz.ami.ui.PlayerActions
@@ -2033,7 +2034,50 @@ class OnlineLibraryTest {
         compose.onAllNodesWithTag("online-shelf").assertCountEquals(1)
     }
 
-    @Test fun returningShelfOwnsRapidCoverTapsInsteadOfOutgoingSongsAndHearts() {
+    @Test fun albumLongPressKeepsTheExactTrackAndFavoriteInsideItsMenu() {
+        val shelf = library()
+        val album = shelf.collections.first { it.key == "album:201" }
+        runBlocking {
+            cloud.refreshLikes()
+            cloud.savePage(false, album.key, cloud.tracks(album))
+        }
+        val added = mutableListOf<String>()
+        val liked = mutableListOf<String>()
+        val played = mutableListOf<String>()
+        compose.setContent {
+            AmiTheme("light") {
+                CompositionLocalProvider(LocalAddSongToChat provides { song -> added += song.id }) {
+                    OnlineLibraryContent(
+                        cloud,
+                        CloudLibraryState(shelf, loaded = true),
+                        false,
+                        null,
+                        {},
+                        { tracks, index -> played += tracks[index].id },
+                        {},
+                        onFavorite = { liked += it.id },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("collection-album:201").performClick()
+        compose.onNodeWithTag("online-tracks").performScrollToIndex(20)
+        val track = compose.onNodeWithText("专辑曲目 20")
+        compose.onNodeWithContentDescription("专辑曲目 20：加入喜欢").assertDoesNotExist()
+        track.performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.onNodeWithText("添加到对话").performClick()
+        track.performTouchInput { longClick() }
+        compose.onNodeWithText("加入喜欢").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("netease:20"), added)
+            assertEquals(listOf("20"), liked)
+            assertTrue(played.isEmpty())
+        }
+        track.performClick()
+        compose.runOnIdle { assertEquals(listOf("20"), played) }
+    }
+
+    @Test fun returningShelfOwnsRapidCoverTapsInsteadOfOutgoingSongs() {
         val shelf = library()
         val album = shelf.collections.first { it.key == "album:201" }
         runBlocking {
@@ -2062,27 +2106,31 @@ class OnlineLibraryTest {
         val bounds = card.fetchSemanticsNode().boundsInRoot
         try {
             for (elapsed in listOf(16L, 48L, 96L, 240L)) {
-                for (tapHeartPosition in listOf(false, true)) {
+                for (tapRowEnd in listOf(false, true)) {
                     compose.mainClock.autoAdvance = false
                     card.performClick()
                     compose.mainClock.advanceTimeBy(96)
                     compose.onNodeWithTag("online-tracks").performScrollToIndex(20)
                     compose.mainClock.advanceTimeByFrame()
-                    val heart = compose.onNodeWithContentDescription("专辑曲目 20：加入喜欢")
-                    heart.assertIsEnabled()
-                    val oldHeart = heart.fetchSemanticsNode().boundsInRoot.center
-                    assertTrue("The old heart must overlap the resting album card", bounds.contains(oldHeart))
+                    val row =
+                        compose
+                            .onNodeWithText("专辑曲目 20")
+                            .assertIsEnabled()
+                            .fetchSemanticsNode()
+                            .boundsInRoot
+                    val rowEnd = Offset(row.right - with(compose.density) { 24.dp.toPx() }, row.center.y)
+                    assertTrue("The outgoing row must overlap the resting album card", bounds.contains(rowEnd))
                     compose.onNodeWithContentDescription("返回曲库").performClick()
                     compose.mainClock.advanceTimeBy(elapsed)
-                    val point = if (tapHeartPosition) oldHeart else card.fetchSemanticsNode().boundsInRoot.center
+                    val point = if (tapRowEnd) rowEnd else card.fetchSemanticsNode().boundsInRoot.center
                     val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
                     // Real pointer hit testing: semantic performClick would bypass the overlapping page.
                     compose.onRoot().performTouchInput { click(point - root.topLeft) }
                     compose.mainClock.advanceTimeBy(1500)
                     compose.mainClock.autoAdvance = true
                     compose.runOnIdle {
-                        assertEquals("A returned cover tap must not play an outgoing song ($elapsed ms, heart=$tapHeartPosition)", 0, plays)
-                        assertEquals("A returned cover tap must not favorite an outgoing song ($elapsed ms, heart=$tapHeartPosition)", 0, hearts)
+                        assertEquals("A returned cover tap must not play an outgoing song ($elapsed ms, rowEnd=$tapRowEnd)", 0, plays)
+                        assertEquals("A returned cover tap must not favorite an outgoing song ($elapsed ms, rowEnd=$tapRowEnd)", 0, hearts)
                         assertEquals(
                             "A late tail page must not replace the cached album prefix",
                             (1..30).map(Int::toString),
@@ -2093,7 +2141,7 @@ class OnlineLibraryTest {
                                 ?.map { it.id },
                         )
                     }
-                    if (!tapHeartPosition) {
+                    if (!tapRowEnd) {
                         try {
                             compose.onNodeWithTag("collection-cover").assertIsDisplayed()
                         } catch (failure: AssertionError) {
@@ -2103,7 +2151,7 @@ class OnlineLibraryTest {
                         }
                         compose.onNodeWithText(album.title).assertIsDisplayed()
                     }
-                    // The old heart can fall in an empty gap while bounds are animating.
+                    // The row end can fall in an empty gap while bounds are animating.
                     // It must never act on the outgoing list, whether or not it hits a card.
                     if (compose.onAllNodesWithTag("collection-cover").fetchSemanticsNodes().isNotEmpty()) {
                         compose.onNodeWithContentDescription("返回曲库").performClick()

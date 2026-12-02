@@ -158,10 +158,9 @@ private suspend fun AwaitPointerEventScope.stationaryRelease(down: PointerInputC
 
 @Composable
 private fun AssistantPanelGrip(modifier: Modifier = Modifier) {
-    Box(modifier, contentAlignment = Alignment.TopCenter) {
+    Box(modifier, contentAlignment = Alignment.Center) {
         Box(
             Modifier
-                .padding(top = 8.dp)
                 .width(32.dp)
                 .height(6.dp)
                 .background(MaterialTheme.colorScheme.surface, CircleShape)
@@ -197,14 +196,13 @@ internal fun AssistantPanelDialog(
     val backdrop = popupGlassBackdrop()
     Dialog(onDismissRequest = onBack ?: finish, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        val dim = remember(window) { window?.attributes?.dimAmount ?: .32f }
-        val light = !MaterialTheme.colorScheme.isDark
+        val dim = remember(window) { (window?.attributes?.dimAmount ?: .48f).coerceAtLeast(.48f) }
         SideEffect {
             window?.let {
                 it.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                 WindowCompat.getInsetsController(it, it.decorView).apply {
-                    isAppearanceLightStatusBars = light
-                    isAppearanceLightNavigationBars = light
+                    isAppearanceLightStatusBars = false
+                    isAppearanceLightNavigationBars = false
                 }
             }
         }
@@ -263,21 +261,19 @@ internal fun AssistantPanelDialog(
                         .offset { IntOffset(0, (motion.height * motion.fraction).roundToInt()) }
                         .padding(vertical = if (compact) 0.dp else 8.dp),
                 ) {
-                    WindowGlassPanel(
-                        shape,
+                    Column(
                         Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false)
                             .height(570.dp)
                             .testTag("experience-panel")
                             .onGloballyPositioned { panelBounds = it.boundsInRoot() },
-                    ) { surface ->
-                        Column(surface.clip(shape)) {
-                            Box(Modifier.fillMaxWidth()) {
-                                AssistantPanelGrip(handle.align(Alignment.TopCenter).size(width = 80.dp, height = 48.dp))
-                                actions(Modifier.align(Alignment.CenterEnd))
-                            }
-                            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) { content(availableHeight) }
+                    ) {
+                        Box(Modifier.fillMaxWidth()) {
+                            AssistantPanelGrip(handle.align(Alignment.Center).size(width = 80.dp, height = 48.dp))
+                            actions(Modifier.align(Alignment.CenterEnd))
+                        }
+                        WindowGlassPanel(shape, Modifier.weight(1f).fillMaxWidth()) { surface ->
+                            Column(surface.clip(shape).padding(horizontal = 16.dp)) { content(availableHeight) }
                         }
                     }
                 }

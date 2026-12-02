@@ -123,13 +123,14 @@ internal fun playlistTool(sources: List<String>) =
         "管理指定来源的自建歌单。list 列出歌单，可用 offset 翻页；read 用 ref 读取有序歌曲。create 用 name；rename 用 ref 和 name。" +
             "add 用 ref 以及同来源已展示歌曲的 batchId、number，仅核对是否收录。用户指定所选歌曲的相对顺序时用 add_ordered，传 ref、batchId 和按指定顺序排列的 numbers，" +
             "例如 [2,1]。原生会把所选歌曲作为一组追加，读回，必要时重排并再次核对。只需完成这一操作时可用 finishAfterResult=true。" +
+            "对话附件 selectedTracks 使用 create_selected（可选 name）或 add_selected（需要 ref），将该来源全部附件按原顺序写入并核对，无需搜索。" +
             "remove/play 用 ref、read 返回的 trackBatch、number。" +
             "若用户指定在旧歌曲之间的位置，读回后用 reorder 移到对应位置，再用 read 核对。reorder 用 ref、trackBatch 和全部从 1 开始的序号 order。" +
             "delete 用 ref，等待用户点确认。只按本轮明确意图写入或播放。",
         objectSchema(
             mapOf(
                 "source" to choices(*sources.toTypedArray()),
-                "operation" to choices("list", "read", "create", "rename", "add", "add_ordered", "remove", "reorder", "delete", "play"),
+                "operation" to choices("list", "read", "create", "rename", "add", "add_ordered", "create_selected", "add_selected", "remove", "reorder", "delete", "play"),
                 "name" to type("string"),
                 "offset" to type("integer"),
                 "ref" to type("string"),

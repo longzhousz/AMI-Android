@@ -1,8 +1,6 @@
 package com.longzhousz.ami.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -14,7 +12,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.ExperienceChatState
@@ -22,27 +19,18 @@ import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayoutState
 import com.longzhousz.ami.core.experience.ExperiencePage
-import kotlinx.coroutines.flow.first
 
 /** Only this optional portion participates in edits. History, composer and recovery keep their owner. */
 @Composable
 internal fun AssistantLayoutHeader(
     state: ExperienceLayoutState,
     components: List<ExperienceComponent>,
-    maxHeight: Dp,
     onEdit: () -> Unit,
     onUndo: () -> Unit,
-    selectedControl: String? = null,
     title: @Composable () -> Unit,
 ) {
-    if (components.isEmpty() && selectedControl == null) return
     val children = remember(components) { components.groupBy(ExperienceComponent::parentId) }
-    Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).verticalScroll(rememberScrollState())) {
-        if (selectedControl != null) {
-            TextButton(onEdit, Modifier.heightIn(min = 48.dp).testTag("experience-adjust-selected"), enabled = state.writable) {
-                Text(stringResource(R.string.experience_adjust_selected_control, selectedControl))
-            }
-        }
+    Column(Modifier.fillMaxWidth()) {
         AssistantGroupChildren(null, children) { node ->
             when (node.type) {
                 "assistant_title" -> title()
@@ -96,7 +84,6 @@ internal fun ColumnScope.AssistantConversationLayout(
     reading: AssistantReadingState,
     enteredAfter: Long,
     selected: ExperienceComponent?,
-    optionalHeaderHeight: Dp,
     notice: String?,
     running: Boolean,
     onEdit: () -> Unit,
@@ -117,41 +104,43 @@ internal fun ColumnScope.AssistantConversationLayout(
         } else {
             null
         }
-    val list = rememberAssistantHistoryList(chat, reading)
-    val hideTitle = reading.titleHidden
+    val header: @Composable () -> Unit = {
+        CompositionLocalProvider(
+            LocalExperienceGroupReport provides { id, lines, gap -> runtime.reportGroupLayout(ExperiencePage.ASSISTANT, layout.revision, id, lines, gap) },
+        ) {
+            AssistantLayoutHeader(layout, components, onEdit, { onManage("undo", null) }) {
+                AssistantTitle(false, false, selected)
+            }
+        }
+    }
     val userScroll =
-        remember(list) {
+        remember(reading) {
             object : NestedScrollConnection {
                 override fun onPostScroll(
                     consumed: Offset,
                     available: Offset,
                     source: NestedScrollSource,
                 ): Offset {
-                    if (source == NestedScrollSource.UserInput && consumed.y != 0f) {
-                        reading.stopFollowingTurn()
-                        if (list.canScrollBackward) reading.showTitle(false)
-                    }
+                    if (source == NestedScrollSource.UserInput && consumed.y != 0f) reading.stopFollowingTurn()
                     return Offset.Zero
                 }
             }
         }
-    LaunchedEffect(list, hideTitle) {
-        if (hideTitle) {
-            snapshotFlow { list.layoutInfo.totalItemsCount > 0 && !list.canScrollBackward }.first { it }
-            reading.showTitle(true)
-        }
-    }
-    val tools = remember(components, hideTitle) { if (hideTitle) assistantToolsWithoutTitle(components) else components }
-    // Reserve the composer's height before allocating space to optional tools and conversation history.
+    // Reserve the composer first. The editorial heading, optional controls and messages share one scroll.
     Column(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
-        CompositionLocalProvider(
-            LocalExperienceGroupReport provides { id, lines, gap -> runtime.reportGroupLayout(ExperiencePage.ASSISTANT, layout.revision, id, lines, gap) },
-        ) {
-            AssistantLayoutHeader(layout, tools, optionalHeaderHeight, onEdit, { onManage("undo", null) }, nativeControl) {
-                AssistantTitle(false, false, selected)
+        AssistantHistory(
+            chat,
+            Modifier.weight(1f).nestedScroll(userScroll),
+            reading,
+            enteredAfter = enteredAfter,
+            header = header.takeIf { components.isNotEmpty() },
+            onOpenResult = model::openResultPage,
+        )
+        if (nativeControl != null) {
+            TextButton(onEdit, Modifier.heightIn(min = 48.dp).testTag("experience-adjust-selected"), enabled = layout.writable) {
+                Text(stringResource(R.string.experience_adjust_selected_control, nativeControl))
             }
         }
-        AssistantHistory(chat, Modifier.weight(1f).nestedScroll(userScroll), reading, list, enteredAfter, model::openResultPage)
         ExperienceNotice(notice)
         if (layout.hasUnsavedChanges) {
             PendingExperienceLayout(layout, !running, onManage) {
@@ -159,15 +148,4 @@ internal fun ColumnScope.AssistantConversationLayout(
             }
         }
     }
-}
-
-// Retain only ancestors of visible controls so a nested title cannot leave an empty glass group.
-private fun assistantToolsWithoutTitle(components: List<ExperienceComponent>): List<ExperienceComponent> {
-    val byId = components.associateBy { it.id }
-    val keep = mutableSetOf<String>()
-    for (leaf in components.filter { !it.isGroup && it.type != "assistant_title" }) {
-        var node: ExperienceComponent? = leaf
-        while (node != null && keep.add(node.id)) node = byId[node.parentId]
-    }
-    return components.filter { it.id in keep }
 }

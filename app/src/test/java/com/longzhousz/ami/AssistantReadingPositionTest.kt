@@ -28,5 +28,14 @@ class AssistantReadingPositionTest {
         assertEquals(AssistantScrollTarget(3), reading.scrollTarget(messages(3, 4, 5), restore = false, follow = true))
     }
 
+    @Test
+    fun openingThePanelRestoresBothThePartiallyScrolledHeadingAndAnOldMessage() {
+        val items = messages(2, 3, 4)
+        val atHeading = AssistantReadingPosition(messageId = 0, offset = 9, latestReadId = 2, atEnd = false)
+        assertEquals(AssistantScrollTarget(0, 9), atHeading.scrollTarget(items, restore = true, follow = false, hasHeader = true))
+        assertEquals(AssistantScrollTarget(2, 17), reading.scrollTarget(items, restore = true, follow = false, hasHeader = true))
+        assertEquals(AssistantScrollTarget(4), reading.scrollTarget(items, restore = false, follow = true, hasHeader = true))
+    }
+
     private fun messages(vararg ids: Long) = ids.map { ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT, "same", id = it) }
 }

@@ -75,7 +75,8 @@ internal data class ExperienceDocument(
                     require(components.length() <= page.componentLimit)
                     val items = List(components.length()) { decodeComponent(components.getJSONObject(it), page, ids, version) }
                     if (page in nativeSlotPages) require(items.distinctBy(ExperienceComponent::type).size == items.size)
-                    put(page, requireNotNull(items.inTreeOrder()))
+                    val ordered = requireNotNull(items.inTreeOrder())
+                    put(page, if (page == ExperiencePage.SHELL) ordered.filterNot { it.type == "library_playlists" } else ordered)
                 }
             }
         }

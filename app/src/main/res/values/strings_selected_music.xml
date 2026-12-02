@@ -1,0 +1,10 @@
+<resources>
+    <string name="chat_tracks_count">已选 %1$d 首歌</string>
+    <string name="chat_tracks_added">已加入对话 · 共 %1$d 首</string>
+    <string name="chat_track_already_selected">这首歌已在对话中</string>
+    <string name="chat_tracks_at_limit">本次选曲已满，可先发送已选歌曲</string>
+    <string name="chat_track_unavailable">这首歌当前无法加入对话</string>
+    <string name="chat_track_remove">移除第 %1$d 首《%2$s》</string>
+    <string name="chat_track_source_local">本地</string>
+    <string name="chat_track_source_netease">网易云</string>
+</resources>

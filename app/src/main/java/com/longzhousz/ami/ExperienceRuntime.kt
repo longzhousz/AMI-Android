@@ -376,8 +376,8 @@ internal class ExperienceRuntime(
     }
 
     @MainThread
-    fun clearManagementNotice() {
-        if (!_management.value.running) _management.value = ExperienceManagementState()
+    fun clearManagementNotice(notice: ExperienceManagementState = _management.value) {
+        if (!notice.running) _management.compareAndSet(notice, ExperienceManagementState())
     }
 
     @MainThread

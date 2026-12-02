@@ -171,10 +171,51 @@ internal class PlaylistSession(
         ref: String,
         args: JSONObject,
     ): Result {
-        val id = reference(context, source, ref)?.summary?.id ?: return Result(HarnessFailure.STALE_REFERENCE)
-        val request = context.requestId?.takeIf(String::isNotBlank) ?: return invalid()
         val numbers = args.getJSONArray("numbers").selectionNumbers() ?: return invalid()
         val selected = orderedSelection(context, source, args.getString("batchId"), numbers) ?: return Result(HarnessFailure.STALE_REFERENCE)
+        return appendInOrder(context, source, ref, selected)
+    }
+
+    /** Native album attachments are already resolved and are independent of the ten-result search window. */
+    suspend fun writeSelected(
+        context: HarnessContext,
+        source: String,
+        selected: List<MusicCandidate>,
+        name: String?,
+        ref: String?,
+        createRequestId: String,
+    ): Result =
+        orderedEdits.withLock {
+            if (context.caller != HarnessCaller.Assistant) return@withLock Result(HarnessFailure.FORBIDDEN)
+            if (!context.isCurrent()) return@withLock Result(HarnessFailure.STALE_CONTEXT)
+            if ((ref == null) == (name == null) || selected.isEmpty() || !selected.validFor(source, context) ||
+                selected.distinctBy(MusicCandidate::target).size != selected.size || !kernel.canReferenceMusic(context, selected)
+            ) {
+                return@withLock Result(HarnessFailure.UNAVAILABLE_OBJECT)
+            }
+            val target =
+                ref ?: run {
+                    val created = kernel.execute(source, PlaylistOperations.Edit, context.copy(requestId = createRequestId), PlaylistChange.Create(checkNotNull(name)))
+                    if (created !is HarnessResult.Complete) return@withLock created.failure()
+                    if (!context.isCurrent()) return@withLock Result(HarnessFailure.STALE_CONTEXT)
+                    remember(context, source, created.value)
+                }
+            val result = appendInOrder(context, source, target, selected)
+            if (result.code == "playlist_order_unverified" && !result.data.has("ref")) {
+                result.data.put("ref", target)
+                reference(context, source, target)?.summary?.let { result.data.put("name", it.name) }
+            }
+            result
+        }
+
+    private suspend fun appendInOrder(
+        context: HarnessContext,
+        source: String,
+        ref: String,
+        selected: List<MusicCandidate>,
+    ): Result {
+        val id = reference(context, source, ref)?.summary?.id ?: return Result(HarnessFailure.STALE_REFERENCE)
+        val request = context.requestId?.takeIf(String::isNotBlank) ?: return invalid()
         val trackIds = selected.mapTo(linkedSetOf()) { it.target.id }
         val before = readOrder(context, source, id)
         if (before !is HarnessResult.Complete) return orderReceipt(context, source, selected, reason = before.failureCode())

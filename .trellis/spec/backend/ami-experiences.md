@@ -12,7 +12,7 @@
 - `ExperienceChatClient.complete(apiKey, messages, tools)` 发送对话。生产客户端从官方 DeepSeek 接口读取 `tool_calls` 并按 `tool_call_id` 回送本机结果。[DeepSeek 工具调用](https://api-docs.deepseek.com/guides/tool_calls/)
 - `ExperienceChatHost.context()` 在发送时同步捕获界面访问轮次、网易云会话、歌曲、可见批次和工具。页面的来源列表、模型的工具定义和 `ExperienceChatContext.tools` 的动作查找使用一次可见能力目录。工具层用捕获的导出名解析本轮请求。原生执行、已选对象和确认仍按实时状态核验。`prepareMutation` 支持取消读取，完成准备后由短提交校验并发布回执。
 - `ExperienceStateHolder` 持有只读 `state`，通过 `edit`、`save`、`activate`、`undo`、`cancelPreview` 更新。Compose 从该状态渲染默认与自定义组件。手动编辑调用 `ExperienceRuntime.editLayoutInUi(page, operations, revision, preview)`，模型通过 `edit_layout` 调用同一个校验器。原生按钮通过 `ExperienceRuntime.onButton` 执行当前绑定。
-- `ExperienceChatHolder` 在内存中持有一份未发送文字和选区，输入与发送均复核账号轮次。阅读锚点按对话标识和账号轮次恢复。面板收起结束当前访问并拒绝待确认请求，正在处理的对话通过原持有者发布回执。
+- `ExperienceChatHolder` 在内存中持有一份未发送文字、文字选区及按曲目身份去重的有序歌曲附件，输入与发送均复核账号轮次。阅读锚点按对话标识和账号轮次恢复。面板收起结束当前访问并拒绝待确认请求，正在处理的对话通过原持有者发布回执。
 - `row` 和 `column` 的 `gap`、`sectionGap` 与 `surface` 取值由组件目录提供。相邻子组之间使用组间距，跨行时使用相同的垂直间距。手动属性菜单和助手提交共用校验与渲染解析。页面检查的 `measuredGroups` 返回本次页面实际测得的行数和组内间距，以及配置解析出的组间距和表面角色。
 - 对话浮层可能在测量过程中构建历史列表。使用 `requestScrollToItem` 在下一次布局定位新消息，避免同步测量重入。
 - `AmiApp` 根据 `AmiViewModel` 的全局设置渲染唯一的 AI 入口。`assistantButtonEnabled` 缺省为关闭。关闭时隐藏浮动入口及布局长按唤起，`LocalAssistantClearance` 归零。布局缺少设置时从应用外壳提供恢复入口。启用时按实测大小保留控件空间，入口位置独立于页面滚动和播放器动画。
@@ -75,7 +75,7 @@
 - 体验文件加载完成后呈现体验中的页面内容。在隐藏来源导致详情退场时，旧详情留在自己的转场分支，避免和曲库首页共享同一个 `SaveableStateProvider` 键。移除播放队列入口会关闭队列面板，实际队列保留原索引。
 - 长按选中绑定到当前访问轮次和实例 ID。布局重排保留目标身份。页面切换、体验切换、移除目标或关闭对话时清除选择。
 - `ExperienceLayoutState.hasUnsavedChanges` 统一判断预览和草稿。无已确认的写操作、写操作失败或仍有未保存修改时，原生回执在前，模型自由文本归入 `ASSISTANT_DETAIL`。本次打开面板后新发起一轮的说明直接显示，历史说明默认折叠并可按条展开。发送时已有待保存修改的对话需要本轮获得保存回执才恢复普通答复。无写操作时，会话历史包含固定 `no_operation` 状态供下一轮核对。
-- 有名称的待保存布局可直接更新当前体验。首次保存打开命名输入，提交时沿用打开时的修订号。`manageInUi` 把预期修订交给状态持有者校验，`management` 流公开提交中状态及结果修订，重新打开面板可继续读取。布局已变化时保留名称并提示重试。显式提交预览须完成写入，已存布局与预览碰巧相同时同样适用。
+- 有名称的待保存布局可直接更新当前体验。首次保存打开命名输入，提交时沿用打开时的修订号。`manageInUi` 把预期修订交给状态持有者校验，`management` 流公开提交中状态及结果修订，在面板上显示的保存、删除成功反馈按事件消费，默认三秒，遵循系统无障碍超时。布局已变化时保留名称并提示重试。显式提交预览须完成写入，已存布局与预览碰巧相同时同样适用。
 - 取消预览恢复预览前的布局，撤销恢复上一组修改前的布局。再次点选当前已保存体验会保留撤销。默认体验固定在「我的体验」的首行。命名体验可长按并确认删除，持有者按 ID 和修订号提交。删除其他条目保留当前布局、撤销与预览基线。删除当前条目时，在同一次持久化更新中清除选中 ID 并回到默认。
 - 唱片架配置 `source=netease`，底部按钮绑定 `shuffle_local_favorites`，展示与点按时的播放来源各自独立。
 - 模型返回带旧 `visit` 的 `move` 时，整组编辑保持原状，当前界面可继续交互。

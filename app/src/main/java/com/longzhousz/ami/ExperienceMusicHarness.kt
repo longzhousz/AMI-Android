@@ -310,8 +310,36 @@ internal class ExperienceMusicHarness(
         origin: ExperienceChatContext,
         current: () -> Boolean = { true },
     ): ExperienceChatReceipt {
+        val operation = arguments.optString("operation")
+        if (operation == "create_selected" || operation == "add_selected") {
+            return writeChatSelection(origin, current, arguments, operation == "create_selected")
+        }
         val result = playlists.execute(toolCaller(origin, current), arguments) { commit -> withContext(Dispatchers.Main.immediate) { commit() } }
         return result.receipt()
+    }
+
+    private suspend fun writeChatSelection(
+        origin: ExperienceChatContext,
+        current: () -> Boolean,
+        arguments: JSONObject,
+        create: Boolean,
+    ): ExperienceChatReceipt {
+        val field = if (create) "name" else "ref"
+        if (!arguments.hasOnlyExperienceFields("operation", "source", field)) return ExperienceChatReceipt(ExperienceChatCode.INVALID_ARGUMENTS)
+        val source = arguments.opt("source") as? String ?: return ExperienceChatReceipt(ExperienceChatCode.INVALID_ARGUMENTS)
+        val value = (arguments.opt(field) as? String)?.trim()?.takeIf { it.isNotBlank() && it.length <= 80 && it.none(Char::isISOControl) }
+        if ((arguments.has(field) || !create) && value == null) return ExperienceChatReceipt(ExperienceChatCode.INVALID_ARGUMENTS)
+        val selection = origin.trackSelection ?: return ExperienceChatReceipt(HarnessFailure.STALE_REFERENCE)
+        val tracks = selection.tracks.filter { it.source == source }
+        if (tracks.isEmpty() || tracks.any { it.accountSession != origin.accountSession }) return ExperienceChatReceipt(HarnessFailure.STALE_REFERENCE)
+        val name = if (create) value ?: selection.defaultName(tracks) else null
+        val ref = value.takeUnless { create }
+        val identity = JSONArray(listOf(selection.id, source, arguments.getString("operation"), name ?: ref)).toString()
+        val createRequestId = UUID.nameUUIDFromBytes(identity.toByteArray(Charsets.UTF_8)).toString()
+        val context = caller(origin.accountSession, current).copy(requestId = UUID.randomUUID().toString())
+        return withContext(Dispatchers.IO) {
+            playlists.writeSelected(context, source, tracks.map(ChatSelectedTrack::playlistCandidate), name, ref, createRequestId).receipt()
+        }
     }
 
     suspend fun executeWeeklyPlaylist(
@@ -354,8 +382,19 @@ internal class ExperienceMusicHarness(
                 if (code == "playlist_read") tracks else "${playlistLabel()}\n$tracks"
             }
 
-            "playlist_saved", "playlist_order_unverified" -> {
+            "playlist_saved" -> {
                 playlistLabel()
+            }
+
+            "playlist_order_unverified" -> {
+                val label =
+                    data
+                        .optString("name")
+                        .takeIf(String::isNotBlank)
+                        ?.let { "「$it」" }
+                        .orEmpty()
+                val progress = if (data.has("presentCount")) "已核对收录 ${data.optInt("presentCount")}/${data.optInt("requestedCount")} 首" else ""
+                listOf(label, progress).filter(String::isNotBlank).joinToString(" · ")
             }
 
             "playlist_workflow_preview" -> {

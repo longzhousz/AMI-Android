@@ -30,6 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -66,6 +68,7 @@ import com.longzhousz.ami.core.experience.ExperienceLimits
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.experience.ExperienceSpacing
 import com.longzhousz.ami.data.ExperienceChatCode
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 
 internal val ExperienceLayoutState.writable: Boolean get() = ready && !readOnly
@@ -101,6 +104,22 @@ internal fun ExperienceEntry(
     }
 }
 
+private enum class AssistantPanelPage {
+    Chat,
+    Tracks,
+    Manage,
+    Editor,
+    ;
+
+    fun parent(manageOnly: Boolean): AssistantPanelPage? =
+        when (this) {
+            Chat -> null
+            Manage -> Chat.takeUnless { manageOnly }
+            Editor -> Manage
+            Tracks -> Chat
+        }
+}
+
 @Composable
 internal fun ExperienceAssistantPanel(
     model: AmiViewModel,
@@ -117,9 +136,12 @@ internal fun ExperienceAssistantPanel(
     val runtime = model.experienceRuntime
     AssistantVisitEffect(model, manageOnly)
     val selected by runtime.selectedComponent.collectAsStateWithLifecycle()
-    val management by runtime.management.collectAsStateWithLifecycle()
-    var manage by rememberSaveable(manageOnly) { mutableStateOf(manageOnly) }
-    var editing by rememberSaveable(manageOnly) { mutableStateOf(false) }
+    val management = runtime.management.collectAsStateWithLifecycle().value
+    var page by rememberSaveable(manageOnly, accountSession) { mutableStateOf(if (manageOnly) AssistantPanelPage.Manage else AssistantPanelPage.Chat) }
+    val editing = page == AssistantPanelPage.Editor
+    val manage = page == AssistantPanelPage.Manage || editing
+    val tracks = remember(chat.selectedTracks, accountSession) { chat.selectedTracks.filter { it.accountSession == accountSession } }
+    var resumeTyping by rememberSaveable(accountSession) { mutableStateOf(false) }
     var editCurrentPage by rememberSaveable { mutableStateOf(false) }
     var namingRevision by rememberSaveable(layout.activeId) { mutableStateOf<Long?>(null) }
     val noticeCode = management.outcome?.code?.takeIf { management.revision == layout.revision }
@@ -127,18 +149,19 @@ internal fun ExperienceAssistantPanel(
 
     LaunchedEffect(management) { namingRevision = management.nextNamingRevision(namingRevision) }
 
+    BriefManagementNotice(management, runtime::clearManagementNotice)
+
     val manageLayout = { operation: String, target: String? -> runtime.manageInUi(operation, target, layout.revision) }
     val nameLayout = {
         runtime.clearManagementNotice()
         namingRevision = layout.revision
     }
-    val navigateBack = { if (editing) editing = false else manage = false }
-    val back = navigateBack.takeIf { editing || (manage && !manageOnly) }
+    val back: (() -> Unit)? = page.parent(manageOnly)?.let { parent -> { page = parent } }
     AssistantPanelDialog(
         dragEnabled = !manage && namingRevision == null && chat.confirmationLabel == null,
         onDismiss = onDismiss,
         onBack = back,
-        actions = { modifier -> AssistantActions(manage, editing, { manage = true }, back, modifier) },
+        actions = { modifier -> AssistantActions(manage, editing, { page = AssistantPanelPage.Manage }, back, modifier) },
         overlays = {
             namingRevision?.let { revision ->
                 ExperienceSaveDialog(
@@ -155,7 +178,9 @@ internal fun ExperienceAssistantPanel(
             if (!manageOnly) AssistantConfirmationDialog(chat.confirmationLabel, chat.running, model.experienceChat::finishConfirmation)
         },
     ) { availableHeight ->
-        if (manage) {
+        if (page == AssistantPanelPage.Tracks) {
+            AssistantTrackReview(tracks, onEmpty = { page = AssistantPanelPage.Chat }) { id -> model.experienceChat.removeTrack(accountSession, id) }
+        } else if (manage) {
             AssistantTitle(manage, editing, selected)
             if (editing) {
                 ExperienceLayoutEditor(
@@ -168,8 +193,7 @@ internal fun ExperienceAssistantPanel(
                     !manageOnly,
                     onViewPage = { area ->
                         if (area == ExperiencePage.ASSISTANT && !manageOnly) {
-                            editing = false
-                            manage = false
+                            page = AssistantPanelPage.Chat
                         } else {
                             onDismiss()
                         }
@@ -183,7 +207,7 @@ internal fun ExperienceAssistantPanel(
                         runtime.deleteSavedInUi(id, revision, visit, accountSession)
                     }, {
                         editCurrentPage = false
-                        editing = true
+                        page = AssistantPanelPage.Editor
                     }, Modifier.weight(1f))
                 }
             }
@@ -195,19 +219,47 @@ internal fun ExperienceAssistantPanel(
                 reading,
                 enteredAfter,
                 selected,
-                (availableHeight * .28f).coerceAtMost(160.dp),
                 panelNotice,
                 management.running,
                 onEdit = {
                     editCurrentPage = true
-                    manage = true
-                    editing = true
+                    page = AssistantPanelPage.Editor
                 },
                 onManage = manageLayout,
                 onName = nameLayout,
             )
-            AssistantComposer(model.experienceChat, accountSession, chat.running, hasKey, availableHeight < AssistantCompactHeight, reading::followSentTurn, onOpenSettings)
+            AssistantComposer(
+                model.experienceChat,
+                accountSession,
+                chat,
+                hasKey,
+                availableHeight < AssistantCompactHeight,
+                tracks.size,
+                onReview = { typing ->
+                    resumeTyping = typing
+                    page = AssistantPanelPage.Tracks
+                },
+                resumeTyping = resumeTyping,
+                onTypingRestored = { resumeTyping = false },
+                onSent = reading::followSentTurn,
+                onKey = onOpenSettings,
+            )
         }
+    }
+}
+
+@Composable
+private fun BriefManagementNotice(
+    management: ExperienceManagementState,
+    consume: (ExperienceManagementState) -> Unit,
+) {
+    if (management.outcome?.ok == true && (management.operation == "save" || management.operation == "delete")) {
+        val accessibility = LocalAccessibilityManager.current
+        LaunchedEffect(management) {
+            delay(accessibility?.calculateRecommendedTimeoutMillis(3_000L, containsText = true) ?: 3_000L)
+            consume(management)
+        }
+        DisposableEffect(management) { onDispose { consume(management) } }
     }
 }
 
@@ -253,9 +305,11 @@ private fun AssistantActions(
                 stringResource(if (editing) R.string.experience_back_to_layout else R.string.experience_back_to_chat),
                 onBack,
                 modifier = Modifier.testTag("experience-panel-back"),
+                tint = Color.White,
+                glass = false,
             )
         } else if (!manage) {
-            ActionIcon(Icons.Rounded.Tune, stringResource(R.string.experience_manage), onManage, modifier = Modifier.testTag("experience-manage"))
+            ActionIcon(Icons.Rounded.Tune, stringResource(R.string.experience_manage), onManage, tint = Color.White, modifier = Modifier.testTag("experience-manage"), glass = false)
         }
     }
 }
@@ -331,10 +385,12 @@ internal fun AssistantHistory(
     chat: ExperienceChatState,
     modifier: Modifier,
     reading: AssistantReadingState = remember { AssistantReadingState() },
-    list: LazyListState = rememberAssistantHistoryList(chat, reading),
     enteredAfter: Long = rememberSaveable(reading) { chat.messages.lastOrNull()?.id ?: 0L },
+    header: (@Composable () -> Unit)? = null,
     onOpenResult: (Long, String, Int) -> Unit = { _, _, _ -> },
 ) {
+    val hasHeader = header != null
+    val list = rememberAssistantHistoryList(chat, reading, hasHeader)
     val messages = chat.messages
     val currentMessages by rememberUpdatedState(messages)
     val latestId = messages.lastOrNull()?.id ?: 0L
@@ -357,13 +413,14 @@ internal fun AssistantHistory(
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (header != null) item(key = ASSISTANT_HEADER_KEY) { header() }
             items(messages, key = { it.id }, contentType = { it.kind }) { message ->
                 Box(Modifier.fillMaxWidth().testTag("experience-message-${message.id}")) {
                     AssistantMessage(message, latestUser > enteredAfter && message.id > latestUser, onOpenResult) {
                         val index = currentMessages.indexOfFirst { it.id == message.id }
                         if (index >= 0 && !list.isScrollInProgress) {
                             reading.stopFollowingTurn()
-                            list.requestScrollToItem(index)
+                            list.requestScrollToItem(index + if (hasHeader) 1 else 0)
                         }
                     }
                 }
@@ -382,12 +439,14 @@ internal fun AssistantHistory(
     }
 }
 
+private const val ASSISTANT_HEADER_KEY = "assistant-header"
 private const val ASSISTANT_END_KEY = "assistant-end-"
 
 @Composable
-internal fun rememberAssistantHistoryList(
+private fun rememberAssistantHistoryList(
     chat: ExperienceChatState,
     reading: AssistantReadingState,
+    hasHeader: Boolean,
 ): LazyListState {
     val messages = chat.messages
     val touchExploration by rememberTouchExplorationEnabled()
@@ -397,18 +456,19 @@ internal fun rememberAssistantHistoryList(
     val previousPosition = remember(reading, messages, followRequest) { Snapshot.withoutReadObservation { reading.position } }
     val list =
         remember(reading) {
-            val initial = previousPosition.scrollTarget(messages, restore = true, follow = previousPosition.atEnd && !touchExploration)
+            val initial = previousPosition.scrollTarget(messages, restore = true, follow = previousPosition.atEnd && !touchExploration, hasHeader = hasHeader)
             LazyListState(initial?.index ?: 0, initial?.offset ?: 0)
         }
-    LaunchedEffect(reading, messages, chat.running, followRequest) {
+    LaunchedEffect(reading, messages, chat.running, followRequest, hasHeader) {
         val explicitFollow = reading.consumeFollowRequest(followRequest)
         val sentTurn = reading.followsTurnUpdate(latestId, chat.running)
         if (!explicitFollow && list.isScrollInProgress) return@LaunchedEffect
         // The final reply may arrive before the viewport has reached the just-sent message.
         val appendedAtEnd = previousPosition.atEnd && latestId > previousPosition.latestReadId
         val follow = explicitFollow || (!touchExploration && (sentTurn || appendedAtEnd))
-        previousPosition.scrollTarget(messages, restore = false, follow = follow)?.let { target ->
-            if (follow) list.scrollToItem(target.index, target.offset) else list.requestScrollToItem(target.index, target.offset)
+        previousPosition.scrollTarget(messages, restore = false, follow = follow, hasHeader = hasHeader)?.let { target ->
+            // IME resizing can compose this effect during a parent measure. Apply the anchor on the list's next layout.
+            list.requestScrollToItem(target.index, target.offset)
         }
     }
     RecordAssistantViewport(list, reading)
@@ -440,10 +500,13 @@ private fun RecordAssistantViewport(
     LaunchedEffect(list, reading) {
         snapshotFlow {
             val visible = list.layoutInfo.visibleItemsInfo
-            val messageId = visible.firstOrNull { it.index == list.firstVisibleItemIndex }?.key as? Long
+            val firstKey = visible.firstOrNull { it.index == list.firstVisibleItemIndex }?.key
+            val messageId = if (firstKey == ASSISTANT_HEADER_KEY) 0L else firstKey as? Long
             val endId =
                 if (list.canScrollForward) {
                     null
+                } else if (visible.lastOrNull()?.key == ASSISTANT_HEADER_KEY) {
+                    0L
                 } else {
                     (visible.lastOrNull()?.key as? String)?.removePrefix(ASSISTANT_END_KEY)?.toLongOrNull()
                 }
@@ -591,17 +654,35 @@ private fun AssistantDetail(
 private fun AssistantComposer(
     chat: ExperienceChatHolder,
     accountSession: Long,
-    running: Boolean,
+    state: ExperienceChatState,
     hasKey: Boolean,
     compact: Boolean,
+    selectedCount: Int,
+    onReview: (Boolean) -> Unit,
+    resumeTyping: Boolean,
+    onTypingRestored: () -> Unit,
     onSent: (Long) -> Unit,
     onKey: () -> Unit,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     val bottom = if (compact) 0.dp else 12.dp
+    val running = state.running
+    val hasSentSelection = remember(state.messages, accountSession) { state.messages.any { it.accountSession == accountSession && it.trackSelection != null } }
+    val picker: @Composable () -> Unit = {
+        if (selectedCount > 0) AssistantTrackSelectionButton(selectedCount, compact, onReview)
+    }
+    if (!compact) picker()
     if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if (hasKey) {
+    if (hasKey || selectedCount > 0 || hasSentSelection || running) {
         key(accountSession) {
+            val focus = remember { FocusRequester() }
+            LaunchedEffect(resumeTyping) {
+                if (resumeTyping) {
+                    focus.requestFocus()
+                    keyboard?.show()
+                    onTypingRestored()
+                }
+            }
             val stored by chat.draft.collectAsStateWithLifecycle()
             val draft = stored?.takeIf { it.accountSession == accountSession }
             var composition by remember { mutableStateOf<TextRange?>(null) }
@@ -610,38 +691,52 @@ private fun AssistantComposer(
                 Modifier.fillMaxWidth().padding(top = if (compact) 0.dp else 8.dp, bottom = bottom),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (compact) picker()
                 OutlinedTextField(
                     input,
                     {
                         composition = it.composition
                         chat.updateDraft(accountSession, it.text, it.selection.start, it.selection.end)
                     },
-                    Modifier.weight(1f).testTag("experience-input"),
+                    Modifier.weight(1f).focusRequester(focus).testTag("experience-input"),
                     placeholder = { Text(stringResource(R.string.experience_prompt)) },
                     maxLines = if (compact) 1 else 4,
                     shape = RoundedCornerShape(20.dp),
                 )
                 Spacer(Modifier.width(4.dp))
-                if (running) {
-                    ActionIcon(Icons.Rounded.Stop, stringResource(R.string.experience_stop), chat::cancel, glass = false)
-                } else {
-                    ActionIcon(Icons.AutoMirrored.Rounded.Send, stringResource(R.string.experience_send), {
-                        keyboard?.hide()
-                        val beforeSend =
-                            chat.state.value.messages
-                                .lastOrNull()
-                                ?.id ?: 0L
-                        chat.sendDraft(accountSession)
-                        chat.state.value.messages.lastOrNull { it.kind == ExperienceChatMessageKind.USER }?.let { sent ->
-                            if (sent.id > beforeSend) onSent(sent.id)
-                        }
-                    }, enabled = input.text.isNotBlank(), glass = false)
-                }
+                AssistantSendAction(chat, accountSession, running, input.text.isNotBlank(), onSent)
             }
         }
     } else {
         OutlinedButton(onKey, Modifier.fillMaxWidth().padding(bottom = bottom)) { Text(stringResource(R.string.experience_set_key)) }
     }
+}
+
+@Composable
+private fun AssistantSendAction(
+    chat: ExperienceChatHolder,
+    accountSession: Long,
+    running: Boolean,
+    enabled: Boolean,
+    onSent: (Long) -> Unit,
+) {
+    if (running) {
+        ActionIcon(Icons.Rounded.Stop, stringResource(R.string.experience_stop), chat::cancel, glass = false)
+        return
+    }
+    val keyboard = LocalSoftwareKeyboardController.current
+    ActionIcon(Icons.AutoMirrored.Rounded.Send, stringResource(R.string.experience_send), {
+        keyboard?.hide()
+        val beforeSend =
+            chat.state.value.messages
+                .lastOrNull()
+                ?.id ?: 0L
+        chat.sendDraft(accountSession)
+        val sent =
+            chat.state.value.messages
+                .lastOrNull { it.kind == ExperienceChatMessageKind.USER }
+        if (sent != null && sent.id > beforeSend) onSent(sent.id)
+    }, enabled = enabled, glass = false)
 }
 
 @Composable

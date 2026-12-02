@@ -21,15 +21,17 @@ internal data class AssistantReadingPosition(
         messages: List<ExperienceChatMessage>,
         restore: Boolean,
         follow: Boolean,
+        hasHeader: Boolean = false,
     ): AssistantScrollTarget? {
+        val firstMessage = if (hasHeader) 1 else 0
+        if (follow && messages.isNotEmpty()) return AssistantScrollTarget(firstMessage + messages.size)
+        if (messageId == 0L) return if (restore && hasHeader) AssistantScrollTarget(0, offset) else null
         if (messages.isEmpty()) return null
-        if (follow) return AssistantScrollTarget(messages.size)
-        if (messageId == 0L) return null
         val anchor = messages.indexOfFirst { it.id == messageId }
-        if (anchor >= 0) return if (restore) AssistantScrollTarget(anchor, offset) else null
+        if (anchor >= 0) return if (restore) AssistantScrollTarget(firstMessage + anchor, offset) else null
 
         val next = messages.indexOfFirst { it.id > messageId }
-        return AssistantScrollTarget(if (next >= 0) next else messages.lastIndex)
+        return AssistantScrollTarget(firstMessage + if (next >= 0) next else messages.lastIndex)
     }
 }
 
@@ -42,20 +44,13 @@ internal data class AssistantScrollTarget(
 @Stable
 internal class AssistantReadingState(
     initialPosition: AssistantReadingPosition = AssistantReadingPosition(),
-    initialTitleHidden: Boolean = false,
 ) {
     var position by mutableStateOf(initialPosition)
-        private set
-    var titleHidden by mutableStateOf(initialTitleHidden)
         private set
     var followRequest by mutableIntStateOf(0)
         private set
     private var consumedFollowRequest = 0
     private var followingTurnId: Long? = null
-
-    fun showTitle(show: Boolean) {
-        titleHidden = !show
-    }
 
     fun followSentTurn(userMessageId: Long) {
         followingTurnId = userMessageId
@@ -102,13 +97,12 @@ internal fun rememberAssistantReadingState(sessionId: String): AssistantReadingS
             listSaver<AssistantReadingState, Any>(
                 save = {
                     val position = it.position
-                    listOf(sessionId, position.messageId, position.offset, position.latestReadId, position.atEnd, it.titleHidden)
+                    listOf(sessionId, position.messageId, position.offset, position.latestReadId, position.atEnd)
                 },
                 restore = {
                     if (it[0] == sessionId) {
                         AssistantReadingState(
                             AssistantReadingPosition(it[1] as Long, it[2] as Int, it[3] as Long, it[4] as Boolean),
-                            it.getOrNull(5) as? Boolean ?: false,
                         )
                     } else {
                         null

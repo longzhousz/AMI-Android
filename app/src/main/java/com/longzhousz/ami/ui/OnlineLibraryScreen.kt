@@ -937,6 +937,7 @@ internal fun OnlineLibraryContent(
                                                         },
                                                         onUnavailable = { error = unavailableText },
                                                         insetFavorites = true,
+                                                        albumTracks = !favorites && destination?.kind == "album",
                                                     )
                                                 }
                                                 if (more && loadedKey == key) {
@@ -1143,6 +1144,7 @@ private fun LazyListScope.onlineSongRows(
     onFavorite: (CloudTrack) -> Unit,
     onUnavailable: () -> Unit,
     insetFavorites: Boolean = false,
+    albumTracks: Boolean = false,
 ) {
     itemsIndexed(tracks, key = { _, it -> it.id }) { index, track ->
         SongRow(
@@ -1166,6 +1168,7 @@ private fun LazyListScope.onlineSongRows(
             favoriteEnabled = direct && likes.ready && track.originalId !in likes.pending,
             showFavorite = !favorites,
             enabled = active,
+            albumTrack = albumTracks,
         )
     }
 }

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="album_song_options">歌曲操作</string>
+    <string name="album_song_add_to_chat">添加到对话</string>
+    <string name="album_song_remove">从曲库移除</string>
+</resources>

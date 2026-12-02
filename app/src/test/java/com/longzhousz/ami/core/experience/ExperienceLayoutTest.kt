@@ -11,6 +11,22 @@ class ExperienceLayoutTest {
     private val catalog = ExperienceCatalog()
     private val baseline = listOf(ExperienceComponent("shelf", "album_shelf", mapOf("source" to "local", "cover" to "large")))
 
+    @Test fun retiredLocalPlaylistControlLeavesOtherSavedControlsInOrder() {
+        val oldControls = listOf("library_mode", "library_playlists", "source_switch").map { ExperienceComponent(it, it) }
+        val saved = NamedExperience("layout", "自定义曲库", ExperienceLayout(mapOf(ExperiencePage.SHELL to oldControls)))
+        val restored = ExperienceDocument.decode(ExperienceDocument(listOf(saved), saved.id).encode())
+        assertEquals(saved.id, restored.activeId)
+        assertEquals(
+            listOf("library_mode", "source_switch"),
+            restored.saved
+                .single()
+                .layout.pages
+                .getValue(ExperiencePage.SHELL)
+                .map { it.id },
+        )
+        assertFalse(catalog.editableTypes(ExperiencePage.SHELL).any { it.id == "library_playlists" })
+    }
+
     @Test fun catalogDescribesOptionsBindingsAndOptionalComponents() {
         val library = catalog.describe(ExperiencePage.LIBRARY)
         val components = library.getJSONArray("components").objects().associateBy { it.getString("type") }

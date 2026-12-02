@@ -419,7 +419,7 @@ private fun shellOrderGroup(type: String): String? =
     when {
         type.startsWith("navigation_") -> "navigation"
         type == "mini_play" || type == "mini_next" -> "mini"
-        type in setOf("library_search", "library_playlists", "discover") -> "toolbar"
+        type in setOf("library_search", "discover") -> "toolbar"
         type in setOf("discover_fm", "discover_daily", "discover_search") -> "discover"
         type in com.longzhousz.ami.core.experience.PlayerTransportTypes -> "transport"
         type == "player_close" || type == "player_more" -> "player_header"

@@ -3,14 +3,27 @@ package com.longzhousz.ami.data
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.longzhousz.ami.ChatTrackAddResult
+import com.longzhousz.ami.ExperienceChatContext
+import com.longzhousz.ami.ExperienceChatHolder
+import com.longzhousz.ami.ExperienceChatHost
+import com.longzhousz.ami.ExperienceMusicHarness
+import com.longzhousz.ami.PLAYLIST_TOOL
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.digest
 import com.longzhousz.ami.core.harness.HarnessCaller
 import com.longzhousz.ami.core.harness.HarnessContext
 import com.longzhousz.ami.core.harness.HarnessFailure
+import com.longzhousz.ami.core.harness.HarnessKernel
+import com.longzhousz.ami.core.harness.HarnessOperation
+import com.longzhousz.ami.core.harness.HarnessProvider
 import com.longzhousz.ami.core.harness.HarnessResult
+import com.longzhousz.ami.core.harness.MusicOperations
 import com.longzhousz.ami.core.harness.PlaylistChange
+import com.longzhousz.ami.core.harness.PlaylistOperations
 import com.longzhousz.ami.core.harness.PlaylistSummary
+import com.longzhousz.ami.playlistTool
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -32,6 +45,42 @@ class LocalPlaylistStoreTest {
         files.forEach(File::delete)
         names.forEach { context.deleteDatabase(it) }
     }
+
+    @Test fun selectingTwoAlbumVersionsAndSendingASingleSentenceWritesTheirExactOrderToSqlite() =
+        runBlocking {
+            val songs = listOf(song("album-b"), song("album-a"))
+            LibraryDatabase(context, databaseName()).use { db ->
+                songs.forEach { db.upsert(it) }
+                val store = LocalPlaylistStore(db, context)
+                val search = HarnessOperation(MusicOperations.Search) { _, _ -> error("Attached songs do not need a search") }
+                val provider = PlaylistOperations.register(HarnessProvider("local", "本地", listOf(search)), store)
+                val harness = ExperienceMusicHarness(HarnessKernel(listOf(provider))) { it == 1L }
+                val host =
+                    object : ExperienceChatHost {
+                        override fun context() = ExperienceChatContext(1, 1L, JSONObject(), tools = mapOf(PLAYLIST_TOOL to playlistTool(listOf("local"))))
+
+                        override suspend fun execute(
+                            name: String,
+                            arguments: JSONObject,
+                            origin: ExperienceChatContext,
+                        ) = harness.executePlaylist(arguments, origin)
+                    }
+                val holder = ExperienceChatHolder(this, { _, _, _ -> error("Unexpected model request") }, { null }, host)
+                songs.forEach { assertEquals(ChatTrackAddResult.ADDED, holder.addTrack(1L, it)) }
+                holder.send("把这些歌整理成歌单")
+                holder.state.first { !it.running }
+                assertEquals(
+                    "playlist_order_verified",
+                    holder.state.value.messages
+                        .last()
+                        .code,
+                )
+                val playlist = store.load().playlists.single()
+                assertEquals("专辑选曲", playlist.name)
+                val readback = store.read(call(), playlist.id) as HarnessResult.Complete
+                assertEquals(songs.map(Song::id), readback.value.trackIds)
+            }
+        }
 
     @Test fun oldLibraryKeepsTracksAndOrderedPlaylistsSurviveAnExactRetryAndRestart() =
         runBlocking {

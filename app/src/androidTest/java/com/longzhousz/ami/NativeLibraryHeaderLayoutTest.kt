@@ -17,7 +17,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.core.LibrarySnapshot
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.ExperienceCatalog
@@ -50,22 +49,17 @@ class NativeLibraryHeaderLayoutTest {
                 Song("header-other", "file:///header-other", folder = "fixture", title = "另一首歌", album = "另一专辑"),
             ),
         )
-    private val store by lazy {
-        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AmiApplication
-        app.repository.localPlaylists
-    }
 
     @Test fun exchangingSegmentsPreservesSearchFocusAndTheSelectedView() {
         var layout by mutableStateOf(stock)
         var sourceClicks = 0
         compose.setContent {
-            AmiTheme("light") { Screen(layout, playlists = true, onCloud = { sourceClicks++ }) }
+            AmiTheme("light") { Screen(layout, onCloud = { sourceClicks++ }) }
         }
         val source = compose.onNodeWithTag("library-source-cloud")
         val songs = compose.onNodeWithTag("library-mode-songs")
         val search = compose.onNodeWithContentDescription("搜索本地音乐")
-        val playlists = compose.onNodeWithText("歌单")
-        assertRows(source, search, songs, playlists)
+        assertRows(source, search, songs)
         songs.performTouchInput { click() }
         search.performClick()
         val input = compose.onNodeWithTag("library-search")
@@ -77,7 +71,7 @@ class NativeLibraryHeaderLayoutTest {
         songs.assertIsSelected()
         compose.onNodeWithTag("library-song-list").assertIsDisplayed()
         val close = compose.onNodeWithContentDescription("收起搜索")
-        assertRows(songs, close, source, playlists)
+        assertRows(songs, close, source)
         compose.runOnIdle { assertEquals(0, sourceClicks) }
         close.performClick()
         compose.onNodeWithText("另一首歌").assertIsDisplayed()
@@ -87,7 +81,7 @@ class NativeLibraryHeaderLayoutTest {
             layout = stock
         }
         songs.assertIsSelected()
-        assertRows(source, search, songs, playlists)
+        assertRows(source, search, songs)
     }
 
     @Test fun absentControlsCollapseAndFavoritesKeepTheirOwnHeading() {
@@ -136,7 +130,7 @@ class NativeLibraryHeaderLayoutTest {
                     var entrySize by remember { mutableStateOf(IntSize.Zero) }
                     Box(Modifier.width(320.dp).height(270.dp)) {
                         CompositionLocalProvider(LocalAssistantClearance provides assistantClearance(entry, entrySize)) {
-                            Screen(moved, playlists = true)
+                            Screen(moved)
                         }
                         FloatingExperienceEntry(entry, onOpen = {}, onSizeChanged = { entrySize = it })
                     }
@@ -174,7 +168,6 @@ class NativeLibraryHeaderLayoutTest {
     private fun Screen(
         layout: ExperienceLayout,
         favorites: Boolean = false,
-        playlists: Boolean = false,
         onCloud: () -> Unit = {},
     ) {
         LocalLibraryScreen(
@@ -194,7 +187,6 @@ class NativeLibraryHeaderLayoutTest {
             onReorder = {},
             favorites = favorites,
             layout = layout,
-            playlists = if (playlists) store else null,
         )
     }
 
@@ -204,14 +196,13 @@ class NativeLibraryHeaderLayoutTest {
         first: SemanticsNodeInteraction,
         search: SemanticsNodeInteraction,
         second: SemanticsNodeInteraction,
-        playlists: SemanticsNodeInteraction,
     ) {
         val leading = first.bounds()
         val trailing = search.bounds()
         val next = second.bounds()
         assertEquals(leading.center.y, trailing.center.y, 1f)
         assertTrue(next.top >= leading.bottom)
-        assertEquals(next.center.y, playlists.bounds().center.y, 1f)
+        compose.onNodeWithText("歌单").assertDoesNotExist()
         first.assert(hasAnyAncestor(hasTestTag("local-library-toolbar")))
         second.assert(!hasAnyAncestor(hasTestTag("local-library-toolbar")))
     }

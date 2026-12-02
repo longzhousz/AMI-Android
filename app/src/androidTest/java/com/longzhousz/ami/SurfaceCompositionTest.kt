@@ -36,6 +36,7 @@ import com.longzhousz.ami.ui.LocalTrackSlots
 import com.longzhousz.ami.ui.LocalVisualsActive
 import com.longzhousz.ami.ui.PlaybackQueueSheet
 import com.longzhousz.ami.ui.SettingsHome
+import com.longzhousz.ami.ui.SongRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -45,6 +46,28 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SurfaceCompositionTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun actionOnlyAlbumLayoutNamesItsLongPressTargetAndEmptyLayoutHidesIt() {
+        val song = Song("version", "file:///fixture/track", folder = "fixture", title = "选中的版本", artist = "演出者")
+        val slots = mutableStateOf(listOf(slot("row_actions")))
+        var liked = false
+        compose.setContent {
+            AmiTheme("light") {
+                CompositionLocalProvider(LocalTrackSlots provides slots.value) {
+                    SongRow(song, false, {}, { liked = true }, albumTrack = true)
+                }
+            }
+        }
+        compose.onNodeWithText(song.artist).assertDoesNotExist()
+        compose.onNodeWithText(song.title).assertIsDisplayed().performTouchInput { longClick() }
+        compose.onNodeWithText("加入喜欢").performClick()
+        compose.runOnIdle {
+            assertTrue(liked)
+            slots.value = emptyList()
+        }
+        compose.onNodeWithText(song.title).assertDoesNotExist()
+        compose.onNodeWithContentDescription(song.title).assertDoesNotExist()
+    }
 
     @Test fun reorderedTemplateOnLastOfThousandTracksPlaysAndFavoritesTheSelectedSong() {
         val songs = (1..1000).map { Song("track-$it", "file:///fixture/$it", folder = "fixture", title = "曲目 $it", artist = "艺人 $it") }
@@ -77,12 +100,10 @@ class SurfaceCompositionTest {
         val title = compose.onNodeWithText("曲目 1000")
         title.assertIsDisplayed()
         compose.onNodeWithText("艺人 1000").assertDoesNotExist()
-        val menu = compose.onNodeWithContentDescription("曲目 1000的更多操作")
-        val actionBounds = menu.fetchSemanticsNode().boundsInRoot
-        val titleBounds = compose.onNodeWithText("曲目 1000", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        assertTrue(actionBounds.center.x < titleBounds.center.x)
+        compose.onNodeWithContentDescription("曲目 1000的更多操作").assertDoesNotExist()
         title.performClick()
-        menu.performClick()
+        title.performTouchInput { longClick() }
+        compose.onNodeWithText("添加到对话").assertDoesNotExist()
         compose.onNodeWithText("加入喜欢").performClick()
         compose.runOnIdle {
             assertEquals("track-1000", played)

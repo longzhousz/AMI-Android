@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "项目入口"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "状态与交付"}
+{"file": ".trellis/spec/backend/harness-kernel.md", "reason": "对象身份与歌单操作"}
+{"file": ".trellis/spec/backend/ami-experiences.md", "reason": "界面与会话"}
+{"file": "docs/UI_DESIGN.md", "reason": "布局与材质"}
+{"file": "docs/LOCAL_DEVELOPMENT.md", "reason": "模拟器及打包"}

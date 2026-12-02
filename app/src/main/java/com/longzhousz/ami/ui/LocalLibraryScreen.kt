@@ -54,7 +54,6 @@ import com.longzhousz.ami.core.experience.libraryViewBeforeSources
 import com.longzhousz.ami.core.experience.searchSlots
 import com.longzhousz.ami.core.experience.showsSlot
 import com.longzhousz.ami.core.experience.surfaceSlots
-import com.longzhousz.ami.data.LocalPlaylistStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -82,7 +81,6 @@ internal fun LocalLibraryScreen(
     onPresentation: (Boolean) -> Unit = {},
     sourceSelector: (@Composable () -> Unit)? = null,
     layout: ExperienceLayout = ExperienceLayout(),
-    playlists: LocalPlaylistStore? = null,
     albumList: LazyListState? = null,
     onNetworkSearch: ((String, Boolean) -> Unit)? = null,
 ) {
@@ -148,7 +146,6 @@ internal fun LocalLibraryScreen(
                         onPresentation = onPresentation,
                         onNetworkSearch = onNetworkSearch,
                         layout = layout,
-                        onPlaylists = rememberLocalPlaylistAction(playlists, library, layout, sceneActive, favorites, onPlay),
                     )
                 }
             } else {
@@ -180,21 +177,6 @@ private fun VisibleLocalSearchResults(
     favorites: Boolean,
 ) {
     VisibleSearchResults(active && album == null && query.isNotBlank(), if (favorites) "local_favorites" else "local_library")
-}
-
-@Composable
-private fun rememberLocalPlaylistAction(
-    store: LocalPlaylistStore?,
-    library: LibrarySnapshot,
-    layout: ExperienceLayout,
-    active: Boolean,
-    favorites: Boolean,
-    onPlay: (List<Song>, Int) -> Unit,
-): (() -> Unit)? {
-    if (store == null || !active || favorites || !layout.hasControl("library_playlists") || !layout.showsLocalControl("library_content")) return null
-    var open by remember { mutableStateOf(false) }
-    if (open) LocalPlaylistDialog(store, library, onPlay, layout) { open = false }
-    return { open = true }
 }
 
 private fun localLibrarySourceSelector(
@@ -279,6 +261,7 @@ internal fun LocalAlbumDetail(
                     { if (active) onRemove(song) },
                     modifier = Modifier.animateItem(),
                     enabled = active,
+                    albumTrack = true,
                 )
             }
         }
@@ -328,7 +311,6 @@ private fun LocalLibraryHome(
     onPresentation: (Boolean) -> Unit,
     onNetworkSearch: ((String, Boolean) -> Unit)?,
     layout: ExperienceLayout,
-    onPlaylists: (() -> Unit)?,
 ) {
     val showMode = !favorites && layout.showsLocalControl("library_mode")
     val favoriteLayout = layout.customFavorites(favorites)
@@ -370,7 +352,7 @@ private fun LocalLibraryHome(
         refreshing,
         refresh,
         toolbarVisibility,
-        hasToolbar = sourceSelector != null || searchAvailable || showModeRow || onPlaylists != null,
+        hasToolbar = sourceSelector != null || searchAvailable || showModeRow,
         toolbar = { toolbarModifier ->
             Column(toolbarModifier) {
                 LocalLibraryToolbar(
@@ -390,7 +372,6 @@ private fun LocalLibraryHome(
                     favorites,
                     { savedMode = it },
                     Modifier,
-                    onPlaylists,
                 )
                 LocalSearchOnlineButton(query, mode, active && !loading, localModeEmpty(mode, results, favoriteLayout), onNetworkSearch)
             }
@@ -548,7 +529,6 @@ private fun LocalLibraryToolbar(
     favorites: Boolean,
     onMode: (Int) -> Unit,
     modifier: Modifier,
-    onPlaylists: (() -> Unit)?,
 ) {
     if (active && !favorites) ReportNativeLibraryHeader(toolbarVisibility.targetState)
     val focus = LocalFocusManager.current
@@ -574,8 +554,14 @@ private fun LocalLibraryToolbar(
             visibility = toolbarVisibility,
             searchControl = librarySearchControl(favorites),
         )
-        if (!hasPrimaryRow && (secondControl != null || onPlaylists != null)) Spacer(Modifier.height(clearance.libraryRowOffsetBelowEntry))
-        LocalLibrarySecondaryToolbar(toolbarVisibility, secondControl, hasPrimaryRow, onPlaylists)
+        if (secondControl != null) {
+            if (!hasPrimaryRow) Spacer(Modifier.height(clearance.libraryRowOffsetBelowEntry))
+            LibraryFloatingToolbar(toolbarVisibility) {
+                Box(Modifier.padding(start = 24.dp, end = 24.dp, top = if (hasPrimaryRow) 8.dp else 0.dp).semantics { isTraversalGroup = true }) {
+                    secondControl()
+                }
+            }
+        }
         if (search != null) {
             searchVisibility.LibrarySearchExpansion {
                 LibrarySearchField(query, onQuery, searchFocus, stringResource(R.string.local_library_search_hint), "library-search", Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp)) {
@@ -614,28 +600,6 @@ private fun localLibrarySearchAction(
                 }
             },
         )
-    }
-}
-
-@Composable
-private fun LocalLibrarySecondaryToolbar(
-    visibility: Transition<Boolean>,
-    leadingControl: (@Composable () -> Unit)?,
-    hasPrimaryRow: Boolean,
-    onPlaylists: (() -> Unit)?,
-) {
-    if (leadingControl != null || onPlaylists != null) {
-        LibraryFloatingToolbar(visibility) {
-            FlowRow(
-                Modifier.padding(start = 24.dp, end = 24.dp, top = if (hasPrimaryRow) 8.dp else 0.dp).semantics { isTraversalGroup = true },
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                leadingControl?.invoke()
-                if (onPlaylists != null) GlassButton(onPlaylists, Modifier.heightIn(min = 48.dp)) { Text("歌单") }
-            }
-        }
     }
 }
 

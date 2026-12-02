@@ -475,6 +475,7 @@ fun AmiApp(
             }
         CompositionLocalProvider(
             LocalGlassBackdrop provides contentBackdrop,
+            LocalAddSongToChat provides rememberAlbumChatAction(model, assistantEnabled, onlineLikes.session),
             LocalAssistantClearance provides clearance,
             LocalAssistantReturnFocus provides assistantFocus,
             LocalExperienceGroupReport provides libraryGroupReport,
@@ -683,7 +684,6 @@ fun AmiApp(
                                                         playback.id,
                                                         floatingInset,
                                                         selectedAlbum = selectedAlbum,
-                                                        playlists = model.repository.localPlaylists,
                                                         onCloud = { librarySource = "cloud" },
                                                         onRefresh = ::refreshLocalLibrary,
                                                         refreshRequest = localLibraryRefresh,

@@ -1,10 +1,15 @@
 package com.longzhousz.ami.data
 
+import com.longzhousz.ami.ChatSelectedTrack
+import com.longzhousz.ami.ChatTrackSelection
+import com.longzhousz.ami.ExperienceChatContext
+import com.longzhousz.ami.ExperienceMusicHarness
 import com.longzhousz.ami.core.harness.HarnessCaller
 import com.longzhousz.ami.core.harness.HarnessContext
 import com.longzhousz.ami.core.harness.HarnessFailure
 import com.longzhousz.ami.core.harness.HarnessKernel
 import com.longzhousz.ami.core.harness.HarnessObject
+import com.longzhousz.ami.core.harness.HarnessOperation
 import com.longzhousz.ami.core.harness.HarnessProvider
 import com.longzhousz.ami.core.harness.HarnessResult
 import com.longzhousz.ami.core.harness.MusicCandidate
@@ -24,6 +29,31 @@ import java.io.IOException
 
 class NeteasePlaylistGatewayTest {
     @get:Rule val temp = TemporaryFolder()
+
+    @Test fun attachedVersionsAreCreatedInOrderAndAPartialRetryReusesThePlaylist() =
+        runBlocking {
+            val fixture = Fixture()
+            val search = HarnessOperation(MusicOperations.Search) { _, _ -> error("Album attachments must not search by title") }
+            val provider = HarnessProvider(NETEASE_HARNESS_SOURCE, "网易云", listOf(search))
+            val harness = ExperienceMusicHarness(HarnessKernel(listOf(PlaylistOperations.register(provider, fixture.gateway())))) { it == 5L }
+            val ids = (31..42).map(Int::toString).reversed()
+            val selection = ids.map { ChatSelectedTrack(5L, "netease:$it", "同名", "艺人", "专辑", NETEASE_HARNESS_SOURCE) }
+            val origin = ExperienceChatContext(1, 5L, JSONObject(), trackSelection = ChatTrackSelection(selection))
+            val args = JSONObject().put("operation", "create_selected").put("source", NETEASE_HARNESS_SOURCE)
+            fixture.rejectAdd = ids[3]
+            assertEquals("playlist_order_unverified", harness.executePlaylist(args, origin).code)
+            val created = fixture.playlists.values.single { it.name == "专辑选曲" }
+            assertEquals(ids.take(3).reversed(), created.tracks)
+            fixture.rejectAdd = null
+            assertEquals("playlist_order_verified", harness.executePlaylist(args, origin).code)
+            assertEquals(ids, created.tracks)
+            assertEquals(1, fixture.writes.count { it == "playlist/create" })
+            val writes = fixture.writes.toList()
+            assertEquals("playlist_order_verified", harness.executePlaylist(args, origin).code)
+            assertEquals(writes, fixture.writes)
+            assertEquals(HarnessFailure.STALE_CONTEXT, harness.executePlaylist(args, origin) { false }.code)
+            assertEquals(writes, fixture.writes)
+        }
 
     @Test fun listAndMutationsKeepExactRecordingOrderAndProtectOtherPlaylists() =
         runBlocking {
@@ -285,6 +315,7 @@ class NeteasePlaylistGatewayTest {
         var owner = "101"
         var createFailure: Exception? = null
         var rejectedBeforeCreate = false
+        var rejectAdd: String? = null
         var truncatedList = false
         var afterDetail: () -> Unit = {}
         private var receipts: String? = null
@@ -398,6 +429,7 @@ class NeteasePlaylistGatewayTest {
             val operation = arg.getString("op")
             writes += operation
             val ids = JSONArray(arg.getString("trackIds")).let { json -> (0 until json.length()).map(json::getString) }
+            if (operation == "add" && rejectAdd in ids) throw IOException("fixture")
             val row = playlists.getValue(arg.getString("pid"))
             row.tracks =
                 when (operation) {

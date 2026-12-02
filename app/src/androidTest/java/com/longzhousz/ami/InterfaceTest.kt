@@ -292,7 +292,7 @@ class InterfaceTest {
                         ?.songs
                         ?.map { it.id } == listOf(second.id, song.id, third.id)
                 }
-                compose.onNodeWithContentDescription("本地来源验证的更多操作").performClick()
+                compose.onNodeWithText("本地来源验证").performSemanticsAction(SemanticsActions.OnLongClick)
                 compose.onNodeWithText("加入喜欢").performClick()
                 compose.waitUntil(10000) {
                     model.repository.library.value.songsById[song.id]

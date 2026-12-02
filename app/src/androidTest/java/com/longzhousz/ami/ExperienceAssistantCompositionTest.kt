@@ -86,6 +86,7 @@ class ExperienceAssistantCompositionTest {
             assertTrue(projection.editableInstances.none { it.id in fixedIds })
             val grip = compose.onNodeWithTag("experience-panel-handle")
             grip.assertIsDisplayed().assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss))
+            compose.onNodeWithTag("experience-history").performScrollToIndex(0)
             val shortcut = compose.onNodeWithTag("assistant-edit-page").assertIsDisplayed().assertHasClickAction()
             val title = compose.onNode(hasText("AMI 助手") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
             assertTrue(shortcut.getUnclippedBoundsInRoot().top < title.getUnclippedBoundsInRoot().top)
@@ -129,6 +130,7 @@ class ExperienceAssistantCompositionTest {
             compose.onNodeWithText("查看页面").performClick()
             val manual = model.experienceRuntime.editorPage(ExperiencePage.ASSISTANT, model.experiences.state.value)
             assertEquals(projection.displayedInstances, manual.displayedInstances)
+            compose.onNodeWithTag("experience-history").performScrollToIndex(0)
             compose.onNodeWithTag("assistant-edit-page").assertIsDisplayed()
             compose.onNodeWithTag("experience-cancel-preview").performClick()
             compose.waitUntil(10_000) { !model.experiences.state.value.previewing }

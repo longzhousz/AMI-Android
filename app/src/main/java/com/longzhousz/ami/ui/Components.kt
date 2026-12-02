@@ -56,6 +56,7 @@ import coil.transition.Transition
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.durationLabel
+import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.experience.defaultSurfaceComponents
 import com.longzhousz.ami.core.isCloudSong
@@ -269,6 +270,7 @@ internal val LocalTrackSlots = staticCompositionLocalOf { defaultSurfaceComponen
     showFavorite: Boolean = true,
     enabled: Boolean = true,
     onMenuVisibilityChange: ((Boolean) -> Unit)? = null,
+    albumTrack: Boolean = false,
 ) {
     val slots = LocalTrackSlots.current
     if (slots.isEmpty()) return
@@ -277,59 +279,106 @@ internal val LocalTrackSlots = staticCompositionLocalOf { defaultSurfaceComponen
         tween(220),
         label = "track-highlight",
     )
+    val addToChat = if (albumTrack) LocalAddSongToChat.current else null
+    val rowActions = albumTrack && slots.any { it.type == "row_actions" }
+    val albumMenu = if (enabled && (rowActions || addToChat != null)) remember(song.id) { mutableStateOf(false) } else null
+    val gesture =
+        if (albumMenu != null) {
+            Modifier.combinedClickable(
+                onLongClickLabel = stringResource(R.string.album_song_options),
+                onLongClick = { albumMenu.value = true },
+                onClick = onPlay,
+            )
+        } else {
+            Modifier.clickable(enabled = enabled, onClick = onPlay)
+        }
     Row(
         modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .then(if (slots.none { it.type == "row_heading" }) Modifier.semantics { contentDescription = song.title } else Modifier)
             .background(background)
-            .clickable(enabled = enabled, onClick = onPlay)
+            .then(gesture)
             .padding(vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        slots.forEach { slot ->
-            key(slot.id) {
-                when (slot.type) {
-                    "row_leading" -> {
-                        SongRowLeading(song, number, playing)
-                    }
+        SongRowSlots(song, slots, playing, number, albumTrack) {
+            if (!albumTrack) SongRowActions(song, enabled, showFavorite, favoriteEnabled, onFavorite, onRemove, onMenuVisibilityChange)
+        }
+        if (albumMenu?.value == true) {
+            TrackOptionsMenu(
+                true,
+                { albumMenu.value = false },
+                song,
+                onFavorite.takeIf { rowActions && showFavorite },
+                favoriteEnabled,
+                onRemove.takeIf { rowActions },
+                addToChat,
+            )
+        }
+    }
+}
 
-                    "row_heading" -> {
-                        Column(Modifier.weight(1f)) {
+@Composable
+private fun RowScope.SongRowSlots(
+    song: Song,
+    slots: List<ExperienceComponent>,
+    playing: Boolean,
+    number: Int?,
+    albumTrack: Boolean,
+    actions: @Composable () -> Unit,
+) {
+    slots.forEach { slot ->
+        key(slot.id) {
+            when (slot.type) {
+                "row_leading" -> {
+                    SongRowLeading(song, number, playing)
+                }
+
+                "row_heading" -> {
+                    Column(Modifier.weight(1f)) {
+                        SongRowTitle(song, playing)
+                        if (slot.properties["artist"] != "hidden") {
                             Text(
-                                song.title,
+                                song.artist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                fontWeight = FontWeight.Medium,
-                                color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                             )
-                            if (slot.properties["artist"] != "hidden") {
-                                Text(
-                                    song.artist,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
                         }
                     }
+                }
 
-                    "row_duration" -> {
-                        Text(durationLabel(song.duration), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                "row_duration" -> {
+                    Text(durationLabel(song.duration), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
 
-                    "row_actions" -> {
-                        SongRowActions(song, enabled, showFavorite, favoriteEnabled, onFavorite, onRemove, onMenuVisibilityChange)
-                    }
+                "row_actions" -> {
+                    // An older layout can contain only this slot. Give its long-press target a visible name.
+                    if (albumTrack && slots.size == 1) SongRowTitle(song, playing) else actions()
+                }
 
-                    else -> {
-                        Text(stringResource(R.string.experience_library_component_unavailable))
-                    }
+                else -> {
+                    Text(stringResource(R.string.experience_library_component_unavailable))
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SongRowTitle(
+    song: Song,
+    playing: Boolean,
+) {
+    Text(
+        song.title,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        fontWeight = FontWeight.Medium,
+        color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+    )
 }
 
 @Composable
@@ -396,22 +445,7 @@ private fun LocalSongOptions(
     }
     Box {
         ActionIcon(Icons.Rounded.MoreVert, "${song.title}的更多操作", { menu = true }, enabled = enabled, glass = false)
-        GlassDropdownMenu(expanded, { menu = false }) {
-            DropdownMenuItem(
-                { Text(if (song.favorite) "取消喜欢" else "加入喜欢") },
-                {
-                    menu = false
-                    onFavorite()
-                },
-                leadingIcon = { Icon(if (song.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null) },
-            )
-            if (onRemove != null) {
-                DropdownMenuItem({ Text("从曲库移除") }, {
-                    menu = false
-                    onRemove()
-                }, leadingIcon = { Icon(Icons.Rounded.PlaylistRemove, null) })
-            }
-        }
+        TrackOptionsMenu(expanded, { menu = false }, song, onFavorite, favoriteEnabled = true, onRemove, onAddToChat = null)
     }
 }
 

@@ -1,6 +1,6 @@
 # AMI 当前交接
 
-当前发布 **0.4.4 / versionCode 52**（`com.longzhousz.ami.musicpreview`，最低 Android 13）。本地 `main` 已合入助手测试版 **0.5.15-test / 73** 的完整开发记录。测试包使用 `com.longzhousz.ami.assistanttest`，安装名 **AMI Test**，可与原版并存。
+本地交付 **AMI 0.5.0 / versionCode 53**，使用原版包名 `com.longzhousz.ami.musicpreview`，最低 Android 13。GitHub 上一次发布为 **0.4.4 / 52**。助手独立测试线最近一次交付为 **0.5.15-test / 73**。
 
 ## 当前方向
 
@@ -9,6 +9,8 @@ AMI 的应用内助手支持查歌与选曲、播放与队列控制、按来源�
 「设置 → 账号」集中管理网易云登录，以及 AMI Test 的 QQ 音乐个人 Skills Key。「设置 → AMI 助手」集中管理助手按钮、DeepSeek API Key、AI 翻译及外部自动化。助手按钮默认关闭。QQ 音乐搜索结果可打开对应的官方歌曲页，歌曲的登录、权益和播放由 QQ 音乐页面处理。[接入核对](../.trellis/tasks/archive/2026-12/11-30-ami-qq-music-provider/verification.md)
 
 ## 验证范围
+
+`0.5.0` 支持在本地和网易云专辑内长按歌曲，连续加入同一段助手对话，再按选择顺序建单。助手标题随正文滚动，已选曲目可以在同一面板核对或移除，体验保存与删除成功提示会自行消失。306 项 JVM 和 356 项 API 36 模拟器仪器测试通过。原版 0.4.4 同签覆盖升级后保留了旧收藏和目录授权，交付包实际选歌建单的曲序已从导出的备份核对。[本轮升级和界面验收](../.trellis/tasks/archive/2026-12/12-02-album-chat-selection/verification.md)
 
 `0.5.15-test / 73` 修复了展开个人搜索时指南针和取消键移位的问题。助手能按曲目或专辑先查个人曲库、红心与收藏，再查网络目录，也能按歌名同轮播放唯一匹配的曲目。面板从顶部中央把手收起，向下阅读时会收标题，本轮新说明直接显示。命名体验支持长按删除，深色管理页从设置和播放器两个入口均已按实际像素核对。300 项 JVM 测试及 API 36 专用模拟器的 352 项完整仪器测试通过。交付的优化包从助手输入框点播合成曲目后，系统媒体会话显示播放中，全屏播放器进度从 0:17 前进到 0:21。测试安装已从 72 同签覆盖到 73，设备读回的 APK 与交付文件一致。[八项验收与测试范围](../.trellis/tasks/archive/2026-12/12-02-ami-search-playback-panel/verification.md)
 
@@ -26,6 +28,6 @@ AMI 的应用内助手支持查歌与选曲、播放与队列控制、按来源�
 
 2026-12-01 在独立 API 36 模拟器上使用专用账号和真实 DeepSeek 对话验收网易云歌单。0.5.8-test 按第 2 首、第 1 首加入临时歌单，原生核对回执与独立远端读回一致，临时歌单已清理。建单、改名、加减歌曲、显式重排与删除确认另有上一版记录。[有序加歌回归](../.trellis/tasks/archive/2026-12/11-30-ami-agent-capabilities/verification.md#2026-12-01-指定加歌顺序回归) · [网易云初验](../.trellis/tasks/archive/2026-12/11-30-ami-netease-playlists/verification.md)
 
-当前测试安装包为 `artifacts/AMI-Android-0.5.14-test-72.apk`，SHA-256 为 `e69aa0be23bb17d0e367691c9ff4457114b1ac0767c4f2d096b929ceb71f1a0b`。签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
+本地安装包为 `artifacts/AMI-Android-0.5.0.apk`，文件摘要见本轮验收记录。签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
 
 0.4.4 的发布说明、行为清单与验证数字保留在 [0.4.4 归档](archive/LOCAL_HANDOFF_0.4.4.md)；更早记录见 Git 历史。构建、真机与测试边界见 [本地开发](LOCAL_DEVELOPMENT.md)。
