@@ -34,7 +34,7 @@
     <string name="experience_discard_preview">取消预览</string>
     <string name="experience_undo">撤销最近修改</string>
     <string name="experience_show_assistant_detail">查看助手说明</string>
-    <string name="experience_hide_assistant_detail">收起助手说明</string>
+    <string name="experience_assistant_detail">助手说明</string>
     <string name="experience_detail_expanded">已展开</string>
     <string name="experience_detail_collapsed">已收起</string>
     <string name="experience_selected">当前体验</string>
@@ -159,4 +159,11 @@
     <string name="experience_key_input">粘贴新的 API Key</string>
     <string name="experience_key_remove">删除已保存的密钥</string>
     <string name="experience_key_save">加密保存</string>
+    <string name="experience_delete">删除</string>
+    <string name="experience_delete_title">删除「%1$s」</string>
+    <string name="experience_delete_named">此体验将从已保存列表中移除。</string>
+    <string name="experience_delete_current">删除后将切回默认体验。</string>
+    <string name="experience_delete_current_draft">删除后将切回默认体验，当前未保存的调整也会丢弃。</string>
+    <string name="experience_deleted">体验已删除</string>
+    <string name="experience_unknown_named">该体验已不在已保存列表中</string>
 </resources>

@@ -38,7 +38,7 @@ class AssistantPanelBackdropTest {
         var closed = 0
         compose.setContent {
             AmiTheme("light") {
-                AssistantPanelDialog(true, { closed++ }, null, actions = { modifier, _ -> Spacer(modifier.size(48.dp)) }, overlays = {}) {}
+                AssistantPanelDialog(true, { closed++ }, null, actions = { modifier -> Spacer(modifier.size(48.dp)) }, overlays = {}) {}
             }
         }
         val dialog = compose.onNode(isDialog())
@@ -71,7 +71,7 @@ class AssistantPanelBackdropTest {
                         dragEnabled = true,
                         onDismiss = { closed++ },
                         onBack = null,
-                        actions = { modifier, _ -> Spacer(modifier.size(48.dp)) },
+                        actions = { modifier -> Spacer(modifier.size(48.dp)) },
                         overlays = {},
                     ) {
                         Spacer(Modifier.height(48.dp))

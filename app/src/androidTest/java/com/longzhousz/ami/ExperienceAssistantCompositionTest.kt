@@ -81,7 +81,8 @@ class ExperienceAssistantCompositionTest {
             assertEquals(listOf("assistant_edit_1", "assistantTitle"), projection.displayedInstances.map { it.id })
             val fixed = projection.describe().getJSONArray("fixedControls")
             val fixedIds = (0 until fixed.length()).map(fixed::getString)
-            assertTrue(fixedIds.containsAll(listOf("assistant_history", "assistant_composer", "assistant_manage", "assistant_handle", "assistant_close")))
+            assertTrue(fixedIds.containsAll(listOf("assistant_history", "assistant_composer", "assistant_manage", "assistant_handle")))
+            assertFalse("assistant_close" in fixedIds)
             assertTrue(projection.editableInstances.none { it.id in fixedIds })
             val grip = compose.onNodeWithTag("experience-panel-handle")
             grip.assertIsDisplayed().assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss))
@@ -91,14 +92,14 @@ class ExperienceAssistantCompositionTest {
             compose.onNodeWithTag("experience-history").assertIsDisplayed()
             compose.onNodeWithTag("experience-input").assertIsDisplayed().assertIsEnabled()
             compose.onNodeWithContentDescription("发送").assertExists()
-            compose.onNodeWithTag("experience-close").assertIsDisplayed().assertHasClickAction()
+            compose.onNodeWithTag("experience-close").assertDoesNotExist()
             val history = model.experienceChat.state.value.messages
             assertTrue(history.any { it.kind == ExperienceChatMessageKind.USER && it.text == request })
 
             shortcut.performClick()
             compose.onNodeWithTag("experience-editor-list").assertIsDisplayed()
             compose.onNodeWithTag("experience-editor-library").assertIsSelected()
-            grip.assertDoesNotExist()
+            grip.assertIsDisplayed().assertHasClickAction()
             pressBack()
             compose.onNodeWithTag("experience-edit-layout").assertIsDisplayed()
             pressBack()
@@ -157,7 +158,7 @@ class ExperienceAssistantCompositionTest {
                     .displayedInstances
                     .map { it.type },
             )
-            compose.onNodeWithTag("experience-close").performClick()
+            compose.onNodeWithTag("experience-panel-handle").performClick()
             compose.onNodeWithContentDescription("曲库").assertIsDisplayed()
             compose.onNodeWithContentDescription("设置").assertIsDisplayed()
         }

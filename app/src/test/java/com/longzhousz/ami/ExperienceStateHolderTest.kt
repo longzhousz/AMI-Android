@@ -170,6 +170,67 @@ class ExperienceStateHolderTest {
         }
 
     @Test(timeout = 10000)
+    fun deletingAnotherExperiencePreservesPreviewUndoAndTheSavedSelection() =
+        runBlocking {
+            val disk = Disk()
+            val holder = open(disk)
+            assertTrue(holder.save("other", holder.revision()).ok)
+            val other = requireNotNull(holder.state.value.activeId)
+            assertTrue(holder.save("current", holder.revision()).ok)
+            val current = requireNotNull(holder.state.value.activeId)
+            val original = holder.state.value.layout
+            assertTrue(holder.edit(library, baseline, holder.revision(), largeCover(), preview = false).ok)
+            val draft = holder.state.value.layout
+            assertTrue(holder.edit(library, baseline, holder.revision(), clearPage(), preview = true).ok)
+            val before = holder.state.value
+
+            assertTrue(holder.deleteSaved(other, before.revision).ok)
+            assertEquals(before.copy(saved = before.saved.filter { it.id == current }, revision = before.revision + 1), holder.state.value)
+            val restarted = open(disk)
+            assertEquals(current, restarted.state.value.activeId)
+            assertEquals(
+                listOf(current),
+                restarted.state.value.saved
+                    .map { it.id },
+            )
+            assertEquals(original, restarted.state.value.layout)
+            assertTrue(holder.cancelPreview(holder.revision()).ok)
+            assertEquals(draft, holder.state.value.layout)
+            assertTrue(holder.undo(holder.revision()).ok)
+            assertEquals(original, holder.state.value.layout)
+        }
+
+    @Test(timeout = 10000)
+    fun deletingCurrentReturnsToDefaultOnlyAfterTheGuardedWriteSucceeds() =
+        runBlocking {
+            val disk = Disk()
+            val holder = open(disk)
+            assertTrue(holder.save("keep", holder.revision()).ok)
+            assertTrue(holder.save("remove", holder.revision()).ok)
+            val current = requireNotNull(holder.state.value.activeId)
+            assertTrue(holder.edit(library, baseline, holder.revision(), largeCover(), preview = true).ok)
+            val before = holder.state.value
+            val bytes = disk.bytes
+            assertEquals("unknown_experience", holder.deleteSaved("default", before.revision).code)
+            assertEquals("stale_revision", holder.deleteSaved(current, before.revision - 1).code)
+            assertEquals("stale_page", holder.deleteSaved(current, before.revision) { false }.code)
+            disk.failWrites = true
+            assertEquals("storage_failed", holder.deleteSaved(current, before.revision).code)
+            assertEquals(before, holder.state.value)
+            assertArrayEquals(bytes, disk.bytes)
+            disk.failWrites = false
+            assertTrue(holder.deleteSaved(current, before.revision).ok)
+            val restarted = open(disk).state.value
+            assertNull(restarted.activeId)
+            assertEquals(listOf("keep"), restarted.saved.map { it.name })
+            assertTrue(restarted.layout.pages.isEmpty())
+            assertFalse(holder.state.value.previewing || holder.state.value.canUndo || holder.state.value.dirty)
+            assertEquals("unknown_experience", holder.deleteSaved(current, holder.revision()).code)
+            val broken = open(Disk("invalid".toByteArray()))
+            assertEquals("storage_read_only", broken.deleteSaved(current, broken.revision()).code)
+        }
+
+    @Test(timeout = 10000)
     fun namedExperiencesKeepTheirSelectionAndLayoutAcrossRestarts() =
         runBlocking {
             val disk = Disk()

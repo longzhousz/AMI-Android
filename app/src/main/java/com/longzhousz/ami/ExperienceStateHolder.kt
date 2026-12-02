@@ -106,6 +106,21 @@ internal class ExperienceStateHolder(
             commit(current, current.copy(activeId = id, layout = layout), previousLayout = null, guard, "experience_switched")
         }
 
+    suspend fun deleteSaved(
+        id: String,
+        revision: Long,
+        guard: () -> Boolean = { true },
+    ): ExperienceOutcome =
+        mutate(revision, guard) { current ->
+            val saved = current.saved.filterNot { it.id == id }
+            if (saved.size == current.saved.size) return@mutate failure("unknown_experience")
+            if (current.activeId == id) {
+                commit(current, current.copy(saved = saved, activeId = null, layout = ExperienceLayout()), null, guard, "experience_deleted")
+            } else {
+                commit(current, current.copy(saved = saved), undoLayout, guard, "experience_deleted", previewBaseline)
+            }
+        }
+
     suspend fun undo(
         revision: Long,
         guard: () -> Boolean = { true },
@@ -174,6 +189,7 @@ internal class ExperienceStateHolder(
         previousLayout: ExperienceLayout?,
         guard: () -> Boolean,
         code: String,
+        nextPreviewBaseline: ExperienceLayout? = null,
     ): ExperienceOutcome {
         currentCoroutineContext().ensureActive()
         if (!guard()) return failure("stale_page")
@@ -184,7 +200,7 @@ internal class ExperienceStateHolder(
                 if (code == "experience_saved" || current.saved != next.saved || current.activeId != next.activeId) {
                     if (!store.save(ExperienceDocument(next.saved, next.activeId))) return@withContext failure("storage_failed")
                 }
-                previewBaseline = null
+                previewBaseline = nextPreviewBaseline
                 undoLayout = previousLayout
                 publish(next)
                 success(code)

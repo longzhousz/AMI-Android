@@ -142,7 +142,7 @@ internal class ExperiencePageProjection(
     private fun fixedControls(): List<String> =
         buildList {
             if (page != ExperiencePage.OTHER) add("ami_assistant")
-            if (page == ExperiencePage.ASSISTANT) addAll(listOf("assistant_history", "assistant_composer", "assistant_manage", "assistant_handle", "assistant_close"))
+            if (page == ExperiencePage.ASSISTANT) addAll(listOf("assistant_history", "assistant_composer", "assistant_manage", "assistant_handle"))
             if (page == ExperiencePage.LIBRARY && custom != null && layout.hasControl("open_native_library") && catalog.sourceIds.any(layout::showsSource)) {
                 add("open_native_library")
             }
