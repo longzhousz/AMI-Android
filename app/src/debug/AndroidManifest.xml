@@ -9,5 +9,9 @@
             android:exported="true"
             android:grantUriPermissions="true"
             android:permission="android.permission.MANAGE_DOCUMENTS" />
+        <!-- Explicit host command for the isolated emulator's settings recovery fixture. -->
+        <receiver android:name=".SettingsRecoveryShortcutReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
     </application>
 </manifest>

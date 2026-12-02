@@ -233,6 +233,9 @@ fun AmiApp(
                     experiencePage.id
                 }
             }
+        val nativeLibraryHeader = remember { mutableStateOf(false) }
+        val onLibrarySurface = experiencePage == ExperiencePage.LIBRARY || experiencePage == ExperiencePage.SEARCH
+        val headerVisible = nativeLibraryHeader.value.takeIf { page == 0 && localSelected && customLibrary == null && onLibrarySurface }
         val pageDefaults = ExperiencePageDefaults(localSelected && stockLocalAlbums && !loading, lyricsPage.value, if (localFavoritesSelected) "local" else "netease")
         val stockComponents = pageDefaults.stock(experiencePage, layout)
         SideEffect {
@@ -243,6 +246,7 @@ fun AmiApp(
                 stockOnly = atOriginalLibrary && experiencePage == ExperiencePage.LIBRARY,
                 revision = experience.revision,
                 defaults = pageDefaults,
+                nativeLibraryHeaderVisible = headerVisible,
             )
         }
         LaunchedEffect(experience.ready, localVisible, neteaseVisible, albumDetailAvailable) {
@@ -401,8 +405,9 @@ fun AmiApp(
             focus.clearFocus()
         }
 
-        fun returnFromSettings() {
-            val visit = settingsVisit ?: return
+        // A restored account page can outlive the first (empty) library and player snapshots.
+        val returnFromSettings: () -> Unit = returnToSource@{
+            val visit = settingsVisit ?: return@returnToSource
             settingsVisit = null
             settingsRecoveryOpen = false
             val destination = visit.returnPage(layout, configuredTabs)
@@ -433,7 +438,7 @@ fun AmiApp(
                 if (next != page) navigate(next)
             }
         }
-        BackHandler(settingsVisit != null && page == 2 && !fullPlayer && !queue, onBack = ::returnFromSettings)
+        BackHandler(settingsVisit != null && page == 2 && !fullPlayer && !queue, onBack = returnFromSettings)
         AssistantSystemNavigation(
             model,
             assistantOpen,
@@ -474,6 +479,7 @@ fun AmiApp(
             LocalExperienceGroupReport provides libraryGroupReport,
             LocalTrackSlots provides trackSlots,
             LocalSearchResultVisit provides searchVisit,
+            LocalNativeLibraryHeader provides nativeLibraryHeader,
         ) {
             Box(Modifier.fillMaxSize()) {
                 GlassBackdropHost(contentBackdrop.capture(Modifier.fillMaxSize()), background = {
@@ -562,7 +568,7 @@ fun AmiApp(
                                                                 layout = settingsLayout,
                                                                 initialSection = settingsShortcut ?: SettingsSection.HOME,
                                                                 initialSectionRevision = settingsVisit?.revision ?: 0,
-                                                                onExitAccountsShortcut = if (settingsShortcut == SettingsSection.ACCOUNTS) ::returnFromSettings else null,
+                                                                onExitAccountsShortcut = if (settingsShortcut == SettingsSection.ACCOUNTS) returnFromSettings else null,
                                                             )
                                                         }
                                                     }

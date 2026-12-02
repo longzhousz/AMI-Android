@@ -12,9 +12,22 @@ internal class ExperiencePageProjection(
     private val stockOnly: Boolean,
     private val favoriteSource: String? = null,
     val virtualSelectionId: String? = null,
+    nativeLibraryHeaderVisible: Boolean? = null,
 ) {
     private val stockNodes = if (page == ExperiencePage.PLAYER && page !in layout.pages) layout.playerStockIds(stock) else stock
     private val custom = layout.pages[page]?.takeUnless { stockOnly }
+    private val hiddenShellControls =
+        if (page == ExperiencePage.SHELL) {
+            val singleSource = !layout.showsSource("local") || !layout.showsSource("netease")
+            layout
+                .libraryHeader(nativeLibraryHeaderVisible)
+                .controls
+                .filter { nativeLibraryHeaderVisible != null || (it.type == "source_switch" && singleSource) }
+                .mapNotNull { control -> control.hiddenReason?.let { control.type to it } }
+                .toMap()
+        } else {
+            emptyMap()
+        }
     private val controls = stockNodes.firstOrNull { it.type == "play_controls" }
     private val nativeDraft =
         if (virtualSelectionId != null && page == ExperiencePage.PLAYER && custom == null && !stockOnly && controls != null) {
@@ -103,7 +116,7 @@ internal class ExperiencePageProjection(
             )
 
     private fun hiddenReason(component: ExperienceComponent): String =
-        when {
+        hiddenShellControls[component.type] ?: when {
             !layout.showsPageContent(page) -> "page_hidden"
             component.contentSource?.let(layout::showsSource) == false -> "source_hidden"
             !showsFavoriteSlot(component, favoriteSource) -> "different_source"
@@ -113,6 +126,7 @@ internal class ExperiencePageProjection(
         }
 
     private fun visible(component: ExperienceComponent): Boolean {
+        if (component.type in hiddenShellControls) return false
         if (!layout.showsPageContent(page) || !layout.showsSurfaceSlot(page, component) || !showsFavoriteSlot(component, favoriteSource)) return false
         if (component.contentSource?.let(layout::showsSource) == false) return false
         return when (component.type) {

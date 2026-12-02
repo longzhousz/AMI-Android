@@ -548,7 +548,7 @@ internal fun OnlineLibraryContent(
                         .windowInsetsPadding(safeTop)
                         .padding(top = 12.dp, bottom = 12.dp)
                         .testTag("collection-toolbar"),
-                    sourceSelector = visibleSelector.takeIf { searchActive },
+                    leadingControl = visibleSelector.takeIf { searchActive },
                     search =
                         if (personalSearchAvailable && searchActive && !searchExpanded) {
                             {

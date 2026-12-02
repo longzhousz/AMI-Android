@@ -54,7 +54,7 @@ class RecoverySeedInstrumentation : AndroidJUnitRunner() {
             } else {
                 seed()
             }
-            finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "AMI_RECOVERY_OK phase=$phase\n") })
+            finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "AMI_RECOVERY_OK phase=$phase pid=${Process.myPid()}\n") })
         } catch (error: Throwable) {
             finish(Activity.RESULT_CANCELED, Bundle().apply { putString("stream", "AMI_RECOVERY_FAILED ${error.stackTraceToString()}\n") })
         }

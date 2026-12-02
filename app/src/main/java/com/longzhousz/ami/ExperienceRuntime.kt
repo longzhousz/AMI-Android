@@ -20,6 +20,7 @@ import com.longzhousz.ami.core.experience.canNestOn
 import com.longzhousz.ami.core.experience.defaultPlayerExperienceComponents
 import com.longzhousz.ami.core.experience.groupStyle
 import com.longzhousz.ami.core.experience.hasOnlyExperienceFields
+import com.longzhousz.ami.core.experience.libraryHeader
 import com.longzhousz.ami.core.experience.nativePlayerLeaf
 import com.longzhousz.ami.core.experience.projectCustomPlayer
 import com.longzhousz.ami.core.experience.stockSurfaceComponents
@@ -41,6 +42,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
+
+private val libraryHeaderAreas = setOf(ExperiencePage.LIBRARY, ExperiencePage.SEARCH, ExperiencePage.SHELL)
 
 internal data class ExperienceManagementState(
     val running: Boolean = false,
@@ -71,16 +74,18 @@ internal class ExperienceRuntime(
                 .topSongs
         }, accountCurrent = ::isAccountCurrent)
     private val pageSession = ExperiencePageSession(catalog)
+    private val _nativeLibraryHeaderVisible = MutableStateFlow<Boolean?>(null)
+    val nativeLibraryHeaderVisible = _nativeLibraryHeaderVisible.asStateFlow()
 
     fun editorTypes(page: ExperiencePage) = catalog.editableTypes(page)
 
     fun editorPage(
         page: ExperiencePage,
         snapshot: ExperienceLayoutState,
-    ) = pageSession.project(snapshot, page)
+    ) = pageSession.project(snapshot, page, nativeLibraryHeaderVisible = nativeLibraryHeaderVisible.value)
 
     val presentedPage: ExperiencePage get() = pageSession.presentedPage
-    val presentedVisit: Long get() = pageSession.visit
+    val presentedVisit: StateFlow<Long> = pageSession.visits
 
     fun reportGroupLayout(
         page: ExperiencePage,
@@ -116,7 +121,9 @@ internal class ExperienceRuntime(
         stockOnly: Boolean = false,
         revision: Long = store.state.value.revision,
         defaults: ExperiencePageDefaults = ExperiencePageDefaults(),
+        nativeLibraryHeaderVisible: Boolean? = null,
     ) {
+        _nativeLibraryHeaderVisible.value = nativeLibraryHeaderVisible
         pageSession.show(page, route, stock, stockOnly, revision, defaults, playerAccess(page))
         pageSession.reconcileSelection(store.state.value)
     }
@@ -381,7 +388,8 @@ internal class ExperienceRuntime(
         operations: JSONArray,
         revision: Long,
         preview: Boolean = false,
-    ) = editLayoutInUi(ExperiencePage.SHELL, operations, revision, preview)
+        expectedVisit: Long = presentedVisit.value,
+    ) = editLayoutInUi(ExperiencePage.SHELL, operations, revision, preview, expectedVisit)
 
     @MainThread
     fun editLayoutInUi(
@@ -389,7 +397,7 @@ internal class ExperienceRuntime(
         operations: JSONArray,
         revision: Long,
         preview: Boolean = false,
-        expectedVisit: Long = presentedVisit,
+        expectedVisit: Long = presentedVisit.value,
     ) {
         val snapshot = store.state.value
         val projection = editorPage(page, snapshot)
@@ -490,7 +498,9 @@ internal class ExperienceRuntime(
     ): JSONObject =
         projection
             .describe()
-            .put("presentedPage", presentedPage.id)
+            .apply {
+                if (projection.page in libraryHeaderAreas) put("libraryHeader", snapshot.layout.libraryHeader(nativeLibraryHeaderVisible.value).toJson())
+            }.put("presentedPage", presentedPage.id)
             .put("measuredGroups", pageSession.measuredGroups(projection, snapshot.revision))
             .put("visit", pageSession.visit)
             .put("revision", snapshot.revision)
@@ -743,8 +753,9 @@ internal class ExperiencePageSession(
     private val _selectedComponent = MutableStateFlow<ExperienceComponent?>(null)
     val selectedComponent = _selectedComponent.asStateFlow()
 
-    @Volatile var visit = 0L
-        private set
+    private val _visits = MutableStateFlow(0L)
+    val visits = _visits.asStateFlow()
+    val visit: Long get() = _visits.value
 
     fun show(
         page: ExperiencePage,
@@ -759,19 +770,20 @@ internal class ExperiencePageSession(
         val invalidatePlayerSelection = selection?.nativeRevision != null && current.playerAccess != screen.playerAccess
         val newVisit = current.copy(playerAccess = screen.playerAccess) != screen || defaults != this.defaults || invalidatePlayerSelection
         if (newVisit || displayedRevision != revision) measured.clear()
-        if (newVisit) {
-            this.defaults = defaults
-            visit++
-            clearSelection()
-        }
         screen = current
         displayedRevision = revision
+        if (newVisit) {
+            this.defaults = defaults
+            clearSelection()
+            _visits.value++
+        }
     }
 
     fun project(
         snapshot: ExperienceLayoutState,
         page: ExperiencePage = screen.page,
         virtualSelection: String? = selection?.takeIf { it.nativeRevision == snapshot.revision }?.id,
+        nativeLibraryHeaderVisible: Boolean? = null,
     ): ExperiencePageProjection {
         val here = page == screen.page
         return ExperiencePageProjection(
@@ -782,6 +794,7 @@ internal class ExperiencePageSession(
             here && screen.stockOnly,
             defaults.favoriteSource,
             virtualSelection.takeIf { here && page == ExperiencePage.PLAYER && page !in snapshot.layout.pages },
+            nativeLibraryHeaderVisible,
         )
     }
 

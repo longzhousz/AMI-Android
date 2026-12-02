@@ -32,20 +32,19 @@ internal val AssistantClearance.libraryRowOffsetBelowEntry: Dp
 internal fun ExperienceToolbar(
     layout: ExperienceLayout,
     modifier: Modifier = Modifier,
-    sourceSelector: (@Composable () -> Unit)? = null,
+    leadingControl: (@Composable () -> Unit)? = null,
     search: (@Composable () -> Unit)? = null,
     discover: (@Composable () -> Unit)? = null,
     globalSearch: (@Composable () -> Unit)? = null,
     visibility: Transition<Boolean>? = null,
     searchControl: String = "library_search",
 ) {
-    val selector = sourceSelector.takeIf { layout.hasControl("source_switch") }
     val slots = mapOf(searchControl to search, "discover" to discover, "discover_search" to globalSearch)
     val actions = layout.shell.mapNotNull { component -> slots[component.type]?.let { component.id to it } }
-    if (visibility?.hasVisibleContent == false || (selector == null && actions.isEmpty())) return
+    if (visibility?.hasVisibleContent == false || (leadingControl == null && actions.isEmpty())) return
 
     val content: @Composable () -> Unit = {
-        LibraryToolbarActions(modifier, selector, actions.size) {
+        LibraryToolbarActions(modifier, leadingControl, actions.size) {
             actions.forEach { (id, action) -> key(id) { action() } }
         }
     }

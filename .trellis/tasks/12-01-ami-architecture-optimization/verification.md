@@ -87,6 +87,6 @@
 
 Debug 的 Agent 设置对话框在默认关闭外部调用时前台空闲 61.04 秒。设备时钟和同一 PID 确定采集区间。完整 ART 方法跟踪记录中的 `AgentBridge.requestInfo` 为零次。启用外部调用后的新请求、领取、取消及返回前台另由仪器测试核对。
 
-总任务保留在执行中。A–D 本地验收归档。E 继续跟踪设置导航真实进程重建、完整读屏和真机验收。
+总任务保留在执行中。A–D 本地验收归档。E 在播放器编辑候选上完成 2/2 条账号设置真实进程重建路径。旧进程退出后，专辑详情和全屏播放器均在同一任务恢复，再开助手没有重放快捷操作。完整读屏和真机验收继续跟踪。[账号快捷设置的进程重建](../12-01-ami-ui-continuity/verification.md#2026-12-02-账号快捷设置的进程重建)
 
 复跑用仓库 Wrapper 构建 `assembleDebug assembleDebugAndroidTest`。在专用测试安装通过 `RecoverySeedInstrumentation` 运行 `-e phase online-seed`，从宿主显式 force-stop 后运行 `-e phase online-verify`，核对两次 PID 不同。A/B 回放见 [架构夹具说明](../../../qa/assistant-harness/README.md)。本机原始记录位于忽略目录 `artifacts/architecture-integration/`。
