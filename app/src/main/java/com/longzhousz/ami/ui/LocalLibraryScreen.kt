@@ -93,8 +93,11 @@ internal fun LocalLibraryScreen(
     val shareCover = layout.showsSlot(ExperiencePage.ALBUM, "collection_artwork")
     val showAlbum = selectedAlbum.takeIf { localVisible }
     val selector = localLibrarySourceSelector(showSourceSwitch, layout, sourceSelector, onCloud)
-    val albumGrid = rememberLazyGridState()
-    val visibleAlbums by remember {
+    val effectiveQuery = query.takeIf { searchAvailable }.orEmpty()
+    val browseGrid = rememberLazyGridState()
+    // The displayed grid owns the returning cover. Keep the unfiltered shelf's position separately.
+    val albumGrid = rememberQueryScrollState(effectiveQuery, browseGrid) { rememberLazyGridState() }
+    val visibleAlbums by remember(albumGrid) {
         derivedStateOf {
             albumGrid.layoutInfo.visibleItemsInfo
                 .map { it.key }
@@ -102,7 +105,6 @@ internal fun LocalLibraryScreen(
         }
     }
     // Keep the shelf's measured grid and search results available for the cover's return.
-    val effectiveQuery = query.takeIf { searchAvailable }.orEmpty()
     VisibleLocalSearchResults(active, showAlbum, effectiveQuery, favorites)
     val results = rememberLocalSearchResults(library, effectiveQuery, favorites)
     val pages = rememberSaveableStateHolder()
@@ -114,6 +116,9 @@ internal fun LocalLibraryScreen(
             val sceneModifier = if (sceneActive) Modifier else Modifier.clearAndSetSemantics {}
             if (album == null) {
                 pages.SaveableStateProvider("shelf") {
+                    val withCurrentResults: (() -> Unit) -> Unit = { action ->
+                        if (sceneActive && query == effectiveQuery) action()
+                    }
                     LocalLibraryHome(
                         results,
                         effectiveQuery,
@@ -121,19 +126,20 @@ internal fun LocalLibraryScreen(
                         searchExpanded = searchExpanded && searchAvailable,
                         onSearchExpanded = { searchExpanded = it },
                         albumGrid,
+                        browseGrid,
                         loading,
                         refreshing,
                         currentId,
                         bottomInset,
                         onRefresh = { if (sceneActive) onRefresh() },
                         refreshRequest = refreshRequest,
-                        onAlbum = {
-                            if (sceneActive) {
+                        onAlbum = { selected ->
+                            withCurrentResults {
                                 visit++
-                                onAlbum(it)
+                                onAlbum(selected)
                             }
                         },
-                        onPlay = { songs, index -> if (sceneActive) onPlay(songs, index) },
+                        onPlay = { songs, index -> withCurrentResults { onPlay(songs, index) } },
                         onFavorite = { if (sceneActive) onFavorite(it) },
                         onRemove = { if (sceneActive) onRemove(it) },
                         coverModifier = { if (shareCover && it.key in visibleAlbums) libraryCoverTransition(it.key, visibility) else Modifier },
@@ -144,7 +150,7 @@ internal fun LocalLibraryScreen(
                         showContent = showContent,
                         searchAvailable = searchAvailable,
                         onPresentation = onPresentation,
-                        onNetworkSearch = onNetworkSearch,
+                        onNetworkSearch = onNetworkSearch?.let { open -> { term, albums -> withCurrentResults { open(term, albums) } } },
                         layout = layout,
                     )
                 }
@@ -196,12 +202,15 @@ private fun rememberLocalSearchResults(
     library: LibrarySnapshot,
     query: String,
     favorites: Boolean,
-): LibrarySearchResult {
-    val initial = remember(library, favorites) { library.search("", favorites, false) }
-    val searched by produceState(initial, library, query, favorites) {
-        value = if (query.isBlank()) initial else withContext(Dispatchers.Default) { library.search(query, favorites, false) }
+): LibrarySearchResult? {
+    val term = query.trim()
+    if (term.isEmpty()) return remember(library, favorites) { library.search("", favorites, false) }
+    return key(library, favorites, term) {
+        val searched by produceState<LibrarySearchResult?>(null) {
+            value = withContext(Dispatchers.Default) { library.search(term, favorites, false) }
+        }
+        searched
     }
-    return if (query.isBlank()) initial else searched
 }
 
 @Composable
@@ -285,12 +294,13 @@ private fun showsNativeFavoriteHeading(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LocalLibraryHome(
-    results: LibrarySearchResult,
+    results: LibrarySearchResult?,
     query: String,
     onQuery: (String) -> Unit,
     searchExpanded: Boolean,
     onSearchExpanded: (Boolean) -> Unit,
     albumGrid: LazyGridState,
+    browseGrid: LazyGridState,
     loading: Boolean,
     refreshing: Boolean,
     currentId: String?,
@@ -326,15 +336,15 @@ private fun LocalLibraryHome(
         onQuery("")
         focus.clearFocus()
     }
-    val songList = rememberLazyListState()
-    ResetLocalLibrarySearchScroll(query, albumGrid, songList)
+    val browseList = rememberLazyListState()
+    val songList = rememberQueryScrollState(query, browseList) { rememberLazyListState() }
     val refresh = onRefresh.takeIf { showContent }
-    LibraryNavigationRefresh(refreshRequest, albumGrid, songList, active) {
+    LibraryNavigationRefresh(refreshRequest, browseGrid, browseList, active) {
         closeSearch()
         refresh?.invoke()
     }
     BackHandler(active && searchExpanded, onBack = closeSearch)
-    KeepLibraryAtTop(results.songs.firstOrNull()?.id, { songList.firstVisibleItemIndex == 0 && songList.firstVisibleItemScrollOffset == 0 }) { songList.requestScrollToItem(0) }
+    KeepLibraryAtTop(results?.songs?.firstOrNull()?.id, { songList.firstVisibleItemIndex == 0 && songList.firstVisibleItemScrollOffset == 0 }) { songList.requestScrollToItem(0) }
     val pullState = rememberPullToRefreshState()
     var songMenuOpen by remember { mutableStateOf(false) }
     val searchVisibility = updateTransition(searchExpanded, label = "local-library-search")
@@ -377,7 +387,7 @@ private fun LocalLibraryHome(
             }
         },
     ) { contentTop ->
-        if (showItems) {
+        if (showItems && results != null) {
             LocalLibraryItems(
                 mode,
                 loading,
@@ -462,7 +472,7 @@ private fun LocalLibraryViewport(
             content(contentTop)
         }
         if (hasToolbar) {
-            CompositionLocalProvider(LocalGlassBackdrop provides shelfBackdrop) {
+            CompositionLocalProvider(LocalGlassBackdrop provides rememberGlassBackdropOver(LocalGlassBackdrop.current, shelfBackdrop)) {
                 toolbar(Modifier.align(Alignment.TopCenter).onSizeChanged { if (toolbarVisibility.targetState) headerHeight = it.height })
             }
         }
@@ -480,36 +490,27 @@ private fun localLibraryContentInset(
         else -> statusTop + 128.dp
     }
 
+@Composable
+private fun <T : ScrollableState> rememberQueryScrollState(
+    query: String,
+    browsing: T,
+    searchState: @Composable () -> T,
+): T = if (query.isBlank()) browsing else key(query.trim()) { searchState() }
+
 private fun localLibraryScrollTarget(
     active: Boolean,
     loading: Boolean,
     showItems: Boolean,
     mode: Int,
-    results: LibrarySearchResult,
+    results: LibrarySearchResult?,
     albumGrid: LazyGridState,
     songList: LazyListState,
 ): ScrollableState? =
     when {
-        !active || loading || !showItems -> null
+        !active || loading || !showItems || results == null -> null
         mode == 0 -> albumGrid.takeIf { results.albums.isNotEmpty() }
         else -> songList.takeIf { results.songs.isNotEmpty() }
     }
-
-@Composable
-private fun ResetLocalLibrarySearchScroll(
-    query: String,
-    albumGrid: LazyGridState,
-    songList: LazyListState,
-) {
-    var previousQuery by rememberSaveable { mutableStateOf(query) }
-    LaunchedEffect(query) {
-        if (query != previousQuery) {
-            previousQuery = query
-            songList.requestScrollToItem(0)
-            albumGrid.requestScrollToItem(0)
-        }
-    }
-}
 
 @Composable
 private fun LocalLibraryToolbar(
@@ -699,9 +700,14 @@ private fun localLibrarySearchAction(
 
 private fun localModeEmpty(
     mode: Int,
-    results: LibrarySearchResult,
+    results: LibrarySearchResult?,
     favoriteLayout: List<ExperienceComponent>?,
-): Boolean = if (mode == 0) results.albums.isEmpty() else results.songs.isEmpty() && favoriteLayout == null
+): Boolean =
+    when {
+        results == null -> false
+        mode == 0 -> results.albums.isEmpty()
+        else -> results.songs.isEmpty() && favoriteLayout == null
+    }
 
 private fun LazyListScope.localSongRows(
     songs: List<Song>,

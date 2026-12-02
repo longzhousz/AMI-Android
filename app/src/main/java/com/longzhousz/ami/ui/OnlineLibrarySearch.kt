@@ -3,6 +3,7 @@ package com.longzhousz.ami.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
@@ -25,6 +26,20 @@ import com.longzhousz.ami.data.searchPersonalLibrary
 
 @Stable
 internal class PersonalLibrarySearch {
+    companion object {
+        val Saver =
+            listSaver<PersonalLibrarySearch, Any>(
+                save = { listOf(it.expanded, it.query, it.mode) },
+                restore = { saved ->
+                    PersonalLibrarySearch().apply {
+                        expanded = saved[0] as Boolean
+                        query = saved[1] as String
+                        mode = saved[2] as Int
+                    }
+                },
+            )
+    }
+
     var expanded by mutableStateOf(false)
         private set
     var query by mutableStateOf("")
@@ -118,7 +133,7 @@ internal fun PersonalLibrarySearchLayout(
         val listModifier = Modifier.fillMaxSize()
         Column(if (shelfBackdrop != null) listModifier.layerBackdrop(shelfBackdrop) else listModifier) { content(contentTop) }
         if (shelfBackdrop != null) {
-            CompositionLocalProvider(LocalGlassBackdrop provides shelfBackdrop) {
+            CompositionLocalProvider(LocalGlassBackdrop provides rememberGlassBackdropOver(LocalGlassBackdrop.current, shelfBackdrop)) {
                 Column(Modifier.fillMaxWidth().onSizeChanged { height = it.height }, content = header)
             }
         }

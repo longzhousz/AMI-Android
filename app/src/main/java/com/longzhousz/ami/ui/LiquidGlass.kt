@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
@@ -47,7 +48,8 @@ internal val ColorScheme.isDark: Boolean get() = surface.luminance() < .5f
 internal class GlassLayer(
     private val layer: LayerBackdrop,
     private val popupBackground: GlassLayer?,
-) : Backdrop by layer {
+    backdrop: Backdrop,
+) : Backdrop by backdrop {
     private var sourceCoordinates by mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy())
 
     fun capture(modifier: Modifier): Modifier = modifier.layerBackdrop(layer).onGloballyPositioned { sourceCoordinates = it }
@@ -77,9 +79,19 @@ internal class GlassLayer(
     }
 }
 
-@Composable internal fun rememberGlassLayer(popupBackground: GlassLayer? = null): GlassLayer {
+/** Fill transparent shelf pixels with the page behind them before the glass blurs either layer. */
+@Composable internal fun rememberGlassBackdropOver(
+    background: Backdrop?,
+    foreground: Backdrop,
+): Backdrop = if (background == null) foreground else rememberCombinedBackdrop(background, foreground)
+
+@Composable internal fun rememberGlassLayer(
+    popupBackground: GlassLayer? = null,
+    includeBackgroundInWindow: Boolean = false,
+): GlassLayer {
     val layer = rememberLayerBackdrop()
-    return remember(layer, popupBackground) { GlassLayer(layer, popupBackground) }
+    val backdrop = if (includeBackgroundInWindow) rememberGlassBackdropOver(popupBackground, layer) else layer
+    return remember(layer, popupBackground, backdrop) { GlassLayer(layer, popupBackground, backdrop) }
 }
 
 /** Only the background is captured here. Glass children never sample their own output. */

@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -26,8 +27,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -397,6 +401,154 @@ class LocalLibraryLayoutTest {
         compose.onNodeWithContentDescription("返回曲库").performClick()
         search.assertIsNotFocused()
         assertEquals(before.top, card.fetchSemanticsNode().boundsInRoot.top, 2f)
+    }
+
+    @Test fun localAlbumSearchKeepsTheOrdinaryShelfPositionUntilRefresh() = assertSearchPreservesBrowsePosition(favorites = false)
+
+    @Test fun localFavoritesSearchKeepsTheOrdinarySongPositionUntilRefresh() = assertSearchPreservesBrowsePosition(favorites = true)
+
+    @Test fun changingTheQueryInvalidatesPendingSongAndOnlineSearchClicks() {
+        val songs =
+            listOf("山间晨雾", "晚潮渔火").mapIndexed { index, title ->
+                Song("qa-click-$index", "file:///qa/$index", folder = "qa", title = title, favorite = true)
+            }
+        val library = LibrarySnapshot(songs)
+        val calls = mutableListOf<String>()
+        showSearchableLibrary(
+            library,
+            favorites = true,
+            onPlay = { rows, index -> calls += rows[index].id },
+            onNetworkSearch = { term, _ -> calls += term },
+        )
+        compose.onNodeWithContentDescription("搜索本地音乐").performClick()
+        val field = compose.onNodeWithTag("library-search")
+
+        fun changeBeforeClick(
+            query: String,
+            target: SemanticsNodeInteraction,
+        ) {
+            val edit = requireNotNull(field.fetchSemanticsNode().config[SemanticsActions.SetText].action)
+            val click = requireNotNull(target.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+            compose.runOnIdle {
+                assertTrue(edit(AnnotatedString(query)))
+                click()
+            }
+        }
+        field.performTextInput("完全无匹配")
+        field.performImeAction()
+        compose.waitUntil(5000) { compose.onAllNodesWithTag("local-search-online").fetchSemanticsNodes().isNotEmpty() }
+        changeBeforeClick("山间", compose.onNodeWithTag("local-search-online"))
+        compose.waitUntil(5000) { compose.onAllNodesWithText(songs[0].title).fetchSemanticsNodes().isNotEmpty() }
+        changeBeforeClick("渔火", compose.onNodeWithText(songs[0].title))
+        compose.waitUntil(5000) { compose.onAllNodesWithText(songs[1].title).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(songs[1].title).performClick()
+        compose.runOnIdle { assertEquals(listOf(songs[1].id), calls) }
+    }
+
+    private fun assertSearchPreservesBrowsePosition(favorites: Boolean) {
+        val library =
+            LibrarySnapshot(
+                (10..89).map { index ->
+                    val group = if (index % 2 == 0) "长河" else "飞鸟"
+                    Song("qa-anchor-$index", "file:///qa/$index", folder = "qa", title = "$group 曲目 $index", album = "$group 专辑 $index", favorite = true)
+                },
+            )
+        var refreshRequest by mutableIntStateOf(0)
+        var refreshes = 0
+        showSearchableLibrary(library, favorites, { refreshRequest }, { refreshes++ })
+
+        fun titles(query: String): List<String> {
+            val result = library.search(query, favorites, false)
+            return if (favorites) result.songs.map { it.title } else result.albums.map { it.title }
+        }
+        val ordinary = titles("")
+        val list = compose.onNodeWithTag(if (favorites) "library-song-list" else "local-album-grid")
+        val open = compose.onNodeWithContentDescription("搜索本地音乐")
+        val field = compose.onNodeWithTag("library-search")
+        val anchor = compose.onNodeWithText(ordinary[48])
+        if (!favorites) {
+            compose.onNodeWithTag("library-mode-songs").performClick()
+            compose.onNodeWithTag("library-song-list").performScrollToIndex(32)
+            compose.onNodeWithTag("library-mode-albums").performClick()
+        }
+        list.performScrollToIndex(48)
+        val top =
+            anchor
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        open.performClick()
+        field.performTextInput("长河")
+        field.performImeAction()
+        val firstMatches = titles("长河")
+        compose.waitUntil(5000) { compose.onAllNodesWithText(firstMatches.first()).fetchSemanticsNodes().isNotEmpty() }
+        list.performScrollToIndex(20)
+        compose.onNodeWithText(firstMatches[20]).assertIsDisplayed()
+        field.performTextReplacement("飞鸟")
+        field.performImeAction()
+        val nextFirst = titles("飞鸟").first()
+        compose.waitUntil(5000) { compose.onAllNodesWithText(nextFirst).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(nextFirst).assertIsDisplayed()
+        field.performTextClearance()
+        field.performImeAction()
+        anchor.assertIsDisplayed()
+        field.performTextInput("长河")
+        field.performImeAction()
+        compose.onNodeWithContentDescription("收起搜索").performClick()
+        assertEquals(
+            top,
+            anchor
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot.top,
+            2f,
+        )
+        if (!favorites) {
+            compose.onNodeWithTag("library-mode-songs").performClick()
+            compose.onNodeWithText(library.songs[32].title).assertIsDisplayed()
+            compose.onNodeWithTag("library-mode-albums").performClick()
+        }
+        open.performClick()
+        field.performTextInput("飞鸟")
+        compose.runOnIdle { refreshRequest++ }
+        field.assertDoesNotExist()
+        compose.onNodeWithText(ordinary.first()).assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, refreshes) }
+    }
+
+    private fun showSearchableLibrary(
+        library: LibrarySnapshot,
+        favorites: Boolean,
+        refreshRequest: () -> Int = { 0 },
+        onRefresh: () -> Unit = {},
+        onPlay: (List<Song>, Int) -> Unit = { _, _ -> },
+        onNetworkSearch: ((String, Boolean) -> Unit)? = null,
+    ) {
+        compose.setContent {
+            AmiTheme("light") {
+                Surface {
+                    LocalLibraryScreen(
+                        library,
+                        false,
+                        false,
+                        null,
+                        24.dp,
+                        null,
+                        onCloud = {},
+                        onRefresh = onRefresh,
+                        refreshRequest = refreshRequest(),
+                        onAlbum = {},
+                        onBack = {},
+                        onPlay = onPlay,
+                        onFavorite = {},
+                        onRemove = {},
+                        onReorder = {},
+                        favorites = favorites,
+                        onNetworkSearch = onNetworkSearch,
+                    )
+                }
+            }
+        }
     }
 }
 

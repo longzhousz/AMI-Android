@@ -22,12 +22,16 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
@@ -35,6 +39,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import coil.imageLoader
+import com.longzhousz.ami.AmiApplication
+import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.core.*
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperiencePage
@@ -44,8 +50,10 @@ import com.longzhousz.ami.playback.RadioQueue
 import com.longzhousz.ami.playback.adoptOnlineQueue
 import com.longzhousz.ami.playback.onlineMediaItem
 import com.longzhousz.ami.playback.withQueueOrigin
+import com.longzhousz.ami.ui.AmiApp
 import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.FloatingExperienceEntry
+import com.longzhousz.ami.ui.LibraryNetworkQuery
 import com.longzhousz.ami.ui.LibrarySourceSwitch
 import com.longzhousz.ami.ui.LocalAddSongToChat
 import com.longzhousz.ami.ui.LocalAssistantClearance
@@ -115,6 +123,8 @@ class OnlineLibraryTest {
     @Volatile private var favoriteSnapshotIds: List<String>? = null
 
     @Volatile private var searchAlbumGate: java.util.concurrent.CountDownLatch? = null
+
+    @Volatile private var failedPublicSearchTypes = emptySet<Int>()
 
     @Volatile private var preheatCookies = false
     private val homeReads =
@@ -592,6 +602,79 @@ class OnlineLibraryTest {
         assertEquals("晚风", requests.last { it.first == "cloudsearch/pc" }.second.getString("s"))
     }
 
+    @Test fun personalSearchRestoresItsDraftAndModeWithinALoginWithoutTakingFocus() {
+        val state = CloudLibraryState(library(), loaded = true, session = cloud.likes.value.session)
+        var mounted by mutableStateOf(true)
+        var active by mutableStateOf(true)
+        compose.setContent {
+            val saved = rememberSaveableStateHolder()
+            AmiTheme("light") {
+                if (mounted) {
+                    saved.SaveableStateProvider("personal-search-visit") {
+                        OnlineLibraryContent(cloud, state, false, null, {}, { _, _ -> }, {}, searchActive = active)
+                    }
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("搜索曲库").performClick()
+        val field = compose.onNodeWithTag("personal-library-search")
+        field.performTextInput("曲目 35")
+        field.performImeAction()
+        compose.onNodeWithTag("personal-search-collections").performClick()
+        compose.waitUntil(10_000) { visible("晚风与回声") }
+        compose.runOnIdle { active = false }
+        field.assertDoesNotExist()
+        compose.runOnIdle { active = true }
+        field.assertTextContains("曲目 35").assertIsNotFocused()
+        compose.waitUntil(10_000) { visible("晚风与回声") }
+
+        compose.runOnIdle { mounted = false }
+        field.assertDoesNotExist()
+        compose.runOnIdle { mounted = true }
+        field.assertTextContains("曲目 35").assertIsNotFocused()
+        compose.waitUntil(10_000) { visible("晚风与回声") }
+        compose.onNodeWithContentDescription("收起搜索").performClick()
+        compose.onNodeWithContentDescription("搜索曲库").performClick()
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        field.performTextInput("旧账号的搜索")
+        compose.runOnIdle { mounted = false }
+        field.assertDoesNotExist()
+        runBlocking(Dispatchers.IO) { cloud.login("MUSIC_U=qa-second-account") }
+        compose.runOnIdle { mounted = true }
+        field.assertDoesNotExist()
+        compose.onNodeWithContentDescription("搜索曲库").performClick()
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+    }
+
+    @Test fun aRestoredPersonalSearchKeepsTheSpotInItsSongMatches() {
+        val state = CloudLibraryState(library(), loaded = true, session = cloud.likes.value.session)
+        var onLibrary by mutableStateOf(true)
+        compose.setContent {
+            val saved = rememberSaveableStateHolder()
+            AmiTheme("light") {
+                if (onLibrary) {
+                    saved.SaveableStateProvider("personal-search-songs") {
+                        OnlineLibraryContent(cloud, state, false, null, {}, { _, _ -> }, {})
+                    }
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("搜索曲库").performClick()
+        val field = compose.onNodeWithTag("personal-library-search")
+        field.performTextInput("专辑曲目")
+        field.performImeAction()
+        compose.waitUntil(10_000) { visible("专辑曲目 01") }
+        compose.onNodeWithTag("online-tracks").performScrollToNode(hasText("专辑曲目 22"))
+        val match = compose.onNodeWithText("专辑曲目 22")
+        val before = match.fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { onLibrary = false }
+        field.assertDoesNotExist()
+        compose.runOnIdle { onLibrary = true }
+        compose.waitUntil(10_000) { visible("专辑曲目 22") }
+        field.assertTextContains("专辑曲目").assertIsNotFocused()
+        assertEquals(before.top, match.fetchSemanticsNode().boundsInRoot.top, 2f)
+    }
+
     @Test fun personalLibrarySearchFindsLaterSongsAndRestoresTheQueryAfterAlbumDetail() {
         restrictedTrackId = 34
         val state = CloudLibraryState(library(), loaded = true)
@@ -859,6 +942,175 @@ class OnlineLibraryTest {
         assertEquals(initialBounds, compose.onNodeWithContentDescription("收起搜索").fetchSemanticsNode().boundsInRoot)
     }
 
+    @Test fun appRestoresAPublicAlbumOpenedFromLocalSearchAndReturnsToItsOriginalShelfPosition() {
+        val previousQueueCleanup = cloud.clearPlaybackOnlineQueue
+        LocalLibraryFixture(context, { isolated -> LibraryRepository(isolated) { cloud } }).use { fixture ->
+            val repo = fixture.repository
+            repo.db.transaction {
+                repeat(40) { i ->
+                    val label = "本地唱片 ${i.toString().padStart(2, '0')}"
+                    repo.db.upsert(Song("local-$i", "file:///fixture/$i", folder = "fixture", album = label, title = label))
+                }
+            }
+            runBlocking { fixture.load() }
+            val owner = ViewModelStore()
+            val mounted = mutableStateOf(true)
+            val model =
+                compose.runOnIdle {
+                    AmiViewModel(
+                        context.applicationContext as AmiApplication,
+                        { library, models -> TranslationClient(library, models) },
+                        experienceStore = ExperienceStore({ null }, { error("Search must not modify the layout") }),
+                        repository = repo,
+                    ).also { owner.put("local-to-public-search", it) }
+                }
+            try {
+                val restoration = StateRestorationTester(compose)
+                restoration.setContent { if (mounted.value) AmiApp(model, {}, {}, {}, {}, {}) }
+                val grid = compose.onNodeWithTag("local-album-grid")
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("local-album-grid").fetchSemanticsNodes().isNotEmpty() }
+                grid.performScrollToIndex(24)
+                val anchor = compose.onNodeWithTag("local-album:${repo.library.value.albums[24].key}")
+
+                fun anchorTop() =
+                    anchor
+                        .assertIsDisplayed()
+                        .fetchSemanticsNode()
+                        .boundsInRoot.top
+                val before = anchorTop()
+                compose.onNodeWithContentDescription("搜索本地音乐").performClick()
+                val local = compose.onNodeWithTag("library-search")
+                local.performTextInput("独立发行")
+                local.performImeAction()
+                val network = compose.onNodeWithTag("local-search-online")
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("local-search-online").fetchSemanticsNodes().isNotEmpty() }
+                network.performClick()
+                val publicCard = compose.onNodeWithTag("collection-album:1021")
+                val online = compose.onNodeWithTag("online-search")
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("collection-album:1021").fetchSemanticsNodes().isNotEmpty() }
+                online.assertTextContains("独立发行").assertIsNotFocused()
+                publicCard.performClick()
+                compose.waitUntil(10_000) { visible("专辑曲目 01") }
+                restoration.emulateSavedInstanceStateRestore()
+                compose.waitUntil(10_000) { visible("专辑曲目 01") }
+                local.assertDoesNotExist()
+                val back = compose.onNodeWithContentDescription("返回曲库")
+                back.performClick()
+                online.assertTextContains("独立发行").assertIsNotFocused()
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("collection-album:1021").fetchSemanticsNodes().isNotEmpty() }
+                publicCard.assertIsDisplayed()
+                back.performClick()
+                local.assertTextContains("独立发行")
+                network.assertIsDisplayed()
+                compose.onNodeWithContentDescription("收起搜索").performClick()
+                assertEquals(before, anchorTop(), 1f)
+
+                compose.onNodeWithContentDescription("搜索本地音乐").performClick()
+                local.performTextReplacement("厂牌新作")
+                local.performImeAction()
+                val restrictions =
+                    listOf(
+                        """[{"op":"hide_source","id":"netease"}]""",
+                        """[{"op":"remove","id":"discover_search"}]""",
+                    )
+                for (restriction in restrictions) {
+                    compose.waitUntil(10_000) { compose.onAllNodesWithTag("local-search-online").fetchSemanticsNodes().isNotEmpty() }
+                    network.performClick()
+                    compose.waitUntil(10_000) { compose.onAllNodesWithTag("collection-album:1021").fetchSemanticsNodes().isNotEmpty() }
+                    online.assertTextContains("厂牌新作")
+                    val shell = model.experiences.state.value
+                    assertTrue(runBlocking { model.experiences.edit(ExperiencePage.SHELL, shell.layout.shell, shell.revision, JSONArray(restriction), preview = true).ok })
+                    compose.waitUntil(10_000) { compose.onAllNodesWithTag("library-search").fetchSemanticsNodes().isNotEmpty() }
+                    local.assertTextContains("厂牌新作")
+                    network.assertDoesNotExist()
+                    online.assertDoesNotExist()
+
+                    restoration.emulateSavedInstanceStateRestore()
+                    local.assertTextContains("厂牌新作")
+                    network.assertDoesNotExist()
+                    assertTrue(runBlocking { model.experiences.cancelPreview(model.experiences.state.value.revision).ok })
+                    compose.waitUntil(10_000) { compose.onAllNodesWithTag("local-search-online").fetchSemanticsNodes().isNotEmpty() }
+                    network.assertIsDisplayed()
+                    local.assertTextContains("厂牌新作")
+                    online.assertDoesNotExist()
+                }
+            } finally {
+                compose.runOnIdle { mounted.value = false }
+                compose.runOnIdle { owner.clear() }
+                cloud.clearPlaybackOnlineQueue = previousQueueCleanup
+            }
+        }
+    }
+
+    @Test fun restoredPublicAlbumKeepsItsEditedQueryAndCannotReopenAfterAnAccountSwitch() {
+        val session = cloud.likes.value.session
+        val state = CloudLibraryState(loaded = true, session = session)
+        val restore = StateRestorationTester(compose)
+        restore.setContent {
+            val likes by cloud.likes.collectAsStateWithLifecycle()
+            AmiTheme("light") {
+                OnlineLibraryContent(
+                    cloud,
+                    state,
+                    false,
+                    null,
+                    {},
+                    { _, _ -> error("Reading an album must not start playback") },
+                    {},
+                    fromLocal = LibraryNetworkQuery("本地原词", true).takeIf { likes.session == session },
+                )
+            }
+        }
+        val field = compose.onNodeWithTag("online-search")
+        val card = compose.onNodeWithTag("collection-album:1021")
+        compose.waitUntil(10_000) { requests.any { it.first == "cloudsearch/pc" && it.second.getString("s") == "本地原词" } }
+        field.performTextReplacement("遥远唱片修订")
+        field.performImeAction()
+        compose.waitUntil(10_000) { requests.any { it.first == "cloudsearch/pc" && it.second.getString("s") == "遥远唱片修订" } }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("collection-album:1021").fetchSemanticsNodes().isNotEmpty() }
+        card.performClick()
+        compose.waitUntil(10_000) { visible("专辑曲目 01") }
+        val beforeRestore = requests.count { it.first == "cloudsearch/pc" }
+        restore.emulateSavedInstanceStateRestore()
+        compose.waitUntil(10_000) { visible("专辑曲目 01") }
+        compose.onNodeWithText("专辑曲目 01").assertIsDisplayed()
+        assertEquals(beforeRestore, requests.count { it.first == "cloudsearch/pc" })
+        compose.onNodeWithContentDescription("返回曲库").performClick()
+        field.assertTextContains("遥远唱片修订").assertIsNotFocused()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("collection-album:1021").fetchSemanticsNodes().isNotEmpty() }
+        card.performClick()
+        compose.waitUntil(10_000) { visible("专辑曲目 01") }
+        runBlocking(Dispatchers.IO) { cloud.login("MUSIC_U=qa-second-account") }
+        compose.waitUntil(10_000) { !visible("专辑曲目 01") }
+        field.assertDoesNotExist()
+        card.assertDoesNotExist()
+    }
+
+    @Test fun publicSearchRetriesOnlyTheVisibleSongsOrAlbums() {
+        val state = CloudLibraryState(loaded = true, session = cloud.likes.value.session)
+        failedPublicSearchTypes = setOf(1, 10)
+        compose.setContent { AmiTheme("light") { OnlineLibraryContent(cloud, state, false, null, {}, { _, _ -> }, {}) } }
+        compose.onNodeWithContentDescription("发现音乐").performClick()
+        compose.onNodeWithText("网络搜索").performClick()
+        val field = compose.onNodeWithTag("online-search")
+        field.performTextInput("晚风")
+        field.performImeAction()
+        compose.waitUntil(10_000) { visible("重试") }
+        compose.onNodeWithTag("global-search-albums").performClick()
+        compose.waitUntil(10_000) { visible("重新查找专辑") }
+        compose.onNodeWithText("重试").assertDoesNotExist()
+        failedPublicSearchTypes = setOf(1)
+        compose.onNodeWithText("重新查找专辑").performClick()
+        compose.waitUntil(10_000) { visible("遥远唱片") }
+        compose.onNodeWithTag("global-search-songs").performClick()
+        compose.waitUntil(10_000) { visible("重试") }
+        compose.onNodeWithText("重新查找专辑").assertDoesNotExist()
+        failedPublicSearchTypes = emptySet()
+        compose.onNodeWithText("重试").performClick()
+        compose.waitUntil(10_000) { visible("搜索歌曲 301") }
+        assertEquals(listOf(1, 10, 10, 1, 1), requests.filter { it.first == "cloudsearch/pc" }.map { it.second.getInt("type") })
+    }
+
     @Test fun globalSearchRestoresWithinTheSameLoginButClearsAtAnAccountSwitch() {
         val state = CloudLibraryState(library(), loaded = true, session = cloud.likes.value.session)
         var onLibrary by mutableStateOf(true)
@@ -882,7 +1134,7 @@ class OnlineLibraryTest {
         compose.runOnIdle { onLibrary = false }
         search.assertDoesNotExist()
         compose.runOnIdle { onLibrary = true }
-        search.assertTextContains("晚风")
+        search.assertTextContains("晚风").assertIsNotFocused()
         compose.runOnIdle { onLibrary = false }
         search.assertDoesNotExist()
 
@@ -2431,6 +2683,7 @@ class OnlineLibraryTest {
                 .put(
                     "code",
                     when (path) {
+                        "cloudsearch/pc" -> if (body.getInt("type") in failedPublicSearchTypes) 503 else 200
                         "client-audio" -> clientAudioCode
                         "desktop-audio" -> desktopAudioCode
                         "song/enhance/player/url/v1", "song/enhance/player/url" -> webAudioCode

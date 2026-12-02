@@ -92,6 +92,7 @@ fun AmiApp(
     val trackSlots = remember(layout) { layout.surfaceSlots(ExperiencePage.TRACK_ROW) }
     val localVisible = layout.showsSource("local")
     val neteaseVisible = layout.showsSource("netease")
+    val libraryNetworkSearchAvailable = localVisible && neteaseVisible && cloudConfigured && layout.hasControl("discover") && layout.hasControl("discover_search")
     var assistantRequested by rememberSaveable { mutableStateOf(false) }
     var layoutManagerOpen by rememberSaveable { mutableStateOf(false) }
     val assistantOpen = assistantEnabled && assistantRequested && !layoutManagerOpen
@@ -125,8 +126,8 @@ fun AmiApp(
         val songsById = library.songsById
         val albumsByKey = library.albumsByKey
         var librarySource by rememberSaveable { mutableStateOf("local") }
-        var networkQuery by remember(onlineLikes.session) { mutableStateOf<LibraryNetworkQuery?>(null) }
-        val localSelected = networkQuery == null && localVisible && (!neteaseVisible || (hasLocalMusic && librarySource == "local"))
+        var networkQuery by key(model.cloud, onlineLikes.session) { rememberSaveable(stateSaver = LibraryNetworkQuery.Saver) { mutableStateOf(null) } }
+        val localSelected = (networkQuery == null || !libraryNetworkSearchAvailable) && localVisible && (!neteaseVisible || (hasLocalMusic && librarySource == "local"))
         var albumKey by rememberSaveable { mutableStateOf<String?>(null) }
         val localAlbumList = key(albumKey) { rememberLazyListState() }
         var stockOnlineDetail by remember { mutableStateOf<String?>(null) }
@@ -250,8 +251,9 @@ fun AmiApp(
                 nativeLibraryHeaderVisible = headerVisible,
             )
         }
-        LaunchedEffect(experience.ready, localVisible, neteaseVisible, albumDetailAvailable) {
+        LaunchedEffect(experience.ready, localVisible, neteaseVisible, albumDetailAvailable, libraryNetworkSearchAvailable) {
             if (!experience.ready) return@LaunchedEffect
+            if (!libraryNetworkSearchAvailable) networkQuery = null
             if (!localVisible || !albumDetailAvailable) albumKey = null
             if (!neteaseVisible || !albumDetailAvailable) stockOnlineDetail = null
         }
@@ -697,7 +699,7 @@ fun AmiApp(
                                                         showSourceSwitch = sourceSwitchVisible,
                                                         onPresentation = { stockLocalAlbums = it },
                                                         onNetworkSearch =
-                                                            if (neteaseVisible && cloudConfigured && layout.hasControl("discover") && layout.hasControl("discover_search")) {
+                                                            if (libraryNetworkSearchAvailable) {
                                                                 { term, albums -> networkQuery = LibraryNetworkQuery(term, albums) }
                                                             } else {
                                                                 null
@@ -749,7 +751,7 @@ fun AmiApp(
                                                                     null
                                                                 }
                                                             },
-                                                        fromLocal = networkQuery.takeIf { destination.page == 0 },
+                                                        fromLocal = networkQuery.takeIf { destination.page == 0 && libraryNetworkSearchAvailable },
                                                         onReturnLocal = { networkQuery = null },
                                                         refreshRequest = if (destination.page == 1) onlineFavoritesRefresh else onlineLibraryRefresh,
                                                         active = destination.page == page,

@@ -28,6 +28,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,7 +82,22 @@ import kotlinx.coroutines.withContext
 internal data class LibraryNetworkQuery(
     val text: String,
     val albums: Boolean,
-)
+) {
+    companion object {
+        val Saver =
+            listSaver<LibraryNetworkQuery?, Any>(
+                save = { query -> query?.let { listOf(it.text, it.albums) }.orEmpty() },
+                restore = { LibraryNetworkQuery(it[0] as String, it[1] as Boolean) },
+            )
+    }
+}
+
+// A public album may have no entry in the user's own library. Only retain its selected card.
+private val publicAlbumSaver =
+    listSaver<CloudPlaylist?, Any>(
+        save = { card -> card?.let { listOf(it.id, it.title, it.cover.orEmpty(), it.count, it.artist) }.orEmpty() },
+        restore = { CloudPlaylist(it[0] as String, it[1] as String, (it[2] as String).ifEmpty { null }, it[3] as Int, "album", it[4] as String) },
+    )
 
 @Composable internal fun OnlineLibraryScreen(
     model: AmiViewModel,
@@ -230,7 +246,8 @@ internal fun OnlineLibraryContent(
     var submitted by key(cloud, session, openedAlbum != null) { rememberSaveable { mutableStateOf("") } }
     var savedSearchExpanded by key(cloud, session, openedAlbum != null) { rememberSaveable { mutableStateOf(false) } }
     var albumSearch by key(cloud, session) { rememberSaveable { mutableStateOf(false) } }
-    var searchAlbum by remember(cloud, session) { mutableStateOf<CloudPlaylist?>(null) }
+    var searchAlbum by key(cloud, session) { rememberSaveable(stateSaver = publicAlbumSaver) { mutableStateOf(null) } }
+    var appliedLocalRequest by key(cloud, session, fromLocal) { rememberSaveable { mutableStateOf(false) } }
     val searchExpanded = globalSearchAvailable && savedSearchExpanded
     var discoveryMenu by remember(session) { mutableStateOf(false) }
     val sortMenu = remember(session) { mutableStateOf(false) }
@@ -244,12 +261,12 @@ internal fun OnlineLibraryContent(
         if (searchActive) onDetailChanged(selected?.key)
     }
     val collection = if (favorites) libraryState.library.liked else selected
-    val personal = remember(cloud, session, favorites) { PersonalLibrarySearch() }
+    val personal = key(cloud, session, favorites) { rememberSaveable(saver = PersonalLibrarySearch.Saver) { PersonalLibrarySearch() } }
     val personalHome = personalSearchAvailable && searchActive && personal.expanded && selected == null && !searchExpanded
-    val personalTerm = if (personalSearchAvailable && searchActive && personal.expanded) personal.term else ""
+    val personalTerm = if (personalSearchAvailable && searchActive && personal.expanded && !searchExpanded && submitted.isBlank()) personal.term else ""
     val personalResults = rememberPersonalLibraryMatches(cloud, libraryState.library, favorites, personalTerm, likes, likesRevision, personal.retry)
-    val personalList = remember(session, personalTerm) { LazyListState() }
-    val personalGrid = remember(session, personalTerm) { LazyGridState() }
+    val personalList = key(cloud, session, favorites, personal.term) { rememberLazyListState() }
+    val personalGrid = key(cloud, session, favorites, personal.term) { rememberLazyGridState() }
     var personalPlaybackUnavailable by remember(session, personalTerm) { mutableStateOf(false) }
     val searching = globalSearchAvailable && submitted.isNotBlank() && selected == null
     VisibleSearchResults(
@@ -273,9 +290,10 @@ internal fun OnlineLibraryContent(
     var next by remember(session) { mutableIntStateOf(initialPage?.nextOffset ?: 0) }
     var more by remember(session) { mutableStateOf(initialPage?.more ?: false) }
     var loading by remember(session) { mutableStateOf(false) }
-    var error by remember(session) { mutableStateOf<String?>(null) }
+    var error by remember(session, key, selectedVisit, searching && albumSearch) { mutableStateOf<String?>(null) }
     val focus = LocalFocusManager.current
     val searchFocus = remember { FocusRequester() }
+    var focusGlobalOnOpen by remember(cloud, session) { mutableStateOf(false) }
     val personalFocus = remember { FocusRequester() }
     val shelf = key(cloud, session) { rememberLazyGridState() }
     // A new selection resets scrolling, while a covered detail keeps its existing visit and position.
@@ -297,7 +315,8 @@ internal fun OnlineLibraryContent(
     }
 
     LaunchedEffect(fromLocal, session, globalSearchAvailable) {
-        if (fromLocal != null && globalSearchAvailable) {
+        if (fromLocal != null && globalSearchAvailable && !appliedLocalRequest) {
+            appliedLocalRequest = true
             query = fromLocal.text
             albumSearch = fromLocal.albums && showMode
             selectedKey = null
@@ -332,7 +351,10 @@ internal fun OnlineLibraryContent(
             error = null
         }
         focus.clearFocus()
-        if (fromLocal != null) onReturnLocal()
+        if (fromLocal != null) {
+            appliedLocalRequest = false
+            onReturnLocal()
+        }
     }
 
     fun closeSearch() {
@@ -342,6 +364,7 @@ internal fun OnlineLibraryContent(
 
     fun select(card: CloudPlaylist) {
         if (!albumDetailAvailable || !searchActive || cloud.likes.value.session != session || !cloud.configured.value) return
+        searchAlbum = card.takeIf { searching && albumSearch }
         selectedVisit++
         selectedKey = card.key
         offset = 0
@@ -362,15 +385,22 @@ internal fun OnlineLibraryContent(
         if (!showingTracks || (favorites && collection == null)) onRefresh()
     }
     LaunchedEffect(searchActive, personalSearchAvailable, globalSearchAvailable, discoveryAvailable, visibleSelector != null) {
-        if (!searchActive || !personalSearchAvailable) {
+        if (!personalSearchAvailable) {
             if (personal.expanded && selected == null) focus.clearFocus()
             personal.close()
+        } else if (!searchActive) {
+            personal.focusRequested()
         }
         if (!globalSearchAvailable && (savedSearchExpanded || submitted.isNotBlank())) closeGlobalSearch()
         if (!searchActive || !discoveryAvailable) discoveryMenu = false
         if (!searchActive || visibleSelector == null) sortMenu.value = false
     }
-    LaunchedEffect(searchActive, searchExpanded) { if (searchActive && searchExpanded) searchFocus.requestFocus() }
+    LaunchedEffect(searchActive, searchExpanded, focusGlobalOnOpen) {
+        if (focusGlobalOnOpen) {
+            if (searchActive && searchExpanded) searchFocus.requestFocus()
+            focusGlobalOnOpen = false
+        }
+    }
     LaunchedEffect(personalHome, personal.requestFocus) {
         if (personalHome && personal.requestFocus) {
             personalFocus.requestFocus()
@@ -463,7 +493,7 @@ internal fun OnlineLibraryContent(
                 } else {
                     selectedKey
                 }
-            return currentKey == key && selectedVisit == pageVisit && cloud.configured.value && cloud.likes.value.session == session &&
+            return currentKey == key && selectedVisit == pageVisit && (!searching || !albumSearch) && cloud.configured.value && cloud.likes.value.session == session &&
                 (!favorites || cloud.likesRevision.value == pageRevision)
         }
         loading = true
@@ -534,7 +564,7 @@ internal fun OnlineLibraryContent(
             }
         }) {
             val rootBackdrop = LocalGlassBackdrop.current
-            val shelfBackdrop = rememberGlassLayer(popupBackground = rootBackdrop as? GlassLayer)
+            val shelfBackdrop = rememberGlassLayer(popupBackground = rootBackdrop as? GlassLayer, includeBackgroundInWindow = true)
             val clearance = LocalAssistantClearance.current
             val safeTop = WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
             val statusTop = safeTop.asPaddingValues().calculateTopPadding()
@@ -609,6 +639,7 @@ internal fun OnlineLibraryContent(
                                         "discover_search" -> {
                                             query = personal.query.trim()
                                             savedSearchExpanded = true
+                                            focusGlobalOnOpen = true
                                         }
 
                                         "discover_fm" -> {
@@ -702,7 +733,7 @@ internal fun OnlineLibraryContent(
                         }
                         val libraryFailure =
                             when {
-                                openedAlbum != null -> null
+                                openedAlbum != null || searching -> null
                                 !showContent && !personalHome -> null
                                 favorites -> libraryState.playlistsError
                                 else -> libraryState.playlistsError ?: libraryState.albumsError
@@ -888,12 +919,7 @@ internal fun OnlineLibraryContent(
                                             }
                                         }
                                     } else if (searching && albumSearch && destination == null) {
-                                        PublicAlbumResults(cloud, session, submitted, searchTop, bottomInset, active, searchLayout) { card ->
-                                            if (albumDetailAvailable) {
-                                                searchAlbum = card
-                                                select(card)
-                                            }
-                                        }
+                                        PublicAlbumResults(cloud, session, submitted, searchTop, bottomInset, active, searchLayout, ::select)
                                     } else if (!favorites && destination == null && !searching) {
                                         if (showContent) {
                                             OnlineCollectionShelf(
