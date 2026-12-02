@@ -29,6 +29,56 @@ import java.io.IOException
 private val experienceTools by lazy { layoutExperienceTools + musicSearchTool() + musicPlayTool() }
 
 class ExperienceChatHolderTest {
+    @Test fun switchingModelSessionsDropsPreviousHistoryAndLateToolCallsEvenAfterSwitchingBack() =
+        runBlocking {
+            var generation = 0L
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val captured = mutableListOf<String>()
+            var toolWrites = 0
+            val host =
+                TestHost { _, _, _ ->
+                    toolWrites++
+                    ExperienceChatReceipt("did_write")
+                }
+            val holder =
+                ExperienceChatHolder(
+                    this,
+                    host,
+                    modelGeneration = { generation },
+                    modelConnection = {
+                        val bound = generation
+                        ChatModelConnection(
+                            ExperienceChatClient { key, messages, _ ->
+                                assertEquals("key-$bound", key)
+                                captured += messages.last().getString("content")
+                                if (bound == 0L) {
+                                    started.complete(Unit)
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { release.await() }
+                                    calls(call("old-call", "edit_layout"))
+                                } else {
+                                    assertFalse(messages.toString().contains("old-secret-utterance"))
+                                    ExperienceChatReply("new reply")
+                                }
+                            },
+                            { "key-$bound" },
+                        )
+                    },
+                )
+            holder.send("old-secret-utterance")
+            started.await()
+            generation++
+            holder.modelChanged()
+            generation++
+            holder.modelChanged()
+            release.complete(Unit)
+            holder.awaitIdle()
+            holder.send("new question")
+            holder.awaitIdle()
+            assertEquals(listOf("old-secret-utterance", "new question"), captured)
+            assertEquals(0, toolWrites)
+        }
+
     @Test fun attachedTracksRetainVersionsAndOrderAcrossMixedSourceRequestsWithoutAKey() =
         runBlocking {
             val calls = mutableListOf<Pair<String, ChatTrackSelection>>()
@@ -71,6 +121,44 @@ class ExperienceChatHolderTest {
             holder.send("把这些歌整理成歌单")
             holder.awaitIdle()
             assertEquals(4, calls.size)
+        }
+
+    @Test fun switchingProviderAfterFirstSelectedPlaylistCommitKeepsOnlyItsReceipt() =
+        runBlocking {
+            var generation = 0L
+            val writes = mutableListOf<String>()
+            val committed = CompletableDeferred<Unit>()
+            val returnReceipt = CompletableDeferred<Unit>()
+            val host =
+                object : TestHost({ _, args, _ ->
+                    writes += args.getString("source")
+                    committed.complete(Unit)
+                    returnReceipt.await()
+                    ExperienceChatReceipt("playlist_order_verified", detail = "旧歌单名")
+                }) {
+                    override val tools = listOf(playlistTool(listOf("local", "netease")))
+                }
+            val holder = ExperienceChatHolder(this, host, { ChatModelConnection(ScriptedClient(), { error("No key needed") }) }, { generation })
+            val local = Song("one", "file:///fixture", folder = "fixture", title = "第一首")
+            holder.addTrack(81L, local)
+            holder.addTrack(81L, local.copy(id = "netease:99", uri = "ami-cloud://song/99", neteaseId = "99"))
+            holder.send("把这些歌整理成歌单")
+            try {
+                withTimeout(5000) { committed.await() }
+                generation++
+                holder.modelChanged()
+            } finally {
+                returnReceipt.complete(Unit)
+            }
+            holder.awaitIdle()
+            assertEquals(listOf("local"), writes)
+            assertEquals(listOf("playlist_order_verified"), holder.receiptCodes())
+            assertTrue(
+                holder.state.value.messages
+                    .single()
+                    .text
+                    .isEmpty(),
+            )
         }
 
     @Test fun selectedTrackMetadataGoesToTheModelOnlyOnSendAndDraftHasAnExplicitLimit() =
@@ -1090,6 +1178,50 @@ class ExperienceChatHolderTest {
         }
 
     @Test
+    fun changingProviderDuringAnAcceptedNativeWriteKeepsItsReceiptWithoutReplayingIt() =
+        runBlocking {
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            var writes = 0
+            var generation = 0L
+            val host =
+                TestHost { _, _, _ ->
+                    writes++
+                    started.complete(Unit)
+                    release.await()
+                    ExperienceChatReceipt("layout_applied", detail = "old-detail")
+                }
+            val first = ScriptedClient(calls(call("one", "edit_layout"), call("two", "edit_layout", """{"id":"second"}""")))
+            val second = ScriptedClient(ExperienceChatReply("ready"))
+            val holder = ExperienceChatHolder(this, host, { ChatModelConnection(if (generation == 0L) first else second, { "fixture-key" }) }, { generation })
+            holder.send("Apply the old layout.")
+            try {
+                withTimeout(5000) { started.await() }
+                generation++
+                holder.modelChanged()
+            } finally {
+                release.complete(Unit)
+            }
+            holder.awaitIdle()
+            assertEquals(1, writes)
+            assertEquals(listOf("layout_applied"), holder.receiptCodes())
+            assertTrue(
+                holder.state.value.messages
+                    .single()
+                    .text
+                    .isEmpty(),
+            )
+            holder.send("New topic")
+            holder.awaitIdle()
+            assertFalse(
+                second.requests
+                    .single()
+                    .toString()
+                    .contains("old-detail"),
+            )
+        }
+
+    @Test
     fun cancellationDuringDataPreparationPreventsCommit() =
         runBlocking {
             val entered = CompletableDeferred<Unit>()
@@ -1170,6 +1302,50 @@ class ExperienceChatHolderTest {
                     .code,
             )
             assertTrue(overloaded.receiptCodes().isEmpty())
+        }
+
+    @Test
+    fun kimiFollowupsRetainWholeNativeAssistantExchangesWithoutExposingPrivateReasoning() =
+        runBlocking {
+            val call = call("lookup-1", "inspect_page")
+            val function =
+                JSONObject()
+                    .put("role", "assistant")
+                    .put("content", JSONObject.NULL)
+                    .put("reasoning_content", "private reasoning for lookup")
+                    .put("tool_calls", JSONArray().put(call.asJson()))
+            val answer = JSONObject().put("role", "assistant").put("content", "  first answer  ").put("reasoning_content", "private reasoning for answer")
+            val oversized = JSONObject().put("role", "assistant").put("content", "second answer").put("reasoning_content", "p".repeat(63_000))
+            val client =
+                ScriptedClient(
+                    ExperienceChatReply(null, listOf(call), nativeHistoryMessage = function),
+                    ExperienceChatReply(answer.getString("content"), nativeHistoryMessage = answer),
+                    ExperienceChatReply(oversized.getString("content"), nativeHistoryMessage = oversized),
+                    ExperienceChatReply("done"),
+                )
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, TestHost { _, _, _ -> ExperienceChatReceipt("page") })
+            for (question in listOf("first question", "second question", "third question")) {
+                holder.send(question)
+                holder.awaitIdle()
+            }
+            val followup = client.requests[2].drop(1)
+            assertEquals(listOf("user", "assistant", "tool", "assistant", "system", "user"), followup.map { it.getString("role") })
+            assertEquals(function.toString(), followup[1].toString())
+            assertEquals("lookup-1", followup[2].getString("tool_call_id"))
+            assertEquals(answer.toString(), followup[3].toString())
+            assertEquals("second question", followup.last().getString("content"))
+            assertEquals(
+                listOf("third question"),
+                client.requests
+                    .last()
+                    .drop(1)
+                    .map { it.getString("content") },
+            )
+            assertFalse(
+                holder.state.value
+                    .toString()
+                    .contains("private reasoning"),
+            )
         }
 
     @Test

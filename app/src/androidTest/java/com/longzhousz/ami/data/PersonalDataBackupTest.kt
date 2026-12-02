@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.core.*
+import com.longzhousz.ami.core.ModelProvider
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -153,6 +154,30 @@ class PersonalDataBackupTest {
             assertEquals(mapOf("theme" to "dark", "style" to "简洁"), restored)
         } finally {
             context.deleteSharedPreferences(name)
+        }
+    }
+
+    @Test fun providerPreferencesRoundTripIndependentlyOfEncryptedKeysAndOldDeepSeekStorage() {
+        LocalLibraryFixture(context).use { fixture ->
+            val repo = fixture.repository
+            SecretStore(fixture.context).save("legacy-fixture")
+            assertEquals("legacy-fixture", repo.modelSecret(ModelProvider.DEEPSEEK).read())
+            repo.modelSecret(ModelProvider.ALIBABA).save("alibaba-fixture-key")
+            val catalog = TranslationModelCatalog(repo)
+            catalog.selectProvider(ModelProvider.ALIBABA)
+            catalog.select("qwen-pinned")
+            catalog.selectChatModel("qwen-chat-pinned")
+            val settings = PersonalDataBackup.settings(repo.prefs)
+            val bytes = export(repo.db, settings)
+            val saved = JSONObject(bytes.toString(Charsets.UTF_8))
+            assertEquals(3, saved.getInt("version"))
+            assertFalse(saved.toString().contains("fixture-key"))
+            assertFalse(saved.toString().contains("legacy-fixture"))
+            assertEquals(settings, restore(database(), bytes))
+            repo.modelSecret(ModelProvider.ALIBABA).save("")
+            assertNull(repo.modelSecret(ModelProvider.ALIBABA).read())
+            assertEquals("legacy-fixture", repo.secrets.read())
+            assertEquals("qwen-chat-pinned", TranslationModelCatalog(repo).state.value.chatModel)
         }
     }
 

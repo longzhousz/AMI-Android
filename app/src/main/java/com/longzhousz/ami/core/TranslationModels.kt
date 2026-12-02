@@ -15,6 +15,9 @@ object TranslationModels {
     const val FLASH_ALIAS = "deepseek-flash"
     val defaults = listOf(TranslationModel(FLASH_ALIAS, "DeepSeek Flash（官方最新）"), TranslationModel("deepseek-v4-pro", "DeepSeek V4 Pro"))
     private val identifier = Regex("[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
+
+    // Some list endpoints return all modalities and omit explicit capability metadata.
+    private val nonChat = Regex("(?:embed|rerank|tts)|(?:^|[./_-])(?:asr|stt|whisper|stable-diffusion|flux|seedream|cosyvoice|image-generation|text-to-image|text-to-video)(?:$|[./_-])", RegexOption.IGNORE_CASE)
     private val version = Regex("(?:^|[- ])v(\\d+(?:\\.\\d+)*)", RegexOption.IGNORE_CASE)
     private val experimental = Regex("(?:^|[-_. ])(?:preview|beta|alpha|exp|experimental)(?:$|[-_. \\d])", RegexOption.IGNORE_CASE)
 
@@ -44,7 +47,7 @@ object TranslationModels {
                         return (0 until values.length()).any { values.optString(it) == "text" }
                     }
                     if (!textSupported("input_modalities") || !textSupported("output_modalities")) continue
-                    if (id.contains(Regex("(?:embed|rerank|tts)", RegexOption.IGNORE_CASE))) continue
+                    if (nonChat.containsMatchIn(id)) continue
                     val name =
                         row
                             .optString("name", id)

@@ -9,6 +9,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.longzhousz.ami.MaterialEvidence
 import com.longzhousz.ami.core.*
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
@@ -123,6 +124,26 @@ class ListeningStatsScreenTest {
         ready()
         compose.onNodeWithTag("listening-report").performScrollToIndex(0)
         screenshot("listening-dark")
+    }
+
+    @Test fun yearCalendarLetsUsersChooseAnExactDayFromAFullSizeRow() {
+        compose.setContent { AmiTheme("light") { Surface { ListeningStatsScreen(store, {}) } } }
+        ready()
+        compose.onNodeWithTag("listening-YEAR").performClick()
+        compose.onNodeWithTag("listening-report").performScrollToKey("report-slot:report_calendar")
+        compose.onNodeWithText("12 月").performScrollTo().performClick()
+        val days = compose.onNodeWithTag("listening-month-days")
+        days.performScrollToIndex(30)
+        val last = compose.onNodeWithText("31 日")
+        val bounds = last.getUnclippedBoundsInRoot()
+        assertTrue((bounds.bottom - bounds.top).value >= 48)
+        MaterialEvidence.open("year-calendar", "image")?.let {
+            InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(500, 5_000)
+            it.screen("december-days")
+        }
+        last.performTouchInput { click() }
+        days.assertDoesNotExist()
+        compose.onNodeWithText("12 月 31 日 · ", substring = true).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun customizedReportKeepsSelectedCardOrderAndPeriodControls() {

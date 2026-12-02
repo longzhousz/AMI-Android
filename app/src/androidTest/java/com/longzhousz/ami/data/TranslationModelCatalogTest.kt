@@ -3,6 +3,7 @@ package com.longzhousz.ami.data
 import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.longzhousz.ami.core.ModelProvider
 import com.longzhousz.ami.core.TranslationModels
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -45,6 +46,38 @@ class TranslationModelCatalogTest {
             } finally {
                 context.deleteSharedPreferences(name)
             }
+        }
+
+    @Test fun switchingProvidersIsolatesLateDirectoryResultsAndRestoresExplicitModels() =
+        withPrefs { prefs ->
+            val api = FakeDeepSeekApi()
+            val catalog = TranslationModelCatalog(prefs, { "fixture-key" }, api)
+            catalog.select("original-translation")
+            catalog.selectChatModel("original-chat")
+            api.list = {
+                catalog.selectProvider(ModelProvider.ALIBABA)
+                catalog.select("qwen-fixture")
+                catalog.selectChatModel("qwen-chat-fixture")
+                catalog.selectProvider(ModelProvider.DEEPSEEK)
+                """{"data":[{"id":"late-model"}]}"""
+            }
+            catalog.refresh(force = true)
+            assertEquals(0L, catalog.state.value.updatedAt)
+            assertFalse(
+                catalog.state.value.models
+                    .any { it.id == "late-model" },
+            )
+            assertEquals("original-translation", catalog.state.value.selection)
+            assertEquals("original-chat", catalog.state.value.chatModel)
+            catalog.selectProvider(ModelProvider.ALIBABA)
+            val reopened = TranslationModelCatalog(prefs, { "fixture-key" }, api)
+            assertEquals(ModelProvider.ALIBABA, reopened.state.value.provider)
+            assertEquals("qwen-fixture", reopened.state.value.selection)
+            assertEquals("qwen-chat-fixture", reopened.state.value.chatModel)
+            reopened.restore(mapOf(TranslationModelCatalog.SELECTION to "old-backup-model"))
+            assertEquals("qwen-fixture", reopened.state.value.selection)
+            reopened.selectProvider(ModelProvider.DEEPSEEK)
+            assertEquals("old-backup-model", reopened.state.value.selection)
         }
 
     @Test fun dailyRefreshUpdatesAndPersistsOfficialPresetsWithoutCompleting() =

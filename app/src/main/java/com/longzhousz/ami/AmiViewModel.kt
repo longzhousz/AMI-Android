@@ -8,6 +8,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.longzhousz.ami.core.CloudTrack
+import com.longzhousz.ami.core.ModelProvider
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.ExperienceCatalog
 import com.longzhousz.ami.core.harness.HarnessKernel
@@ -15,6 +16,7 @@ import com.longzhousz.ami.core.harness.HarnessProvider
 import com.longzhousz.ami.core.harness.PlaylistOperations
 import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.data.DeepSeekExperienceChatClient
+import com.longzhousz.ami.data.DeepSeekHttpApi
 import com.longzhousz.ami.data.ExperienceChatClient
 import com.longzhousz.ami.data.ExperienceStore
 import com.longzhousz.ami.data.LibraryRepository
@@ -27,6 +29,8 @@ import com.longzhousz.ami.data.localHarnessProvider
 import com.longzhousz.ami.data.neteaseHarnessProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private const val ASSISTANT_BUTTON_ENABLED = "assistantButtonEnabled"
@@ -34,8 +38,8 @@ private const val ASSISTANT_BUTTON_ENABLED = "assistantButtonEnabled"
 class AmiViewModel internal constructor(
     app: Application,
     clientFactory: (LibraryRepository, TranslationModelCatalog) -> TranslationClient,
-    catalogFactory: (LibraryRepository) -> TranslationModelCatalog = { TranslationModelCatalog(it) },
-    experienceChatClient: ExperienceChatClient = DeepSeekExperienceChatClient(),
+    catalogFactory: (LibraryRepository) -> TranslationModelCatalog = { it.modelCatalog },
+    experienceChatClient: ExperienceChatClient? = null,
     readExperienceKey: (suspend () -> String?)? = null,
     experienceStore: ExperienceStore? = null,
     experienceTurnRuntime: ExperienceTurnRuntime = builtInExperienceTurnRuntime(),
@@ -74,7 +78,20 @@ class AmiViewModel internal constructor(
     internal val experiences = ExperienceStateHolder(viewModelScope, experienceCatalog, experienceStore ?: ExperienceStore(app))
     internal val experienceRuntime = ExperienceRuntime(this, experienceCatalog, viewModelScope)
     internal val experienceChat =
-        ExperienceChatHolder(viewModelScope, experienceChatClient, readExperienceKey ?: { repository.secrets.read() }, experienceRuntime, experienceTurnRuntime)
+        ExperienceChatHolder(
+            viewModelScope,
+            experienceRuntime,
+            runtime = experienceTurnRuntime,
+            modelConnection = {
+                val config = playback.translationModels.state.value
+                ChatModelConnection(
+                    experienceChatClient ?: DeepSeekExperienceChatClient(DeepSeekHttpApi(config.provider), config.chatModel),
+                    readExperienceKey ?: { if (config.updatingKey) null else repository.modelSecret(config.provider).read() },
+                    config.provider.supportsTools,
+                )
+            },
+            modelGeneration = { playback.translationModels.state.value.generation },
+        )
     val player get() = playback.player
     val playerSelection get() = playback.playerSelection
     val lyrics get() = playback.lyrics
@@ -91,6 +108,12 @@ class AmiViewModel internal constructor(
     val bridgePermissions get() = library.bridgePermissions
 
     init {
+        viewModelScope.launch {
+            translationModels.state
+                .map { it.generation }
+                .distinctUntilChanged()
+                .collect { experienceChat.modelChanged() }
+        }
         qqMusicSkills?.let { source -> viewModelScope.launch { source.load() } }
     }
 
@@ -122,8 +145,8 @@ class AmiViewModel internal constructor(
     private fun restoreSettings(values: Map<String, String>) {
         values["theme"]?.let(::setTheme)
         values["style"]?.let(playback::setTranslationStyle)
-        values["translationModels.selection"]?.let(playback::selectTranslationModel)
-        values["translationModels.autoUpdate"]?.let { playback.setAutomaticModelUpdates(it.toBooleanStrict()) }
+        playback.restoreModels(values)
+        experienceChat.modelChanged()
         values["onlineCacheLimit"]?.let { repository.setAudioCacheLimit(it.toLong()) }
         values["listeningScale"]?.let {
             library.setListeningScale(
@@ -251,7 +274,25 @@ class AmiViewModel internal constructor(
 
     fun setTranslationStyle(style: String) = playback.setTranslationStyle(style)
 
-    fun saveKey(value: String) = playback.saveKey(value)
+    fun selectModelProvider(provider: ModelProvider) {
+        playback.selectProvider(provider)
+        experienceChat.modelChanged()
+    }
+
+    fun selectChatModel(modelId: String) {
+        translationModels.selectChatModel(modelId)
+        experienceChat.modelChanged()
+    }
+
+    suspend fun saveProviderKey(
+        provider: ModelProvider,
+        value: String,
+    ): Boolean = playback.saveProviderKey(provider, value).also { experienceChat.modelChanged() }
+
+    fun saveKey(value: String) {
+        val provider = translationModels.state.value.provider
+        viewModelScope.launch { saveProviderKey(provider, value) }
+    }
 
     internal suspend fun saveQqMusicKey(value: String): Boolean = qqMusicSkills?.saveKey(value) == true
 

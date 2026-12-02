@@ -21,6 +21,9 @@ class PhoneMusicViewModel internal constructor(
     constructor(app: Application) : this(app, PhoneSession(app), PhoneLyrics((app as AmiApplication).repository)::load)
 
     private val repository = (app as AmiApplication).repository
+    private val models = repository.modelCatalog
+    private val client = TranslationClient(repository, models)
+    private var displayedModelRevision: Pair<Long, Long>? = null
     val lyrics = MutableStateFlow(CurrentLyrics())
     val cover = MutableStateFlow<Pair<String, String>?>(null)
     val message = MutableStateFlow<String?>(null)
@@ -47,20 +50,24 @@ class PhoneMusicViewModel internal constructor(
                     }
                 }
                 launch {
-                    session.state.map { it.song }.distinctUntilChangedBy { it?.id }.collectLatest { song ->
-                        if (lyrics.value.songId == song?.id && lyrics.value.document
+                    combine(
+                        session.state.map { it.song }.distinctUntilChangedBy { it?.id },
+                        models.state.map { it.generation to it.translationRevision }.distinctUntilChanged(),
+                    ) { song, revision -> song to revision }.collectLatest { (song, revision) ->
+                        if (displayedModelRevision == revision && lyrics.value.songId == song?.id && lyrics.value.document
                                 ?.original
                                 ?.isNotBlank() == true
                         ) {
                             return@collectLatest
                         }
+                        displayedModelRevision = revision
                         translation?.cancel()
                         lyrics.value = CurrentLyrics(song?.id, song?.lyricsVersion.orEmpty())
                         if (song == null) return@collectLatest
                         try {
                             val doc = withContext(Dispatchers.IO) { source(song).also { it.lines } }
                             ensureActive()
-                            val translated = withContext(Dispatchers.IO) { TranslationClient(repository).cached(song, doc.lines) }
+                            val translated = withContext(Dispatchers.IO) { client.cached(song, doc.lines) }
                             ensureActive()
                             if (session.state.value.song
                                     ?.id == song.id
@@ -142,16 +149,17 @@ class PhoneMusicViewModel internal constructor(
         val song = session.state.value.song ?: return
         val doc = lyrics.value.document ?: return
         if (lyrics.value.translating || doc.lines.isEmpty()) return
+        val origin = models.state.value
         translation =
             viewModelScope.launch {
                 lyrics.value = lyrics.value.copy(translating = true)
                 try {
                     val result =
                         withContext(Dispatchers.IO) {
-                            TranslationClient(repository).translate(song.copy(lyrics = doc.original, lyricTranslation = doc.translated), doc.lines, force)
+                            client.translate(song.copy(lyrics = doc.original, lyricTranslation = doc.translated), doc.lines, force, origin)
                         }
                     if (session.state.value.song
-                            ?.id == song.id && lyrics.value.document === doc
+                            ?.id == song.id && lyrics.value.document === doc && models.state.value.generation == origin.generation && models.state.value.translationRevision == origin.translationRevision
                     ) {
                         lyrics.value =
                             lyrics.value.copy(
@@ -167,7 +175,7 @@ class PhoneMusicViewModel internal constructor(
                         song.id
                     ) {
                         lyrics.value = lyrics.value.copy(translating = false)
-                        message.value = error.message?.take(120) ?: "翻译暂未完成"
+                        message.value = "翻译未完成，请检查模型设置后重试"
                     }
                 }
             }

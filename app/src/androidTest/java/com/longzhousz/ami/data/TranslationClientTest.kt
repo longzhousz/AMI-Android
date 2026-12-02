@@ -3,6 +3,7 @@ package com.longzhousz.ami.data
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.core.Lyrics
+import com.longzhousz.ami.core.ModelProvider
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.TranslationModels
 import com.longzhousz.ami.core.digest
@@ -76,6 +77,21 @@ class TranslationClientTest {
             catalog.select(TranslationModels.AUTO_FLASH)
             assertEquals(result, client.cached(song, Lyrics.parse(song.lyrics)))
             assertEquals("deepseek-flash", api.completions.single().getString("model"))
+        }
+
+    @Test fun identicalModelNamesFromTwoProvidersKeepSeparateTranslations() =
+        scenario { _, client, catalog, api, song ->
+            val lines = Lyrics.parse(song.lyrics)
+            catalog.select("shared-id")
+            val first = client.translate(song, lines)
+            catalog.selectProvider(ModelProvider.ALIBABA)
+            catalog.select("shared-id")
+            assertNull(client.cached(song, lines))
+            val second = client.translate(song, lines)
+            assertNotEquals(first, second)
+            catalog.selectProvider(ModelProvider.DEEPSEEK)
+            assertEquals(first, client.cached(song, lines))
+            assertEquals(2, api.completions.size)
         }
 
     @Test fun legacyTranslationRemainsReadableOfflineWithoutAnyApiCall() =

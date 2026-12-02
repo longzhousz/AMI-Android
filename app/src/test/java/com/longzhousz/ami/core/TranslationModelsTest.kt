@@ -48,7 +48,7 @@ class TranslationModelsTest {
     @Test fun nonTextAndInvalidEntriesAreExcludedAndDuplicatesRemoved() {
         val models =
             TranslationModels.parse(
-                """{"data":[{"id":"deepseek-flash"},{"id":"deepseek-flash"},{"id":"image-model","input_modalities":["image"]},{"id":"audio-model","output_modalities":["audio"]},{"id":"deepseek-embedding"},{"id":"bad id"},null,{"id":"future-model","name":"Future Text Model","input_modalities":["text"]}]}""",
+                """{"data":[{"id":"deepseek-flash"},{"id":"deepseek-flash"},{"id":"image-model","input_modalities":["image"]},{"id":"audio-model","output_modalities":["audio"]},{"id":"deepseek-embedding"},{"id":"embedding_s1_v1"},{"id":"black-forest-labs/FLUX.1-dev"},{"id":"openai/whisper-large-v3"},{"id":"bad id"},null,{"id":"future-model","name":"Future Text Model","input_modalities":["text"]}]}""",
             )
         assertEquals(listOf("deepseek-flash", "future-model"), models.map { it.id })
     }

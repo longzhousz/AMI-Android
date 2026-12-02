@@ -1021,6 +1021,7 @@ internal fun experienceStatus(code: String): Int =
         "nothing_to_undo" -> R.string.experience_no_changes
         "no_changes", ExperienceChatCode.NO_OPERATION -> R.string.experience_no_action
         ExperienceChatCode.MISSING_KEY, ExperienceChatCode.KEY_UNAVAILABLE -> R.string.experience_key_required
+        ExperienceChatCode.MODEL_REQUIRED -> R.string.experience_model_required
         ExperienceChatCode.API_AUTH -> R.string.experience_api_auth
         ExperienceChatCode.API_BALANCE -> R.string.experience_api_balance
         ExperienceChatCode.API_RATE_LIMITED -> R.string.experience_api_rate

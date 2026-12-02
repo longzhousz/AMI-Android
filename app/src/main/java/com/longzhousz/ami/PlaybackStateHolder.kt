@@ -3,6 +3,7 @@ package com.longzhousz.ami
 import android.app.Application
 import com.longzhousz.ami.core.CurrentLyrics
 import com.longzhousz.ami.core.ErrorCode
+import com.longzhousz.ami.core.ModelProvider
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.SongLyrics
 import com.longzhousz.ami.core.isCloudSong
@@ -16,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -31,6 +33,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class PlaybackStateHolder internal constructor(
@@ -49,7 +53,9 @@ class PlaybackStateHolder internal constructor(
     val translations = _translations.asStateFlow()
     private val _translating = MutableStateFlow(false)
     val translating = _translating.asStateFlow()
-    private val _hasKey = MutableStateFlow(repository.secrets.configured())
+    private val _hasKey = MutableStateFlow(false)
+    private val saveKeyMutex = Mutex()
+    private var keyStatusRevision = 0L
     val hasKey = _hasKey.asStateFlow()
     val translationModels = catalogFactory(repository)
     private val _translationStyle = MutableStateFlow(repository.prefs.getString("style", TranslationClient.DEFAULT_STYLE)!!)
@@ -75,6 +81,8 @@ class PlaybackStateHolder internal constructor(
         val id: String?,
         val revision: String,
         val model: String,
+        val generation: Long,
+        val translationRevision: Long,
         val style: String,
     )
 
@@ -93,7 +101,8 @@ class PlaybackStateHolder internal constructor(
 
     private fun currentKey(): LyricsKey {
         val song = findSong(player.state.value.id)
-        return LyricsKey(song?.id, song?.lyricsVersion.orEmpty(), translationModels.state.value.selection, _translationStyle.value)
+        val config = translationModels.state.value
+        return LyricsKey(song?.id, song?.lyricsVersion.orEmpty(), config.cacheModel, config.generation, config.translationRevision, _translationStyle.value)
     }
 
     private fun publish(value: CurrentLyrics) {
@@ -207,6 +216,12 @@ class PlaybackStateHolder internal constructor(
     ) {
         if (currentKey().id != song.id) return
         val key = currentKey()
+        if (translationModels.state.value.selection
+                .isBlank()
+        ) {
+            message("请先在翻译模型中填写推理接入点 ID")
+            return
+        }
         val task = startTranslation(song, force) ?: return
         scope.launch {
             try {
@@ -255,9 +270,11 @@ class PlaybackStateHolder internal constructor(
     }
 
     fun refreshModels(force: Boolean = false) {
+        val origin = translationModels.state.value
+        if (!origin.provider.supportsModelList) return
         scope.launch {
-            val state = translationModels.refresh(force)
-            if (force) message(state.error ?: "模型预设已更新")
+            val state = translationModels.refresh(force, origin)
+            if (force && state.generation == origin.generation) message(state.error ?: "模型预设已更新")
         }
     }
 
@@ -278,35 +295,78 @@ class PlaybackStateHolder internal constructor(
         _translationStyle.value = style
     }
 
-    fun saveKey(value: String) {
+    fun selectProvider(provider: ModelProvider) {
+        if (translationModels.state.value.provider == provider) return
+        translationModels.selectProvider(provider)
+        _hasKey.value = false
+        readKeyStatus()
+    }
+
+    private fun readKeyStatus() {
+        val provider = translationModels.state.value.provider
+        val revision = ++keyStatusRevision
         scope.launch {
-            runCatching { withContext(Dispatchers.IO) { repository.secrets.save(value) } }
-                .onSuccess {
-                    _hasKey.value = repository.secrets.configured()
-                    message(if (value.isBlank()) "API Key 已删除" else "API Key 已加密保存")
-                    if (_hasKey.value && translationModels.state.value.automaticUpdates) refreshModels(force = true)
-                }.onFailure {
-                    if (it is CancellationException) throw it
-                    AppDiagnostics.errors.record(ErrorCode.TRANSLATION_KEY, it)
-                    message("密钥保存失败，请重试")
-                }
+            val configured = withContext(Dispatchers.IO) { repository.modelSecret(provider).configured() }
+            if (keyStatusRevision == revision && translationModels.state.value.provider == provider) _hasKey.value = configured
         }
     }
 
+    internal fun restoreModels(values: Map<String, String>) {
+        val previous = translationModels.state.value
+        translationModels.restore(values)
+        if (previous.generation == translationModels.state.value.generation) return
+        _hasKey.value = false
+        readKeyStatus()
+    }
+
+    suspend fun saveProviderKey(
+        provider: ModelProvider,
+        value: String,
+    ): Boolean =
+        saveKeyMutex.withLock {
+            withContext(NonCancellable) {
+                translationModels.keyChange(provider, writing = true)
+                try {
+                    withContext(Dispatchers.IO) { repository.modelSecret(provider).save(value) }
+                } catch (failure: Exception) {
+                    if (failure is CancellationException) throw failure
+                    AppDiagnostics.errors.record(ErrorCode.TRANSLATION_KEY, failure)
+                    if (translationModels.state.value.provider == provider) message("密钥保存失败，请重试")
+                    return@withContext false
+                } finally {
+                    translationModels.keyChange(provider, writing = false)
+                }
+                if (translationModels.state.value.provider == provider) {
+                    keyStatusRevision++
+                    _hasKey.value = value.isNotBlank()
+                    message(if (value.isBlank()) "API Key 已删除" else "API Key 已加密保存")
+                    if (value.isNotBlank() && translationModels.state.value.automaticUpdates) refreshModels(force = true)
+                }
+                true
+            }
+        }
+
     fun testConnection() {
+        val origin = translationModels.state.value
+        if (origin.chatModel.isBlank()) {
+            message("请先在助手模型中填写推理接入点 ID")
+            return
+        }
         scope.launch {
+            if (translationModels.state.value.generation != origin.generation) return@launch
             message("正在测试连接…")
             runCatching { client.testConnection() }
-                .onSuccess { message("DeepSeek 连接正常") }
+                .onSuccess { if (translationModels.state.value.generation == origin.generation) message("${origin.provider.displayName} 连接正常") }
                 .onFailure {
                     if (it is CancellationException) throw it
                     AppDiagnostics.errors.record(ErrorCode.TRANSLATION_CONNECTION, it)
-                    message("连接未完成，请检查密钥与网络后重试")
+                    if (translationModels.state.value.generation == origin.generation) message("连接未完成，请检查密钥与网络后重试")
                 }
         }
     }
 
     init {
+        readKeyStatus()
         // The online home does not need to load a large local collection into memory.
         scope.launch {
             player.state.map { it.id }.distinctUntilChanged().collect { id ->
@@ -321,15 +381,14 @@ class PlaybackStateHolder internal constructor(
                     }.distinctUntilChanged(),
                 songSources,
                 translationModels.state
-                    .map {
-                        it.selection
-                    }.distinctUntilChanged(),
+                    .map { Triple(it.cacheModel, it.generation, it.translationRevision) }
+                    .distinctUntilChanged(),
                 translationStyle,
                 combine(uiActive, restoreRevision) { active, revision -> active to revision },
             ) { playback, library, selection, style, active ->
                 val song = library.first.songsById[playback.first] ?: library.second[playback.first]
                 val next = library.first.songsById[playback.second] ?: library.second[playback.second]
-                LyricsRequest(song, next, LyricsKey(song?.id, song?.lyricsVersion.orEmpty(), selection, style), active.first, playback.third, active.second)
+                LyricsRequest(song, next, LyricsKey(song?.id, song?.lyricsVersion.orEmpty(), selection.first, selection.second, selection.third, style), active.first, playback.third, active.second)
             }.distinctUntilChanged().collectLatest { request ->
                 val key = request.key
                 if (stateKey != key) {

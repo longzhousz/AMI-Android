@@ -7,6 +7,7 @@ import android.util.JsonReader
 import android.util.JsonToken
 import android.util.JsonWriter
 import com.longzhousz.ami.core.ListeningScale
+import com.longzhousz.ami.core.ModelProvider
 import com.longzhousz.ami.core.TranslationModels
 import org.json.JSONArray
 import java.io.File
@@ -72,7 +73,7 @@ internal class PersonalDataBackup(
                 .name("format")
                 .value("ami.personal")
                 .name("version")
-                .value(2)
+                .value(if (BackupSettings.needsProviderFormat(settings)) 3 else 2)
             writer.name("settings").beginObject()
             settings.forEach { (key, value) -> writer.name(key).value(value) }
             writer.endObject().name("tables").beginObject()
@@ -134,7 +135,7 @@ internal class PersonalDataBackup(
                     require(seen.add(name))
                     when (name) {
                         "format" -> require(reader.nextString() == "ami.personal")
-                        "version" -> version = integer(reader).also { require(it in 1L..2L) }
+                        "version" -> version = integer(reader).also { require(it in 1L..3L) }
                         "settings" -> readSettings(reader, settings)
                         "tables" -> seenTables = readTables(reader, stage, checkActive)
                         else -> error("Unknown backup field")
@@ -142,6 +143,7 @@ internal class PersonalDataBackup(
                 }
                 reader.endObject()
                 require(reader.peek() == JsonToken.END_DOCUMENT && seen == setOf("format", "version", "settings", "tables"))
+                require(version == 3L || !BackupSettings.needsProviderFormat(settings))
                 val tableNames = tables.map { it.name }.toSet()
                 require(seenTables == if (version == 1L) tableNames - playlistTables else tableNames)
                 validateStage(stage)
@@ -357,7 +359,10 @@ internal class PersonalDataBackup(
 }
 
 internal object BackupSettings {
-    val keys = setOf("theme", "style", "translationModels.selection", "translationModels.autoUpdate", "onlineCacheLimit", "listeningScale")
+    private val legacyKeys = setOf("theme", "style", "translationModels.selection", "translationModels.autoUpdate", "onlineCacheLimit", "listeningScale")
+    val keys = legacyKeys + TranslationModelCatalog.preferenceKeys
+
+    fun needsProviderFormat(settings: Map<String, String>) = settings.keys.any { it !in legacyKeys }
 
     fun validate(
         key: String,
@@ -365,13 +370,41 @@ internal object BackupSettings {
     ) {
         require(
             when (key) {
-                "theme" -> value in setOf("system", "light", "dark")
-                "style" -> value.length <= 10_000
-                "translationModels.selection" -> TranslationModels.validSelection(value)
-                "translationModels.autoUpdate" -> value in setOf("true", "false")
-                "onlineCacheLimit" -> value.toLongOrNull() in OnlineAudioCache.LIMITS
-                "listeningScale" -> value in ListeningScale.entries.map { it.name }
-                else -> false
+                "theme" -> {
+                    value in setOf("system", "light", "dark")
+                }
+
+                "style" -> {
+                    value.length <= 10_000
+                }
+
+                "translationModels.selection" -> {
+                    TranslationModels.validSelection(value)
+                }
+
+                "translationModels.autoUpdate" -> {
+                    value in setOf("true", "false")
+                }
+
+                "onlineCacheLimit" -> {
+                    value.toLongOrNull() in OnlineAudioCache.LIMITS
+                }
+
+                "listeningScale" -> {
+                    value in ListeningScale.entries.map { it.name }
+                }
+
+                TranslationModelCatalog.PROVIDER -> {
+                    ModelProvider.entries.any { it.id == value }
+                }
+
+                else -> {
+                    key in TranslationModelCatalog.preferenceKeys &&
+                        when {
+                            key.endsWith(TranslationModelCatalog.AUTO_UPDATE) -> value in setOf("true", "false")
+                            else -> ModelProvider.fromId(key.substringBefore('.')).acceptsModel(value)
+                        }
+                }
             },
         )
     }

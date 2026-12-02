@@ -1,5 +1,6 @@
 package com.longzhousz.ami.data
 
+import com.longzhousz.ami.core.ModelProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -22,13 +23,17 @@ internal interface DeepSeekApi {
 
 /** Credentials only travel to the official origin; redirects are never followed. */
 internal class DeepSeekHttpApi(
+    val provider: ModelProvider = ModelProvider.DEEPSEEK,
     private val openConnection: (String) -> HttpURLConnection = { path ->
-        URI("https://api.deepseek.com$path").toURL().openConnection() as HttpURLConnection
+        URI(provider.baseUrl + path).toURL().openConnection() as HttpURLConnection
     },
 ) : DeepSeekApi {
     private val closer = Dispatchers.IO.limitedParallelism(1)
 
-    override suspend fun models(apiKey: String) = translationRequest(apiKey, "/models", null)
+    override suspend fun models(apiKey: String): String {
+        check(provider.supportsModelList) { "此服务使用手动选择的模型" }
+        return translationRequest(apiKey, "/models", null)
+    }
 
     override suspend fun complete(
         apiKey: String,
@@ -43,7 +48,16 @@ internal class DeepSeekHttpApi(
         body: JSONObject,
     ): JSONObject = completionChoice(request(apiKey, "/chat/completions", body, responseLimit = 64_000))
 
-    private fun completionChoice(raw: String): JSONObject = JSONObject(raw).getJSONArray("choices").getJSONObject(0)
+    suspend fun responses(
+        apiKey: String,
+        body: JSONObject,
+    ): JSONObject = JSONObject(request(apiKey, "/responses", body, responseLimit = 64_000))
+
+    private fun completionChoice(raw: String): JSONObject {
+        val result = JSONObject(raw)
+        if (provider == ModelProvider.SPARK && result.optInt("code", 0) != 0) throw DeepSeekHttpFailure(502)
+        return result.getJSONArray("choices").getJSONObject(0)
+    }
 
     private suspend fun translationRequest(
         apiKey: String,
@@ -56,13 +70,13 @@ internal class DeepSeekHttpApi(
             error(
                 when (val code = failure.status) {
                     401, 403 -> "API Key 无效或没有权限，请检查后重新保存"
-                    402 -> "DeepSeek 余额不足"
+                    402 -> "${provider.displayName} 余额不足"
                     429 -> "请求过于频繁，请稍后再试"
-                    else -> "DeepSeek 请求失败（HTTP $code）"
+                    else -> "${provider.displayName} 请求失败（HTTP $code）"
                 },
             )
         } catch (_: DeepSeekResponseTooLarge) {
-            error("DeepSeek 响应过大")
+            error("${provider.displayName} 响应过大")
         }
 
     private suspend fun request(
@@ -72,6 +86,7 @@ internal class DeepSeekHttpApi(
         responseLimit: Int,
     ): String =
         withContext(Dispatchers.IO) {
+            if (body != null) require(provider.acceptsModel(body.optString("model"))) { "请先填写有效的模型或推理接入点 ID" }
             val connection = openConnection(path)
             suspendCancellableCoroutine { response ->
                 val worker =
@@ -94,6 +109,49 @@ internal class DeepSeekHttpApi(
             }
         }
 
+    /** Callers own the logical request. Only send options supported by the selected service. */
+    private fun wireBody(body: JSONObject): JSONObject {
+        if (provider == ModelProvider.DEEPSEEK) return body
+        val request = JSONObject()
+        body.keys().forEach { key -> request.put(key, body.get(key)) }
+        request.remove("temperature")
+        request.remove("thinking")
+        when (provider) {
+            ModelProvider.ALIBABA -> {
+                request.put("enable_thinking", false)
+            }
+
+            ModelProvider.ZHIPU, ModelProvider.XIAOMI, ModelProvider.ANT -> {
+                request.put("thinking", JSONObject().put("type", "disabled"))
+            }
+
+            ModelProvider.MINIMAX -> {
+                request.put("reasoning_split", true)
+                if (request.optString("model") == "MiniMax-M3.1-Flash") request.put("reasoning_effort", "low")
+            }
+
+            ModelProvider.MOONSHOT -> {
+                if (provider.preservesThinking(request.optString("model"))) {
+                    request.remove("max_tokens")
+                    request.put("max_completion_tokens", 16_000)
+                    request.put("reasoning_effort", "low")
+                }
+            }
+
+            ModelProvider.SPARK -> {
+                if (request.has("tools")) request.put("tool_calls_switch", true)
+            }
+
+            else -> {
+                Unit
+            }
+        }
+        if (provider in setOf(ModelProvider.XIAOMI, ModelProvider.MINIMAX, ModelProvider.KUAISHOU) && request.has("max_tokens")) {
+            request.put("max_completion_tokens", request.remove("max_tokens"))
+        }
+        return request
+    }
+
     private fun read(
         connection: HttpURLConnection,
         apiKey: String,
@@ -109,7 +167,7 @@ internal class DeepSeekHttpApi(
         if (body != null) {
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            connection.outputStream.use { it.write(wireBody(body).toString().toByteArray(Charsets.UTF_8)) }
         }
         val code = connection.responseCode
         if (code !in 200..299) throw DeepSeekHttpFailure(code)

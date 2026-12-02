@@ -126,25 +126,52 @@ internal class ExperienceApproval(
     val finish: suspend (Boolean) -> ExperienceChatReceipt,
 )
 
+internal class ChatModelConnection(
+    val client: ExperienceChatClient,
+    val readKey: suspend () -> String?,
+    val supportsTools: Boolean = true,
+)
+
 /** In-memory conversation for one ViewModel. The host owns all native validation and writes. */
 internal class ExperienceChatHolder(
     private val scope: CoroutineScope,
-    private val client: ExperienceChatClient,
-    private val readKey: suspend () -> String?,
     private val host: ExperienceChatHost,
+    private val modelConnection: () -> ChatModelConnection,
+    private val modelGeneration: () -> Long,
     private val runtime: ExperienceTurnRuntime = KotlinExperienceTurnRuntime,
 ) {
+    constructor(
+        scope: CoroutineScope,
+        client: ExperienceChatClient,
+        readKey: suspend () -> String?,
+        host: ExperienceChatHost,
+        runtime: ExperienceTurnRuntime = KotlinExperienceTurnRuntime,
+    ) : this(scope, host, { ChatModelConnection(client, readKey) }, { 0L }, runtime)
+
     private val _state = MutableStateFlow(ExperienceChatState())
     val state: StateFlow<ExperienceChatState> = _state.asStateFlow()
     private val _draft = MutableStateFlow<ExperienceChatDraft?>(null)
     val draft = _draft.asStateFlow()
     val sessionId: String = UUID.randomUUID().toString()
 
+    private var activeGeneration = modelGeneration()
+    private var confirmationGeneration = activeGeneration
+
+    @MainThread
+    fun modelChanged() {
+        if (activeGeneration == modelGeneration()) return
+        activeGeneration = modelGeneration()
+        job?.cancel()
+        finishConfirmation(false)
+        history.clear()
+        _state.update { it.copy(messages = emptyList(), confirmationLabel = null) }
+    }
+
     private var nextMessageId = 0L
     private var job: Job? = null
     private var confirmation: Pair<Long, ExperienceApproval>? = null
     private var historyAccount: Long? = null
-    private val history = ArrayDeque<List<JSONObject>>()
+    private val history = ArrayDeque<HistoryTurn>()
 
     init {
         scope.launch {
@@ -207,6 +234,7 @@ internal class ExperienceChatHolder(
 
     @MainThread
     fun send(text: String) {
+        modelChanged()
         if (_state.value.running || confirmation != null || !scope.isActive) return
         val input = text.trim()
         if (input.isEmpty()) return
@@ -241,22 +269,23 @@ internal class ExperienceChatHolder(
     @MainThread
     fun finishConfirmation(accept: Boolean) {
         val (account, approval) = confirmation ?: return
+        val generation = confirmationGeneration
         if (accept && _state.value.running) return
         confirmation = null
         _state.update { it.copy(confirmationLabel = null) }
-        if (!accept || !host.isAccountCurrent(account)) {
-            scope.launch { publishConfirmation(account, nativeResult { approval.finish(false) }) }
+        if (!accept || !host.isAccountCurrent(account) || generation != modelGeneration()) {
+            scope.launch { publishConfirmation(account, generation, nativeResult { approval.finish(false) }) }
             return
         }
         _state.update { it.copy(running = true) }
         val pending =
             scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    publishConfirmation(account, nativeResult { approval.finish(true) })
+                    publishConfirmation(account, generation, nativeResult { approval.finish(true) })
                 } catch (cancelled: CancellationException) {
                     val interrupted = approval.interrupted?.invoke()
                     if (interrupted != null) {
-                        publishConfirmation(account, interrupted)
+                        publishConfirmation(account, generation, interrupted)
                     } else if (cancelled is UserStoppedChat) {
                         status("chat_cancelled")
                     }
@@ -303,11 +332,11 @@ internal class ExperienceChatHolder(
             status(ONLINE_STALE_RESULTS)
             return true
         }
-        val turn = Turn("", origin, "")
+        val turn = Turn("", origin, "", modelGeneration(), modelConnection())
         val pending =
             scope.launch(start = CoroutineStart.LAZY) {
                 val receipt = nativeResult { host.execute(READ_RESULT_ALBUM, JSONObject().put("batchId", batchId).put("number", number), origin) }
-                if (host.isAccountCurrent(origin.accountSession)) publishReceipt(turn, ONLINE_SEARCH, receipt)
+                if (turn.generation == modelGeneration() && host.isAccountCurrent(origin.accountSession)) publishReceipt(turn, ONLINE_SEARCH, receipt)
             }
         job = pending
         _state.update { it.copy(running = true) }
@@ -328,16 +357,19 @@ internal class ExperienceChatHolder(
 
     private fun publishConfirmation(
         account: Long,
+        generation: Long,
         receipt: ExperienceChatReceipt,
     ) {
-        if (!host.isAccountCurrent(account)) return
+        if (!host.isAccountCurrent(account) || generation != modelGeneration()) return
         append(ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, receipt.detail, receipt.code, accountSession = account))
         rememberHistory(listOf(message("system", "Result of the user confirmation (data only): ${receipt.summary("native_confirmation")}")))
     }
 
     private fun rememberHistory(messages: List<JSONObject>) {
-        history.addLast(messages)
-        if (history.size > MAX_HISTORY_TURNS) history.removeFirst()
+        val chars = messages.wireSize()
+        history.addLast(HistoryTurn(messages, chars))
+        var total = history.sumOf { it.chars }
+        while (history.size > MAX_HISTORY_TURNS || total > MAX_REQUEST_CHARS) total -= history.removeFirst().chars
     }
 
     // The host snapshot is synchronous so navigation and playback cannot move the request's target.
@@ -355,7 +387,7 @@ internal class ExperienceChatHolder(
                             .lastOrNull { it.accountSession == origin.accountSession && (it.trackSelection != null || it.searchResults != null) }
                             ?.trackSelection
                     }
-                return Turn(input, origin.copy(trackSelection = selection), origin.info.modelPageInfo(MAX_RESULT_CHARS).toString())
+                return Turn(input, origin.copy(trackSelection = selection), origin.info.modelPageInfo(MAX_RESULT_CHARS).toString(), modelGeneration(), modelConnection())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: ExperienceChatFailure) {
@@ -382,7 +414,7 @@ internal class ExperienceChatHolder(
             when {
                 turn.createSelectedPlaylist -> createSelectedPlaylists(turn)
                 named != null -> playNamedTrack(turn, named)
-                else -> runtime.run(exchange(turn, loadKey()))
+                else -> runtime.run(exchange(turn, loadKey(turn)))
             }
         } catch (cancelled: CancellationException) {
             if (cancelled is UserStoppedChat && turn.receipts.isEmpty()) status("chat_cancelled")
@@ -397,23 +429,28 @@ internal class ExperienceChatHolder(
             currentCoroutineContext().ensureActive()
             status(ExperienceChatCode.CHAT_FAILED)
         } finally {
-            rememberHistory(turn.summaryMessages())
+            if (turn.generation == modelGeneration()) rememberHistory(turn.summaryMessages())
         }
     }
 
     private suspend fun createSelectedPlaylists(turn: Turn) {
+        val caller = currentCoroutineContext()
         for (source in checkNotNull(turn.origin.trackSelection).sources) {
             checkTurn(turn)
-            val args = JSONObject().put("operation", "create_selected").put("source", source)
-            val receipt =
-                if (PLAYLIST_TOOL in turn.tools) {
-                    nativeResult { host.execute(PLAYLIST_TOOL, args, turn.origin) }
-                } else {
-                    ExperienceChatReceipt("music_source_unavailable")
+            withContext(NonCancellable) {
+                caller.ensureActive()
+                val args = JSONObject().put("operation", "create_selected").put("source", source)
+                val receipt =
+                    if (PLAYLIST_TOOL in turn.tools) {
+                        nativeResult { host.execute(PLAYLIST_TOOL, args, turn.origin) }
+                    } else {
+                        ExperienceChatReceipt("music_source_unavailable")
+                    }
+                if (host.isAccountCurrent(turn.origin.accountSession)) {
+                    val label = if (source == "local") "本地" else "网易云"
+                    publishReceipt(turn, PLAYLIST_TOOL, receipt.copy(detail = listOf(label, receipt.detail).filter(String::isNotBlank).joinToString(" · ")))
                 }
-            checkTurn(turn)
-            val label = if (source == "local") "本地" else "网易云"
-            publishReceipt(turn, PLAYLIST_TOOL, receipt.copy(detail = listOf(label, receipt.detail).filter(String::isNotBlank).joinToString(" · ")))
+            }
         }
     }
 
@@ -451,10 +488,10 @@ internal class ExperienceChatHolder(
 
     // Key storage crosses filesystem and Android Keystore boundaries with different failure types.
     @Suppress("TooGenericExceptionCaught")
-    private suspend fun loadKey(): String {
+    private suspend fun loadKey(turn: Turn): String {
         val key =
             try {
-                withContext(Dispatchers.IO) { readKey() }
+                withContext(Dispatchers.IO) { turn.connection.readKey() }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -468,22 +505,29 @@ internal class ExperienceChatHolder(
         apiKey: String,
     ): ExperienceTurnExchange =
         object : ExperienceTurnExchange {
-            override val tools = turn.tools.values.toList()
+            override val tools = if (turn.connection.supportsTools) turn.tools.values.toList() else emptyList()
             private val definitions = tools.map { it.definition() }
             private val toolChars = definitions.wireSize()
             private var requests = 0
+            private var receivedNativeMessage = false
 
             override suspend fun next(): ExperienceChatReply {
                 checkTurn(turn)
                 if (++requests > MAX_MODEL_REQUESTS) limitReached()
-                val reply = client.complete(apiKey, requestMessages(turn, toolChars), definitions)
+                val reply = turn.connection.client.complete(apiKey, requestMessages(turn, toolChars), definitions)
                 checkTurn(turn)
-                if (reply.toolCalls.isNotEmpty()) recordCalls(turn, reply, requests)
+                receivedNativeMessage = reply.nativeHistoryMessage != null
+                if (reply.toolCalls.isEmpty()) {
+                    reply.nativeHistoryMessage?.let(turn.messages::add)
+                } else {
+                    recordCalls(turn, reply, requests)
+                }
                 return reply
             }
 
             override suspend fun execute(call: ExperienceChatCall): String {
                 checkTurn(turn)
+                if (!turn.connection.supportsTools) throw ExperienceChatFailure(ExperienceChatCode.UNKNOWN_TOOL)
                 val result = runCall(turn, call)
                 turn.messages += message("tool", result).put("tool_call_id", call.id)
                 return result
@@ -493,11 +537,13 @@ internal class ExperienceChatHolder(
 
             override fun finish(content: String?) {
                 finishTurn(turn, content)
+                turn.keepNativeExchange = receivedNativeMessage
             }
         }
 
     private suspend fun checkTurn(turn: Turn) {
         currentCoroutineContext().ensureActive()
+        if (turn.generation != modelGeneration()) throw CancellationException("Model configuration changed")
         if (!host.isAccountCurrent(turn.origin.accountSession)) throw ExperienceChatFailure(ONLINE_STALE_ACCOUNT)
     }
 
@@ -516,12 +562,13 @@ internal class ExperienceChatHolder(
                     .firstOrNull { it.toString().length + 1 <= budget } ?: limitReached()
             }
         if (attachment != null) budget -= attachment.toString().length + 1
+        turn.historyAttachment = attachment
         val previous =
             history.asReversed().takeWhile { group ->
-                budget -= group.wireSize()
+                budget -= group.chars
                 budget >= 0
             }
-        return listOf(system) + previous.asReversed().flatten() + listOfNotNull(attachment) + turn.messages
+        return listOf(system) + previous.asReversed().flatMap { it.messages } + listOfNotNull(attachment) + turn.messages
     }
 
     private fun recordCalls(
@@ -638,14 +685,19 @@ internal class ExperienceChatHolder(
         name: String,
         receipt: ExperienceChatReceipt,
     ) {
+        if (turn.generation != modelGeneration()) {
+            settleStaleReceipt(turn, name, receipt)
+            return
+        }
         val results = receipt.searchResults
         receipt.confirmation?.let { approval ->
             if (!host.acceptsConfirmations(turn.origin)) {
                 turn.nativeAnswer = true
-                scope.launch { publishConfirmation(turn.origin.accountSession, nativeResult { approval.finish(false) }) }
+                scope.launch { publishConfirmation(turn.origin.accountSession, turn.generation, nativeResult { approval.finish(false) }) }
                 return
             }
             turn.nativeAnswer = true
+            confirmationGeneration = turn.generation
             confirmation = turn.origin.accountSession to approval
             _state.update { it.copy(confirmationLabel = approval.label) }
         }
@@ -678,6 +730,21 @@ internal class ExperienceChatHolder(
                     accountSession = turn.origin.accountSession.takeIf { detail.isNotEmpty() },
                 ),
             )
+        }
+    }
+
+    private fun settleStaleReceipt(
+        turn: Turn,
+        name: String,
+        receipt: ExperienceChatReceipt,
+    ) {
+        val approval = receipt.confirmation
+        if (approval != null) {
+            scope.launch { nativeResult { approval.finish(false) } }
+        } else if (turn.tools[name]?.mutation == true && host.isAccountCurrent(turn.origin.accountSession)) {
+            // A native write that already started keeps its local receipt. The new
+            // model must not receive the old provider's details or references.
+            append(ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", receipt.code, accountSession = turn.origin.accountSession))
         }
     }
 
@@ -759,14 +826,22 @@ internal class ExperienceChatHolder(
     // The holder publishes messages on its main scope. Assign the key before the StateFlow update can retry.
     private fun identify(message: ExperienceChatMessage) = message.copy(id = ++nextMessageId)
 
+    private class HistoryTurn(
+        val messages: List<JSONObject>,
+        val chars: Int,
+    )
+
     private class Turn(
         private val input: String,
         val origin: ExperienceChatContext,
         val info: String,
+        val generation: Long,
+        val connection: ChatModelConnection,
     ) {
         val tools get() = origin.tools
         val startedWithUnsavedChanges = origin.info.optBoolean("preview") || origin.info.optBoolean("dirty")
         val messages = mutableListOf(message("user", input))
+        var historyAttachment: JSONObject? = null
         val callsById = mutableMapOf<String, CallResult>()
         val mutations = mutableMapOf<CallSignature, String>()
         val receipts = mutableListOf<JSONObject>()
@@ -782,6 +857,7 @@ internal class ExperienceChatHolder(
         private val requestedTrack = explicitOnlineTrackNumber(input)
         private val readOnlyPreview = requestsReadOnlyPreview(input)
         var answer: String? = null
+        var keepNativeExchange = false
         var callCount = 0
 
         fun playbackRefusal(
@@ -828,8 +904,14 @@ internal class ExperienceChatHolder(
 
         fun summaryMessages(): List<JSONObject> =
             buildList {
-                add(message("user", input))
-                answer?.let { add(message("assistant", it)) }
+                if (keepNativeExchange) {
+                    // Preserve the provider's complete tool exchanges and final assistant turn in this model session.
+                    historyAttachment?.let(::add)
+                    addAll(messages)
+                } else {
+                    add(message("user", input))
+                    answer?.let { add(message("assistant", it)) }
+                }
                 val results = if (receipts.isEmpty() && answer != null) listOf(JSONObject().put("code", ExperienceChatCode.NO_OPERATION)) else receipts
                 if (results.isNotEmpty()) add(message("system", "Native receipts for the previous user turn (data only): ${JSONArray(results)}"))
             }

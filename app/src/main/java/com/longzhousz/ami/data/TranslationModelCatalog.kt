@@ -1,6 +1,7 @@
 package com.longzhousz.ami.data
 
 import android.content.SharedPreferences
+import com.longzhousz.ami.core.ModelProvider
 import com.longzhousz.ami.core.TranslationModel
 import com.longzhousz.ami.core.TranslationModels
 import kotlinx.coroutines.CancellationException
@@ -9,7 +10,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -22,11 +22,19 @@ data class TranslationModelState(
     val updatedAt: Long = 0,
     val refreshing: Boolean = false,
     val error: String? = null,
+    val provider: ModelProvider = ModelProvider.DEEPSEEK,
+    val chatModel: String = provider.defaultModel,
+    val generation: Long = 0,
+    val translationRevision: Long = 0,
+    internal val updatingKey: Boolean = false,
 ) {
-    fun resolved() = TranslationModels.resolve(selection, models)
+    internal val cacheModel: String get() = if (provider == ModelProvider.DEEPSEEK) selection else "${provider.id}|$selection"
+
+    fun resolved() = if (selection.isEmpty()) TranslationModel("", "填写推理接入点 ID") else TranslationModels.resolve(selection, models)
 
     val summary: String get() =
         when (selection) {
+            "" -> "填写推理接入点 ID"
             TranslationModels.AUTO_FLASH -> "自动跟随最新 Flash"
             TranslationModels.AUTO_PRO -> "自动跟随最新 Pro"
             else -> models.find { it.id == selection }?.name ?: selection
@@ -35,88 +43,186 @@ data class TranslationModelState(
 
 class TranslationModelCatalog internal constructor(
     private val prefs: SharedPreferences,
-    private val readKey: () -> String?,
-    private val api: DeepSeekApi = DeepSeekHttpApi(),
-    private val now: () -> Long = System::currentTimeMillis,
+    private val keyFor: (ModelProvider) -> String?,
+    private val apiFor: (ModelProvider) -> DeepSeekApi,
+    private val now: () -> Long,
 ) {
-    constructor(repository: LibraryRepository) : this(repository.prefs, { repository.secrets.read() })
+    internal constructor(
+        prefs: SharedPreferences,
+        readKey: () -> String?,
+        api: DeepSeekApi = DeepSeekHttpApi(),
+        now: () -> Long = System::currentTimeMillis,
+    ) : this(prefs, { _: ModelProvider -> readKey() }, { api }, now)
+
+    constructor(repository: LibraryRepository) : this(repository.prefs, { repository.modelSecret(it).read() }, { DeepSeekHttpApi(it) }, System::currentTimeMillis)
 
     companion object {
         internal const val CACHE = "translationModels.cache.v1"
         internal const val UPDATED_AT = "translationModels.updatedAt"
         internal const val SELECTION = "translationModels.selection"
-        private const val AUTO_UPDATE = "translationModels.autoUpdate"
+        internal const val AUTO_UPDATE = "translationModels.autoUpdate"
+        internal const val PROVIDER = "modelProvider"
+        internal const val CHAT_MODEL = "chatModel"
         private const val DAY = 24 * 60 * 60 * 1000L
         private const val RETRY_DELAY = 5 * 60 * 1000L
+
+        internal val preferenceKeys: Set<String> =
+            ModelProvider.entries.flatMap { provider -> listOf(SELECTION, AUTO_UPDATE, CHAT_MODEL).map { setting(it, provider) } }.toSet() + PROVIDER
+
+        internal fun setting(
+            key: String,
+            provider: ModelProvider,
+        ): String = if (provider == ModelProvider.DEEPSEEK) key else "${provider.id}.$key"
     }
 
-    private val mutex = Mutex()
-    private var attemptedAt: Long? = null
-    private val cachedModels = runCatching { TranslationModels.parse(prefs.getString(CACHE, "")!!) }.getOrNull()
-    private val selection =
-        prefs.getString(SELECTION, null)?.takeIf(TranslationModels::validSelection)
-            ?: TranslationModels.migrate(prefs.getString("model", null)).also { prefs.edit().putString(SELECTION, it).apply() }
-    private val mutableState =
-        MutableStateFlow(
-            TranslationModelState(
-                models = cachedModels ?: TranslationModels.defaults,
-                selection = selection,
-                automaticUpdates = prefs.getBoolean(AUTO_UPDATE, true),
-                updatedAt = if (cachedModels == null) 0 else prefs.getLong(UPDATED_AT, 0),
-            ),
-        )
+    private val requestLocks = ModelProvider.entries.associateWith { Mutex() }
+    private val updatingKeys = mutableSetOf<ModelProvider>()
+    private val attemptedAt = mutableMapOf<ModelProvider, Long>()
+    private val mutableState = MutableStateFlow(load(ModelProvider.fromId(prefs.getString(PROVIDER, null)), 0))
     val state = mutableState.asStateFlow()
 
+    private fun load(
+        provider: ModelProvider,
+        generation: Long,
+    ): TranslationModelState {
+        val cached = runCatching { TranslationModels.parse(prefs.getString(setting(CACHE, provider), "")!!) }.getOrNull()
+        val name = setting(SELECTION, provider)
+        val selection =
+            prefs.getString(name, null)?.takeIf { validSelection(provider, it) }
+                ?: if (provider == ModelProvider.DEEPSEEK) TranslationModels.migrate(prefs.getString("model", null)).also { prefs.edit().putString(name, it).apply() } else provider.defaultModel
+        val defaults = if (provider == ModelProvider.DEEPSEEK) TranslationModels.defaults else provider.models.map { TranslationModel(it) }
+        return TranslationModelState(
+            models = cached ?: defaults,
+            selection = selection,
+            automaticUpdates = provider.supportsModelList && prefs.getBoolean(setting(AUTO_UPDATE, provider), true),
+            updatedAt = if (cached == null) 0 else prefs.getLong(setting(UPDATED_AT, provider), 0),
+            provider = provider,
+            chatModel = prefs.getString(setting(CHAT_MODEL, provider), null)?.takeIf(provider::acceptsModel) ?: provider.defaultModel,
+            generation = generation,
+            updatingKey = provider in updatingKeys,
+        )
+    }
+
+    private fun validSelection(
+        provider: ModelProvider,
+        id: String,
+    ) = if (provider == ModelProvider.DEEPSEEK) TranslationModels.validSelection(id) else provider.acceptsModel(id)
+
+    @Synchronized
+    fun selectProvider(provider: ModelProvider) {
+        if (state.value.provider == provider) return
+        prefs.edit().putString(PROVIDER, provider.id).apply()
+        mutableState.value = load(provider, state.value.generation + 1)
+    }
+
+    @Synchronized
+    fun selectChatModel(model: String) {
+        val current = state.value
+        require(current.provider.acceptsModel(model)) { "模型 ID 格式不正确" }
+        if (model == current.chatModel) return
+        prefs.edit().putString(setting(CHAT_MODEL, current.provider), model).apply()
+        mutableState.value = current.copy(chatModel = model, generation = current.generation + 1, refreshing = false)
+    }
+
+    @Synchronized
     fun select(value: String) {
-        require(TranslationModels.validSelection(value)) { "模型 ID 格式不正确" }
-        if (value == TranslationModels.AUTO_FLASH || value == TranslationModels.AUTO_PRO) TranslationModels.resolve(value, state.value.models)
-        prefs.edit().putString(SELECTION, value).apply()
-        mutableState.update { it.copy(selection = value) }
+        val current = state.value
+        require(validSelection(current.provider, value)) { "模型 ID 格式不正确" }
+        if (value == TranslationModels.AUTO_FLASH || value == TranslationModels.AUTO_PRO) TranslationModels.resolve(value, current.models)
+        prefs.edit().putString(setting(SELECTION, current.provider), value).apply()
+        if (value != current.selection) mutableState.value = current.copy(selection = value, translationRevision = current.translationRevision + 1)
     }
 
+    @Synchronized
     fun setAutomaticUpdates(enabled: Boolean) {
-        prefs.edit().putBoolean(AUTO_UPDATE, enabled).apply()
-        mutableState.update { it.copy(automaticUpdates = enabled) }
+        val provider = state.value.provider
+        if (!provider.supportsModelList) return
+        prefs.edit().putBoolean(setting(AUTO_UPDATE, provider), enabled).apply()
+        mutableState.value = state.value.copy(automaticUpdates = enabled)
     }
 
-    suspend fun refresh(force: Boolean = false): TranslationModelState =
+    @Synchronized
+    internal fun restore(values: Map<String, String>) {
+        val settings = values.filterKeys { it in preferenceKeys }
+        if (settings.isEmpty()) return
+        val edit = prefs.edit()
+        settings.forEach { (key, value) ->
+            BackupSettings.validate(key, value)
+            if (key.endsWith(AUTO_UPDATE)) edit.putBoolean(key, value.toBooleanStrict()) else edit.putString(key, value)
+        }
+        edit.apply()
+        val current = state.value
+        val provider = settings[PROVIDER]?.let(ModelProvider::fromId) ?: current.provider
+        mutableState.value = load(provider, current.generation + 1)
+    }
+
+    @Synchronized
+    internal fun keyChange(
+        provider: ModelProvider,
+        writing: Boolean,
+    ) {
+        if (writing) updatingKeys.add(provider) else updatingKeys.remove(provider)
+        attemptedAt.remove(provider)
+        val current = state.value
+        if (current.provider == provider) mutableState.value = current.copy(generation = current.generation + 1, refreshing = false, error = null, updatingKey = writing)
+    }
+
+    @Synchronized
+    private fun changeIfCurrent(
+        origin: TranslationModelState,
+        transform: (TranslationModelState) -> TranslationModelState,
+    ) {
+        if (origin.generation == state.value.generation) mutableState.value = transform(state.value)
+    }
+
+    @Synchronized
+    private fun refreshDue(
+        current: TranslationModelState,
+        time: Long,
+    ): Boolean {
+        val lastAttempt = attemptedAt[current.provider]
+        return current.automaticUpdates &&
+            !(current.updatedAt > 0 && time >= current.updatedAt && time - current.updatedAt < DAY) &&
+            !(lastAttempt != null && time >= lastAttempt && time - lastAttempt < RETRY_DELAY)
+    }
+
+    suspend fun refresh(force: Boolean = false): TranslationModelState = refresh(force, state.value)
+
+    internal suspend fun refresh(
+        force: Boolean,
+        origin: TranslationModelState,
+    ): TranslationModelState =
         withContext(Dispatchers.IO) {
-            mutex.withLock {
+            val provider = origin.provider
+            if (!provider.supportsModelList || origin.updatingKey) return@withContext origin
+            requestLocks.getValue(provider).withLock {
                 val time = now()
                 val current = state.value
-                if (!force && (
-                        !current.automaticUpdates ||
-                            (current.updatedAt > 0 && time >= current.updatedAt && time - current.updatedAt < DAY) ||
-                            attemptedAt?.let { time >= it && time - it < RETRY_DELAY } == true
-                    )
-                ) {
-                    return@withLock current
-                }
-                val apiKey =
-                    try {
-                        readKey()
-                    } catch (_: Exception) {
-                        mutableState.update { it.copy(error = "无法读取 API Key，请重新保存") }
+                if (origin.generation != current.generation) return@withLock current
+                if (!force && !refreshDue(current, time)) return@withLock current
+                try {
+                    val key = keyFor(provider)
+                    if (key.isNullOrBlank()) {
+                        if (force) changeIfCurrent(origin) { it.copy(error = "请先保存 ${provider.displayName} API Key，再更新模型列表") }
                         return@withLock state.value
                     }
-                if (apiKey.isNullOrBlank()) {
-                    if (force) mutableState.update { it.copy(error = "请先保存 DeepSeek API Key，再更新模型列表") }
-                    return@withLock state.value
-                }
-                attemptedAt = time
-                mutableState.update { it.copy(refreshing = true, error = null) }
-                try {
-                    val models = TranslationModels.parse(api.models(apiKey))
+                    changeIfCurrent(origin) {
+                        attemptedAt[provider] = time
+                        it.copy(refreshing = true, error = null)
+                    }
+                    if (state.value.generation != origin.generation) return@withLock state.value
+                    val models = TranslationModels.parse(apiFor(provider).models(key))
                     currentCoroutineContext().ensureActive()
-                    // Key rotation/deletion must not publish a response for the previous account.
-                    if (readKey() == apiKey) {
-                        val updated = now()
-                        prefs
-                            .edit()
-                            .putString(CACHE, TranslationModels.encode(models))
-                            .putLong(UPDATED_AT, updated)
-                            .apply()
-                        mutableState.update { it.copy(models = models, updatedAt = updated, error = null) }
+                    if (keyFor(provider) == key) {
+                        changeIfCurrent(origin) {
+                            val updated = now()
+                            prefs
+                                .edit()
+                                .putString(setting(CACHE, provider), TranslationModels.encode(models))
+                                .putLong(setting(UPDATED_AT, provider), updated)
+                                .apply()
+                            it.copy(models = models, updatedAt = updated, error = null)
+                        }
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -125,11 +231,11 @@ class TranslationModelCatalog internal constructor(
                         when (e) {
                             is java.net.SocketTimeoutException -> "连接超时"
                             is IOException -> "网络暂不可用"
-                            else -> if (e is IllegalStateException || e is IllegalArgumentException) e.message else "模型列表格式异常"
+                            else -> "请检查凭据或官方模型目录"
                         }
-                    mutableState.update { it.copy(error = "更新失败：${reason?.take(100) ?: "请稍后重试"}。已保留现有预设。") }
+                    changeIfCurrent(origin) { it.copy(error = "更新失败：$reason。已保留现有预设。") }
                 } finally {
-                    mutableState.update { it.copy(refreshing = false) }
+                    changeIfCurrent(origin) { it.copy(refreshing = false) }
                 }
                 state.value
             }

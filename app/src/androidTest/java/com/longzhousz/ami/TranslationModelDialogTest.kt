@@ -21,6 +21,42 @@ import java.io.File
 class TranslationModelDialogTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun failedKeySaveKeepsTheDraftForRetry() {
+        val provider = com.longzhousz.ami.core.ModelProvider.ALIBABA
+        var attempts = 0
+        var closed = false
+        compose.setContent {
+            AmiTheme("light") {
+                com.longzhousz.ami.ui.ModelKeyDialog(provider, false, { target, value ->
+                    assertEquals(provider, target)
+                    assertEquals("local-fixture", value)
+                    ++attempts > 1
+                }) { closed = true }
+            }
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("local-fixture")
+        compose.onNodeWithText("加密保存").performClick()
+        compose.onNodeWithText("保存失败，请重试").assertExists()
+        assertFalse(closed)
+        compose.onNodeWithText("加密保存").performClick()
+        compose.runOnIdle { assertTrue(closed) }
+        assertEquals(2, attempts)
+    }
+
+    @Test fun largeDirectoryKeepsSelectedModelFirstAndLoadsDistantRowsOnDemand() {
+        val options = (1..200).map { TranslationModel("fixture-$it") }
+        val last = options.last().id
+        val state = TranslationModelState(options, last, provider = com.longzhousz.ami.core.ModelProvider.ALIBABA)
+        var saved: String? = null
+        compose.setContent { AmiTheme("light") { TranslationModelDialog(state, false, {}, {}, { saved = it }, {}) } }
+        compose.onNodeWithText(last).assertIsDisplayed()
+        compose.onNodeWithText("fixture-180").assertDoesNotExist()
+        compose.onNodeWithTag("translation-model-dialog").performScrollToKey("fixture-180")
+        compose.onNodeWithText("fixture-180").performClick()
+        compose.onNodeWithText("保存").performClick()
+        assertEquals("fixture-180", saved)
+    }
+
     @Test fun refreshingOfficialChoicesPreservesTheManualDraftUntilSaved() {
         val state = mutableStateOf(TranslationModelState(TranslationModels.defaults, TranslationModels.AUTO_FLASH, updatedAt = 1_792_857_600_000L))
         var selection: String? = null

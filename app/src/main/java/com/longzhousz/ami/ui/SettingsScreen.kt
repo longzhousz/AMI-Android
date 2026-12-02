@@ -6,22 +6,26 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -30,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.R
+import com.longzhousz.ami.core.ModelProvider
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.data.AgentBridge
@@ -50,6 +55,13 @@ internal fun rememberRestoreBackup(model: AmiViewModel): () -> Unit {
         }
     return { restore.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
 }
+
+// Storage and history dialogs load snapshots on entry. Restore only editors that can rebuild their content.
+private val settingsDialogSaver =
+    Saver<MutableState<String?>, String>(
+        save = { it.value?.takeIf { route -> route in setOf("style", "provider", "model", "chatModel", "theme") } },
+        restore = { mutableStateOf(it) },
+    )
 
 @Suppress("CyclomaticComplexMethod") // The existing settings screen owns its section and dialog navigation.
 @Composable
@@ -73,7 +85,7 @@ internal fun SettingsScreen(
     val importState by repo.importState.collectAsStateWithLifecycle()
     val theme by model.theme.collectAsStateWithLifecycle()
     var section by rememberSaveable(initialSection, initialSectionRevision) { mutableStateOf(initialSection) }
-    var dialog by remember(initialSection, initialSectionRevision) { mutableStateOf<String?>(null) }
+    var dialog by rememberSaveable(initialSection, initialSectionRevision, saver = settingsDialogSaver) { mutableStateOf<String?>(null) }
     var roots by remember { mutableStateOf(repo.roots()) }
     var lyricRoots by remember { mutableStateOf(repo.lyricRoots()) }
     var lyricCount by remember { mutableIntStateOf(0) }
@@ -179,7 +191,9 @@ internal fun SettingsScreen(
                         val assistantEnabled by model.assistantEnabled.collectAsStateWithLifecycle()
                         SettingsGroup {
                             AssistantVisibilitySetting(assistantEnabled, model::setAssistantEnabled)
-                            SettingRow(Icons.Rounded.Key, stringResource(R.string.experience_key_title), { dialog = "key" })
+                            SettingRow(Icons.Rounded.Hub, "模型厂商 · ${modelState.provider.displayName}", { dialog = "provider" })
+                            SettingRow(Icons.Rounded.Tune, "助手模型", { dialog = "chatModel" })
+                            SettingRow(Icons.Rounded.Key, modelState.provider.credentialLabel(), { dialog = "key" })
                             SettingRow(Icons.Rounded.NetworkCheck, stringResource(R.string.settings_test), { model.testConnection() })
                             SettingRow(Icons.Rounded.AutoAwesome, stringResource(R.string.settings_model), {
                                 model.refreshModels()
@@ -363,7 +377,7 @@ internal fun SettingsScreen(
         }
 
         "key" -> {
-            DeepSeekKeyDialog(model) { dialog = null }
+            ModelKeyDialog(modelState.provider, savedKey, model::saveProviderKey) { dialog = null }
         }
 
         "model" -> {
@@ -380,6 +394,14 @@ internal fun SettingsScreen(
             )
         }
 
+        "provider" -> {
+            ProviderChoiceDialog(modelState.provider, model::selectModelProvider) { dialog = null }
+        }
+
+        "chatModel" -> {
+            ChatModelChoiceDialog(modelState.provider, modelState.chatModel, model::selectChatModel) { dialog = null }
+        }
+
         "theme" -> {
             ChoiceDialog(stringResource(R.string.settings_theme), listOf("system" to stringResource(R.string.settings_system), "light" to stringResource(R.string.settings_light), "dark" to stringResource(R.string.settings_dark)), theme, {
                 model.setTheme(it)
@@ -388,18 +410,27 @@ internal fun SettingsScreen(
         }
 
         "style" -> {
-            var draft by remember { mutableStateOf(style) }
+            var draft by rememberSaveable(stateSaver = androidx.compose.ui.text.input.TextFieldValue.Saver) {
+                mutableStateOf(
+                    androidx.compose.ui.text.input
+                        .TextFieldValue(style),
+                )
+            }
             GlassAlertDialog({ dialog = null }, title = { Text(stringResource(R.string.settings_style)) }, text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text("每行一个要求，越靠前优先级越高。修改风格后会生成新的翻译。", style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(draft, { if (it.length <= 3000) draft = it }, Modifier.fillMaxWidth().padding(top = 12.dp), minLines = 6, maxLines = 10)
-                    TextButton({ draft = TranslationClient.DEFAULT_STYLE }) { Text("恢复默认风格") }
+                    OutlinedTextField(draft, { if (it.text.length <= 3000) draft = it }, Modifier.fillMaxWidth().padding(top = 12.dp), minLines = 3, maxLines = 10)
+                    TextButton({
+                        draft =
+                            androidx.compose.ui.text.input
+                                .TextFieldValue(TranslationClient.DEFAULT_STYLE)
+                    }) { Text("恢复默认风格") }
                 }
             }, confirmButton = {
                 TextButton({
-                    model.setTranslationStyle(draft)
+                    model.setTranslationStyle(draft.text)
                     dialog = null
-                }, enabled = draft.isNotBlank()) { Text("保存") }
+                }, enabled = draft.text.isNotBlank()) { Text("保存") }
             }, dismissButton = { TextButton({ dialog = null }) { Text(stringResource(R.string.common_cancel)) } })
         }
 
@@ -482,52 +513,69 @@ private fun String.availableIn(
         "qqMusicKey" -> section == SettingsSection.ACCOUNTS && qqMusicAvailable
         "theme" -> section == SettingsSection.HOME && layout.hasControl("settings_appearance")
         "neteaseLyrics" -> section == SettingsSection.LYRICS
-        "key", "model", "style", "agent" -> section == SettingsSection.ASSISTANT
+        "key", "provider", "chatModel", "model", "style", "agent" -> section == SettingsSection.ASSISTANT
         "roots", "import" -> section == SettingsSection.LOCAL
         "backup", "audioCacheLimit", "cache" -> section == SettingsSection.STORAGE
         "logs", "privacy" -> section == SettingsSection.MORE
         else -> false
     }
 
+private fun ModelProvider.credentialLabel() = if (this == ModelProvider.SPARK) "讯飞星火 APIPassword" else "$displayName API Key"
+
 @Composable
-private fun DeepSeekKeyDialog(
-    model: AmiViewModel,
+internal fun ModelKeyDialog(
+    provider: ModelProvider,
+    savedKey: Boolean,
+    persist: suspend (ModelProvider, String) -> Boolean,
     onDismiss: () -> Unit,
 ) {
-    var key by remember { mutableStateOf("") }
-    val savedKey by model.hasKey.collectAsStateWithLifecycle()
+    var key by remember(provider) { mutableStateOf("") }
     val close = {
         key = ""
         onDismiss()
     }
-    GlassAlertDialog(close, title = { Text(stringResource(R.string.experience_key_title)) }, text = {
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val save: (String) -> Unit = { value ->
+        saving = true
+        failed = false
+        scope.launch {
+            if (persist(provider, value)) close() else failed = true
+            saving = false
+        }
+    }
+    GlassAlertDialog({ if (!saving) close() }, title = { Text(provider.credentialLabel()) }, text = {
         Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
             Text(stringResource(if (savedKey) R.string.settings_saved_key else R.string.settings_key_not_saved), style = MaterialTheme.typography.titleSmall)
-            Text(stringResource(R.string.settings_key_summary), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium)
+            Text(if (provider.supportsModelList) stringResource(R.string.settings_key_summary) else "用于${provider.displayName}的助手与歌词翻译", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium)
             Text(stringResource(R.string.experience_key_privacy), style = MaterialTheme.typography.bodyMedium)
             Text(stringResource(R.string.settings_test_info), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (failed) Text("保存失败，请重试", color = MaterialTheme.colorScheme.error)
             OutlinedTextField(
                 key,
-                { key = it },
-                Modifier.fillMaxWidth().padding(top = 16.dp),
-                label = { Text(stringResource(R.string.experience_key_input)) },
+                {
+                    key = it
+                    failed = false
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                label = { Text(if (provider == ModelProvider.SPARK) "粘贴该服务的 APIPassword" else stringResource(R.string.experience_key_input)) },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                 singleLine = true,
+                enabled = !saving,
             )
             if (savedKey) {
                 TextButton({
-                    model.saveKey("")
-                    close()
-                }) { Text(stringResource(R.string.experience_key_remove)) }
+                    save("")
+                }, enabled = !saving) { Text(stringResource(R.string.experience_key_remove)) }
             }
         }
     }, confirmButton = {
         TextButton({
-            model.saveKey(key)
-            close()
-        }, enabled = key.isNotBlank()) { Text(stringResource(R.string.experience_key_save)) }
-    }, dismissButton = { TextButton(close) { Text(stringResource(R.string.common_cancel)) } })
+            save(key)
+        }, enabled = !saving && key.isNotBlank()) { Text(stringResource(R.string.experience_key_save)) }
+    }, dismissButton = { TextButton(close, enabled = !saving) { Text(stringResource(R.string.common_cancel)) } })
 }
 
 @Composable
@@ -608,12 +656,7 @@ private fun QqMusicKeyDialog(
         Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
             Text(stringResource(R.string.settings_agent_summary), style = MaterialTheme.typography.bodyMedium)
             Text("应用在前台时，每 3 秒检查交换文件夹。请求需携带令牌，操作记录仅保存在本机。", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Text("启用外部调用", Modifier.weight(1f))
-                Switch(enabled, {
-                    model.setBridgeEnabled(it)
-                })
-            }
+            PermissionToggle("启用外部调用", enabled, true, model::setBridgeEnabled)
             TextButton(onFolder) {
                 Icon(Icons.Rounded.FolderOpen, null)
                 Spacer(Modifier.width(8.dp))
@@ -639,10 +682,7 @@ private fun QqMusicKeyDialog(
                 )
             AgentProtocol.permissionDefaults.forEach { (key, default) ->
                 val allowed = permissions[key] ?: default
-                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text(labels.getValue(key), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Switch(allowed, { model.setBridgePermission(key, it) }, enabled = enabled)
-                }
+                PermissionToggle(labels.getValue(key), allowed, enabled) { model.setBridgePermission(key, it) }
             }
             pending.forEach { request ->
                 key(request.requestId) {
@@ -654,6 +694,22 @@ private fun QqMusicKeyDialog(
             Text("删除缓存、清除统计仍需确认；登录、文件夹授权、令牌、备份和 API Key 只能在这里操作。令牌不会出现在结果或日志中。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }, confirmButton = { TextButton(onDismiss) { Text(stringResource(R.string.common_done)) } })
+}
+
+@Composable
+private fun PermissionToggle(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean,
+    change: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = change),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Switch(checked, null, enabled = enabled)
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -694,11 +750,18 @@ private fun AgentPendingRow(
     description: String? = null,
 ) {
     GlassAlertDialog(onDismiss, title = { Text(title) }, text = {
-        Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+        Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()).selectableGroup()) {
             if (description != null) Text(description, Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodyMedium)
             choices.forEach { (value, label) ->
-                Row(Modifier.fillMaxWidth().clickable { onChoice(value) }.padding(vertical = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    RadioButton(selected == value, { onChoice(value) })
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .selectable(selected == value, role = Role.RadioButton) { onChoice(value) }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected == value, null, Modifier.padding(end = 12.dp))
                     Text(label)
                 }
             }

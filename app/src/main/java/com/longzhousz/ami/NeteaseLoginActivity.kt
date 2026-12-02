@@ -26,7 +26,8 @@ class NeteaseLoginActivity : ComponentActivity() {
         val status =
             TextView(this).apply {
                 text = "在网易云官方页面登录，完成后点右上角。"
-                setPadding(24, 12, 24, 12)
+                val density = resources.displayMetrics.density
+                setPadding((12 * density).toInt(), (6 * density).toInt(), (12 * density).toInt(), (6 * density).toInt())
             }
         val bar = LinearLayout(this)
         bar.addView(

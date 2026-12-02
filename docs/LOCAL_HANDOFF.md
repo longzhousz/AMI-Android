@@ -1,14 +1,16 @@
 # AMI 当前交接
 
-本地交付 **AMI 0.6.0 / versionCode 54**，使用新包名 `com.longzhousz.ami.music`，可与 0.5.0 并存，最低 Android 13。GitHub 上一次发布为 **0.4.4 / 52**。助手独立测试线最近一次交付为 **0.5.15-test / 73**。
+本地交付 **AMI 0.6.1 / versionCode 55**，沿用 `com.longzhousz.ami.music`，可直接覆盖 0.6.0，最低 Android 13。GitHub 上一次发布为 **0.4.4 / 52**。助手独立测试线最近一次交付为 **0.5.15-test / 73**。
 
 ## 当前方向
 
 AMI 的应用内助手支持查歌与选曲、播放与队列控制、按来源设置红心、网易云曲库与发现、离线歌单和网易云自建歌单。指定加歌顺序时，助手在添加后自动读回，按需重排并再次核对。可以从本周聆听记录预览歌单草稿，确认后写入，取消或部分失败后核对余下项目。歌词翻译、统计、授权重扫与缓存沿用原生持有者。登录、备份恢复、文件夹授权与安装更新由原生界面接续。外部 Agent 仍通过 SAF Bridge 交换文件，旧动作沿用原格式。[使用说明](USER_GUIDE.md#ami-助手与我的体验) · [Agent Bridge](AGENT_BRIDGE.md)
 
-「设置 → 账号」集中管理网易云登录，以及 AMI Test 的 QQ 音乐个人 Skills Key。「设置 → AMI 助手」集中管理助手按钮、DeepSeek API Key、AI 翻译及外部自动化。助手按钮默认关闭。QQ 音乐搜索结果可打开对应的官方歌曲页，歌曲的登录、权益和播放由 QQ 音乐页面处理。[接入核对](../.trellis/tasks/archive/2026-12/11-30-ami-qq-music-provider/verification.md)
+「设置 → 账号」管理网易云登录，以及 AMI Test 的 QQ 音乐个人 Skills Key。「设置 → AMI 助手 → 模型厂商」提供 20 家厂商的 21 个服务入口，腾讯新旧平台分别配置。助手与歌词翻译可分别选择模型，凭据按厂商加密保存。同页还可管理助手按钮、翻译风格与外部自动化。助手按钮默认关闭。QQ 音乐搜索结果可打开对应的官方歌曲页，歌曲的登录、权益和播放由 QQ 音乐页面处理。[模型设置](USER_GUIDE.md) · [QQ 接入核对](../.trellis/tasks/archive/2026-12/11-30-ami-qq-music-provider/verification.md)
 
 ## 验证范围
+
+`0.6.1` 修复了登录旋转、翻译风格草稿、密钥保存失败后的重试，以及设置开关、单选项、年日历和长模型目录的交互。已在专用模拟器从 54 同签覆盖至 55，升级后仍能访问原合成曲库。模型回放覆盖 21 个入口的聊天与翻译，以及支持工具的 17 个入口的工具往返。本轮使用合成凭据，线上账号权益和真实模型效果留待实测。[审查与验证记录](../.trellis/tasks/12-02-interface-model-providers/verification.md)
 
 `0.5.0` 支持在本地和网易云专辑内长按歌曲，连续加入同一段助手对话，再按选择顺序建单。助手标题随正文滚动，已选曲目可以在同一面板核对或移除，体验保存与删除成功提示会自行消失。306 项 JVM 和 356 项 API 36 模拟器仪器测试通过。原版 0.4.4 同签覆盖升级后保留了旧收藏和目录授权，交付包实际选歌建单的曲序已从导出的备份核对。[本轮升级和界面验收](../.trellis/tasks/archive/2026-12/12-02-album-chat-selection/verification.md)
 
@@ -28,6 +30,6 @@ AMI 的应用内助手支持查歌与选曲、播放与队列控制、按来源�
 
 2026-12-01 在独立 API 36 模拟器上使用专用账号和真实 DeepSeek 对话验收网易云歌单。0.5.8-test 按第 2 首、第 1 首加入临时歌单，原生核对回执与独立远端读回一致，临时歌单已清理。建单、改名、加减歌曲、显式重排与删除确认另有上一版记录。[有序加歌回归](../.trellis/tasks/archive/2026-12/11-30-ami-agent-capabilities/verification.md#2026-12-01-指定加歌顺序回归) · [网易云初验](../.trellis/tasks/archive/2026-12/11-30-ami-netease-playlists/verification.md)
 
-本地安装包为 `artifacts/AMI-Android-0.6.0.apk`，文件摘要见[新包验收](../.trellis/tasks/archive/2026-12/12-02-music-package-060/verification.md)。签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
+本地安装包为 `artifacts/AMI-Android-0.6.1.apk`，文件摘要和升级核对见[本轮验收](../.trellis/tasks/12-02-interface-model-providers/verification.md)。签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。新包名首次启用时的数据边界见 [0.6.0 验收](../.trellis/tasks/archive/2026-12/12-02-music-package-060/verification.md)。
 
 0.4.4 的发布说明、行为清单与验证数字保留在 [0.4.4 归档](archive/LOCAL_HANDOFF_0.4.4.md)；更早记录见 Git 历史。构建、真机与测试边界见 [本地开发](LOCAL_DEVELOPMENT.md)。

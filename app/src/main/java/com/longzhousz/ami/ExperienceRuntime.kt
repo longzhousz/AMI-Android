@@ -72,7 +72,7 @@ internal class ExperienceRuntime(
             model.repository.listeningStats
                 .report(ListeningPeriod(ListeningScale.WEEK, LocalDate.now()))
                 .topSongs
-        }, accountCurrent = ::isAccountCurrent)
+        }, modelGeneration = { model.translationModels.state.value.generation }, accountCurrent = ::isAccountCurrent)
     private val pageSession = ExperiencePageSession(catalog)
     private val _nativeLibraryHeaderVisible = MutableStateFlow<Boolean?>(null)
     val nativeLibraryHeaderVisible = _nativeLibraryHeaderVisible.asStateFlow()

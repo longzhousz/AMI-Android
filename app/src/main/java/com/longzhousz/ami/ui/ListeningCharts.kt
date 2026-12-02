@@ -1,11 +1,17 @@
 package com.longzhousz.ami.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -13,7 +19,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -86,7 +94,9 @@ internal data class ListeningBar(
     report: ListeningReport,
     progress: () -> Float,
 ) {
-    var selected by remember(report) { mutableStateOf(report.days.lastOrNull { it.millis > 0 } ?: report.days.first()) }
+    val initialDay = remember(report) { report.days.lastOrNull { it.millis > 0 } ?: report.days.first() }
+    var selectedEpoch by rememberSaveable(report.period) { mutableLongStateOf(initialDay.date.toEpochDay()) }
+    val selected = remember(report, selectedEpoch) { report.days.firstOrNull { it.date.toEpochDay() == selectedEpoch } ?: initialDay }
     val maximum = report.days.maxOf { it.millis }.coerceAtLeast(1)
     val months =
         remember(report) {
@@ -96,16 +106,24 @@ internal data class ListeningBar(
                 .toList()
         }
     if (report.period.scale == ListeningScale.YEAR) {
+        var openMonth by rememberSaveable(report.period) { mutableIntStateOf(0) }
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             months.chunked(3).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     row.forEach { days ->
-                        Column(Modifier.weight(1f)) {
-                            Text("${days.first().date.monthValue} 月", style = MaterialTheme.typography.labelMedium)
-                            CalendarMonth(days, maximum, true, progress) { selected = it }
+                        val label = "${days.first().date.monthValue} 月"
+                        Column(Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "查看每日聆听时长") { openMonth = days.first().date.monthValue }) {
+                            Text(label, style = MaterialTheme.typography.labelMedium)
+                            CalendarMonth(days, maximum, true, progress)
                         }
                     }
                 }
+            }
+        }
+        months.firstOrNull { it.first().date.monthValue == openMonth }?.let { days ->
+            MonthDayPicker(days, selected, { openMonth = 0 }) {
+                selectedEpoch = it.date.toEpochDay()
+                openMonth = 0
             }
         }
     } else {
@@ -115,7 +133,7 @@ internal data class ListeningBar(
             }
         }
         // A week crossing a month is still one continuous row.
-        CalendarMonth(report.days, maximum, false, progress, week = report.period.scale == ListeningScale.WEEK) { selected = it }
+        CalendarMonth(report.days, maximum, false, progress, week = report.period.scale == ListeningScale.WEEK) { selectedEpoch = it.date.toEpochDay() }
     }
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
         Text("少  ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -130,13 +148,45 @@ internal data class ListeningBar(
     ChartSelection("${selected.date.monthValue} 月 ${selected.date.dayOfMonth} 日 · ${if (selected.recorded) listeningTimeLabel(selected.millis) else "尚未记录"}")
 }
 
+@Composable
+private fun MonthDayPicker(
+    days: List<ListeningDay>,
+    selected: ListeningDay,
+    onDismiss: () -> Unit,
+    onChoose: (ListeningDay) -> Unit,
+) {
+    GlassAlertDialog(
+        onDismiss,
+        title = { Text("${days.first().date.monthValue} 月听歌日历") },
+        text = {
+            val list = rememberLazyListState(initialFirstVisibleItemIndex = days.indexOf(selected).coerceAtLeast(0))
+            LazyColumn(Modifier.heightIn(max = 400.dp).testTag("listening-month-days"), state = list) {
+                items(days, key = { it.date.toEpochDay() }) { day ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable(role = Role.Button) { onChoose(day) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        Text("${day.date.dayOfMonth} 日", Modifier.weight(1f))
+                        Text(if (day.recorded) listeningTimeLabel(day.millis) else "尚未记录", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onDismiss) { Text("关闭") } },
+    )
+}
+
 @Composable private fun CalendarMonth(
     days: List<ListeningDay>,
     maximum: Long,
     mini: Boolean,
     progress: () -> Float,
     week: Boolean = false,
-    onSelect: (ListeningDay) -> Unit,
+    onSelect: ((ListeningDay) -> Unit)? = null,
 ) {
     val offset =
         if (week) {
@@ -150,27 +200,34 @@ internal data class ListeningBar(
     val primary = MaterialTheme.colorScheme.primary
     val neutral = MaterialTheme.colorScheme.surfaceContainerHigh
     val outline = MaterialTheme.colorScheme.outlineVariant
+    val hitTarget =
+        if (onSelect == null) {
+            Modifier
+        } else {
+            Modifier
+                .semantics {
+                    contentDescription = "${days.first().date.monthValue} 月听歌日历"
+                    customActions =
+                        days.map { day ->
+                            CustomAccessibilityAction("${day.date}，${if (day.recorded) listeningTimeLabel(day.millis) else "尚未记录"}") {
+                                onSelect(day)
+                                true
+                            }
+                        }
+                }.pointerInput(days) {
+                    detectTapGestures { point ->
+                        val col = (point.x / size.width * 7).toInt().coerceIn(0, 6)
+                        val row = (point.y / size.height * rows).toInt().coerceIn(0, rows - 1)
+                        days.getOrNull(row * 7 + col - offset)?.let(onSelect)
+                    }
+                }
+        }
     Canvas(
         Modifier
             .fillMaxWidth()
             .height(if (mini) 74.dp else (rows * 35).dp)
             .padding(top = 6.dp)
-            .semantics {
-                contentDescription = "${days.first().date.monthValue} 月听歌日历"
-                customActions =
-                    days.map { day ->
-                        CustomAccessibilityAction("${day.date}，${if (day.recorded) listeningTimeLabel(day.millis) else "尚未记录"}") {
-                            onSelect(day)
-                            true
-                        }
-                    }
-            }.pointerInput(days) {
-                detectTapGestures { point ->
-                    val col = (point.x / size.width * 7).toInt().coerceIn(0, 6)
-                    val row = (point.y / size.height * rows).toInt().coerceIn(0, rows - 1)
-                    days.getOrNull(row * 7 + col - offset)?.let(onSelect)
-                }
-            },
+            .then(hitTarget),
     ) {
         val width = size.width / 7
         val height = size.height / rows

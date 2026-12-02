@@ -9,7 +9,7 @@
 ## 2. 入口
 
 - `ExperienceCatalog.describe()` 导出当前构建登记的组件、属性、数据能力、来源和动作。新增组件在目录和对应原生页面登记，编排工具读取目录。
-- `ExperienceChatClient.complete(apiKey, messages, tools)` 发送对话。生产客户端从官方 DeepSeek 接口读取 `tool_calls` 并按 `tool_call_id` 回送本机结果。[DeepSeek 工具调用](https://api-docs.deepseek.com/guides/tool_calls/)
+- `ExperienceChatClient.complete(apiKey, messages, tools)` 发送对话。生产客户端绑定发送时的厂商、模型和凭据代次。根据官方协议读取结构化工具调用，按原调用 ID 回送本机结果。仅支持文本的配置不发工具定义。切换厂商、模型或更换凭据后，旧响应不得发起新工具操作或向新厂商发送历史。
 - `ExperienceChatHost.context()` 在发送时同步捕获界面访问轮次、网易云会话、歌曲、可见批次和工具。页面的来源列表、模型的工具定义和 `ExperienceChatContext.tools` 的动作查找使用一次可见能力目录。工具层用捕获的导出名解析本轮请求。原生执行、已选对象和确认仍按实时状态核验。`prepareMutation` 支持取消读取，完成准备后由短提交校验并发布回执。
 - `ExperienceStateHolder` 持有只读 `state`，通过 `edit`、`save`、`activate`、`undo`、`cancelPreview` 更新。Compose 从该状态渲染默认与自定义组件。手动编辑调用 `ExperienceRuntime.editLayoutInUi(page, operations, revision, preview)`，模型通过 `edit_layout` 调用同一个校验器。原生按钮通过 `ExperienceRuntime.onButton` 执行当前绑定。
 - `ExperienceChatHolder` 在内存中持有一份未发送文字、文字选区及按曲目身份去重的有序歌曲附件，输入与发送均复核账号轮次。阅读锚点按对话标识和账号轮次恢复。面板收起结束当前访问并拒绝待确认请求，正在处理的对话通过原持有者发布回执。

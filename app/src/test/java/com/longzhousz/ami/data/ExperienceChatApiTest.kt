@@ -1,5 +1,6 @@
 package com.longzhousz.ami.data
 
+import com.longzhousz.ami.core.ModelProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -153,6 +154,186 @@ class ExperienceChatApiTest {
             } finally {
                 closed.countDown()
                 request.cancel()
+            }
+        }
+
+    @Test
+    fun everyConfiguredOriginSendsOnlyItsOwnKeyAndSupportsPlainText() =
+        runBlocking {
+            assertEquals(
+                ModelProvider.entries.size,
+                ModelProvider.entries
+                    .map { it.id }
+                    .distinct()
+                    .size,
+            )
+            val input = JSONObject().put("role", "user").put("content", "hello")
+            for (provider in ModelProvider.entries) {
+                val base = URI(provider.baseUrl)
+                assertEquals("https", base.scheme)
+                assertNull(base.userInfo)
+                assertNull(base.query)
+                assertNull(base.fragment)
+                val raw =
+                    when (provider) {
+                        ModelProvider.LONGCAT -> """{"object":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}]}"""
+                        ModelProvider.SPARK -> """{"code":0,"choices":[{"index":0,"message":{"role":"assistant","content":"hello"}}]}"""
+                        ModelProvider.ZHINAO -> """{"choices":[{"index":0,"finish_reason":"","message":{"role":"assistant","content":"hello"}}]}"""
+                        else -> """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"hello"}}]}"""
+                    }
+                val response = Response(raw)
+                val api =
+                    DeepSeekHttpApi(provider) { path ->
+                        assertEquals(if (provider == ModelProvider.LONGCAT) "/responses" else "/chat/completions", path)
+                        response
+                    }
+                val key = "fixture-" + provider.id
+                val model = provider.defaultModel.ifEmpty { "ep-fixture-123" }
+                val reply = DeepSeekExperienceChatClient(api, model).complete(key, listOf(input), emptyList())
+                assertEquals(provider.id, "hello", reply.content)
+                assertEquals("Bearer $key", response.getRequestProperty("Authorization"))
+                assertFalse(response.instanceFollowRedirects)
+                val body = JSONObject(response.upload.toString(Charsets.UTF_8.name()))
+                assertEquals(model, body.getString("model"))
+                assertFalse(body.has("tools"))
+                assertEquals(provider == ModelProvider.ALIBABA, body.has("enable_thinking"))
+                assertEquals(provider in setOf(ModelProvider.ZHIPU, ModelProvider.XIAOMI, ModelProvider.ANT, ModelProvider.DEEPSEEK), body.has("thinking"))
+            }
+        }
+
+    @Test
+    fun responsesToolsUseFlatDefinitionsAndTheOriginalCallId() =
+        runBlocking {
+            val toolReply = """{"status":"completed","object":"response","output":[{"type":"function_call","id":"output-item","call_id":"client-call-9","name":"inspect_page","arguments":"{}"}]}"""
+            val finalReply = """{"status":"completed","object":"response","output":[{"type":"reasoning","content":[{"type":"reasoning_text","text":"private"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}"""
+            val first = Response(toolReply)
+            val second = Response(finalReply)
+            val connections = ArrayDeque(listOf(first, second))
+            val client = DeepSeekExperienceChatClient(DeepSeekHttpApi(ModelProvider.LONGCAT) { connections.removeFirst() })
+            val tools = listOf(JSONObject("""{"type":"function","function":{"name":"inspect_page","description":"page","parameters":{"type":"object"}}}"""))
+            val input = JSONObject().put("role", "user").put("content", "go")
+            val reply = client.complete("fixture", listOf(input), tools)
+            assertEquals("client-call-9", reply.toolCalls.single().id)
+            val result = JSONObject().put("role", "tool").put("tool_call_id", reply.toolCalls.single().id).put("content", "ok")
+            assertEquals("done", client.complete("fixture", listOf(input, reply.asAssistantMessage(), result), tools).content)
+            val request = JSONObject(second.upload.toString(Charsets.UTF_8.name()))
+            val definition = request.getJSONArray("tools").getJSONObject(0)
+            assertEquals("inspect_page", definition.getString("name"))
+            assertFalse(definition.has("function"))
+            val items = request.getJSONArray("input")
+            assertEquals("function_call", items.getJSONObject(1).getString("type"))
+            assertEquals("client-call-9", items.getJSONObject(1).getString("call_id"))
+            assertEquals("function_call_output", items.getJSONObject(2).getString("type"))
+            assertEquals("client-call-9", items.getJSONObject(2).getString("call_id"))
+            assertEquals("ok", items.getJSONObject(2).getString("output"))
+        }
+
+    @Test
+    fun toolEnabledChatProvidersRoundTripCallsAndProviderReasoning() =
+        runBlocking {
+            val call = """{"id":"call-1","type":"function","function":{"name":"inspect_page","arguments":"{}"}}"""
+            val tools = listOf(JSONObject("""{"type":"function","function":{"name":"inspect_page","parameters":{"type":"object"}}}"""))
+            val input = JSONObject().put("role", "user").put("content", "go")
+            for (provider in ModelProvider.entries.filter { it.supportsTools && it != ModelProvider.LONGCAT }) {
+                val reason = if (provider == ModelProvider.SPARK) "" else """"finish_reason":"tool_calls","""
+                val first = Response("""{"choices":[{$reason"message":{"role":"assistant","content":null,"reasoning_content":"opaque","tool_calls":[$call]}}]}""")
+                val second = Response("""{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"done"}}]}""")
+                val connections = ArrayDeque(listOf(first, second))
+                val client = DeepSeekExperienceChatClient(DeepSeekHttpApi(provider) { connections.removeFirst() }, provider.defaultModel.ifEmpty { "ep-fixture-123" })
+                val key = "fixture-" + provider.id
+                val reply = client.complete(key, listOf(input), tools)
+                assertNull(reply.content)
+                assertEquals("call-1", reply.toolCalls.single().id)
+                val result = JSONObject().put("role", "tool").put("tool_call_id", "call-1").put("content", "ok")
+                assertEquals("done", client.complete(key, listOf(input, reply.asAssistantMessage(), result), tools).content)
+                val request = JSONObject(second.upload.toString(Charsets.UTF_8.name()))
+                assertTrue(request.has("tools"))
+                assertEquals(provider == ModelProvider.SPARK, request.has("tool_calls_switch"))
+                val messages = request.getJSONArray("messages")
+                assertEquals("opaque", messages.getJSONObject(1).getString("reasoning_content"))
+                assertEquals("call-1", messages.getJSONObject(2).getString("tool_call_id"))
+            }
+        }
+
+    @Test
+    fun kimiKeepsTheOriginalFinalAssistantMessageAndBoundsReasoningOutput() =
+        runBlocking {
+            val message = """{"role":"assistant","content":"  saved  ","reasoning_content":"opaque","refusal":null}"""
+            val first = Response("""{"choices":[{"finish_reason":"stop","message":$message}]}""")
+            val second = Response("""{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"done"}}]}""")
+            val queue = ArrayDeque(listOf(first, second))
+            val client = DeepSeekExperienceChatClient(DeepSeekHttpApi(ModelProvider.MOONSHOT) { queue.removeFirst() })
+            val user = JSONObject().put("role", "user").put("content", "first question")
+            val reply = client.complete("fixture", listOf(user), emptyList())
+            val followup = JSONObject().put("role", "user").put("content", "next question")
+            client.complete("fixture", listOf(user, requireNotNull(reply.nativeHistoryMessage), followup), emptyList())
+            val request = JSONObject(second.upload.toString(Charsets.UTF_8.name()))
+            assertEquals(JSONObject(message).toString(), request.getJSONArray("messages").getJSONObject(1).toString())
+            assertEquals(16_000, request.getInt("max_completion_tokens"))
+            assertFalse(request.has("max_tokens"))
+        }
+
+    @Test
+    fun missingProjectEndpointFailsBeforeOpeningTheNetwork() =
+        runBlocking {
+            val api = DeepSeekHttpApi(ModelProvider.KUAISHOU) { error("Network invoked before endpoint configuration") }
+            for (model in listOf("", "ep-", "https://example.com/ep-fixture", "another-model")) {
+                try {
+                    DeepSeekExperienceChatClient(api, model).complete("fixture", emptyList(), emptyList())
+                    fail("Expected endpoint requirement")
+                } catch (failure: ExperienceChatFailure) {
+                    assertEquals(ExperienceChatCode.MODEL_REQUIRED, failure.code)
+                }
+                try {
+                    api.complete("fixture", JSONObject().put("model", model))
+                    fail("Expected endpoint requirement for translation")
+                } catch (expected: IllegalArgumentException) {
+                    assertFalse(expected.message.orEmpty().contains("fixture"))
+                }
+            }
+        }
+
+    @Test
+    fun everyTranslationEndpointUsesChatAndItsOwnOptions() =
+        runBlocking {
+            for (provider in ModelProvider.entries) {
+                val response = Response("""{"choices":[{"message":{"content":"translated"}}]}""")
+                val api =
+                    DeepSeekHttpApi(provider) { path ->
+                        assertEquals("/chat/completions", path)
+                        response
+                    }
+                val model = provider.defaultModel.ifEmpty { "ep-fixture-321" }
+                val body =
+                    JSONObject()
+                        .put("model", model)
+                        .put("temperature", 0.3)
+                        .put("thinking", JSONObject().put("type", "disabled"))
+                        .put("messages", org.json.JSONArray().put(JSONObject().put("role", "user").put("content", "translate")))
+                val key = "fixture-" + provider.id
+                assertEquals("translated", api.complete(key, body))
+                val sent = JSONObject(response.upload.toString(Charsets.UTF_8.name()))
+                assertEquals("Bearer $key", response.getRequestProperty("Authorization"))
+                assertEquals(model, sent.getString("model"))
+                assertEquals(provider == ModelProvider.DEEPSEEK, sent.has("temperature"))
+                assertEquals(provider == ModelProvider.MINIMAX, sent.has("reasoning_split"))
+                assertEquals(provider == ModelProvider.MINIMAX || provider == ModelProvider.MOONSHOT, sent.has("reasoning_effort"))
+            }
+        }
+
+    @Test
+    fun textOnlyProviderDoesNotOfferOrExecuteFunctions() =
+        runBlocking {
+            for (provider in ModelProvider.entries.filterNot { it.supportsTools }) {
+                val response = Response("""{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"bad","type":"function","function":{"name":"edit_layout","arguments":"{}"}}]}}]}""")
+                val call = DeepSeekExperienceChatClient(DeepSeekHttpApi(provider) { response })
+                try {
+                    call.complete("fixture", emptyList(), listOf(JSONObject("""{"type":"function","function":{"name":"edit_layout"}}""")))
+                    fail("Unexpected function for text-only provider")
+                } catch (failure: ExperienceChatFailure) {
+                    assertEquals(ExperienceChatCode.INVALID_RESPONSE, failure.code)
+                }
+                assertFalse(JSONObject(response.upload.toString(Charsets.UTF_8.name())).has("tools"))
             }
         }
 

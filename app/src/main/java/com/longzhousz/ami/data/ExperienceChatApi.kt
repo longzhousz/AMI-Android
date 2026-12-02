@@ -1,5 +1,6 @@
 package com.longzhousz.ami.data
 
+import com.longzhousz.ami.core.ModelProvider
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -28,18 +29,24 @@ internal data class ExperienceChatCall(
 internal data class ExperienceChatReply(
     val content: String? = null,
     val toolCalls: List<ExperienceChatCall> = emptyList(),
+    private val reasoningContent: String? = null,
+    val nativeHistoryMessage: JSONObject? = null,
 ) {
-    fun asAssistantMessage(): JSONObject =
-        JSONObject()
+    fun asAssistantMessage(): JSONObject {
+        if (nativeHistoryMessage != null) return nativeHistoryMessage
+        return JSONObject()
             .put("role", "assistant")
             .put("content", content ?: JSONObject.NULL)
             .put("tool_calls", JSONArray(toolCalls.map(ExperienceChatCall::asJson)))
+            .apply { reasoningContent?.let { put("reasoning_content", it) } }
+    }
 }
 
 internal object ExperienceChatCode {
     const val NO_OPERATION = "no_operation"
     const val INPUT_TOO_LONG = "input_too_long"
     const val MISSING_KEY = "missing_key"
+    const val MODEL_REQUIRED = "model_required"
     const val KEY_UNAVAILABLE = "key_unavailable"
     const val API_AUTH = "api_auth"
     const val API_BALANCE = "api_balance"
@@ -61,22 +68,21 @@ internal class ExperienceChatFailure(
 
 internal class DeepSeekExperienceChatClient(
     private val api: DeepSeekHttpApi = DeepSeekHttpApi(),
+    private val model: String = api.provider.defaultModel,
 ) : ExperienceChatClient {
     override suspend fun complete(
         apiKey: String,
         messages: List<JSONObject>,
         tools: List<JSONObject>,
     ): ExperienceChatReply {
-        val body =
-            JSONObject()
-                .put("model", "deepseek-flash")
-                .put("thinking", JSONObject().put("type", "disabled"))
-                .put("stream", false)
-                .put("max_tokens", 1_800)
-                .put("messages", JSONArray(messages))
-        if (tools.isNotEmpty()) body.put("tools", JSONArray(tools))
+        if (!api.provider.acceptsModel(model)) throw ExperienceChatFailure(ExperienceChatCode.MODEL_REQUIRED)
         return try {
-            parseReply(api.chatChoice(apiKey, body))
+            if (api.provider == ModelProvider.LONGCAT) {
+                val request = ResponsesProtocol.request(model, messages, tools)
+                ResponsesProtocol.reply(api.responses(apiKey, request))
+            } else {
+                parseReply(api.chatChoice(apiKey, chatRequest(messages, tools)))
+            }
         } catch (failure: DeepSeekHttpFailure) {
             throw ExperienceChatFailure(
                 when (failure.status) {
@@ -95,21 +101,46 @@ internal class DeepSeekExperienceChatClient(
         }
     }
 
+    private fun chatRequest(
+        messages: List<JSONObject>,
+        tools: List<JSONObject>,
+    ): JSONObject =
+        JSONObject()
+            .put("model", model)
+            .put("thinking", JSONObject().put("type", "disabled"))
+            .put("stream", false)
+            .put("max_tokens", 1_800)
+            .put("messages", ProviderChatMessages.normalize(api.provider, messages))
+            .apply { if (tools.isNotEmpty() && api.provider.supportsTools) put("tools", JSONArray(tools)) }
+
     private fun parseReply(choice: JSONObject): ExperienceChatReply {
-        val reason = choice.opt("finish_reason")
-        when (reason) {
-            "stop", "tool_calls" -> Unit
+        val finish = choice.opt("finish_reason")
+        when (finish) {
             "length" -> throw ExperienceChatFailure(ExperienceChatCode.CHAT_LIMIT)
             "content_filter", "insufficient_system_resource", "aborted" -> throw ExperienceChatFailure(ExperienceChatCode.API_UNAVAILABLE)
-            else -> invalidResponse()
         }
         val message = choice.getJSONObject("message")
+        val calls = if (message.isNull("tool_calls")) JSONArray() else message.getJSONArray("tool_calls")
+        val reason = finishReason(choice, calls)
+        if (reason != "stop" && reason != "tool_calls") invalidResponse()
         if (message.opt("role") != "assistant") invalidResponse()
         val content = if (message.isNull("content")) null else message.opt("content") as? String ?: invalidResponse()
-        val calls = if (message.isNull("tool_calls")) JSONArray() else message.getJSONArray("tool_calls")
         if ((calls.length() > 0) != (reason == "tool_calls")) invalidResponse()
-        return ExperienceChatReply(content, List(calls.length()) { parseCall(calls.getJSONObject(it)) })
+        if (calls.length() > 0 && !api.provider.supportsTools) invalidResponse()
+        val reasoning = if (calls.length() > 0) message.opt("reasoning_content") as? String else null
+        val native = message.takeIf { api.provider.preservesThinking(model) }
+        return ExperienceChatReply(content, List(calls.length()) { parseCall(calls.getJSONObject(it)) }, reasoning, native)
     }
+
+    private fun finishReason(
+        choice: JSONObject,
+        calls: JSONArray,
+    ): Any? =
+        when {
+            api.provider == ModelProvider.SPARK && choice.isNull("finish_reason") -> if (calls.length() == 0) "stop" else "tool_calls"
+            api.provider == ModelProvider.ZHINAO && choice.opt("finish_reason") == "" -> "stop"
+            else -> choice.opt("finish_reason")
+        }
 
     private fun parseCall(call: JSONObject): ExperienceChatCall {
         if (call.opt("type") != "function") invalidResponse()

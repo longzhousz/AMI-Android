@@ -77,6 +77,7 @@ internal data class ExperienceTrackResults(
 internal class ExperienceMusicHarness(
     private val kernel: HarnessKernel,
     weeklyTracks: suspend () -> List<ListeningRank> = { emptyList() },
+    private val modelGeneration: () -> Long = { 0L },
     private val accountCurrent: (Long) -> Boolean,
 ) {
     private val sessionId = UUID.randomUUID().toString()
@@ -584,7 +585,10 @@ internal class ExperienceMusicHarness(
     private fun caller(
         session: Long,
         current: () -> Boolean = { true },
-    ) = HarnessContext(HarnessCaller.Assistant, sessionId, session, isCurrent = { accountCurrent(session) && current() })
+    ): HarnessContext {
+        val generation = modelGeneration()
+        return HarnessContext(HarnessCaller.Assistant, "$sessionId:$generation", session, isCurrent = { generation == modelGeneration() && accountCurrent(session) && current() })
+    }
 
     private fun assistantFailure(
         code: String,

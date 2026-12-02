@@ -6,6 +6,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.longzhousz.ami.core.LibrarySnapshot
+import com.longzhousz.ami.core.ModelProvider
 import com.longzhousz.ami.core.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +48,12 @@ class LibraryRepository internal constructor(
     val db = LibraryDatabase(context)
     internal val localPlaylists = LocalPlaylistStore(db, context)
     val secrets = SecretStore(context)
+    internal val modelCatalog by lazy { TranslationModelCatalog(this) }
+    private val providerSecrets = mutableMapOf<ModelProvider, SecretStore>()
+
+    @Synchronized
+    internal fun modelSecret(provider: ModelProvider): SecretStore = if (provider == ModelProvider.DEEPSEEK) secrets else providerSecrets.getOrPut(provider) { SecretStore(context, "model-${provider.id}") }
+
     val prefs = context.getSharedPreferences("ami", Context.MODE_PRIVATE)
     val audioCacheLimit =
         MutableStateFlow(

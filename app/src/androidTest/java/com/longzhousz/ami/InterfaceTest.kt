@@ -14,9 +14,11 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -30,6 +32,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
@@ -103,6 +106,43 @@ class InterfaceTest {
         screenshot("settings-assistant")
         compose.onNodeWithContentDescription("返回设置").performClick()
         compose.onNodeWithText("我的聆听").assertIsDisplayed()
+    }
+
+    @Test fun choosingAProviderUpdatesTheKeyAndBothModelSettings() {
+        val model = ViewModelProvider(compose.activity)[AmiViewModel::class.java]
+        val previous = model.translationModels.state.value.provider
+        val target = com.longzhousz.ami.core.ModelProvider.ALIBABA
+        try {
+            compose.onNodeWithContentDescription("设置").performClick()
+            compose.onNodeWithText("AMI 助手").performClick()
+            compose.onNodeWithText("模型厂商 · ", substring = true).performClick()
+            compose.onNodeWithTag("model-providers").performScrollToKey(target.id)
+            compose.onNodeWithText(target.displayName).performClick()
+            compose.waitUntil(5_000) { model.translationModels.state.value.provider == target }
+            compose.onNodeWithText("${target.displayName} API Key").performClick()
+            compose.onNodeWithText("取消").performClick()
+            compose.onNodeWithText("助手模型").performClick()
+            compose.onNodeWithText(target.defaultModel).assertIsDisplayed()
+            compose.onNodeWithText("取消").performClick()
+            compose.onNodeWithText("翻译模型").performScrollTo().performClick()
+            compose.onNodeWithText("自动跟随最新 Flash").assertDoesNotExist()
+        } finally {
+            compose.runOnIdle { model.selectModelProvider(previous) }
+        }
+    }
+
+    @Test fun translationStyleDraftSurvivesActivityRecreationAndCancellingDiscardsIt() {
+        val model = ViewModelProvider(compose.activity)[AmiViewModel::class.java]
+        val previous = model.translationStyle.value
+        compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithText("AMI 助手").performClick()
+        compose.onNodeWithText("翻译风格").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performTextClearance()
+        compose.onNode(hasSetTextAction()).performTextInput("留住这行未保存的草稿")
+        compose.activityRule.scenario.recreate()
+        compose.onNode(hasSetTextAction()).assertTextContains("留住这行未保存的草稿")
+        compose.onNodeWithText("取消").performClick()
+        assertEquals(previous, model.translationStyle.value)
     }
 
     @Test fun accountSettingsPresentsNetEaseAndQqMusicSideBySide() {
