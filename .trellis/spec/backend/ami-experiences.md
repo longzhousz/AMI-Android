@@ -99,6 +99,8 @@
 
 ## 原生确认与系统页面
 
+应用内模型的工具能力由服务协议和用户对完整型号的本机设置共同决定。文字模式使用简短上下文提示，HTTP 请求省略工具定义；客户端和回合运行时均在写历史及执行前拒绝意外的工具调用。切换模式使已发助手请求与待确认操作失效，保留翻译配置和用户明确发起的原生选曲建单。
+
 长耗时工具应声明 `ExperienceChatTool.cancellable=true`。删除、清理或组合写入可从 `ExperienceChatReceipt.confirmation` 发布原生对话。只有 `ExperienceChatHolder.finishConfirmation(true)` 才能执行确认回调，账号变化和面板关闭会取消待确认项。中断的组合写入提供逐项原生回执。
 
 `ami_system` 的 `open_native` 为一次性导航。AmiApp 消费请求并调用官方登录、现有文件夹授权、备份 SAF 选择或原生更新界面。模型参数只描述目的地；Activity Result 和业务持有者处理结果。缓存清理用预估票据绑定实际可清文件，确认后重核快照。歌词翻译绑定发送时的媒体 revision，换歌后不发布上一首的译文。

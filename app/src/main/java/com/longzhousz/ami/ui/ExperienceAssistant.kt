@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
@@ -144,6 +145,7 @@ internal fun ExperienceAssistantPanel(
     var resumeTyping by rememberSaveable(accountSession) { mutableStateOf(false) }
     var editCurrentPage by rememberSaveable { mutableStateOf(false) }
     var namingRevision by rememberSaveable(layout.activeId) { mutableStateOf<Long?>(null) }
+    var draftName by rememberSaveable(layout.activeId) { mutableStateOf("") }
     val noticeCode = management.outcome?.code?.takeIf { management.revision == layout.revision }
     val panelNotice = noticeCode.takeIf { namingRevision == null }
 
@@ -154,6 +156,11 @@ internal fun ExperienceAssistantPanel(
     val manageLayout = { operation: String, target: String? -> runtime.manageInUi(operation, target, layout.revision) }
     val nameLayout = {
         runtime.clearManagementNotice()
+        draftName =
+            layout.saved
+                .firstOrNull { it.id == layout.activeId }
+                ?.name
+                .orEmpty()
         namingRevision = layout.revision
     }
     val back: (() -> Unit)? = page.parent(manageOnly)?.let { parent -> { page = parent } }
@@ -165,13 +172,14 @@ internal fun ExperienceAssistantPanel(
         overlays = {
             namingRevision?.let { revision ->
                 ExperienceSaveDialog(
-                    layout.saved
-                        .firstOrNull { it.id == layout.activeId }
-                        ?.name
-                        .orEmpty(),
+                    draftName,
+                    { draftName = it },
                     noticeCode,
                     layout.writable && !management.running,
-                    { namingRevision = null },
+                    {
+                        namingRevision = null
+                        draftName = ""
+                    },
                     { runtime.manageInUi("save", it, revision) },
                 )
             }
@@ -850,37 +858,52 @@ private fun ExperienceManager(
 
 @Composable
 private fun ExperienceSaveDialog(
-    initialName: String,
+    name: String,
+    onNameChange: (String) -> Unit,
     notice: String?,
     enabled: Boolean,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
-    var name by rememberSaveable(initialName) { mutableStateOf(initialName) }
     val focus = remember { FocusRequester() }
     val canSave = enabled && name.isNotBlank()
     val submit = { onSave(name) }
-    GlassAlertDialog(
+    SettingsEditorDialog(
         onDismiss,
+        title = stringResource(R.string.experience_save),
+        editing = true,
         confirmButton = {
             Button(submit, Modifier.heightIn(min = 48.dp).testTag("experience-save-confirm"), enabled = canSave) {
                 Text(stringResource(R.string.experience_save_layout))
             }
         },
         dismissButton = { TextButton(onDismiss, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.common_cancel)) } },
-        title = { Text(stringResource(R.string.experience_save)) },
-        text = {
+        text = { compact ->
+            val label = stringResource(R.string.experience_save_name)
+            val nameLabel: @Composable () -> Unit = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            val keyboard = LocalSoftwareKeyboardController.current
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     name,
-                    { if (enabled && it.length <= ExperienceLimits.TEXT) name = it },
-                    Modifier.fillMaxWidth().focusRequester(focus).testTag("experience-save-name"),
-                    label = { Text(stringResource(R.string.experience_save_name)) },
+                    { if (enabled && it.length <= ExperienceLimits.TEXT) onNameChange(it) },
+                    Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focus)
+                        .testTag("experience-save-name")
+                        .then(if (compact) Modifier.semantics { contentDescription = label } else Modifier),
+                    label = if (compact) null else nameLabel,
+                    placeholder = if (compact) nameLabel else null,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { if (canSave) submit() }),
+                    keyboardActions =
+                        KeyboardActions(onDone = {
+                            if (canSave) {
+                                keyboard?.hide()
+                                submit()
+                            }
+                        }),
                 )
-                ExperienceNotice(notice)
+                if (!compact) ExperienceNotice(notice)
                 LaunchedEffect(Unit) { focus.requestFocus() }
             }
         },

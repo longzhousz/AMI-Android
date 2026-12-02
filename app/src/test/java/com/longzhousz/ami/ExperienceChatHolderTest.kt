@@ -171,6 +171,53 @@ class ExperienceChatHolderTest {
             assertEquals(0, toolWrites)
         }
 
+    @Test fun textOnlySessionRejectsUnexpectedCallsBeforeTheRuntimeSeesThem() =
+        runBlocking {
+            val client = ScriptedClient(calls(call("unoffered-call", "edit_layout")), ExperienceChatReply("普通回答"))
+            val hostCalls = mutableListOf<String>()
+            val host =
+                TestHost { name, _, _ ->
+                    hostCalls += name
+                    ExperienceChatReceipt("unexpected")
+                }
+            val accepted = mutableListOf<ExperienceChatReply>()
+            val runtime =
+                ExperienceTurnRuntime { exchange ->
+                    assertTrue(exchange.tools.isEmpty())
+                    val reply = exchange.next()
+                    accepted += reply
+                    reply.toolCalls.forEach { exchange.execute(it) }
+                    exchange.finish(reply.content)
+                }
+            val holder = ExperienceChatHolder(this, host, { ChatModelConnection(client, { "fixture-key" }, supportsTools = false) }, { 0L }, runtime)
+            holder.send("介绍当前页面")
+            holder.awaitIdle()
+            assertEquals(
+                ExperienceChatCode.INVALID_RESPONSE,
+                holder.state.value.messages
+                    .last()
+                    .code,
+            )
+            assertTrue(accepted.isEmpty())
+            assertTrue(hostCalls.isEmpty())
+            holder.send("普通问题")
+            holder.awaitIdle()
+            assertEquals(
+                "普通回答",
+                holder.state.value.messages
+                    .last()
+                    .text,
+            )
+            assertEquals(listOf("普通回答"), accepted.map { it.content })
+            assertTrue(client.tools.all { it.isEmpty() })
+            assertFalse(
+                client.requests
+                    .last()
+                    .toString()
+                    .contains("unoffered-call"),
+            )
+        }
+
     @Test fun attachedTracksRetainVersionsAndOrderAcrossMixedSourceRequestsWithoutAKey() =
         runBlocking {
             val calls = mutableListOf<Pair<String, ChatTrackSelection>>()
@@ -184,7 +231,7 @@ class ExperienceChatHolderTest {
 
                     override fun isAccountCurrent(session: Long) = origin.accountSession == session
                 }
-            val holder = ExperienceChatHolder(this, ScriptedClient(), { error("Keyless native request") }, host)
+            val holder = ExperienceChatHolder(this, host, { ChatModelConnection(ScriptedClient(), { error("Keyless native request") }, supportsTools = false) }, { 0L })
             val local = Song("one", "file:///private/path", folder = "private", title = "同名")
             val cloud = local.copy(id = "netease:99", uri = "ami-cloud://song/99", neteaseId = "100")
             val other = local.copy(id = "two")
@@ -458,6 +505,42 @@ class ExperienceChatHolderTest {
                     .getString("content")
                     .contains("合成现场乙"),
             )
+        }
+
+    @Test
+    fun textOnlyModelWithoutAKeyCanPlayAnExplicitLocalTrack() =
+        runBlocking {
+            val results = ExperienceTrackResults("local-batch", listOf(ExperienceTrackRow("第一天", "北岸", "清晨", true, source = "local")))
+            val calls = mutableListOf<String>()
+            val host =
+                object : TestHost({ name, args, origin ->
+                    calls += name
+                    when (name) {
+                        ONLINE_SEARCH -> {
+                            assertEquals("local", args.getString("source"))
+                            ExperienceChatReceipt("online_search_results", results.toToolJson(), results)
+                        }
+
+                        ONLINE_PLAY -> {
+                            assertEquals(results.id, origin.searchBatchId)
+                            assertEquals(1, args.getInt("number"))
+                            ExperienceChatReceipt("online_play_submitted")
+                        }
+
+                        else -> {
+                            error("Unexpected native operation")
+                        }
+                    }
+                }) {
+                    override val tools = experienceTools
+                }
+            val client = ScriptedClient()
+            val holder = ExperienceChatHolder(this, host, { ChatModelConnection(client, { error("Keyless native request") }, supportsTools = false) }, { 0L })
+            holder.send("用本地曲库播放《第一天》")
+            holder.awaitIdle()
+            assertEquals(listOf(ONLINE_SEARCH, ONLINE_PLAY), calls)
+            assertEquals("online_play_submitted", holder.receiptCodes().last())
+            assertTrue(client.requests.isEmpty())
         }
 
     @Test

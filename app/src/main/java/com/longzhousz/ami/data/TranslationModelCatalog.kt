@@ -29,8 +29,13 @@ data class TranslationModelState(
     internal val updatingKey: Boolean = false,
     // Credential writes invalidate requests immediately. Conversation identity changes only on commit.
     internal val chatGeneration: Long = generation,
+    internal val textOnlyChatModels: Set<String> = emptySet(),
 ) {
     internal val cacheModel: String get() = if (provider == ModelProvider.DEEPSEEK) selection else "${provider.id}|$selection"
+
+    internal val requestRevision: Long get() = maxOf(generation, chatGeneration)
+
+    fun allowsChatTools(model: String = chatModel): Boolean = provider.supportsTools && provider.acceptsModel(model) && model !in textOnlyChatModels
 
     internal fun sameTranslationConfiguration(other: TranslationModelState) = generation == other.generation && translationRevision == other.translationRevision
 
@@ -67,6 +72,9 @@ class TranslationModelCatalog internal constructor(
         internal const val AUTO_UPDATE = "translationModels.autoUpdate"
         internal const val PROVIDER = "modelProvider"
         internal const val CHAT_MODEL = "chatModel"
+
+        // Device-local choices, deliberately outside the personal-backup allowlist.
+        private const val TEXT_ONLY_CHAT_MODELS = "textOnlyChatModels"
         private const val DAY = 24 * 60 * 60 * 1000L
         private const val RETRY_DELAY = 5 * 60 * 1000L
 
@@ -105,6 +113,7 @@ class TranslationModelCatalog internal constructor(
             updatedAt = if (cached == null) 0 else prefs.getLong(setting(UPDATED_AT, provider), 0),
             provider = provider,
             chatModel = prefs.getString(setting(CHAT_MODEL, provider), null)?.takeIf(provider::acceptsModel) ?: provider.defaultModel,
+            textOnlyChatModels = prefs.getStringSet(setting(TEXT_ONLY_CHAT_MODELS, provider), emptySet()).orEmpty().toSet(),
             generation = generation,
             updatingKey = provider in updatingKeys,
         )
@@ -119,17 +128,30 @@ class TranslationModelCatalog internal constructor(
     fun selectProvider(provider: ModelProvider) {
         if (state.value.provider == provider) return
         prefs.edit().putString(PROVIDER, provider.id).apply()
-        mutableState.value = load(provider, state.value.generation + 1)
+        mutableState.value = load(provider, state.value.requestRevision + 1)
     }
 
     @Synchronized
-    fun selectChatModel(model: String) {
+    fun selectChatModel(model: String) = selectChatModel(model, state.value.allowsChatTools(model))
+
+    @Synchronized
+    fun selectChatModel(
+        model: String,
+        allowTools: Boolean,
+    ) {
         val current = state.value
         require(current.provider.acceptsModel(model)) { "模型 ID 格式不正确" }
-        if (model == current.chatModel) return
-        prefs.edit().putString(setting(CHAT_MODEL, current.provider), model).apply()
-        val next = current.generation + 1
-        mutableState.value = current.copy(chatModel = model, generation = next, chatGeneration = next, refreshing = false)
+        val modeChanged = current.provider.supportsTools && allowTools != current.allowsChatTools(model)
+        if (model == current.chatModel && !modeChanged) return
+        val edit = prefs.edit().putString(setting(CHAT_MODEL, current.provider), model)
+        var textOnly = current.textOnlyChatModels
+        if (modeChanged) {
+            textOnly = if (allowTools) textOnly - model else textOnly + model
+            val key = setting(TEXT_ONLY_CHAT_MODELS, current.provider)
+            if (textOnly.isEmpty()) edit.remove(key) else edit.putStringSet(key, textOnly)
+        }
+        edit.apply()
+        mutableState.value = current.copy(chatModel = model, textOnlyChatModels = textOnly, chatGeneration = current.requestRevision + 1)
     }
 
     @Synchronized
@@ -161,7 +183,7 @@ class TranslationModelCatalog internal constructor(
         edit.apply()
         val current = state.value
         val provider = settings[PROVIDER]?.let(ModelProvider::fromId) ?: current.provider
-        mutableState.value = load(provider, current.generation + 1)
+        mutableState.value = load(provider, current.requestRevision + 1)
     }
 
     @Synchronized
@@ -174,7 +196,7 @@ class TranslationModelCatalog internal constructor(
         attemptedAt.remove(provider)
         val current = state.value
         if (current.provider != provider) return
-        val next = current.generation + 1
+        val next = current.requestRevision + 1
         mutableState.value = current.copy(generation = next, chatGeneration = if (saved) next else current.chatGeneration, refreshing = false, error = null, updatingKey = writing)
     }
 

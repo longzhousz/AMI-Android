@@ -9,8 +9,10 @@ import com.longzhousz.ami.data.ExperienceChatReply
 import com.longzhousz.ami.data.LocalLibraryFixture
 import com.longzhousz.ami.data.TranslationClient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -23,6 +25,60 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class ModelKeyConversationTest {
+    @Test fun disablingToolsInAnotherWindowDropsThePreviousTurnAndSendsOnlyText() =
+        runBlocking {
+            val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AmiApplication
+            LocalLibraryFixture(app).use { fixture ->
+                val repo = fixture.repository
+                repo.modelCatalog.selectProvider(ModelProvider.ALIBABA)
+                val entered = CompletableDeferred<Boolean>()
+                val release = CompletableDeferred<Unit>()
+                val finished = CompletableDeferred<Unit>()
+                val plainRequest = CompletableDeferred<Pair<Int, Boolean>>()
+                val client =
+                    ExperienceChatClient { _, messages, tools ->
+                        if (messages.last().optString("content") == "第一轮") {
+                            entered.complete(tools.isNotEmpty())
+                            withContext(NonCancellable) {
+                                release.await()
+                                finished.complete(Unit)
+                            }
+                            ExperienceChatReply("过期回复")
+                        } else {
+                            plainRequest.complete(tools.size to messages.any { "第一轮" in it.optString("content") })
+                            ExperienceChatReply("文字回复")
+                        }
+                    }
+                withContext(Dispatchers.Main) {
+                    val windows = ViewModelStore()
+
+                    fun window(name: String) = AmiViewModel(app, { library, catalog -> TranslationClient(library, catalog) }, experienceChatClient = client, readExperienceKey = { "synthetic-key" }, repository = repo).also { windows.put(name, it) }
+                    try {
+                        val writer = window("writer")
+                        val observer = window("observer")
+                        val original = observer.translationModels.state.value
+                        withTimeout(10_000) {
+                            observer.experienceChat.send("第一轮")
+                            assertTrue(entered.await())
+                            writer.selectChatModel(original.chatModel, false)
+                            release.complete(Unit)
+                            finished.await()
+                            observer.experienceChat.state.first { !it.running && it.messages.isEmpty() }
+                            assertTrue(original.sameTranslationConfiguration(writer.translationModels.state.value))
+                            observer.experienceChat.send("聊聊音乐")
+                            assertEquals(0 to false, plainRequest.await())
+                            val reply = observer.experienceChat.state.first { !it.running }
+                            assertTrue(reply.messages.any { it.text == "文字回复" })
+                            assertFalse(reply.messages.any { it.text == "过期回复" })
+                        }
+                    } finally {
+                        release.complete(Unit)
+                        windows.clear()
+                    }
+                }
+            }
+        }
+
     @Test fun anotherWindowCannotReadTheReplacementWithTheOldConversationIdentity() =
         runBlocking {
             val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AmiApplication

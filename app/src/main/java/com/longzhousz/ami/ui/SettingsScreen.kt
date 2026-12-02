@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -22,14 +23,19 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.longzhousz.ami.AmiViewModel
@@ -420,28 +426,22 @@ internal fun SettingsScreen(
         }
 
         "style" -> {
-            var draft by rememberSaveable(stateSaver = androidx.compose.ui.text.input.TextFieldValue.Saver) {
-                mutableStateOf(
-                    androidx.compose.ui.text.input
-                        .TextFieldValue(style),
-                )
-            }
-            GlassAlertDialog({ dialog = null }, title = { Text(stringResource(R.string.settings_style)) }, text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("每行一个要求，越靠前优先级越高。修改风格后会生成新的翻译。", style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(draft, { if (it.text.length <= 3000) draft = it }, Modifier.fillMaxWidth().padding(top = 12.dp), minLines = 3, maxLines = 10)
+            var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(style)) }
+            var focused by remember { mutableStateOf(false) }
+            SettingsEditorDialog(
+                dismiss = { dialog = null },
+                title = stringResource(R.string.settings_style),
+                editing = focused,
+                confirmButton = {
                     TextButton({
-                        draft =
-                            androidx.compose.ui.text.input
-                                .TextFieldValue(TranslationClient.DEFAULT_STYLE)
-                    }) { Text("恢复默认风格") }
-                }
-            }, confirmButton = {
-                TextButton({
-                    model.setTranslationStyle(draft.text)
-                    dialog = null
-                }, enabled = draft.text.isNotBlank()) { Text("保存") }
-            }, dismissButton = { TextButton({ dialog = null }) { Text(stringResource(R.string.common_cancel)) } })
+                        model.setTranslationStyle(draft.text)
+                        dialog = null
+                    }, enabled = draft.text.isNotBlank()) { Text("保存") }
+                },
+                dismissButton = { TextButton({ dialog = null }) { Text(stringResource(R.string.common_cancel)) } },
+            ) { compact ->
+                TranslationStyleEditor(draft, { draft = it }, compact, { focused = it })
+            }
         }
 
         "roots" -> {
@@ -533,59 +533,53 @@ private fun String.availableIn(
 private fun ModelProvider.credentialLabel() = if (this == ModelProvider.SPARK) "讯飞星火 APIPassword" else "$displayName API Key"
 
 @Composable
+internal fun TranslationStyleEditor(
+    draft: TextFieldValue,
+    onChange: (TextFieldValue) -> Unit,
+    compact: Boolean,
+    onFocus: (Boolean) -> Unit,
+) {
+    val title = stringResource(R.string.settings_style)
+    val scroll = rememberScrollState()
+    Column(if (compact) Modifier else Modifier.verticalScroll(scroll)) {
+        if (!compact) Text("每行一个要求，越靠前优先级越高。修改风格后会生成新的翻译。", style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(
+            draft,
+            { if (it.text.length <= 3000) onChange(it) },
+            Modifier
+                .fillMaxWidth()
+                .padding(top = if (compact) 0.dp else 12.dp)
+                .onFocusChanged { onFocus(it.isFocused) }
+                .semantics { contentDescription = title },
+            minLines = if (compact) 1 else 3,
+            maxLines = 10,
+        )
+        if (!compact) TextButton({ onChange(TextFieldValue(TranslationClient.DEFAULT_STYLE)) }) { Text("恢复默认风格") }
+    }
+}
+
+@Composable
 internal fun ModelKeyDialog(
     provider: ModelProvider,
     savedKey: Boolean,
     persist: suspend (ModelProvider, String) -> Boolean,
     onDismiss: () -> Unit,
 ) {
-    var key by remember(provider) { mutableStateOf("") }
-    val close = {
-        key = ""
-        onDismiss()
-    }
-    var saving by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val save: (String) -> Unit = { value ->
-        saving = true
-        failed = false
-        scope.launch {
-            if (persist(provider, value)) close() else failed = true
-            saving = false
-        }
-    }
-    GlassAlertDialog({ if (!saving) close() }, title = { Text(provider.credentialLabel()) }, text = {
-        Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+    key(provider) {
+        CredentialDialog(
+            title = provider.credentialLabel(),
+            label = if (provider == ModelProvider.SPARK) "粘贴该服务的 APIPassword" else stringResource(R.string.experience_key_input),
+            savedKey = savedKey,
+            failureMessage = "保存失败，请重试",
+            persist = { persist(provider, it) },
+            onDismiss = onDismiss,
+        ) {
             Text(stringResource(if (savedKey) R.string.settings_saved_key else R.string.settings_key_not_saved), style = MaterialTheme.typography.titleSmall)
             Text(if (provider.supportsModelList) stringResource(R.string.settings_key_summary) else "用于${provider.displayName}的助手与歌词翻译", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium)
             Text(stringResource(R.string.experience_key_privacy), style = MaterialTheme.typography.bodyMedium)
             Text(stringResource(R.string.settings_test_info), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (failed) Text("保存失败，请重试", color = MaterialTheme.colorScheme.error)
-            OutlinedTextField(
-                key,
-                {
-                    key = it
-                    failed = false
-                },
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                label = { Text(if (provider == ModelProvider.SPARK) "粘贴该服务的 APIPassword" else stringResource(R.string.experience_key_input)) },
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                singleLine = true,
-                enabled = !saving,
-            )
-            if (savedKey) {
-                TextButton({
-                    save("")
-                }, enabled = !saving) { Text(stringResource(R.string.experience_key_remove)) }
-            }
         }
-    }, confirmButton = {
-        TextButton({
-            save(key)
-        }, enabled = !saving && key.isNotBlank()) { Text(stringResource(R.string.experience_key_save)) }
-    }, dismissButton = { TextButton(close, enabled = !saving) { Text(stringResource(R.string.common_cancel)) } })
+    }
 }
 
 @Composable
@@ -595,61 +589,99 @@ private fun QqMusicKeyDialog(
 ) {
     val configured = model.qqMusicKeyConfigured ?: return
     val savedKey by configured.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
+    CredentialDialog(
+        title = stringResource(R.string.settings_qq_music_skills),
+        label = stringResource(R.string.experience_key_input),
+        savedKey = savedKey,
+        failureMessage = stringResource(R.string.settings_qq_music_save_failed),
+        persist = model::saveQqMusicKey,
+        onDismiss = onDismiss,
+        maxLength = 256,
+        fieldTag = "qq-music-key-input",
+    ) { saving ->
+        Text(stringResource(R.string.settings_qq_music_summary), style = MaterialTheme.typography.bodyMedium)
+        TextButton(model::openQqMusicSkillsPage, enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(stringResource(R.string.settings_qq_music_get_key))
+        }
+        Text(stringResource(if (savedKey) R.string.settings_saved_key else R.string.settings_key_not_saved), style = MaterialTheme.typography.titleSmall)
+    }
+}
+
+@Composable
+private fun CredentialDialog(
+    title: String,
+    label: String,
+    savedKey: Boolean,
+    failureMessage: String,
+    persist: suspend (String) -> Boolean,
+    onDismiss: () -> Unit,
+    maxLength: Int = Int.MAX_VALUE,
+    fieldTag: String = "model-key-input",
+    introduction: @Composable (saving: Boolean) -> Unit,
+) {
     var key by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    val close = {
+    var focused by remember { mutableStateOf(false) }
+    val dismiss = {
         key = ""
         onDismiss()
     }
-    val save = { value: String ->
-        saving = true
-        failed = false
-        scope.launch {
-            if (model.saveQqMusicKey(value)) close() else failed = true
-            saving = false
+    val scope = rememberCoroutineScope()
+    val save: (String) -> Unit = { value ->
+        if (!saving) {
+            saving = true
+            failed = false
+            scope.launch {
+                if (persist(value)) dismiss() else failed = true
+                saving = false
+            }
         }
     }
-    GlassAlertDialog(
-        onDismissRequest = { if (!saving) close() },
-        title = { Text(stringResource(R.string.settings_qq_music_skills)) },
-        text = {
-            Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
-                Text(stringResource(R.string.settings_qq_music_summary), style = MaterialTheme.typography.bodyMedium)
-                TextButton(model::openQqMusicSkillsPage, enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(stringResource(R.string.settings_qq_music_get_key))
-                }
-                Text(stringResource(if (savedKey) R.string.settings_saved_key else R.string.settings_key_not_saved), style = MaterialTheme.typography.titleSmall)
-                OutlinedTextField(
-                    key,
-                    {
-                        if (it.length <= 256) {
-                            key = it
-                            failed = false
-                        }
-                    },
-                    Modifier.fillMaxWidth().padding(top = 8.dp).testTag("qq-music-key-input"),
-                    label = { Text(stringResource(R.string.experience_key_input)) },
-                    supportingText = if (failed) ({ Text(stringResource(R.string.settings_qq_music_save_failed)) }) else null,
-                    enabled = !saving,
-                    isError = failed,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                    singleLine = true,
-                )
-                if (savedKey) {
-                    TextButton({ save("") }, enabled = !saving) { Text(stringResource(R.string.experience_key_remove)) }
-                }
+    SettingsEditorDialog(
+        dismiss = { if (!saving) dismiss() },
+        title = title,
+        editing = focused,
+        confirmButton = { TextButton({ save(key) }, enabled = !saving && key.isNotBlank()) { Text(stringResource(R.string.experience_key_save)) } },
+        dismissButton = { TextButton(dismiss, enabled = !saving) { Text(stringResource(R.string.common_cancel)) } },
+    ) { compact ->
+        val keyboard = LocalSoftwareKeyboardController.current
+        val focus = LocalFocusManager.current
+        val scroll = rememberScrollState()
+        Column(if (compact) Modifier else Modifier.heightIn(max = 440.dp).verticalScroll(scroll)) {
+            if (!compact) introduction(saving)
+            OutlinedTextField(
+                key,
+                {
+                    if (it.length <= maxLength) {
+                        key = it
+                        failed = false
+                    }
+                },
+                Modifier
+                    .testTag(fieldTag)
+                    .fillMaxWidth()
+                    .padding(top = if (compact) 0.dp else 12.dp)
+                    .onFocusChanged { focused = it.isFocused }
+                    .then(if (compact) Modifier.semantics { contentDescription = "$title 密钥" } else Modifier),
+                label = if (compact) null else ({ Text(label) }),
+                enabled = !saving,
+                isError = failed,
+                supportingText = if (failed && !compact) ({ Text(failureMessage) }) else null,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Done),
+                keyboardActions =
+                    KeyboardActions(onDone = {
+                        keyboard?.hide()
+                        focus.clearFocus()
+                    }),
+                singleLine = true,
+            )
+            if (!compact && savedKey) {
+                TextButton({ save("") }, enabled = !saving) { Text(stringResource(R.string.experience_key_remove)) }
             }
-        },
-        confirmButton = {
-            TextButton({ save(key) }, enabled = !saving && key.isNotBlank()) { Text(stringResource(R.string.experience_key_save)) }
-        },
-        dismissButton = {
-            TextButton(close, enabled = !saving) { Text(stringResource(R.string.common_cancel)) }
-        },
-    )
+        }
+    }
 }
 
 @Composable private fun AgentDialog(
@@ -707,7 +739,7 @@ private fun QqMusicKeyDialog(
 }
 
 @Composable
-private fun PermissionToggle(
+internal fun PermissionToggle(
     label: String,
     checked: Boolean,
     enabled: Boolean,

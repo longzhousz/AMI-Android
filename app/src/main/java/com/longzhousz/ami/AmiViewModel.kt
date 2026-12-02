@@ -87,13 +87,13 @@ class AmiViewModel internal constructor(
                 ChatModelConnection(
                     experienceChatClient ?: DeepSeekExperienceChatClient(DeepSeekHttpApi(config.provider), config.chatModel),
                     readExperienceKey ?: { playback.readChatKey(config) },
-                    config.provider.supportsTools,
+                    config.allowsChatTools(),
                 )
             },
             modelGeneration = { playback.translationModels.state.value.chatGeneration },
             requestGeneration = {
                 playback.translationModels.state.value
-                    .run { generation.takeUnless { updatingKey } }
+                    .run { requestRevision.takeUnless { updatingKey } }
             },
         )
     val player get() = playback.player
@@ -114,7 +114,7 @@ class AmiViewModel internal constructor(
     init {
         viewModelScope.launch {
             translationModels.state
-                .map { it.generation }
+                .map { it.requestRevision }
                 .distinctUntilChanged()
                 .collect { experienceChat.modelChanged() }
         }
@@ -283,8 +283,11 @@ class AmiViewModel internal constructor(
         experienceChat.modelChanged()
     }
 
-    fun selectChatModel(modelId: String) {
-        translationModels.selectChatModel(modelId)
+    fun selectChatModel(
+        modelId: String,
+        allowTools: Boolean,
+    ) {
+        translationModels.selectChatModel(modelId, allowTools)
         experienceChat.modelChanged()
     }
 

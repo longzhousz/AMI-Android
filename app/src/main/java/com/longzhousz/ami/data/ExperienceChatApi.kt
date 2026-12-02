@@ -76,13 +76,17 @@ internal class DeepSeekExperienceChatClient(
         tools: List<JSONObject>,
     ): ExperienceChatReply {
         if (!api.provider.acceptsModel(model)) throw ExperienceChatFailure(ExperienceChatCode.MODEL_REQUIRED)
+        val offered = if (api.provider.supportsTools) tools else emptyList()
         return try {
-            if (api.provider == ModelProvider.LONGCAT) {
-                val request = ResponsesProtocol.request(model, messages, tools)
-                ResponsesProtocol.reply(api.responses(apiKey, request))
-            } else {
-                parseReply(api.chatChoice(apiKey, chatRequest(messages, tools)))
-            }
+            val reply =
+                if (api.provider == ModelProvider.LONGCAT) {
+                    val request = ResponsesProtocol.request(model, messages, offered)
+                    ResponsesProtocol.reply(api.responses(apiKey, request))
+                } else {
+                    parseReply(api.chatChoice(apiKey, chatRequest(messages, offered)))
+                }
+            if (offered.isEmpty() && reply.toolCalls.isNotEmpty()) invalidResponse()
+            reply
         } catch (failure: DeepSeekHttpFailure) {
             throw ExperienceChatFailure(
                 when (failure.status) {
@@ -111,7 +115,7 @@ internal class DeepSeekExperienceChatClient(
             .put("stream", false)
             .put("max_tokens", 1_800)
             .put("messages", ProviderChatMessages.normalize(api.provider, messages))
-            .apply { if (tools.isNotEmpty() && api.provider.supportsTools) put("tools", JSONArray(tools)) }
+            .apply { if (tools.isNotEmpty()) put("tools", JSONArray(tools)) }
 
     private fun parseReply(choice: JSONObject): ExperienceChatReply {
         val finish = choice.opt("finish_reason")
@@ -126,7 +130,6 @@ internal class DeepSeekExperienceChatClient(
         if (message.opt("role") != "assistant") invalidResponse()
         val content = if (message.isNull("content")) null else message.opt("content") as? String ?: invalidResponse()
         if ((calls.length() > 0) != (reason == "tool_calls")) invalidResponse()
-        if (calls.length() > 0 && !api.provider.supportsTools) invalidResponse()
         val reasoning = if (calls.length() > 0) message.opt("reasoning_content") as? String else null
         val native = message.takeIf { api.provider.preservesThinking(model) }
         return ExperienceChatReply(content, List(calls.length()) { parseCall(calls.getJSONObject(it)) }, reasoning, native)

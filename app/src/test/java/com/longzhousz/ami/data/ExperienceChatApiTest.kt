@@ -1,8 +1,16 @@
 package com.longzhousz.ami.data
 
+import com.longzhousz.ami.ChatModelConnection
+import com.longzhousz.ami.ExperienceChatContext
+import com.longzhousz.ami.ExperienceChatHolder
+import com.longzhousz.ami.ExperienceChatHost
+import com.longzhousz.ami.ExperienceChatReceipt
+import com.longzhousz.ami.ExperienceChatTool
 import com.longzhousz.ami.core.ModelProvider
+import com.longzhousz.ami.core.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -196,6 +204,7 @@ class ExperienceChatApiTest {
                 val body = JSONObject(response.upload.toString(Charsets.UTF_8.name()))
                 assertEquals(model, body.getString("model"))
                 assertFalse(body.has("tools"))
+                assertFalse(body.has("tool_choice"))
                 assertEquals(provider == ModelProvider.ALIBABA, body.has("enable_thinking"))
                 assertEquals(provider in setOf(ModelProvider.ZHIPU, ModelProvider.XIAOMI, ModelProvider.ANT, ModelProvider.DEEPSEEK), body.has("thinking"))
             }
@@ -253,6 +262,134 @@ class ExperienceChatApiTest {
                 assertEquals("opaque", messages.getJSONObject(1).getString("reasoning_content"))
                 assertEquals("call-1", messages.getJSONObject(2).getString("tool_call_id"))
             }
+        }
+
+    @Test
+    fun textOnlyChatAndResponsesKeepThePageAndAttachmentsWithoutActionInstructions() =
+        runBlocking {
+            val inspect = ExperienceChatTool("inspect_page", "Read the page", JSONObject().put("type", "object"))
+            val host =
+                object : ExperienceChatHost {
+                    override fun context() = ExperienceChatContext(1, 2, JSONObject().put("page", "library"), tools = mapOf(inspect.name to inspect))
+
+                    override suspend fun execute(
+                        name: String,
+                        arguments: JSONObject,
+                        origin: ExperienceChatContext,
+                    ): ExperienceChatReceipt = error("Unexpected tool execution")
+                }
+            val question = "我选了哪首歌？"
+            val song = Song("demo", "file:///fixture", folder = "fixture", title = "北岸")
+            for (provider in listOf(ModelProvider.MOONSHOT, ModelProvider.LONGCAT)) {
+                val usesResponses = provider == ModelProvider.LONGCAT
+                val raw =
+                    if (usesResponses) {
+                        """{"object":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"你选了《北岸》。"}]}]}"""
+                    } else {
+                        """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"你选了《北岸》。"}}]}"""
+                    }
+                val response = Response(raw)
+                val client = DeepSeekExperienceChatClient(DeepSeekHttpApi(provider) { response })
+                val holder = ExperienceChatHolder(this, host, { ChatModelConnection(client, { "fixture" }, supportsTools = false) }, { 0L })
+                holder.addTrack(2, song)
+                holder.send(question)
+                val state = withTimeout(5_000) { holder.state.first { !it.running } }
+                assertEquals("你选了《北岸》。", state.messages.last().text)
+                val body = JSONObject(response.upload.toString(Charsets.UTF_8.name()))
+                assertFalse(body.has("tools") || body.has("tool_choice"))
+                val messages = body.getJSONArray(if (usesResponses) "input" else "messages")
+                val prompt = messages.getJSONObject(0).getString("content")
+                assertTrue(prompt.length < 512 && "text only" in prompt && "user's language" in prompt)
+                assertTrue("native results" in prompt && "Never claim" in prompt)
+                assertFalse("edit_layout" in prompt || "manage_playlist" in prompt || "online_play" in prompt)
+                assertEquals("library", JSONObject(prompt.substringAfterLast('\n')).getString("page"))
+                val attachment = JSONObject(messages.getJSONObject(1).getString("content"))
+                assertEquals("北岸", attachment.getJSONArray("selectedTracks").getJSONObject(0).getString("title"))
+                assertEquals(question, messages.getJSONObject(2).getString("content"))
+            }
+        }
+
+    @Test
+    fun chatAndResponsesRejectUnsolicitedFunctionCallsOnTextOnlyRequests() =
+        runBlocking {
+            val raw =
+                mapOf(
+                    ModelProvider.MOONSHOT to """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"unoffered","type":"function","function":{"name":"inspect_page","arguments":"{}"}}]}}]}""",
+                    ModelProvider.LONGCAT to """{"object":"response","status":"completed","output":[{"type":"function_call","call_id":"unoffered","name":"inspect_page","arguments":"{}"}]}""",
+                )
+            for ((provider, body) in raw) {
+                val http = Response(body)
+                val client = DeepSeekExperienceChatClient(DeepSeekHttpApi(provider) { http })
+                try {
+                    client.complete("fixture", listOf(JSONObject().put("role", "user").put("content", "hello")), emptyList())
+                    fail("Expected unsolicited tools to be rejected for ${provider.id}")
+                } catch (failure: ExperienceChatFailure) {
+                    assertEquals(ExperienceChatCode.INVALID_RESPONSE, failure.code)
+                }
+                val sent = JSONObject(http.upload.toString(Charsets.UTF_8.name()))
+                assertFalse(sent.has("tools"))
+                assertFalse(sent.has("tool_choice"))
+            }
+        }
+
+    @Test
+    fun configuredKuaishouEndpointCompletesAnAssistantTurnWithItsOriginalToolCallId() =
+        runBlocking {
+            val provider = ModelProvider.KUAISHOU
+            val endpoint = "ep-studio-live-20261203"
+            val config = TranslationModelState(emptyList(), selection = "", provider = provider, chatModel = endpoint)
+            assertTrue(endpoint !in provider.models && provider.acceptsModel(endpoint))
+            val first = Response("""{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"wanqing-read-7","type":"function","function":{"name":"inspect_page","arguments":"{}"}}]}}]}""")
+            val second = Response("""{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"当前页面是曲库。"}}]}""")
+            val connections = ArrayDeque(listOf(first, second))
+            val api =
+                DeepSeekHttpApi(provider) { path ->
+                    assertEquals("/chat/completions", path)
+                    connections.removeFirst()
+                }
+            val inspect = ExperienceChatTool("inspect_page", "Read the current page", JSONObject().put("type", "object"))
+            val executed = mutableListOf<String>()
+            val host =
+                object : ExperienceChatHost {
+                    override fun context() = ExperienceChatContext(1, 2, JSONObject(), tools = mapOf(inspect.name to inspect))
+
+                    override suspend fun execute(
+                        name: String,
+                        arguments: JSONObject,
+                        origin: ExperienceChatContext,
+                    ): ExperienceChatReceipt {
+                        executed += name
+                        return ExperienceChatReceipt("page", JSONObject().put("page", "library"))
+                    }
+                }
+            val holder =
+                ExperienceChatHolder(this, host, {
+                    ChatModelConnection(DeepSeekExperienceChatClient(api, config.chatModel), { "fixture-key" }, config.allowsChatTools())
+                }, { config.generation })
+            holder.send("介绍当前页面")
+            val state = withTimeout(5_000) { holder.state.first { !it.running } }
+            assertEquals("当前页面是曲库。", state.messages.last().text)
+            assertEquals(listOf("inspect_page"), executed)
+            val bodies = listOf(first, second).map { JSONObject(it.upload.toString(Charsets.UTF_8.name())) }
+            bodies.forEach { request ->
+                assertEquals(endpoint, request.getString("model"))
+                assertEquals(
+                    "inspect_page",
+                    request
+                        .getJSONArray("tools")
+                        .getJSONObject(0)
+                        .getJSONObject("function")
+                        .getString("name"),
+                )
+            }
+            val messages = bodies.last().getJSONArray("messages")
+            val assistant = messages.getJSONObject(messages.length() - 2)
+            val receipt = messages.getJSONObject(messages.length() - 1)
+            assertEquals("assistant", assistant.getString("role"))
+            assertEquals("wanqing-read-7", assistant.getJSONArray("tool_calls").getJSONObject(0).getString("id"))
+            assertEquals("tool", receipt.getString("role"))
+            assertEquals("wanqing-read-7", receipt.getString("tool_call_id"))
+            assertEquals("page", JSONObject(receipt.getString("content")).getString("code"))
         }
 
     @Test

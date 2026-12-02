@@ -44,7 +44,7 @@ internal fun ProviderChoiceDialog(
 @Composable
 internal fun ChatModelChoiceDialog(
     state: TranslationModelState,
-    choose: (String) -> Unit,
+    choose: (String, Boolean) -> Unit,
     dismiss: () -> Unit,
 ) {
     val provider = state.provider
@@ -63,40 +63,53 @@ internal fun ChatModelChoiceDialog(
             (listOfNotNull(pending) + available).sortedBy { it.id != current }
         }
     val selection = if (manual) custom.trim() else chosen.orEmpty()
-    GlassAlertDialog(
+    val valid = provider.acceptsModel(selection)
+    var toolsOverride by rememberSaveable(provider.id, selection) { mutableStateOf<Boolean?>(null) }
+    val allowTools = toolsOverride ?: state.allowsChatTools(selection)
+    var editing by remember { mutableStateOf(false) }
+    SettingsEditorDialog(
         dismiss,
-        title = { Text("助手模型") },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 480.dp).selectableGroup().testTag("chat-model-dialog")) {
-                item { Text(provider.displayName, style = MaterialTheme.typography.titleSmall) }
-                if (!provider.supportsTools) {
-                    item { Text("此连接支持文字对话与翻译。", style = MaterialTheme.typography.bodySmall) }
+        title = "助手模型",
+        editing = editing && manual,
+        text = { compact ->
+            LazyColumn(Modifier.heightIn(max = 480.dp).testTag("chat-model-dialog")) {
+                if (!compact) {
+                    item { Text(provider.displayName, style = MaterialTheme.typography.titleSmall) }
+                    if (!provider.supportsTools) item { Text("此连接支持文字对话与翻译。", style = MaterialTheme.typography.bodySmall) }
                 }
-                item {
-                    ModelChoice("手动输入模型 ID", "使用厂商控制台中的模型或推理接入点 ID", manual) { manual = true }
+                item(key = -1) {
+                    if (!compact) ModelChoice("手动输入模型 ID", "使用厂商控制台中的模型或推理接入点 ID", manual) { manual = true }
                     if (manual) {
-                        OutlinedTextField(
+                        ModelIdField(
                             custom,
                             { if (it.length <= 128) custom = it },
-                            Modifier.fillMaxWidth(),
-                            label = { Text(if (provider.models.isEmpty()) "填写推理接入点 ID" else "模型 ID") },
-                            singleLine = true,
+                            if (provider.models.isEmpty()) "填写推理接入点 ID" else "模型 ID",
+                            compact,
+                            { editing = it },
                         )
                     }
                 }
-                items(choices, key = { it.id }) { model ->
-                    ModelChoice(model.name, model.id, !manual && chosen == model.id) {
-                        manual = false
-                        chosen = model.id
+                if (!compact) {
+                    if (provider.supportsTools) {
+                        item {
+                            PermissionToggle("允许此模型操作 AMI", valid && allowTools, valid) { toolsOverride = it }
+                            Text("仅支持文字对话的型号可关闭此项。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    items(choices, key = { it.id }) { model ->
+                        ModelChoice(model.name, model.id, !manual && chosen == model.id) {
+                            manual = false
+                            chosen = model.id
+                        }
                     }
                 }
             }
         },
         confirmButton = {
             TextButton({
-                choose(selection)
+                choose(selection, allowTools)
                 dismiss()
-            }, enabled = provider.acceptsModel(selection)) { Text("保存") }
+            }, enabled = valid) { Text("保存") }
         },
         dismissButton = { TextButton(dismiss) { Text("取消") } },
     )

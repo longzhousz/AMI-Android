@@ -1,9 +1,21 @@
 package com.longzhousz.ami
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.core.ModelProvider
@@ -11,8 +23,11 @@ import com.longzhousz.ami.core.TranslationModel
 import com.longzhousz.ami.core.TranslationModels
 import com.longzhousz.ami.data.TranslationModelState
 import com.longzhousz.ami.ui.AmiTheme
+import com.longzhousz.ami.ui.ModelKeyDialog
 import com.longzhousz.ami.ui.ProviderChoiceDialog
 import com.longzhousz.ami.ui.TranslationModelDialog
+import com.longzhousz.ami.ui.TranslationStyleEditor
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -22,6 +37,31 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class TranslationModelDialogTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun compactStyleEditorKeepsTheVisibleFieldFocusedAndTheMultilineSelectionEditable() {
+        val compact = mutableStateOf(false)
+        val draft = mutableStateOf(TextFieldValue("甲\n乙"))
+        compose.setContent {
+            AmiTheme("light") {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                    Box(Modifier.size(315.dp, if (compact.value) 92.dp else 290.dp)) {
+                        TranslationStyleEditor(draft.value, { draft.value = it }, compact.value, {})
+                    }
+                }
+            }
+        }
+        val field = compose.onNode(hasSetTextAction())
+        field.performScrollTo().performClick()
+        field.performSemanticsAction(SemanticsActions.SetSelection) { select -> assertTrue(select(2, 3, false)) }
+        compose.runOnIdle { compact.value = true }
+        field.assertIsDisplayed().assertIsFocused().assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(2, 3)))
+        assertTrue(field.fetchSemanticsNode().boundsInRoot.height >= with(compose.density) { 56.dp.toPx() })
+        compose.onNodeWithText("恢复默认风格").assertDoesNotExist()
+        field.performTextInput("丙\n丁")
+        compose.runOnIdle { compact.value = false }
+        field.assertTextEquals("甲\n丙\n丁")
+        compose.onNodeWithText("恢复默认风格").performScrollTo().assertIsDisplayed()
+    }
 
     @Test fun reopeningProviderListStartsWithTheCurrentChoiceInView() {
         val current = ModelProvider.entries.last()
@@ -35,25 +75,70 @@ class TranslationModelDialogTest {
     }
 
     @Test fun failedKeySaveKeepsTheDraftForRetry() {
-        val provider = com.longzhousz.ami.core.ModelProvider.ALIBABA
+        val provider = ModelProvider.ALIBABA
+        val firstWrite = CompletableDeferred<Boolean>()
         var attempts = 0
         var closed = false
         compose.setContent {
             AmiTheme("light") {
-                com.longzhousz.ami.ui.ModelKeyDialog(provider, false, { target, value ->
+                ModelKeyDialog(provider, false, { target, value ->
                     assertEquals(provider, target)
                     assertEquals("local-fixture", value)
-                    ++attempts > 1
+                    if (++attempts == 1) firstWrite.await() else true
                 }) { closed = true }
             }
         }
-        compose.onNode(hasSetTextAction()).performTextInput("local-fixture")
-        compose.onNodeWithText("加密保存").performClick()
+        val field = compose.onNode(hasSetTextAction())
+        field.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
+        field.performTextInput("local-fixture")
+        field.performImeAction()
+        compose.runOnIdle { assertEquals(0, attempts) }
+        val save = compose.onNodeWithText("加密保存")
+        val click = requireNotNull(save.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnIdle {
+            click()
+            click()
+        }
+        save.assertIsNotEnabled()
+        compose.onNodeWithText("取消").assertIsNotEnabled()
+        compose.runOnIdle {
+            assertEquals(1, attempts)
+            firstWrite.complete(false)
+        }
         compose.onNodeWithText("保存失败，请重试").assertExists()
         assertFalse(closed)
-        compose.onNodeWithText("加密保存").performClick()
+        save.performClick()
         compose.runOnIdle { assertTrue(closed) }
         assertEquals(2, attempts)
+    }
+
+    @Test fun cancellingOrRestoringTheCredentialDialogDropsTheDraftWithoutWriting() {
+        val restore = StateRestorationTester(compose)
+        val open = mutableStateOf(true)
+        var writes = 0
+        restore.setContent {
+            AmiTheme("light") {
+                if (open.value) {
+                    ModelKeyDialog(ModelProvider.SPARK, true, { _, _ ->
+                        writes++
+                        true
+                    }) { open.value = false }
+                }
+            }
+        }
+        val field = compose.onNode(hasSetTextAction())
+        val save = compose.onNodeWithText("加密保存")
+        field.performTextInput("fixture-only")
+        field.performImeAction()
+        save.assertIsEnabled()
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle { open.value = true }
+        save.assertIsNotEnabled()
+        field.performTextInput("second-fixture")
+        restore.emulateSavedInstanceStateRestore()
+        save.assertIsNotEnabled()
+        field.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
+        compose.runOnIdle { assertEquals(0, writes) }
     }
 
     @Test fun largeDirectoryKeepsSelectedModelFirstAndLoadsDistantRowsOnDemand() {

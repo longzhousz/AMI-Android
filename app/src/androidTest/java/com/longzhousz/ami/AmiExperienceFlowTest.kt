@@ -1897,7 +1897,8 @@ class AmiExperienceFlowTest {
             writeStarted.countDown()
             check(finishWrite.await(25, TimeUnit.SECONDS))
         }) { model, _ ->
-            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            val restoration = StateRestorationTester(compose)
+            restoration.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
             openAssistant(model, ExperiencePage.LIBRARY)
 
             send(model, "先预览唱片架")
@@ -1929,8 +1930,12 @@ class AmiExperienceFlowTest {
             )
             assertEquals(preview, model.experiences.state.value)
             compose.onNodeWithTag("experience-quick-save").performClick()
-            compose.onNodeWithTag("experience-save-name").performTextReplacement("手动唱片架")
-            compose.onNodeWithTag("experience-save-confirm").performClick()
+            val name = compose.onNodeWithTag("experience-save-name")
+            name.assertIsFocused().performImeAction()
+            assertTrue(failFirstWrite.get())
+            name.performTextReplacement("手动唱片架")
+            restoration.emulateSavedInstanceStateRestore()
+            name.assertIsFocused().assert(hasText("手动唱片架")).performImeAction()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("体验未保存，请稍后重试").fetchSemanticsNodes().isNotEmpty() }
             compose.mainClock.advanceTimeBy(3_200)
             compose.onNodeWithText("体验未保存，请稍后重试").assertIsDisplayed()

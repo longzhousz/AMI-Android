@@ -46,12 +46,14 @@ internal fun TranslationModelDialog(
         } else {
             state.provider.acceptsModel(selected)
         }
-    GlassAlertDialog(
+    var editing by remember { mutableStateOf(false) }
+    SettingsEditorDialog(
         dismiss,
-        title = { Text("翻译模型") },
-        text = {
+        title = "翻译模型",
+        editing = editing && manual && selection == null,
+        text = { compact ->
             LazyColumn(Modifier.heightIn(max = 520.dp).selectableGroup().testTag("translation-model-dialog")) {
-                if (state.provider.supportsModelList) {
+                if (!compact && state.provider.supportsModelList) {
                     item {
                         Row(
                             Modifier
@@ -92,7 +94,7 @@ internal fun TranslationModelDialog(
                         HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     }
                 }
-                if (state.provider == ModelProvider.DEEPSEEK) {
+                if (!compact && state.provider == ModelProvider.DEEPSEEK) {
                     item {
                         listOf(TranslationModels.AUTO_FLASH to "自动跟随最新 Flash", TranslationModels.AUTO_PRO to "自动跟随最新 Pro").forEach { (id, label) ->
                             val target = runCatching { TranslationModels.resolve(id, state.models) }.getOrNull()
@@ -100,29 +102,28 @@ internal fun TranslationModelDialog(
                         }
                     }
                 }
-                item { TextButton({ manual = !manual }) { Text(if (manual) "收起手动选择" else "手动选择") } }
+                if (!compact) item { TextButton({ manual = !manual }) { Text(if (manual) "收起手动选择" else "手动选择") } }
                 if (manual) {
-                    item {
-                        ModelChoice(
-                            "手动输入模型 ID",
-                            "保留你的选择，不随预设刷新而切换",
-                            selection == null,
-                        ) { selection = null }
+                    item(key = -1) {
+                        if (!compact) ModelChoice("手动输入模型 ID", "保留你的选择，不随预设刷新而切换", selection == null) { selection = null }
                         if (selection == null) {
-                            OutlinedTextField(
+                            ModelIdField(
                                 custom,
                                 { custom = it },
-                                Modifier.fillMaxWidth().testTag("custom-model-id"),
-                                label = { Text(if (state.provider.models.isEmpty()) "填写推理接入点 ID" else "模型 ID") },
-                                singleLine = true,
+                                if (state.provider.models.isEmpty()) "填写推理接入点 ID" else "模型 ID",
+                                compact,
+                                { editing = it },
+                                Modifier.testTag("custom-model-id"),
                                 isError = custom.isNotBlank() && !state.provider.acceptsModel(custom.trim()),
-                                supportingText = { Text("使用${state.provider.displayName}支持的模型 ID") },
+                                hint = "使用${state.provider.displayName}支持的模型 ID",
                             )
                         }
                     }
-                    items(choices, key = { it.id }) { model ->
-                        ModelChoice(model.name, model.id, selection == model.id) {
-                            selection = model.id
+                    if (!compact) {
+                        items(choices, key = { it.id }) { model ->
+                            ModelChoice(model.name, model.id, selection == model.id) {
+                                selection = model.id
+                            }
                         }
                     }
                 }
