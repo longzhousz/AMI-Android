@@ -123,6 +123,7 @@ class ExperienceOnlineMusicNativeTest {
                 assertEquals("公共专辑", webAlbum.tracks.single().title)
                 assertEquals(2, fixture.searchReads.get())
                 assertEquals(listOf(1, 10), fixture.publicKinds.toList())
+                android.util.Log.i("AmiDiscoveryQA", "directoryReads=${fixture.directoryReads.get()} publicKinds=${fixture.publicKinds.toList()}")
                 assertTrue(fixture.directoryReads.get() > 0)
                 val publicTracks = harness.albumTracks(webAlbum.id, 1, origin.copy(searchBatchId = webAlbum.id)) { true }
                 assertEquals(

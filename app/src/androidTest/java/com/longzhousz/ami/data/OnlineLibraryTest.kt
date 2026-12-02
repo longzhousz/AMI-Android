@@ -357,6 +357,7 @@ class OnlineLibraryTest {
         fun toggleTwiceAtOriginalCoordinates() {
             val searchBounds = search.fetchSemanticsNode().boundsInRoot
             val compassBounds = compass.fetchSemanticsNode().boundsInRoot
+            android.util.Log.i("AmiDiscoveryQA", "toolbar search=$searchBounds compass=$compassBounds")
             val root = compose.onRoot()
             repeat(2) {
                 root.performTouchInput { click(searchBounds.center) }

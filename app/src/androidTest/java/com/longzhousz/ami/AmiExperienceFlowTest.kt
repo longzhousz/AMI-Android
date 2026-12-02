@@ -448,6 +448,10 @@ class AmiExperienceFlowTest {
             )
             compose.waitUntil(10_000) { model.player.state.value.id == seeded[1].id && model.player.state.value.playing }
             compose.waitUntil(5_000) { compose.runOnIdle { model.player.currentPosition(seeded[1].id) > 100L } }
+            compose.runOnIdle {
+                val state = model.player.state.value
+                android.util.Log.i("AmiDiscoveryQA", "fixtureTrack=${seeded.indexOfFirst { it.id == state.id }} playing=${state.playing} positionMs=${model.player.currentPosition(seeded[1].id)}")
+            }
             assertEquals(listOf(seeded[1].id), model.player.state.value.queue)
             send(model, "播放夜的第七章")
             compose.waitUntil(10_000) { model.player.state.value.id == seeded[0].id && model.player.state.value.playing }

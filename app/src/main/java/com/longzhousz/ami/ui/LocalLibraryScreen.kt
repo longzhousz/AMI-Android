@@ -372,7 +372,7 @@ private fun LocalLibraryHome(
         toolbarVisibility,
         hasToolbar = sourceSelector != null || searchAvailable || showModeRow || onPlaylists != null,
         toolbar = { toolbarModifier ->
-            Column {
+            Column(toolbarModifier) {
                 LocalLibraryToolbar(
                     layout,
                     sourceSelector,
@@ -389,14 +389,10 @@ private fun LocalLibraryHome(
                     mode,
                     favorites,
                     { savedMode = it },
-                    toolbarModifier,
+                    Modifier,
                     onPlaylists,
                 )
-                if (active && onNetworkSearch != null && !loading && query.isNotBlank() && localModeEmpty(mode, results, favoriteLayout)) {
-                    TextButton({ onNetworkSearch(query.trim(), mode == 0) }, Modifier.testTag("local-search-online")) {
-                        Text(stringResource(R.string.music_search_online))
-                    }
-                }
+                LocalSearchOnlineButton(query, mode, active && !loading, localModeEmpty(mode, results, favoriteLayout), onNetworkSearch)
             }
         },
     ) { contentTop ->
@@ -425,6 +421,21 @@ private fun LocalLibraryHome(
                 favoriteLayout = favoriteLayout,
                 searchLayout = layout.searchSlots(query.isNotBlank()),
             )
+        }
+    }
+}
+
+@Composable
+private fun LocalSearchOnlineButton(
+    query: String,
+    mode: Int,
+    ready: Boolean,
+    empty: Boolean,
+    onNetworkSearch: ((String, Boolean) -> Unit)?,
+) {
+    if (ready && empty && query.isNotBlank() && onNetworkSearch != null) {
+        TextButton({ onNetworkSearch(query.trim(), mode == 0) }, Modifier.testTag("local-search-online")) {
+            Text(stringResource(R.string.music_search_online))
         }
     }
 }

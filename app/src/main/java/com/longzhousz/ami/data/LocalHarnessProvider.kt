@@ -85,7 +85,10 @@ private class LocalMusicOperations(
             val library = repository.library.value
             val query = MusicQuery(request.query)
 
-            fun readable(song: Song) = !song.isCloudSong() && access.canRead(song.sourceUri) && access.canRead(song.uri)
+            // A folder grant can disappear while searching. Exclude its rows before they share a batch with other folders.
+            val stillGranted = access.submissionGrantCheck()
+
+            fun readable(song: Song) = !song.isCloudSong() && access.canRead(song.sourceUri) && access.canRead(song.uri) && stillGranted(song)
             val matches =
                 if (request.kind == MusicOperations.ALBUM_TYPE) {
                     library
