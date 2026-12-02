@@ -232,7 +232,7 @@ internal fun OnlineLibraryContent(
     }
     val collection = if (favorites) libraryState.library.liked else selected
     val personal = remember(cloud, session, favorites) { PersonalLibrarySearch() }
-    val personalHome = personalSearchAvailable && searchActive && personal.expanded && selected == null
+    val personalHome = personalSearchAvailable && searchActive && personal.expanded && selected == null && !searchExpanded
     val personalTerm = if (personalSearchAvailable && searchActive && personal.expanded) personal.term else ""
     val personalResults = rememberPersonalLibraryMatches(cloud, libraryState.library, favorites, personalTerm, likes, likesRevision, personal.retry)
     val personalList = remember(session, personalTerm) { LazyListState() }
@@ -362,7 +362,11 @@ internal fun OnlineLibraryContent(
         }
     }
     BackHandler(searchActive && (selected != null || searching || searchExpanded || personalHome)) {
-        if (selected != null) closeDetail() else closeSearch()
+        when {
+            selected != null -> closeDetail()
+            searchExpanded -> closeGlobalSearch()
+            else -> closeSearch()
+        }
     }
     val detailActive = openedAlbum == null || searchActive
     val needsTracks = searching || (favorites && (showContent || showFavoritesArtwork)) || (selected != null && (showAlbumTracks || showAlbumMetadata))
@@ -569,12 +573,15 @@ internal fun OnlineLibraryContent(
                             null
                         },
                     discover =
-                        if (discoveryAvailable && searchActive && !personalToolbar && !searchExpanded) {
+                        if (discoveryAvailable && searchActive && !searchExpanded) {
                             {
                                 LibraryDiscoverMenu(discoverItems, discoveryMenu, discovering, { discoveryMenu = it }) { action ->
                                     discoveryMenu = false
                                     when (action) {
-                                        "discover_search" -> savedSearchExpanded = true
+                                        "discover_search" -> {
+                                            query = personal.query.trim()
+                                            savedSearchExpanded = true
+                                        }
                                         "discover_fm" -> onDiscover("fm")
                                         "discover_daily" -> onDiscover("daily")
                                     }
@@ -716,7 +723,7 @@ internal fun OnlineLibraryContent(
                             LibraryCollectionTransition(selected, selected?.key, selectedVisit, accountSession = session) { destination, visit, currentScene, visibility ->
                                 val active = searchActive && currentScene
                                 val sceneModifier = if (active) Modifier else Modifier.clearAndSetSemantics {}
-                                val showPersonal = destination == null && personalSearchAvailable && searchActive && personal.expanded && !searching
+                                val showPersonal = destination == null && personalSearchAvailable && personalHome && !searching
                                 val showMatches = showPersonal && personal.matching
                                 // Exiting details retain their own list, including during rapid reversal.
                                 val pageList = if (destination == null) list else remember(destination.key, visit, searching, submitted) { list }

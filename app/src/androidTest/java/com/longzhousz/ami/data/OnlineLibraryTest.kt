@@ -354,6 +354,17 @@ class OnlineLibraryTest {
         compose.onAllNodesWithTag("experience-open").assertCountEquals(1)
         shelf.performScrollToIndex(0)
 
+        val searchBounds = search.fetchSemanticsNode().boundsInRoot
+        val compassBounds = compass.fetchSemanticsNode().boundsInRoot
+        val root = compose.onRoot()
+        repeat(2) {
+            root.performTouchInput { click(searchBounds.center) }
+            val cancel = compose.onNodeWithContentDescription("收起搜索")
+            assertEquals(searchBounds, cancel.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+            assertEquals(compassBounds, compass.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+            root.performTouchInput { click(searchBounds.center) }
+            assertEquals(searchBounds, search.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        }
         search.performClick()
         compose.onNodeWithTag("personal-library-search").assertIsDisplayed()
         assertEquals(defaultBounds, assistant.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
