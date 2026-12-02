@@ -115,10 +115,10 @@ androidComponents {
         }
     }
     onVariants(selector().withBuildType("assistantTest")) { variant ->
-        val testVersion = "0.5.14-test"
+        val testVersion = "0.5.15-test"
         variant.outputs.forEach { output ->
             output.versionName.set(testVersion)
-            output.versionCode.set(72)
+            output.versionCode.set(73)
             output.outputFileName.set("AMI-Android-$testVersion.apk")
         }
     }
