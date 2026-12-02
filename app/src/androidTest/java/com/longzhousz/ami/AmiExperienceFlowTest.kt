@@ -1225,22 +1225,38 @@ class AmiExperienceFlowTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
 
-        fun tab(
-            root: AccessibilityNodeInfo,
-            label: String,
-        ): AccessibilityNodeInfo? {
-            if (root.text?.toString() == label || root.contentDescription?.toString() == label) {
-                return generateSequence(root) { it.parent }.firstOrNull { it.isClickable }
+        val labels = setOf("本地", "网易云", "专辑", "歌曲")
+        val tabs = linkedMapOf<String, AccessibilityNodeInfo>()
+
+        fun collect(node: AccessibilityNodeInfo) {
+            val label = node.text?.toString() ?: node.contentDescription?.toString()
+            if (label in labels) {
+                // Android exposes the selected Compose tab as selected and focusable, with no click action.
+                val tab = generateSequence(node) { it.parent }.firstOrNull { it.isSelected || it.isClickable || it.isFocusable }
+                if (label != null && tab != null) tabs.putIfAbsent(label, tab)
             }
-            return (0 until root.childCount).firstNotNullOfOrNull { index -> root.getChild(index)?.let { tab(it, label) } }
+            for (index in 0 until node.childCount) node.getChild(index)?.let(::collect)
         }
 
         compose.waitUntil(10_000) {
-            val root = automation.rootInActiveWindow?.takeIf { it.packageName == instrumentation.targetContext.packageName } ?: return@waitUntil false
-            val first = tab(root, firstLabel) ?: return@waitUntil false
-            val second = tab(root, secondLabel) ?: return@waitUntil false
-            // Each Compose accessibility node points to the next node via Android's traversalBefore.
-            generateSequence(first.traversalBefore) { it.traversalBefore }.take(64).any { it == second }
+            tabs.clear()
+            automation.rootInActiveWindow?.takeIf { it.packageName == instrumentation.targetContext.packageName }?.let(::collect)
+            tabs.keys == labels
+        }
+        val first = tabs.getValue(firstLabel)
+        val second = tabs.getValue(secondLabel)
+
+        fun precedes(
+            left: AccessibilityNodeInfo,
+            right: AccessibilityNodeInfo,
+        ): Boolean =
+            generateSequence(left.traversalBefore) { it.traversalBefore }.take(64).any { it == right } ||
+                generateSequence(right.traversalAfter) { it.traversalAfter }.take(64).any { it == left }
+
+        assertFalse("Platform traversal reverses $firstLabel and $secondLabel", precedes(second, first))
+        if (!precedes(first, second)) {
+            // Without an explicit relationship these two non-overlapping groups use their accessibility tree order.
+            assertTrue("Android tab order: ${tabs.keys}", tabs.keys.indexOf(firstLabel) < tabs.keys.indexOf(secondLabel))
         }
     }
 
