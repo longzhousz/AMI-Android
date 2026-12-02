@@ -25,3 +25,5 @@
 在保留原曲库的 API 36 专用模拟器上，使用最终 Debug 与仪器 APK 运行完整套件，369/369 通过，耗时 675 秒。[完整仪器测试](../../../artifacts/interface-model-providers/063-second-complete.log)
 
 另一台 API 36 模拟器同包完整运行通过 368/369。唯一失败项是正在播放时通过助手预览移动「喜欢」按钮，随后在该设备单跑三次同样在预览状态断言失败。曲库来源和回顶相关用例在两台设备均通过。[第二台设备完整记录](../../../artifacts/interface-model-providers/063-complete.log) · [三次定向复测](../../../artifacts/interface-model-providers/063-preview-reruns.log)
+
+失败发生在提交工具前：6 秒的静音测试曲进入下一轮播放，播放器已结束上一轮访问，撤销了在上一轮选中的按钮。仅将此布局用例的音频夹具延长至 60 秒，保留了真实播放与选中保护。原失败设备上，独立构建复测 3/3，再用主仓重新编译复测 3/3。生产 APK 摘要与上方记录相同。[原因与对照](../../../artifacts/interface-model-providers/preview-063/findings.md) · [主仓复测](../../../artifacts/interface-model-providers/preview-063/main-reruns.log)

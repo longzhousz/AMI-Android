@@ -75,6 +75,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -1570,7 +1571,7 @@ class AmiExperienceFlowTest {
                     ExperienceChatReply(toolCalls = listOf(ExperienceChatCall("move-selected", "edit_layout", args.toString())))
                 }
             }
-        withModel(client, beforeExperienceWrite = { writes.incrementAndGet() }) { model, songs ->
+        withModel(client, beforeExperienceWrite = { writes.incrementAndGet() }, audioSeconds = 60) { model, songs ->
             val player = ExperiencePage.PLAYER
             val original = model.experiences.state.value
             assertNull(original.layout.pages[player])
@@ -2415,6 +2416,7 @@ class AmiExperienceFlowTest {
         providers: List<HarnessProvider> = emptyList(),
         store: ExperienceStore? = null,
         fixtureRepository: LibraryRepository? = null,
+        audioSeconds: Int = 6,
         test: (AmiViewModel, List<Song>) -> Unit,
     ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -2423,9 +2425,21 @@ class AmiExperienceFlowTest {
         val audio = File.createTempFile("experience-test-", ".wav", app.cacheDir)
         val fixture = Uri.parse("content://com.longzhousz.ami.test.fixtures/document/album.wav")
         app.contentResolver.openInputStream(fixture)!!.use { input -> audio.outputStream().use { input.copyTo(it) } }
+        if (audioSeconds != 6) {
+            // album.wav is a silent 44.1 kHz, mono, 16-bit PCM fixture with a 44-byte header.
+            // Extend this test's temporary copy so a single-track repeat cannot invalidate the selected control.
+            val dataBytes = 44_100 * 2 * audioSeconds
+            RandomAccessFile(audio, "rw").use { file ->
+                file.setLength(44L + dataBytes)
+                file.seek(4)
+                file.writeInt(Integer.reverseBytes(36 + dataBytes))
+                file.seek(40)
+                file.writeInt(Integer.reverseBytes(dataBytes))
+            }
+        }
         val songs =
             listOf("[00:00.200]First\n[00:01.000]Second", "[00:00.400]First\n[00:00.900]Second", "Untimed").mapIndexed { index, lyrics ->
-                Song("experience-test-$index", Uri.fromFile(audio).toString(), folder = "experience-test", title = "Agent fixture $index", album = "Agent fixture album", duration = 6_000, lyrics = lyrics)
+                Song("experience-test-$index", Uri.fromFile(audio).toString(), folder = "experience-test", title = "Agent fixture $index", album = "Agent fixture album", duration = audioSeconds * 1_000L, lyrics = lyrics)
             }
         val addedKey = keyAvailable && !repo.secrets.configured()
         val assistantSetting = "assistantButtonEnabled"
