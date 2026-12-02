@@ -46,6 +46,7 @@ internal data class ExperienceTrackResults(
     val id: String,
     val tracks: List<ExperienceTrackRow>,
     val sourceLabel: String? = null,
+    val incomplete: Boolean = false,
 ) {
     fun toToolJson(): JSONObject =
         JSONObject()
@@ -65,7 +66,10 @@ internal data class ExperienceTrackResults(
                             .apply { if (row.canOpenInProvider) put("canOpenInProvider", true) }
                     },
                 ),
-            ).apply { sourceLabel?.let { put("sourceLabel", it) } }
+            ).apply {
+                sourceLabel?.let { put("sourceLabel", it) }
+                if (incomplete) put("incomplete", true)
+            }
 }
 
 /** Adapts the assistant's visible ordinals to the typed music operations shared with Bridge. */
@@ -131,7 +135,9 @@ internal class ExperienceMusicHarness(
                 if (tracks.isNotEmpty() && !kernel.canReferenceMusic(context, tracks)) {
                     return ExperienceChatReceipt(if (context.isCurrent()) "music_source_unavailable" else ONLINE_STALE_ACCOUNT)
                 }
-                publish(context, ticket, tracks, catalog).also { if (queryResult.value.more || queryResult.value.tracks.size > limit) it.body.put("more", true) }
+                publish(context, ticket, tracks, catalog, queryResult.value.incomplete).also {
+                    if (queryResult.value.more || queryResult.value.incomplete || queryResult.value.tracks.size > limit) it.body.put("more", true)
+                }
             }
 
             is HarnessResult.Failed -> {
@@ -172,9 +178,10 @@ internal class ExperienceMusicHarness(
         ticket: Long,
         tracks: List<MusicCandidate>,
         catalog: List<HarnessCapability>,
+        incomplete: Boolean = false,
     ): ExperienceChatReceipt {
         if (tracks.isNotEmpty() && !kernel.canReferenceMusic(context, tracks)) return ExperienceChatReceipt(ONLINE_STALE_RESULTS)
-        return when (val published = references.publish(context, ticket, tracks)) {
+        return when (val published = references.publish(context, ticket, tracks, incomplete)) {
             is HarnessResult.Complete -> {
                 val results = published.value?.results(catalog, context)
                 if (results == null) {
@@ -518,6 +525,7 @@ internal class ExperienceMusicHarness(
                 .distinct()
                 .singleOrNull()
                 ?.takeIf(String::isNotBlank),
+            incomplete = incomplete,
         )
     }
 

@@ -65,6 +65,7 @@ internal data class NamedTrackRequest(
             .also { args -> source?.let { args.put("source", it) } }
 
     fun reliableNumber(results: ExperienceTrackResults): Int? {
+        if (results.incomplete) return null
         val matches =
             results.tracks.withIndex().filter { (_, row) ->
                 row.kind == "track" && (source == null || row.source == source) && target.matches(row.title, row.artist)
@@ -80,7 +81,17 @@ internal data class NamedTrackRequest(
 private val namedPlay = Regex("""^(?:(?:请|帮我|麻烦|请帮我)\s*)?(?:(?:在|用|从)\s*(本地曲库|本地|网易云音乐|网易云|QQ音乐|QQ 音乐)\s*)?(?:播放|我想听|放一首|来一首)\s*(.+?)[。！!]*$""", RegexOption.IGNORE_CASE)
 private val quotedName = Regex("""^(?:(.{1,48}?)\s*的\s*)?《([^《》]{1,96})》$""")
 private val englishNamedPlay = Regex("""^(?:please\s+)?play\s+(.+?)(?:\s+by\s+(.+?))?[.!]*$""", RegexOption.IGNORE_CASE)
-private val reservedPlayTarget = Regex("""^(?:第|这首|那首|刚才|上一|下一|当前|现在|音乐$|歌曲$|收藏|本地收藏|this |that |the |next\b|previous\b)|(?:，|。|；|;|\n|然后|接着|不要|先别|而不是)""", RegexOption.IGNORE_CASE)
+private val chinesePlaybackReference =
+    Regex(
+        """(?:(?:刚才|刚刚|现在|当前)(?:播放|选中)?的?)?(?:[上下这那]一?(?:首(?:歌曲?)?|曲|个|条)|第\s*[0-9零一二两三四五六七八九十百千]+\s*(?:首|项|个|条)(?:歌曲?)?|歌曲?|音乐|曲目)(?:吧|一下)?""" +
+            """|(?:刚才|刚刚|现在|当前)的?|(?:我的|本地)?收藏(?:的)?(?:歌曲?|音乐|歌单)?""",
+    )
+private val englishPlaybackReference =
+    Regex(
+        """(?:(?:the\s+)?(?:next|previous|current|selected)|this|that)(?:\s+(?:one|track|song|result))?|it|the\s+(?:${englishTrackOrdinals.joinToString("|")}|[0-9]+(?:st|nd|rd|th)?)""",
+        RegexOption.IGNORE_CASE,
+    )
+private val playbackQualifier = Regex("""[，。；;\n]|然后|接着|不要|先别|而不是|\b(?:do not|don't|without playing|show me first)\b""", RegexOption.IGNORE_CASE)
 
 internal fun explicitNamedTrackRequest(input: String): NamedTrackRequest? {
     if (input.length !in 3..128 || requestsReadOnlyPreview(input) || explicitOnlineTrackNumber(input) != null) return null
@@ -88,7 +99,10 @@ internal fun explicitNamedTrackRequest(input: String): NamedTrackRequest? {
     val english = if (chinese == null) englishNamedPlay.matchEntire(input) ?: return null else null
     val target = (chinese?.groupValues?.get(2) ?: english!!.groupValues[1]).trim()
     val quoted = quotedName.matchEntire(target)
-    if (quoted == null && (target.any { it in "《》" } || reservedPlayTarget.containsMatchIn(target))) return null
+    if (quoted == null) {
+        val literal = target.trimEnd('。', '.', '!', '！', '?', '？')
+        if (target.any { it in "《》" } || playbackQualifier.containsMatchIn(target) || chinesePlaybackReference.matches(literal) || englishPlaybackReference.matches(literal)) return null
+    }
     val artist = (quoted?.groupValues?.get(1) ?: english?.groupValues?.get(2)).orEmpty().trim().ifBlank { null }
     val title = (quoted?.groupValues?.get(2) ?: target).trim()
     val source =

@@ -1,5 +1,10 @@
 package com.longzhousz.ami
 
+import com.longzhousz.ami.core.CloudTrack
+import com.longzhousz.ami.data.CloudLibrarySearchResult
+import com.longzhousz.ami.data.directoryTracks
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentMapOf
 import com.longzhousz.ami.core.MusicQuery
 import com.longzhousz.ami.core.harness.*
 import kotlinx.coroutines.runBlocking
@@ -100,6 +105,55 @@ class MusicDiscoveryTest {
             assertEquals("music_library_incomplete", find("故障").code)
             assertTrue(reads.none { "public" in it })
         }
+
+    @Test fun partialPersonalResultsRemainVisibleWithoutAuthorizingFallbackOrUniqueSelection() = runBlocking {
+        val hit = CloudTrack("21", "21", "第一天", "北岸", "清晨", 1000, null, true)
+        val known = CloudLibrarySearchResult(tracks = persistentListOf(hit), loading = false)
+        val interrupted = CloudLibrarySearchResult(failedOffsets = persistentMapOf("created:42" to 90), loading = false)
+        var pages = listOf(known, interrupted)
+        val reads = mutableListOf<MusicTier>()
+        var publicReads = 0
+        val library = HarnessOperation(MusicOperations.LibrarySearch) { context, request ->
+            reads += request.tier
+            request.directoryTracks(pages, context.account)
+        }
+        val public = HarnessOperation(MusicOperations.Search) { _, _ -> publicReads++; HarnessResult.Complete(MusicSearchPage(emptyList())) }
+        val play = HarnessOperation(MusicOperations.PreparePlay) { _, _ -> HarnessResult.Complete(MusicCommit { HarnessResult.Submitted(Unit) }) }
+        val harness = ExperienceMusicHarness(HarnessKernel(listOf(HarnessProvider("netease", "网易云", listOf(library, public, play))))) { true }
+        val named = requireNotNull(explicitNamedTrackRequest("播放第一天"))
+        suspend fun search() = harness.search(named.arguments(), 7, named = named.target)
+        val partial = search()
+        val rows = requireNotNull(partial.searchResults)
+        assertEquals(hit.title, rows.tracks.single().title)
+        assertTrue(partial.body.getBoolean("incomplete"))
+        assertEquals(rows, harness.currentBatch(7))
+        assertNull(named.reliableNumber(rows))
+        assertTrue(partial.body.getBoolean("more"))
+        val explicit = harness.preparePlay(JSONObject().put("batchId", rows.id).put("number", 1), 7, rows.id)
+        assertEquals("online_play_submitted", explicit().code)
+        pages = listOf(interrupted)
+        assertEquals("music_library_incomplete", search().code)
+        pages = listOf(known)
+        val complete = requireNotNull(search().searchResults)
+        assertFalse(complete.incomplete)
+        assertEquals(1, named.reliableNumber(complete))
+        assertEquals(List(3) { MusicTier.Personal }, reads)
+        assertEquals(0, publicReads)
+    }
+
+    @Test fun bareTitlesCanStartLikeNavigationOrOrdinalRequests() {
+        for ((command, title) in listOf("播放第一天" to "第一天", "播放下一站天后" to "下一站天后", "play The Scientist" to "The Scientist", "play The Next Episode" to "The Next Episode")) {
+            val request = requireNotNull(explicitNamedTrackRequest(command)) { command }
+            assertEquals(title, request.title)
+            val row = ExperienceTrackRow(title, "测试艺人", "", true)
+            assertEquals(1, request.reliableNumber(ExperienceTrackResults("batch", listOf(row))))
+        }
+        for (command in listOf("播放下一首", "播放上一首歌吧", "播放刚才那首", "播放第2首", "用网易云播放第二首", "play the previous track?", "play the first", "play the second song", "play this one", "只看看第一天", "不要播放第一天", "播放第一天，先别放")) {
+            assertNull(command, explicitNamedTrackRequest(command))
+        }
+        assertEquals(2, explicitOnlineTrackNumber("播放第2首"))
+        assertEquals(2, explicitOnlineTrackNumber("play the second song"))
+    }
 
     @Test fun onlyExplicitNamedPlayCanChooseAUniqueRecording() {
         val requested = requireNotNull(explicitNamedTrackRequest("播放北岸的《晴夜列车》"))

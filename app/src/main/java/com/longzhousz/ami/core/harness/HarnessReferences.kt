@@ -3,6 +3,7 @@ package com.longzhousz.ami.core.harness
 internal data class HarnessBatch<T>(
     val id: String,
     val items: List<T>,
+    val incomplete: Boolean = false,
 )
 
 internal data class HarnessSelection<T>(
@@ -52,12 +53,13 @@ internal class HarnessReferences<T>(
         context: HarnessContext,
         ticket: Long,
         items: List<T>,
+        incomplete: Boolean = false,
     ): HarnessResult<HarnessBatch<T>?> {
         if (!context.isCurrent()) return HarnessResult.Failed(HarnessFailure.STALE_CONTEXT)
         if (search != Search(context.scope, ticket)) return HarnessResult.Failed(HarnessFailure.STALE_REFERENCE)
         val bounded = items.take(maxItems)
         if (bounded.any { identity(it).account != context.account }) return HarnessResult.Failed(HarnessFailure.INVALID_ARGUMENTS)
-        val batch = bounded.takeIf { it.isNotEmpty() }?.let { HarnessBatch("b${ticket.toString(36)}", it) }
+        val batch = bounded.takeIf { it.isNotEmpty() }?.let { HarnessBatch("b${ticket.toString(36)}", it, incomplete) }
         visible = batch?.let { Visible(context.scope, nowMillis(), it) }
         search = null
         return HarnessResult.Complete(batch)

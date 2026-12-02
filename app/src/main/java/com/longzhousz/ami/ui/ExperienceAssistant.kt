@@ -502,6 +502,9 @@ private fun AssistantSearchResults(
         Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("experience-search-results"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (results.incomplete) {
+            Text(stringResource(R.string.music_library_partial), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         results.sourceLabel?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         results.tracks.forEachIndexed { index, track ->
             Column(

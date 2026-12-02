@@ -53,6 +53,7 @@ private suspend fun HarnessKernel.readDirectoryTier(
 ): HarnessResult<MusicSearchPage> {
     val rows = mutableListOf<MusicCandidate>()
     var more = false
+    var incomplete = false
     var failure: HarnessResult.Failed? = null
     for (provider in sources) {
         val result =
@@ -70,6 +71,7 @@ private suspend fun HarnessKernel.readDirectoryTier(
             is HarnessResult.Complete -> {
                 rows += result.value.tracks.filter { it.target.type == request.kind && request.named?.matches(it.title, it.artist) != false }
                 more = more || result.value.more
+                incomplete = incomplete || result.value.incomplete
             }
 
             is HarnessResult.Failed -> {
@@ -81,10 +83,10 @@ private suspend fun HarnessKernel.readDirectoryTier(
             }
         }
     }
-    if (rows.isEmpty() && failure != null) return failure
+    if (rows.isEmpty() && (incomplete || failure != null)) return failure ?: HarnessResult.Failed("music_library_incomplete")
     val query = MusicQuery(request.query)
     val ranked = query.ranked(rows.asSequence().distinctBy(MusicCandidate::target), request.limit + 1) { query.rank(it.title, it.artist) }
-    return HarnessResult.Complete(MusicSearchPage(ranked.take(request.limit), more = more || ranked.size > request.limit || failure != null))
+    return HarnessResult.Complete(MusicSearchPage(ranked.take(request.limit), more = more || ranked.size > request.limit, incomplete = incomplete || failure != null))
 }
 
 private suspend fun HarnessKernel.readPublicDirectory(

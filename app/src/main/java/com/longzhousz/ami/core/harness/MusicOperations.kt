@@ -104,6 +104,7 @@ internal data class MusicSearchPage(
     val nextOffset: Int = 0,
     val more: Boolean = false,
     val native: Any? = null,
+    val incomplete: Boolean = false,
 )
 
 internal data class MusicCandidate(
