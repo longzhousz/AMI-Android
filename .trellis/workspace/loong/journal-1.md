@@ -371,3 +371,38 @@ AMI Test 使用个人 Key 接入 QQ 音乐官方歌曲搜索，并从当前候�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 14: 曲库搜索点歌与助手面板八项改进
+<!-- trellis-session: v=2 fp=a9fcf2bf5a369e05 -->
+
+**Date**: 2026-12-02
+**Task**: 曲库搜索点歌与助手面板八项改进
+**Branch**: `codex/ai-native-library-modularity`
+
+### Summary
+
+两个 Astra Max 窗口完成八项反馈并交付 AssistantTest 0.5.15-test / 73。曲库搜索按钮原位切换，歌曲与专辑分层模糊匹配，助手可按歌名同轮起播。面板把手、阅读、历史说明、命名体验删除与深色对比度完成验收。
+
+### Main Changes
+
+- 个人、红心与收藏命中时全站关键词请求为零。部分目录读取失败时保留已知命中，歧义或权限不足时由原生状态决定下一步。
+- 把手按面板居中，长对话可释放标题高度。命名体验长按删除，可取消并保留其他布局和草稿。写盘状态的文字和勾选按实际材质取样。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `14bb0b6` | Find songs and real albums by library tier and play clearly named recordings |
+| `aa555e2` | Refine assistant reading, panel controls and saved experience management |
+| `f6cad97` | Keep readable music results when a local folder grant changes |
+| `bfe0616` | Record AssistantTest 73 integrated verification and signed upgrade |
+
+### Testing
+
+- [OK] JVM 300/300、音乐定向仪器 15/15、完整 API 36 仪器 352/352，横屏与无障碍另有定向实测，Lint 0 错误、92 条警告。
+- [OK] 72 同签覆盖到最终 R8 包，设备读回 APK 摘要一致。优化包由聊天点播合成音轨 Lantern73，播放器从 0:17 前进到 0:21。24 张截图的 648 对颜色坐标复算一致。在线账户、在线模型与实体手机未测。
+
+### Status
+
+[OK] **Completed**
