@@ -130,7 +130,12 @@ internal fun PlayerLeafContent(
                 if (title) song.title else song.artist,
                 modifier.then(if (title) Modifier.semantics { heading() } else Modifier),
                 style = if (emphasized) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyMedium,
-                color = if (emphasized) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                color =
+                    when {
+                        emphasized -> MaterialTheme.colorScheme.onSurface
+                        title -> MaterialTheme.colorScheme.onSurfaceVariant
+                        else -> MaterialTheme.colorScheme.artworkSupportingText
+                    },
             )
         }
 

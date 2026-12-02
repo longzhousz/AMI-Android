@@ -181,7 +181,7 @@ private fun LibraryCollectionArtwork(
         }
         if (hasCaption) {
             val style = MaterialTheme.typography.bodySmall
-            val color = MaterialTheme.colorScheme.onSurfaceVariant
+            val color = MaterialTheme.colorScheme.artworkSupportingText
             if (artist.isNotBlank()) {
                 Text(artist, Modifier.padding(top = if (showCover) 12.dp else 0.dp), style = style, color = color)
             }

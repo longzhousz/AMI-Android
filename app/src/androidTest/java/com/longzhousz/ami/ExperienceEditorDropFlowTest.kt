@@ -48,11 +48,11 @@ class ExperienceEditorDropFlowTest {
     private val favorite = ExperienceComponent("favorite", "favorite_toggle", parentId = headings.id)
     private val controls = ExperienceComponent("controls", "row")
 
-    // A legal, long instance ID wraps at this width, making the play row taller than the dragged row.
-    private val play = ExperienceComponent("play_" + "W".repeat(30), "play_pause", parentId = controls.id)
+    private val longLabel = "随机播放本地收藏里适合独自散步时听的歌并从下一首继续"
+    private val shortcut = ExperienceComponent("shortcut", "action_button", mapOf("label" to longLabel), parentId = controls.id)
     private val next = ExperienceComponent("next", "next_track", parentId = controls.id)
     private val empty = ExperienceComponent("empty", "column")
-    private val initial = listOf(headings, favorite, controls, play, next, empty)
+    private val initial = listOf(headings, favorite, controls, shortcut, next, empty)
     private var layout by mutableStateOf(ExperienceLayout(mapOf(page to initial)))
     private val operations = mutableListOf<JSONObject>()
     private val drop = mutableStateOf<EditorDrop?>(null)
@@ -66,7 +66,7 @@ class ExperienceEditorDropFlowTest {
             val source = compose.onNodeWithTag("edit-node-" + favorite.id)
             val from = source.fetchSemanticsNode().boundsInRoot
             val to = compose.onNodeWithTag("edit-node-" + target.id).fetchSemanticsNode().boundsInRoot
-            if (target == play) assertTrue("The fixture must contain unequal measured row heights", to.height > from.height + 2f)
+            if (target == shortcut) assertTrue("The fixture must contain unequal measured row heights", to.height > from.height + 2f)
             val fraction =
                 when (side) {
                     EditorDropSide.Before -> .40f
@@ -104,8 +104,29 @@ class ExperienceEditorDropFlowTest {
             compose.onNodeWithTag("drop-editor").performScrollToNode(hasTestTag(source))
             compose.onNodeWithTag(source).performSemanticsAction(SemanticsActions.OnClick)
             compose.onNodeWithText(menu).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
-            compose.onNodeWithTag("choose-" + target.id).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            val targetLabel = if (target == empty) "纵向组 · empty" else longLabel
+            compose
+                .onNodeWithTag("choose-" + target.id)
+                .performScrollTo()
+                .assertTextEquals(targetLabel)
+                .performSemanticsAction(SemanticsActions.OnClick)
         }
+    }
+
+    @Test fun uniqueComponentsShowOnlyTheirTitleAndDuplicatesExposeTheirInstance() {
+        showEditor()
+        val list = compose.onNodeWithTag("drop-editor")
+
+        fun row(id: String): SemanticsNodeInteraction {
+            val tag = "edit-node-$id"
+            list.performScrollToNode(hasTestTag(tag))
+            return compose.onNodeWithTag(tag)
+        }
+        row(headings.id).assertTextEquals("纵向组 · headings")
+        compose.onNodeWithContentDescription("下移纵向组 · headings").assertHasClickAction()
+        row(empty.id).assertTextEquals("纵向组 · empty")
+        row(controls.id).assertTextEquals("横向组").performClick()
+        compose.onNodeWithText(controls.id).assertIsDisplayed()
     }
 
     private fun showEditor() {
@@ -133,10 +154,10 @@ class ExperienceEditorDropFlowTest {
     }
 
     private fun exercisePlacements(move: (ExperienceComponent, EditorDropSide) -> Unit) {
-        move(play, EditorDropSide.After)
-        assertPlacement(1, controls.id, listOf(play.id, favorite.id, next.id), after = play.id)
-        move(play, EditorDropSide.Before)
-        assertPlacement(2, controls.id, listOf(favorite.id, play.id, next.id), before = play.id)
+        move(shortcut, EditorDropSide.After)
+        assertPlacement(1, controls.id, listOf(shortcut.id, favorite.id, next.id), after = shortcut.id)
+        move(shortcut, EditorDropSide.Before)
+        assertPlacement(2, controls.id, listOf(favorite.id, shortcut.id, next.id), before = shortcut.id)
         move(empty, EditorDropSide.Inside)
         assertPlacement(3, empty.id, listOf(favorite.id))
     }

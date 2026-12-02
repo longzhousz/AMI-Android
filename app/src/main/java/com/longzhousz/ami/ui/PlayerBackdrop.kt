@@ -14,6 +14,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -143,6 +144,9 @@ private suspend fun artworkColors(
             FallbackColors
         }
     }
+
+/** Supporting text sits directly on the moving artwork palette in album and player views. */
+internal val ColorScheme.artworkSupportingText: Color get() = lerp(onSurfaceVariant, onSurface, .45f)
 
 /** A 48 px sample shares the artwork cache. Motion only invalidates drawing while visible/resumed. */
 @Composable internal fun PlayerBackdrop(

@@ -37,6 +37,7 @@ internal fun LazyListScope.compositionEditor(
     onEdit: (JSONObject) -> Unit,
 ) {
     val byType = types.associateBy { it.id }
+    val labels = editorComponentLabels(components, byType)
     val occupied =
         state.layout.pages.values
             .flatten()
@@ -62,9 +63,8 @@ internal fun LazyListScope.compositionEditor(
         val siblings = components.filter { it.parentId == node.parentId }
         var adjusting by rememberSaveable(node.id) { mutableStateOf(node.id == selectedId) }
         val depth = generateSequence(node) { child -> components.firstOrNull { it.id == child.parentId } }.take(ExperienceLimits.DEPTH).count() - 1
-        val title = componentName(node, byType)
+        val title = labels.getValue(node.id)
         val dropColor = MaterialTheme.colorScheme.primary
-        val accessibleTitle = if (components.any { it.id != node.id && componentName(it, byType) == title }) "$title · ${node.id}" else title
         val row =
             Modifier.fillMaxWidth().padding(start = (depth * 8).dp).drawBehind {
                 val mark = drop.value?.takeIf { it.targetId == node.id } ?: return@drawBehind
@@ -76,7 +76,7 @@ internal fun LazyListScope.compositionEditor(
                 }
             }
         Row(row, verticalAlignment = Alignment.CenterVertically) {
-            ReorderComponent(accessibleTitle, siblings, siblings.indexOf(node), enabled, onEdit)
+            ReorderComponent(title, siblings, siblings.indexOf(node), enabled, onEdit)
             TextButton(
                 { adjusting = true },
                 Modifier.weight(1f).testTag("edit-node-" + node.id).editorDrag(page, node, components, list, drop, enabled, onEdit),
@@ -84,14 +84,11 @@ internal fun LazyListScope.compositionEditor(
             ) {
                 Icon(Icons.Rounded.DragHandle, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.bodyMedium)
-                    if (title != node.id) Text(node.id, style = MaterialTheme.typography.labelSmall)
-                }
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             }
         }
         if (adjusting) {
-            AdjustComponent(page, node, components, byType, insertable, occupied, enabled, { adjusting = false }, onEdit)
+            AdjustComponent(page, node, components, byType, labels, insertable, occupied, enabled, { adjusting = false }, onEdit)
         }
     }
 }
@@ -140,6 +137,7 @@ private fun AdjustComponent(
     node: ExperienceComponent,
     components: List<ExperienceComponent>,
     types: Map<String, ExperienceCatalog.ComponentType>,
+    labels: Map<String, String>,
     insertable: List<ExperienceCatalog.ComponentType>,
     occupied: Set<String>,
     enabled: Boolean,
@@ -155,7 +153,7 @@ private fun AdjustComponent(
             generateSequence(other) { child -> components.firstOrNull { it.id == child.parentId } }.none { it.id == node.id }
         }
     val nestable = node.type.canNestOn(page)
-    val targets = candidates.filter { nestable || it.parentId == null }.map { it.id to componentName(it, types) + " · " + it.id }
+    val targets = candidates.filter { nestable || it.parentId == null }.map { it.id to labels.getValue(it.id) }
 
     fun relocate(
         anchor: String,
@@ -173,7 +171,7 @@ private fun AdjustComponent(
                 if (node.type == "play_controls") {
                     TextButton({ send(layoutOperation("expand", node.id)) }, Modifier.testTag("expand-" + node.id), enabled = enabled) { Text("展开原生播放控件") }
                 }
-                val groups = candidates.filter { it.isGroup }.map { it.id to componentName(it, types) + " · " + it.id }
+                val groups = candidates.filter { it.isGroup }.map { it.id to labels.getValue(it.id) }
                 if (nestable && (groups.isNotEmpty() || node.parentId != null)) {
                     ChoiceMenu("移入分组", listOf(ExperienceLimits.ROOT to "页面根") + groups, enabled) {
                         send(layoutOperation("move", node.id).put("parentId", it))
@@ -291,6 +289,15 @@ private fun typeName(type: ExperienceCatalog.ComponentType): String =
         "column" -> "纵向组"
         else -> type.description.removeSuffix("。")
     }
+
+private fun editorComponentLabels(
+    components: List<ExperienceComponent>,
+    types: Map<String, ExperienceCatalog.ComponentType>,
+): Map<String, String> {
+    val titles = components.associate { it.id to componentName(it, types) }
+    val counts = titles.values.groupingBy { it }.eachCount()
+    return titles.mapValues { (id, title) -> if (counts.getValue(title) > 1) "$title · $id" else title }
+}
 
 private fun componentName(
     node: ExperienceComponent,

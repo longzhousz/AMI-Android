@@ -9,6 +9,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -20,6 +22,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -728,12 +731,23 @@ class InterfaceTest {
 
             val libraryTab = compose.onNodeWithContentDescription("曲库")
             val search = compose.onNodeWithContentDescription("搜索本地音乐")
+            val firstSong = compose.onNodeWithText(songs.first().title)
+
+            fun awaitLibraryStart() {
+                try {
+                    compose.waitUntil(5_000) { search.isDisplayed() && firstSong.isDisplayed() }
+                } catch (timeout: ComposeTimeoutException) {
+                    val list = compose.onNodeWithTag("library-song-list").fetchSemanticsNode().config
+                    val position = list[SemanticsProperties.VerticalScrollAxisRange].value()
+                    val visibleFixtures = songs.indices.filter { compose.onNodeWithText(songs[it].title).isDisplayed() }
+                    throw AssertionError("Library scroll=$position, search visible=${search.isDisplayed()}, visible fixture indices=$visibleFixtures", timeout)
+                }
+            }
             compose.onNodeWithTag("library-song-list").dragLibraryContentBy(78.dp)
             search.assertDoesNotExist()
             libraryTab.assertIsDisplayed()
             libraryTab.performTouchInput { doubleClick() }
-            search.assertIsDisplayed()
-            compose.onNodeWithText(songs.first().title).assertIsDisplayed()
+            awaitLibraryStart()
             compose.onNodeWithText(songs[35].title).assertDoesNotExist()
 
             compose.onNodeWithTag("library-song-list").performScrollToIndex(35)
@@ -741,8 +755,8 @@ class InterfaceTest {
             compose.onNodeWithContentDescription("设置").performClick()
             compose.onNodeWithText("我的聆听").assertIsDisplayed()
             libraryTab.performTouchInput { doubleClick() }
+            awaitLibraryStart()
             compose.onNodeWithTag("library-mode-songs").assertIsSelected()
-            compose.onNodeWithText(songs.first().title).assertIsDisplayed()
             compose.onNodeWithText(songs[35].title).assertDoesNotExist()
         } finally {
             songs.forEach { model.repository.db.remove(it.id) }

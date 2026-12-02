@@ -337,7 +337,7 @@ private fun RowScope.SongRowSlots(
 
                 "row_heading" -> {
                     Column(Modifier.weight(1f)) {
-                        SongRowTitle(song, playing)
+                        SongRowTitle(song, playing, albumTrack)
                         if (slot.properties["artist"] != "hidden") {
                             Text(
                                 song.artist,
@@ -351,12 +351,13 @@ private fun RowScope.SongRowSlots(
                 }
 
                 "row_duration" -> {
-                    Text(durationLabel(song.duration), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val color = if (albumTrack) MaterialTheme.colorScheme.artworkSupportingText else MaterialTheme.colorScheme.onSurfaceVariant
+                    Text(durationLabel(song.duration), style = MaterialTheme.typography.labelSmall, color = color)
                 }
 
                 "row_actions" -> {
                     // An older layout can contain only this slot. Give its long-press target a visible name.
-                    if (albumTrack && slots.size == 1) SongRowTitle(song, playing) else actions()
+                    if (albumTrack && slots.size == 1) SongRowTitle(song, playing, albumTrack) else actions()
                 }
 
                 else -> {
@@ -371,13 +372,20 @@ private fun RowScope.SongRowSlots(
 private fun SongRowTitle(
     song: Song,
     playing: Boolean,
+    albumTrack: Boolean,
 ) {
+    val colors = MaterialTheme.colorScheme
     Text(
         song.title,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         fontWeight = FontWeight.Medium,
-        color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+        color =
+            when {
+                !playing -> colors.onSurface
+                albumTrack -> colors.onPrimaryContainer
+                else -> colors.primary
+            },
     )
 }
 

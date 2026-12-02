@@ -23,6 +23,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -67,6 +69,12 @@ internal fun appPageAfterLayoutChange(
     return AppNavigationTab.entries.firstOrNull { layout.hasControl(it.content) }?.ordinal ?: page
 }
 
+private data class NavigationTap(
+    val tab: AppNavigationTab,
+    val time: Long,
+    val fromPointer: Boolean,
+)
+
 @Composable
 internal fun AppNavigation(
     tabs: List<AppNavigationTab>,
@@ -74,8 +82,7 @@ internal fun AppNavigation(
     onNavigate: (Int) -> Unit,
     onRefresh: (Int) -> Unit,
 ) {
-    var lastNavPage by remember { mutableIntStateOf(-1) }
-    var lastNavTap by remember { mutableLongStateOf(0L) }
+    var previousTap by remember { mutableStateOf<NavigationTap?>(null) }
     val selectedPage = page.coerceAtMost(AppNavigationTab.SETTINGS.ordinal)
     val activeIndex = tabs.indexOfFirst { it.ordinal == selectedPage }
     GlassSurface(shape = RoundedCornerShape(32.dp), role = ExperienceSurfaceRole.Group) {
@@ -87,27 +94,43 @@ internal fun AppNavigation(
             tabs.forEach { tab ->
                 val active = tab.ordinal == selectedPage
                 val refreshable = tab != AppNavigationTab.SETTINGS
+                var releasedAt by remember(tab) { mutableStateOf<Long?>(null) }
                 IconButton(
                     onClick = {
-                        val now = SystemClock.uptimeMillis()
-                        val doubleTap = refreshable && lastNavPage == tab.ordinal && now - lastNavTap <= ViewConfiguration.getDoubleTapTimeout()
-                        lastNavPage = if (doubleTap) -1 else tab.ordinal
-                        lastNavTap = now
+                        val touchTime = releasedAt
+                        val now = touchTime ?: SystemClock.uptimeMillis()
+                        val prior = previousTap
+                        val doubleTap =
+                            refreshable && prior?.tab == tab && prior.fromPointer == (touchTime != null) &&
+                                now - prior.time in 0L..ViewConfiguration.getDoubleTapTimeout().toLong()
+                        previousTap = if (doubleTap) null else NavigationTap(tab, now, touchTime != null)
                         if (doubleTap) onRefresh(tab.ordinal) else onNavigate(tab.ordinal)
                     },
                     modifier =
-                        Modifier.size(52.dp).semantics {
-                            selected = active
-                            if (refreshable) {
-                                customActions =
-                                    listOf(
-                                        CustomAccessibilityAction("刷新${tab.label}") {
-                                            onRefresh(tab.ordinal)
-                                            true
-                                        },
-                                    )
-                            }
-                        },
+                        Modifier
+                            .size(52.dp)
+                            .pointerInput(tab) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        // IconButton decides whether the release is a click during the Main pass.
+                                        releasedAt = event.changes.firstOrNull { it.previousPressed && !it.pressed }?.uptimeMillis
+                                        awaitPointerEvent(PointerEventPass.Final)
+                                        releasedAt = null
+                                    }
+                                }
+                            }.semantics {
+                                selected = active
+                                if (refreshable) {
+                                    customActions =
+                                        listOf(
+                                            CustomAccessibilityAction("刷新${tab.label}") {
+                                                onRefresh(tab.ordinal)
+                                                true
+                                            },
+                                        )
+                                }
+                            },
                 ) {
                     Icon(tab.icon, tab.label, tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
                 }

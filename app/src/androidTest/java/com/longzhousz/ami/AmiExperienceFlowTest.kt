@@ -9,6 +9,7 @@ import android.view.inspector.WindowInspector
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -58,6 +59,7 @@ import com.longzhousz.ami.ui.AmiApp
 import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.AssistantHistory
 import com.longzhousz.ami.ui.AssistantReadingState
+import com.longzhousz.ami.ui.ExperienceLayoutEditor
 import com.longzhousz.ami.ui.SettingsScreen
 import com.longzhousz.ami.ui.SettingsSection
 import com.longzhousz.ami.ui.rememberAssistantReadingState
@@ -948,8 +950,12 @@ class AmiExperienceFlowTest {
             compose.onNodeWithTag("experience-manage").assertIsDisplayed().performClick()
             compose.onNodeWithTag("experience-edit-layout").performClick()
             compose.onNodeWithTag("experience-panel-handle").assertIsDisplayed().assertHasClickAction()
+            val editor = compose.onNodeWithTag("experience-editor-list")
+            compose.waitUntil(5_000) { editor.isDisplayed() }
             pressSystemBack()
-            compose.onNodeWithTag("experience-edit-layout").assertIsDisplayed()
+            val editLayout = compose.onNodeWithTag("experience-edit-layout")
+            compose.waitUntil(5_000) { editLayout.isDisplayed() }
+            editor.assertDoesNotExist()
             compose.closeAssistant()
             compose.onNodeWithTag("experience-panel").assertDoesNotExist()
             compose.onNodeWithTag("experience-open").assertIsDisplayed()
@@ -974,6 +980,45 @@ class AmiExperienceFlowTest {
             compose.onAllNodesWithTag("experience-open").assertCountEquals(1)
             openAssistant(model, ExperiencePage.LIBRARY)
             compose.closeAssistant()
+        }
+
+    @Test
+    fun layoutEditorSourceLabelAndSwitchShareOneToggle() =
+        withModel(ExperienceChatClient { _, _, _ -> error("Offline editing called the model") }, keyAvailable = false) { model, _ ->
+            val applying = mutableStateOf(false)
+            compose.setContent {
+                AmiTheme("light") {
+                    ExperienceLayoutEditor(
+                        model.experiences.state
+                            .collectAsState()
+                            .value,
+                        model.experienceRuntime,
+                        null,
+                        applying.value,
+                        null,
+                        null,
+                        false,
+                        {},
+                    )
+                }
+            }
+            val tag = hasTestTag("experience-source-local")
+            val row = compose.onNode(tag)
+            val switchRole = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)
+            compose.onAllNodes(switchRole and (tag or hasAnyAncestor(tag)), useUnmergedTree = true).assertCountEquals(1)
+            row.assert(switchRole).assertTextEquals(model.experienceRuntime.sourceNames.getValue("local")).assertIsOn()
+            val bounds = row.getUnclippedBoundsInRoot()
+            assertTrue(bounds.bottom - bounds.top >= 48.dp)
+            val initialRevision = model.experiences.state.value.revision
+            row.performTouchInput { click(Offset(12.dp.toPx(), centerY)) }
+            compose.waitUntil(10_000) { model.experiences.state.value.revision > initialRevision && !model.experienceRuntime.management.value.running }
+            row.assertIsOff()
+            row.performTouchInput { click(Offset(width - 20.dp.toPx(), centerY)) }
+            compose.waitUntil(10_000) { model.experiences.state.value.revision > initialRevision + 1 && !model.experienceRuntime.management.value.running }
+            row.assertIsOn()
+            compose.runOnIdle { applying.value = true }
+            row.assertIsNotEnabled().performTouchInput { click(center) }
+            compose.runOnIdle { assertEquals(initialRevision + 2, model.experiences.state.value.revision) }
         }
 
     @Test

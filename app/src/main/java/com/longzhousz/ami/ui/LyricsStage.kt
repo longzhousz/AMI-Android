@@ -137,7 +137,7 @@ import kotlin.math.abs
                         } else if (index < active) {
                             .30f
                         } else {
-                            .44f
+                            .66f
                         },
                         tween(300),
                         label = "lyric-opacity",
