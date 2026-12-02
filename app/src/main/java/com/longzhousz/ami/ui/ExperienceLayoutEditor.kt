@@ -113,9 +113,7 @@ internal fun ExperienceLayoutEditor(
         }
         ExperienceNotice(notice)
         key(section, editVisit, selected?.id) {
-            val selectedIndex = projection?.editableInstances?.indexOfFirst { it.id == selected?.id } ?: -1
-            val headerItems = if (section == EditorSection.LIBRARY && selectedIndex >= 0) header.controls.size + 1 else 0
-            val list = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex + 1 + headerItems)
+            val list = rememberLazyListState(initialFirstVisibleItemIndex = editorStartIndex(section, projection?.editableInstances, selected?.id, header))
             val drop = remember(state.revision, section) { mutableStateOf<EditorDrop?>(null) }
             LazyColumn(
                 Modifier.fillMaxWidth().weight(1f).testTag("experience-editor-list"),
@@ -164,6 +162,18 @@ internal fun ExperienceLayoutEditor(
             dismissButton = { TextButton({ confirmClear = false }) { Text(stringResource(android.R.string.cancel)) } },
         )
     }
+}
+
+private fun editorStartIndex(
+    section: EditorSection,
+    components: List<ExperienceComponent>?,
+    selectedId: String?,
+    header: LibraryHeaderProjection,
+): Int {
+    val selectedIndex = components?.indexOfFirst { it.id == selectedId } ?: -1
+    if (selectedIndex < 0) return 0
+    val headerItems = if (section == EditorSection.LIBRARY) header.controls.size + 1 else 0
+    return selectedIndex + 1 + headerItems
 }
 
 @Composable

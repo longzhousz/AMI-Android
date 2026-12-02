@@ -532,32 +532,8 @@ private fun LocalLibraryToolbar(
     if (active && !favorites) ReportNativeLibraryHeader(toolbarVisibility.targetState)
     val focus = LocalFocusManager.current
     val searchFocus = remember { FocusRequester() }
-    var requestFocus by remember { mutableStateOf(false) }
-    LaunchedEffect(active, searchExpanded, requestFocus) {
-        if (active && searchExpanded && requestFocus) searchFocus.requestFocus()
-        requestFocus = false
-    }
+    val search = localLibrarySearchAction(active, searchAvailable, searchExpanded, searchFocus, { onSearchExpanded(true) }, closeSearch)
     val clearance = LocalAssistantClearance.current
-    val search: (@Composable () -> Unit)? =
-        if (searchAvailable && active) {
-            {
-                ActionIcon(
-                    if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
-                    stringResource(if (searchExpanded) R.string.library_search_collapse else R.string.experience_local_search),
-                    {
-                        if (searchExpanded) {
-                            closeSearch()
-                        } else {
-                            onSearchExpanded(true)
-                            requestFocus = true
-                        }
-                    },
-                )
-            }
-        } else {
-            null
-        }
-
     val view: (@Composable () -> Unit)? = if (showModeRow) ({ LocalLibraryModeRow(mode, favorites, onMode) }) else null
     val viewFirst = !favorites && view != null && sourceSelector != null && layout.libraryViewBeforeSources()
     val firstControl = if (viewFirst) view else sourceSelector
@@ -586,6 +562,37 @@ private fun LocalLibraryToolbar(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun localLibrarySearchAction(
+    active: Boolean,
+    available: Boolean,
+    expanded: Boolean,
+    focus: FocusRequester,
+    open: () -> Unit,
+    close: () -> Unit,
+): (@Composable () -> Unit)? {
+    var requestFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(active, expanded, requestFocus) {
+        if (active && expanded && requestFocus) focus.requestFocus()
+        requestFocus = false
+    }
+    if (!active || !available) return null
+    return {
+        ActionIcon(
+            if (expanded) Icons.Rounded.Close else Icons.Rounded.Search,
+            stringResource(if (expanded) R.string.library_search_collapse else R.string.experience_local_search),
+            {
+                if (expanded) {
+                    close()
+                } else {
+                    open()
+                    requestFocus = true
+                }
+            },
+        )
     }
 }
 
