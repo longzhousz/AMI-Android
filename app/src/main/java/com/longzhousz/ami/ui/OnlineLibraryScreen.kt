@@ -78,6 +78,8 @@ import kotlinx.coroutines.withContext
     return { login.launch(Intent(context, NeteaseLoginActivity::class.java)) }
 }
 
+internal data class LibraryNetworkQuery(val text: String, val albums: Boolean)
+
 @Composable internal fun OnlineLibraryScreen(
     model: AmiViewModel,
     favorites: Boolean,
@@ -93,6 +95,8 @@ import kotlinx.coroutines.withContext
     openedAlbumSession: Long? = null,
     onOpenPlayer: () -> Unit = {},
     layout: ExperienceLayout = ExperienceLayout(),
+    fromLocal: LibraryNetworkQuery? = null,
+    onReturnLocal: () -> Unit = {},
 ) {
     val configured by model.cloud.configured.collectAsStateWithLifecycle()
     val state by model.onlineLibrary.collectAsStateWithLifecycle()
@@ -133,6 +137,8 @@ import kotlinx.coroutines.withContext
         onCloseOpenedAlbum = onCloseOpenedAlbum,
         openedAlbumSession = openedAlbumSession,
         layout = layout,
+        fromLocal = fromLocal,
+        onReturnLocal = onReturnLocal,
     )
 }
 
@@ -163,6 +169,8 @@ internal fun OnlineLibraryContent(
     onCloseOpenedAlbum: () -> Unit = {},
     openedAlbumSession: Long? = null,
     layout: ExperienceLayout = ExperienceLayout(),
+    fromLocal: LibraryNetworkQuery? = null,
+    onReturnLocal: () -> Unit = {},
 ) {
     val accountConfigured by cloud.configured.collectAsStateWithLifecycle()
     val likes by cloud.likes.collectAsStateWithLifecycle()
@@ -218,12 +226,14 @@ internal fun OnlineLibraryContent(
     var query by key(cloud, session, openedAlbum != null) { rememberSaveable { mutableStateOf("") } }
     var submitted by key(cloud, session, openedAlbum != null) { rememberSaveable { mutableStateOf("") } }
     var savedSearchExpanded by key(cloud, session, openedAlbum != null) { rememberSaveable { mutableStateOf(false) } }
+    var albumSearch by key(cloud, session) { rememberSaveable { mutableStateOf(false) } }
+    var searchAlbum by remember(cloud, session) { mutableStateOf<CloudPlaylist?>(null) }
     val searchExpanded = globalSearchAvailable && savedSearchExpanded
     var discoveryMenu by remember(session) { mutableStateOf(false) }
     val sortMenu = remember(session) { mutableStateOf(false) }
     var selectedKey by key(cloud, session) { rememberSaveable { mutableStateOf<String?>(null) } }
     var selectedVisit by key(cloud, session) { rememberSaveable { mutableIntStateOf(0) } }
-    val selected = if (configured && albumDetailAvailable) requestedAlbum ?: libraryState.library.collections.firstOrNull { it.key == selectedKey } else null
+    val selected = if (configured && albumDetailAvailable) requestedAlbum ?: searchAlbum?.takeIf { it.key == selectedKey } ?: libraryState.library.collections.firstOrNull { it.key == selectedKey } else null
     LaunchedEffect(albumDetailAvailable) {
         if (!albumDetailAvailable) selectedKey = null
     }
@@ -238,7 +248,7 @@ internal fun OnlineLibraryContent(
     val personalList = remember(session, personalTerm) { LazyListState() }
     val personalGrid = remember(session, personalTerm) { LazyGridState() }
     var personalPlaybackUnavailable by remember(session, personalTerm) { mutableStateOf(false) }
-    val searching = globalSearchAvailable && submitted.isNotBlank()
+    val searching = globalSearchAvailable && submitted.isNotBlank() && selected == null
     VisibleSearchResults(
         searchActive && (searching || (personalHome && personal.matching)),
         when {
@@ -283,7 +293,20 @@ internal fun OnlineLibraryContent(
         }
     }
 
+    LaunchedEffect(fromLocal, session, globalSearchAvailable) {
+        if (fromLocal != null && globalSearchAvailable) {
+            query = fromLocal.text
+            albumSearch = fromLocal.albums && showMode
+            selectedKey = null
+            submitted = query
+            savedSearchExpanded = true
+            offset = 0
+        }
+    }
+
     fun closeDetail() {
+        if (searchAlbum != null) savedSearchExpanded = true
+        searchAlbum = null
         selectedKey = null
         offset = 0
         reload = 0
@@ -296,6 +319,7 @@ internal fun OnlineLibraryContent(
     }
 
     fun closeGlobalSearch() {
+        albumSearch = false
         submitted = ""
         query = ""
         savedSearchExpanded = false
@@ -305,6 +329,7 @@ internal fun OnlineLibraryContent(
             error = null
         }
         focus.clearFocus()
+        if (fromLocal != null) onReturnLocal()
     }
 
     fun closeSearch() {
@@ -369,7 +394,7 @@ internal fun OnlineLibraryContent(
         }
     }
     val detailActive = openedAlbum == null || searchActive
-    val needsTracks = searching || (favorites && (showContent || showFavoritesArtwork)) || (selected != null && (showAlbumTracks || showAlbumMetadata))
+    val needsTracks = (searching && !albumSearch) || (favorites && (showContent || showFavoritesArtwork)) || (selected != null && (showAlbumTracks || showAlbumMetadata))
     LaunchedEffect(configured, session, key, selectedVisit, offset, reload, detailActive, needsTracks, playlistRevision, if (favorites) likesRevision else 0L) {
         if (!detailActive) return@LaunchedEffect
         if (!configured) {
@@ -426,7 +451,7 @@ internal fun OnlineLibraryContent(
 
         fun isCurrentPage(): Boolean {
             val currentKey =
-                if (submitted.isNotBlank()) {
+                if (submitted.isNotBlank() && selectedKey == null) {
                     "search:$submitted"
                 } else if (favorites) {
                     collection?.key
@@ -629,6 +654,7 @@ internal fun OnlineLibraryContent(
                     } else {
                         if (globalSearchAvailable) {
                             AnimatedVisibility(!favorites && selected == null && searchExpanded, enter = expandVertically(), exit = shrinkVertically()) {
+                                Column {
                                 LibrarySearchField(
                                     query,
                                     {
@@ -649,6 +675,15 @@ internal fun OnlineLibraryContent(
                                     selectedKey = null
                                     offset = 0
                                     reload++
+                                }
+                                    if (cloud.direct && showMode) {
+                                        Box(Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) {
+                                            LibrarySegments(
+                                                listOf(stringResource(R.string.online_search_songs), stringResource(R.string.online_collection_album)),
+                                                if (albumSearch) 1 else 0, listOf("global-search-songs", "global-search-albums"),
+                                            ) { albumSearch = it == 1; offset = 0 }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -772,6 +807,17 @@ internal fun OnlineLibraryContent(
                                                 if (!showMatches || error == null) failureRow(Modifier)
                                                 if (showMatches) {
                                                     PersonalSearchStatus(personalResults, waitingForLibrary, personal::retryFailed)
+                                                    val emptyMode = if (personal.mode == 1 && showMode) personalResults.collections.isEmpty() else personalResults.tracks.isEmpty()
+                                                    if (globalSearchAvailable && emptyMode && !personalResults.loading && !waitingForLibrary &&
+                                                        personalResults.failedOffsets.isEmpty() && libraryFailure == null) {
+                                                        TextButton(onClick = {
+                                                            query = personal.query.trim()
+                                                            albumSearch = showMode && personal.mode == 1
+                                                            submitted = query
+                                                            savedSearchExpanded = true
+                                                            focus.clearFocus()
+                                                        }, modifier = Modifier.testTag("personal-search-online")) { Text(stringResource(R.string.music_search_online)) }
+                                                    }
                                                     if (personalPlaybackUnavailable) OnlineLibraryNotice(unavailableText)
                                                 }
                                             }
@@ -826,6 +872,10 @@ internal fun OnlineLibraryContent(
                                                     if (personalResults.tracks.isEmpty() && empty != null) item { ShelfEmpty(empty) }
                                                 }
                                             }
+                                        }
+                                    } else if (searching && albumSearch && destination == null) {
+                                        PublicAlbumResults(cloud, session, submitted, searchTop, bottomInset, active, searchLayout) { card ->
+                                            if (albumDetailAvailable) { searchAlbum = card; select(card) }
                                         }
                                     } else if (!favorites && destination == null && !searching) {
                                         if (showContent) {
@@ -1029,7 +1079,7 @@ private fun OfflineLibraryContent(
 }
 
 @Composable
-private fun OnlineCollectionShelf(
+internal fun OnlineCollectionShelf(
     cards: List<CloudPlaylist>,
     grid: LazyGridState,
     contentTop: Dp,

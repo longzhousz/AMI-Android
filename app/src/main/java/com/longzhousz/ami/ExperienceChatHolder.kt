@@ -72,6 +72,9 @@ internal interface ExperienceChatHost {
         origin: ExperienceChatContext,
     ): ExperienceChatReceipt
 
+    suspend fun searchNamed(request: NamedTrackRequest, origin: ExperienceChatContext): ExperienceChatReceipt =
+        execute(ONLINE_SEARCH, request.arguments(), origin)
+
     /** Finish cancellable reads here, then return a short commit that rechecks the native guards. */
     suspend fun prepareMutation(
         name: String,
@@ -252,6 +255,30 @@ internal class ExperienceChatHolder(
         }
 
     @MainThread
+    fun openResultAlbum(messageId: Long, batchId: String, number: Int): Boolean {
+        val state = _state.value
+        val message = state.messages.firstOrNull { it.id == messageId } ?: return false
+        val album = message.searchResults?.takeIf { it.id == batchId }?.tracks?.getOrNull(number - 1) ?: return false
+        if (album.kind != "album") return false
+        if (state.running || confirmation != null) return true
+        val origin = visibleContext(host.context())
+        if (origin.searchBatchId != batchId || origin.accountSession != message.accountSession) {
+            status(ONLINE_STALE_RESULTS)
+            return true
+        }
+        val turn = Turn("", origin, "")
+        val pending = scope.launch(start = CoroutineStart.LAZY) {
+            val receipt = nativeResult { host.execute(READ_RESULT_ALBUM, JSONObject().put("batchId", batchId).put("number", number), origin) }
+            if (host.isAccountCurrent(origin.accountSession)) publishReceipt(turn, ONLINE_SEARCH, receipt)
+        }
+        job = pending
+        _state.update { it.copy(running = true) }
+        pending.invokeOnCompletion { job = null; _state.update { it.copy(running = false) } }
+        pending.start()
+        return true
+    }
+
+    @MainThread
     fun resultPageOpened() {
         append(ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", "qq_music_page_opened"))
     }
@@ -301,7 +328,8 @@ internal class ExperienceChatHolder(
     @Suppress("TooGenericExceptionCaught")
     private suspend fun runTurn(turn: Turn) {
         try {
-            runtime.run(exchange(turn, loadKey()))
+            val named = turn.namedTrack
+            if (named == null) runtime.run(exchange(turn, loadKey())) else playNamedTrack(turn, named)
         } catch (cancelled: CancellationException) {
             if (cancelled is UserStoppedChat && turn.receipts.isEmpty()) status("chat_cancelled")
             throw cancelled
@@ -316,6 +344,31 @@ internal class ExperienceChatHolder(
             status(ExperienceChatCode.CHAT_FAILED)
         } finally {
             rememberHistory(turn.summaryMessages())
+        }
+    }
+
+    private suspend fun playNamedTrack(turn: Turn, request: NamedTrackRequest) {
+        val search = if (ONLINE_SEARCH in turn.tools) nativeResult { host.searchNamed(request, turn.origin) }
+            else ExperienceChatReceipt("music_source_unavailable")
+        checkTurn(turn)
+        publishReceipt(turn, ONLINE_SEARCH, search)
+        val results = search.searchResults ?: return
+        val number = request.reliableNumber(results)?.takeUnless { search.body.optBoolean("more") }
+        if (number == null) {
+            publishReceipt(turn, ONLINE_PLAY, ExperienceChatReceipt("music_named_choose"))
+            return
+        }
+        val origin = visibleContext(turn.origin.copy(searchBatchId = results.id))
+        if (origin.searchBatchId == null || ONLINE_PLAY !in turn.tools) {
+            publishReceipt(turn, ONLINE_PLAY, ExperienceChatReceipt(ONLINE_STALE_RESULTS))
+            return
+        }
+        val commit = prepareMutation(ONLINE_PLAY, JSONObject().put("batchId", results.id).put("number", number), origin)
+        checkTurn(turn)
+        val caller = currentCoroutineContext()
+        withContext(NonCancellable) {
+            caller.ensureActive()
+            publishReceipt(turn, ONLINE_PLAY, nativeResult { commit() })
         }
     }
 
@@ -636,6 +689,7 @@ internal class ExperienceChatHolder(
         var hadNonSkillTool = false
         var finishAfterTools = false
         private var attemptedOnlinePlay = false
+        val namedTrack = explicitNamedTrackRequest(input)
         private val requestedTrack = explicitOnlineTrackNumber(input)
         private val readOnlyPreview = requestsReadOnlyPreview(input)
         var answer: String? = null
@@ -770,7 +824,7 @@ internal class ExperienceChatHolder(
             The musicSources data lists available sources by id and label. Use source when the user names one. If that source is unavailable, explain or ask before using another source.
             When a search result has canOpenInProvider=true, the user can tap its native button to open the provider's song page. The available field reports playback within AMI.
             Use online_play only on a later turn when the user explicitly asks to play a previously shown result. Read musicSearch in the current page data and use its batchId and the exact displayed, one-based number.
-            AMI verifies the explicit ordinal in the user's request. A reply such as "第二首" selects that displayed item. If they ask by song name or the selection is unclear, ask which displayed number to play.
+            AMI verifies the explicit ordinal in the user's request. A reply such as "第二首" selects that displayed item. Explicit named-track requests use native lookup and verified selection within that turn. Ask for a displayed number when a version is unclear.
             If they ask to play a previously shown number and musicSearch is null, call online_play with the number and omit batchId to show the native reason.
             A request to see results first never authorizes playback. If a candidate is stale, unavailable or out of range, do not attempt another action or pick a substitute. Do not retry a play request in the same turn.
             online_play_submitted means AMI accepted the request. Do not claim the track started. AMI renders native search results and online receipts directly.

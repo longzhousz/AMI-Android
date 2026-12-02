@@ -63,7 +63,7 @@ class AmiViewModel internal constructor(
     internal val harness: HarnessKernel =
         HarnessKernel(
             listOfNotNull(
-                PlaylistOperations.register(neteaseHarnessProvider(cloud, online::submitCloud), cloud.neteasePlaylists) { cloud.isAgentAccountCurrent(it.account) },
+                PlaylistOperations.register(neteaseHarnessProvider(cloud, { online.onlineLibrary.value }, online::submitCloud), cloud.neteasePlaylists) { cloud.isAgentAccountCurrent(it.account) },
                 PlaylistOperations.register(localHarnessProvider(repository, ::submitLocalHarness), repository.localPlaylists),
                 agentPlaybackHarnessProvider(cloud) { library.agentActions },
                 qqMusicSkills?.provider,
@@ -264,6 +264,7 @@ class AmiViewModel internal constructor(
         batchId: String,
         number: Int,
     ) {
+        if (experienceChat.openResultAlbum(messageId, batchId, number)) return
         val page = if (experienceChat.canOpenResultPage(messageId, batchId, number)) experienceRuntime.resultPage(batchId, number) else null
         if (page == null) {
             showMessage(getApplication<Application>().getString(R.string.experience_search_stale))

@@ -354,17 +354,27 @@ class OnlineLibraryTest {
         compose.onAllNodesWithTag("experience-open").assertCountEquals(1)
         shelf.performScrollToIndex(0)
 
-        val searchBounds = search.fetchSemanticsNode().boundsInRoot
-        val compassBounds = compass.fetchSemanticsNode().boundsInRoot
-        val root = compose.onRoot()
-        repeat(2) {
-            root.performTouchInput { click(searchBounds.center) }
-            val cancel = compose.onNodeWithContentDescription("收起搜索")
-            assertEquals(searchBounds, cancel.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
-            assertEquals(compassBounds, compass.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
-            root.performTouchInput { click(searchBounds.center) }
-            assertEquals(searchBounds, search.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        fun toggleTwiceAtOriginalCoordinates() {
+            val searchBounds = search.fetchSemanticsNode().boundsInRoot
+            val compassBounds = compass.fetchSemanticsNode().boundsInRoot
+            val root = compose.onRoot()
+            repeat(2) {
+                root.performTouchInput { click(searchBounds.center) }
+                val cancel = compose.onNodeWithContentDescription("收起搜索")
+                assertEquals(searchBounds, cancel.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+                assertEquals(compassBounds, compass.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+                root.performTouchInput { click(searchBounds.center) }
+                assertEquals(searchBounds, search.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+            }
         }
+        toggleTwiceAtOriginalCoordinates()
+        compose.runOnIdle {
+            val swapped = defaultLayout.shell.toMutableList()
+            java.util.Collections.swap(swapped, swapped.indexOfFirst { it.type == "library_search" }, swapped.indexOfFirst { it.type == "discover" })
+            layout = defaultLayout.copy(pages = mapOf(ExperiencePage.SHELL to swapped))
+        }
+        toggleTwiceAtOriginalCoordinates()
+        compose.runOnIdle { layout = defaultLayout }
         search.performClick()
         compose.onNodeWithTag("personal-library-search").assertIsDisplayed()
         assertEquals(defaultBounds, assistant.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
@@ -818,6 +828,33 @@ class OnlineLibraryTest {
         compose.onNodeWithContentDescription("搜索曲库").assertIsDisplayed()
         search.assertDoesNotExist()
         compose.onNodeWithText("专辑曲目 35").assertDoesNotExist()
+    }
+
+    @Test fun emptyPersonalAlbumContinuesWithItsQueryAndReturnsAfterReadingThePublicAlbum() {
+        val state = CloudLibraryState(library(), loaded = true, session = cloud.likes.value.session)
+        compose.setContent { AmiTheme("light") { OnlineLibraryContent(cloud, state, false, null, {}, { _, _ -> error("Read started playback") }, {}) } }
+        val search = compose.onNodeWithContentDescription("搜索曲库")
+        val initialBounds = search.fetchSemanticsNode().boundsInRoot
+        search.performClick()
+        val field = compose.onNodeWithTag("personal-library-search")
+        field.performTextInput("遥远唱片")
+        field.performImeAction()
+        compose.onNodeWithTag("personal-search-collections").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("personal-search-online").fetchSemanticsNodes().size == 1 }
+        assertFalse(requests.any { it.first == "cloudsearch/pc" })
+        compose.onNodeWithTag("personal-search-online").performClick()
+        val album = compose.onNodeWithTag("collection-album:1021")
+        compose.waitUntil(10_000) { visible("遥远唱片") && compose.onAllNodesWithTag("collection-album:1021").fetchSemanticsNodes().isNotEmpty() }
+        val network = requests.filter { it.first == "cloudsearch/pc" }
+        assertEquals(listOf(10), network.map { it.second.getInt("type") })
+        assertEquals("遥远唱片", network.single().second.getString("s"))
+        album.performClick()
+        compose.waitUntil(10_000) { visible("专辑曲目 01") }
+        compose.onNodeWithContentDescription("返回曲库").performClick()
+        album.assertIsDisplayed()
+        compose.onNodeWithContentDescription("返回曲库").performClick()
+        field.assertTextContains("遥远唱片")
+        assertEquals(initialBounds, compose.onNodeWithContentDescription("收起搜索").fetchSemanticsNode().boundsInRoot)
     }
 
     @Test fun globalSearchRestoresWithinTheSameLoginButClearsAtAnAccountSwitch() {
@@ -2286,7 +2323,10 @@ class OnlineLibraryTest {
                     }
 
                     "cloudsearch/pc" -> {
-                        JSONObject().put("result", JSONObject().put("songs", JSONArray().put(song(301))).put("songCount", 1))
+                        val result = if (body.getInt("type") == 10) {
+                            JSONObject().put("albums", JSONArray().put(album(1021, "遥远唱片"))).put("albumCount", 1)
+                        } else JSONObject().put("songs", JSONArray().put(song(301))).put("songCount", 1)
+                        JSONObject().put("result", result)
                     }
 
                     "client-audio", "desktop-audio", "song/enhance/player/url/v1", "song/enhance/player/url" -> {

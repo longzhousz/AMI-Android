@@ -511,19 +511,24 @@ private fun AssistantSearchResults(
                 Text(stringResource(R.string.experience_search_track, index + 1, track.title), style = MaterialTheme.typography.titleSmall)
                 val artist = track.artist.ifBlank { stringResource(R.string.experience_search_unknown_artist) }
                 val album = track.album.ifBlank { stringResource(R.string.experience_search_unknown_album) }
-                val metadata =
-                    if (track.canOpenInProvider && track.album.isBlank()) artist else stringResource(R.string.experience_search_metadata, artist, album)
+                val isAlbum = track.kind == "album"
+                val description = when {
+                    isAlbum -> stringResource(R.string.music_result_album, artist)
+                    track.canOpenInProvider && track.album.isBlank() -> artist
+                    else -> stringResource(R.string.experience_search_metadata, artist, album)
+                }
+                val metadata = if (results.sourceLabel == null && track.providerLabel.isNotBlank()) "${track.providerLabel} · $description" else description
                 Text(
                     metadata,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (track.canOpenInProvider) {
+                if (track.canOpenInProvider || isAlbum) {
                     TextButton(
                         onClick = { onOpenResult(index + 1) },
                         modifier = Modifier.heightIn(min = 48.dp).testTag("experience-open-result-${index + 1}"),
                     ) {
-                        Text(stringResource(R.string.experience_open_in_qq_music))
+                        Text(stringResource(if (isAlbum) R.string.music_open_album_tracks else R.string.experience_open_in_qq_music))
                     }
                 } else if (!track.available) {
                     Text(
@@ -833,6 +838,8 @@ internal fun experienceStatus(code: String): Int =
         "netease_sign_in" -> R.string.experience_netease_sign_in
         "netease_unsupported" -> R.string.experience_netease_unsupported
         "online_search_empty" -> R.string.experience_search_empty
+        "music_named_choose" -> R.string.music_named_choose
+        "music_library_incomplete" -> R.string.music_library_incomplete
         "music_source_unavailable" -> R.string.experience_search_source_unavailable
         "music_source_cannot_play" -> R.string.experience_search_source_cannot_play
         "online_login_required" -> R.string.experience_netease_sign_in

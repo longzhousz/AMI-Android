@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="music_result_album">专辑 · %1$s</string>
+    <string name="music_open_album_tracks">查看专辑曲目（最多 10 首）</string>
+    <string name="music_library_incomplete">个人曲库尚未查完，请稍后重试。</string>
+    <string name="music_named_choose">请选择想听的版本，回复它的序号。</string>
+    <string name="music_search_online">到网络继续搜索</string>
+    <string name="music_album_retry">重新查找专辑</string>
+    <string name="music_album_empty">没有找到专辑</string>
+</resources>

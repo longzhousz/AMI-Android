@@ -1,5 +1,8 @@
 package com.longzhousz.ami
 
+import com.longzhousz.ami.core.MusicTitleQuery
+import com.longzhousz.ami.core.MusicQuery
+
 private val chineseTrackRequest =
     Regex(
         """^(?:(?:请|麻烦|可以|帮我|那就|那|就)\s*){0,3}(?:给我\s*)?(?:播放|放|播|我想听|听)\s*(?:一下\s*)?""" +
@@ -16,6 +19,8 @@ private val englishTrackRequest =
 private val englishTrackOrdinals = listOf("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
 private const val CHINESE_DIGITS = "零一二三四五六七八九"
 private val readOnlyPhrases = listOf("先看看", "先给我看", "先让我看", "先列出", "仅展示", "只展示", "只看看", "先别放", "不要播放", "不播放", "别播放")
+
+private val searchOnlyRequest = Regex("""^(?:(?:请|帮我|请帮我)\s*)?(?:搜索|查找|找一下|找歌|找专辑|搜一下|只查|只搜|search\b|find\b|look up\b)""", RegexOption.IGNORE_CASE)
 
 internal fun explicitOnlineTrackNumber(input: String): Int? {
     if (input.length > 128) return null
@@ -41,4 +46,41 @@ private fun chineseTrackNumber(number: String): Int? {
 
 private fun trackDigit(text: String): Int? = text.singleOrNull()?.let { CHINESE_DIGITS.indexOf(it).takeIf { digit -> digit >= 0 } }
 
-internal fun requestsReadOnlyPreview(input: String): Boolean = readOnlyPhrases.any(input::contains)
+internal fun requestsReadOnlyPreview(input: String): Boolean = readOnlyPhrases.any(input::contains) || searchOnlyRequest.containsMatchIn(input)
+
+internal data class NamedTrackRequest(val title: String, val artist: String?, val source: String?, val splitUnquoted: Boolean = false) {
+    val target = MusicTitleQuery(title, artist, splitUnquoted)
+    val query get() = target.query
+
+    fun arguments() = org.json.JSONObject().put("query", query).put("limit", 10).also { args -> source?.let { args.put("source", it) } }
+
+    fun reliableNumber(results: ExperienceTrackResults): Int? {
+        val matches = results.tracks.withIndex().filter { (_, row) ->
+            row.kind == "track" && (source == null || row.source == source) && target.matches(row.title, row.artist)
+        }
+        return matches.singleOrNull()?.takeIf { target.matches(it.value.title, it.value.artist, exact = true) }?.index?.plus(1)
+    }
+}
+
+private val namedPlay = Regex("""^(?:(?:请|帮我|麻烦|请帮我)\s*)?(?:(?:在|用|从)\s*(本地曲库|本地|网易云音乐|网易云|QQ音乐|QQ 音乐)\s*)?(?:播放|我想听|放一首|来一首)\s*(.+?)[。！!]*$""", RegexOption.IGNORE_CASE)
+private val quotedName = Regex("""^(?:(.{1,48}?)\s*的\s*)?《([^《》]{1,96})》$""")
+private val englishNamedPlay = Regex("""^(?:please\s+)?play\s+(.+?)(?:\s+by\s+(.+?))?[.!]*$""", RegexOption.IGNORE_CASE)
+private val reservedPlayTarget = Regex("""^(?:第|这首|那首|刚才|上一|下一|当前|现在|音乐$|歌曲$|收藏|本地收藏|this |that |the |next\b|previous\b)|(?:，|。|；|;|\n|然后|接着|不要|先别|而不是)""", RegexOption.IGNORE_CASE)
+
+internal fun explicitNamedTrackRequest(input: String): NamedTrackRequest? {
+    if (input.length !in 3..128 || requestsReadOnlyPreview(input) || explicitOnlineTrackNumber(input) != null) return null
+    val chinese = namedPlay.matchEntire(input)
+    val english = if (chinese == null) englishNamedPlay.matchEntire(input) ?: return null else null
+    val target = (chinese?.groupValues?.get(2) ?: english!!.groupValues[1]).trim()
+    val quoted = quotedName.matchEntire(target)
+    if (quoted == null && (target.any { it in "《》" } || reservedPlayTarget.containsMatchIn(target))) return null
+    val artist = (quoted?.groupValues?.get(1) ?: english?.groupValues?.get(2)).orEmpty().trim().ifBlank { null }
+    val title = (quoted?.groupValues?.get(2) ?: target).trim()
+    val source = when (chinese?.groupValues?.get(1)?.lowercase()) {
+        "本地", "本地曲库" -> "local"
+        "网易云", "网易云音乐" -> "netease"
+        "qq音乐", "qq 音乐" -> com.longzhousz.ami.data.QQ_MUSIC_SKILLS_SOURCE
+        else -> null
+    }
+    return NamedTrackRequest(title, artist, source, splitUnquoted = chinese != null && quoted == null && '的' in title).takeIf { it.query.length in 1..100 && MusicQuery.normalize(title).isNotEmpty() }
+}

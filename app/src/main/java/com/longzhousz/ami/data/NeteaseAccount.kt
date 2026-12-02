@@ -264,26 +264,20 @@ internal class NeteaseAccount(
             require(rows.length() <= 100)
             for (i in 0 until rows.length()) {
                 val row = rows.getJSONObject(i)
-                val artists = row.optJSONArray("artists") ?: JSONArray()
-                val artist =
-                    (0 until artists.length())
-                        .map {
-                            artists.getJSONObject(it).optString("name")
-                        }.filter { it.isNotBlank() }
-                        .joinToString(" / ")
-                all.put(
-                    JSONObject()
-                        .put("id", neteaseId(row.optString("id")))
-                        .put("title", row.optString("name").take(200))
-                        .put("cover", picture(row.optString("picUrl")))
-                        .put("count", row.optInt("size").coerceAtLeast(0))
-                        .put("kind", "album")
-                        .put("artist", artist.take(200)),
-                )
+                all.put(albumCard(row))
             }
             offset += rows.length()
         } while (rows.length() == 100 && root.optBoolean("hasMore") && offset < 1000)
         return JSONObject().put("albums", all)
+    }
+
+    private fun albumCard(row: JSONObject): JSONObject {
+        val artists = row.optJSONArray("artists") ?: JSONArray()
+        val artist = (0 until artists.length()).mapNotNull { artists.optJSONObject(it)?.optString("name") }
+            .filter(String::isNotBlank).joinToString(" / ").ifBlank { row.optJSONObject("artist")?.optString("name").orEmpty() }
+        return JSONObject().put("id", neteaseId(row.optString("id")))
+            .put("title", row.optString("name").take(200)).put("cover", picture(row.optString("picUrl")))
+            .put("count", row.optInt("size").coerceAtLeast(0)).put("kind", "album").put("artist", artist.take(200))
     }
 
     @Suppress("TooGenericExceptionCaught") // Legacy lyric fallback covers invalid, rejected and interrupted HTTP responses.
@@ -355,16 +349,18 @@ internal class NeteaseAccount(
         query: String,
         offset: Int,
         expectedSession: Long,
+        albums: Boolean = false,
     ): JSONObject =
         withContext(Dispatchers.IO) {
             val cookie = neteaseCookies(credentialsForSession(expectedSession).getString("cookie"))
-            readSearch(query, offset, cookie).also { requireSession(expectedSession) }
+            readSearch(query, offset, cookie, albums).also { requireSession(expectedSession) }
         }
 
     private suspend fun readSearch(
         query: String,
         offset: Int,
         cookie: String,
+        albums: Boolean = false,
     ): JSONObject {
         val term = query.trim()
         require(term.length in 1..100 && offset in 0..20000)
@@ -374,25 +370,25 @@ internal class NeteaseAccount(
                     "cloudsearch/pc",
                     JSONObject()
                         .put("s", term)
-                        .put("type", 1)
+                        .put("type", if (albums) 10 else 1)
                         .put("limit", 30)
                         .put("offset", offset)
                         .put("total", true),
                     cookie,
                 ).optJSONObject("result") ?: JSONObject()
-        val rows = root.optJSONArray("songs") ?: JSONArray()
+        val rows = root.optJSONArray(if (albums) "albums" else "songs") ?: JSONArray()
         require(rows.length() <= 30)
         return JSONObject()
             .put(
-                "tracks",
+                if (albums) "albums" else "tracks",
                 JSONArray().apply {
                     for (i in 0 until rows.length()) {
                         val row = rows.getJSONObject(i)
-                        put(track(row, row.optJSONObject("privilege")))
+                        put(if (albums) albumCard(row) else track(row, row.optJSONObject("privilege")))
                     }
                 },
             ).put("nextOffset", offset + rows.length())
-            .put("more", offset + rows.length() < root.optInt("songCount"))
+            .put("more", offset + rows.length() < root.optInt(if (albums) "albumCount" else "songCount"))
     }
 
     private suspend fun browseTracks(

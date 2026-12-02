@@ -1,10 +1,13 @@
 package com.longzhousz.ami.core.harness
 
+import com.longzhousz.ami.core.MusicTitleQuery
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal object MusicOperations {
     const val TRACK_TYPE = "track"
+
+    const val ALBUM_TYPE = "album"
 
     val Search =
         HarnessKey<MusicSearch, MusicSearchPage>(
@@ -13,17 +16,32 @@ internal object MusicOperations {
             modelTool =
                 HarnessModelTool(
                     "online_search",
-                    "在可用的音乐来源按关键词查歌并展示原生候选。limit 为 1 到 10，省略时显示 3 项。查询保持当前播放。",
+                    "查找曲目或专辑（kind=track 或 album）。默认依次查个人曲库、红心收藏、公开目录。仅明确要求全站时用 scope=public。limit 为 1 到 10，省略时显示 3 项。查询保持当前播放。",
                     musicSchema(
-                        mapOf("query" to "string", "limit" to "integer", "source" to "string"),
+                        mapOf("query" to "string", "limit" to "integer", "source" to "string", "kind" to "string", "scope" to "string"),
                         required = "query",
                     ),
                 ),
-            acceptsResult = { providerId, context, page -> validTracks(providerId, context, page.tracks) },
+            acceptsResult = { providerId, context, page -> validObjects(providerId, context, page.tracks, TRACK_TYPE) },
         ) { _, context, args ->
             (context.caller == HarnessCaller.Bridge || args.query.isNotBlank()) &&
                 args.limit in 1..1000 && args.offset in 0..10_000
         }
+
+    val LibrarySearch = HarnessKey<MusicSearch, MusicSearchPage>(
+        "music.library_search", HarnessEffect.Read,
+        acceptsResult = { provider, ctx, page -> validObjects(provider, ctx, page.tracks) },
+    )
+
+    val AlbumSearch = HarnessKey<MusicSearch, MusicSearchPage>(
+        "music.album_search", HarnessEffect.Read,
+        acceptsResult = { provider, ctx, page -> validObjects(provider, ctx, page.tracks, ALBUM_TYPE) },
+    )
+
+    val AlbumTracks = HarnessKey<MusicCandidate, MusicSearchPage>(
+        "music.album_tracks", HarnessEffect.Read,
+        acceptsResult = { provider, ctx, page -> validObjects(provider, ctx, page.tracks, TRACK_TYPE) },
+    ) { provider, ctx, album -> validObjects(provider, ctx, listOf(album), ALBUM_TYPE) }
 
     val PreparePlay =
         HarnessKey<MusicSelection, MusicCommit>(
@@ -37,17 +55,19 @@ internal object MusicOperations {
                     musicSchema(mapOf("batchId" to "string", "number" to "integer"), required = "number"),
                 ),
         ) { providerId, context, selection ->
-            selection.index in selection.tracks.indices && validTracks(providerId, context, selection.tracks)
+            selection.index in selection.tracks.indices && validObjects(providerId, context, selection.tracks, TRACK_TYPE)
         }
 
-    private fun validTracks(
+    private fun validObjects(
         providerId: String,
         context: HarnessContext,
         tracks: List<MusicCandidate>,
+        type: String? = null,
     ): Boolean =
         tracks.size <= 1000 &&
             tracks.all { candidate ->
-                candidate.target.providerId == providerId && candidate.target.type == TRACK_TYPE &&
+                candidate.target.providerId == providerId && (candidate.target.type == TRACK_TYPE || candidate.target.type == ALBUM_TYPE) &&
+                    (type == null || candidate.target.type == type) &&
                     candidate.target.account == context.account && candidate.target.id.isNotBlank()
             }
 
@@ -66,7 +86,12 @@ internal data class MusicSearch(
     val query: String,
     val limit: Int = 1000,
     val offset: Int = 0,
+    val kind: String = MusicOperations.TRACK_TYPE,
+    val tier: MusicTier = MusicTier.Public,
+    val named: MusicTitleQuery? = null,
 )
+
+internal enum class MusicTier { Personal, Favorites, Public }
 
 internal data class MusicSearchPage(
     val tracks: List<MusicCandidate>,

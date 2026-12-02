@@ -350,6 +350,53 @@ class AmiExperienceFlowTest {
     }
 
     @Test
+    fun namedPlaySelectsTheRequestedArtistInMedia3AndAmbiguousLookupKeepsTheQueue() {
+        val modelCalls = AtomicInteger()
+        val client = ExperienceChatClient { _, messages, _ ->
+            modelCalls.incrementAndGet()
+            if (messages.last().optString("role") == "tool") ExperienceChatReply("查询完成") else
+                ExperienceChatReply(toolCalls = listOf(ExperienceChatCall("lookup", ONLINE_SEARCH, JSONObject().put("query", "晴夜列车").toString())))
+        }
+        withModel(client) { model, songs ->
+            val seeded = songs.mapIndexed { index, song ->
+                song.copy(title = if (index == 0) "夜的第七章" else "晴夜列车", artist = if (index == 1) "北岸" else "南岸")
+            }
+            seeded.forEach(model.repository.db::upsert)
+            model.repository.reload()
+            compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+            compose.waitUntil(10_000) { model.player.state.value.connected && model.repository.library.value.songsById[seeded[1].id]?.artist == "北岸" }
+            compose.runOnIdle { model.play(listOf(seeded[0]), 0) }
+            compose.waitUntil(10_000) { model.player.state.value.id == seeded[0].id && model.player.state.value.playing }
+            openAssistant(model, ExperiencePage.LIBRARY)
+            // A paused, distinguishable original queue makes a spurious resume or replace observable.
+            compose.runOnIdle { model.player.toggle() }
+            compose.waitUntil(10_000) { !model.player.state.value.playing }
+            fun assertOriginal() {
+                val state = model.player.state.value
+                assertEquals(listOf(seeded[0].id), state.queue)
+                assertFalse(state.playing)
+            }
+            send(model, "搜索晴夜列车")
+            assertEquals(2, model.experienceChat.state.value.messages.last { it.searchResults != null }.searchResults!!.tracks.size)
+            assertOriginal()
+            send(model, "播放《晴夜列车》")
+            assertEquals("music_named_choose", model.experienceChat.state.value.messages.last().code)
+            assertOriginal()
+            val callsBeforePlay = modelCalls.get()
+            send(model, "播放北岸的《晴夜列车》")
+            assertEquals("online_play_submitted", model.experienceChat.state.value.messages.last().code)
+            compose.waitUntil(10_000) { model.player.state.value.id == seeded[1].id && model.player.state.value.playing }
+            compose.waitUntil(5_000) { compose.runOnIdle { model.player.currentPosition(seeded[1].id) > 100L } }
+            assertEquals(listOf(seeded[1].id), model.player.state.value.queue)
+            send(model, "播放夜的第七章")
+            compose.waitUntil(10_000) { model.player.state.value.id == seeded[0].id && model.player.state.value.playing }
+            send(model, "播放北岸的晴夜列车")
+            compose.waitUntil(10_000) { model.player.state.value.id == seeded[1].id && model.player.state.value.playing }
+            assertEquals(callsBeforePlay, modelCalls.get())
+        }
+    }
+
+    @Test
     fun assistantPlaybackCommandsAndFavoritesReachNativeState() =
         withModel(PlaybackModel()) { model, songs ->
             compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }

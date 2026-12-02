@@ -125,7 +125,8 @@ fun AmiApp(
         val songsById = library.songsById
         val albumsByKey = library.albumsByKey
         var librarySource by rememberSaveable { mutableStateOf("local") }
-        val localSelected = localVisible && (!neteaseVisible || (hasLocalMusic && librarySource == "local"))
+        var networkQuery by remember(onlineLikes.session) { mutableStateOf<LibraryNetworkQuery?>(null) }
+        val localSelected = networkQuery == null && localVisible && (!neteaseVisible || (hasLocalMusic && librarySource == "local"))
         var albumKey by rememberSaveable { mutableStateOf<String?>(null) }
         val localAlbumList = key(albumKey) { rememberLazyListState() }
         var stockOnlineDetail by remember { mutableStateOf<String?>(null) }
@@ -695,6 +696,9 @@ fun AmiApp(
                                                         active = destination.page == page,
                                                         showSourceSwitch = sourceSwitchVisible,
                                                         onPresentation = { stockLocalAlbums = it },
+                                                        onNetworkSearch = if (neteaseVisible && cloudConfigured && layout.hasControl("discover") && layout.hasControl("discover_search")) {
+                                                            { term, albums -> networkQuery = LibraryNetworkQuery(term, albums) }
+                                                        } else null,
                                                         layout = layout,
                                                         albumList = localAlbumList,
                                                     )
@@ -742,6 +746,8 @@ fun AmiApp(
                                                                     null
                                                                 }
                                                             },
+                                                        fromLocal = networkQuery.takeIf { destination.page == 0 },
+                                                        onReturnLocal = { networkQuery = null },
                                                         refreshRequest = if (destination.page == 1) onlineFavoritesRefresh else onlineLibraryRefresh,
                                                         active = destination.page == page,
                                                         onDetailChanged = { if (destination.page == 0) stockOnlineDetail = it },

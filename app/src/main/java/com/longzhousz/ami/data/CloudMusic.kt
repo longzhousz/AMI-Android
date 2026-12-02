@@ -389,12 +389,22 @@ class CloudMusic internal constructor(
         require(rows.length() <= 1000)
         return (0 until rows.length())
             .map { rows.getJSONObject(it) }
-            .map {
-                CloudPlaylist(id(it.getString("id")), it.getString("title").take(200), picture(it), it.optInt("count"), "album", it.optString("artist").take(200))
-            }.also { albums ->
+            .map(::albumCard).also { albums ->
                 if (session == null) synchronized(this) { albums.forEach { album -> album.cover?.let { albumCovers[album.id] = it } } }
             }
     }
+
+    private fun albumCard(row: JSONObject) = CloudPlaylist(
+        id(row.getString("id")), row.getString("title").take(200), picture(row),
+        row.optInt("count"), "album", row.optString("artist").take(200),
+    )
+
+    internal suspend fun searchAlbums(query: String, offset: Int, session: Long): Pair<List<CloudPlaylist>, Boolean> =
+        readForAgent(session) {
+            val page = account.search(query, offset, session, albums = true)
+            val rows = page.getJSONArray("albums")
+            (0 until rows.length()).map { albumCard(rows.getJSONObject(it)) } to page.optBoolean("more")
+        }
 
     suspend fun library(): CloudLibrary {
         check(direct)

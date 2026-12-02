@@ -5,7 +5,6 @@ import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.collections.immutable.toPersistentMap
-import java.util.Locale
 
 /** Immutable views share metadata/search/order indexes across favorite changes. */
 @Immutable
@@ -65,7 +64,7 @@ class LibrarySnapshot private constructor(
         onlyFavorites: Boolean,
         recent: Boolean,
     ): LibrarySearchResult {
-        val term = query.trim().lowercase(Locale.ROOT)
+        val term = MusicQuery(query)
         val source =
             if (recent) {
                 recentSongs
@@ -75,41 +74,36 @@ class LibrarySnapshot private constructor(
                 songs
             }
         val tracks =
-            if (term.isEmpty() && (!onlyFavorites || !recent)) {
+            if (query.isBlank() && (!onlyFavorites || !recent)) {
                 source
             } else {
-                source
-                    .filter {
-                        (!onlyFavorites || it.favorite) && (
-                            term.isEmpty() ||
-                                data.index.songTerms
-                                    .getValue(it.id)
-                                    .contains(term)
-                        )
-                    }.toPersistentList()
+                val filtered = source.asSequence().filter {
+                    (!onlyFavorites || it.favorite) && (query.isBlank() || term.matches(data.index.songTerms.getValue(it.id)))
+                }
+                if (query.isBlank()) filtered.toList().toPersistentList() else
+                    term.ranked(filtered, source.size) { term.rank(it.title, it.artist) }.toPersistentList()
             }
         val sourceAlbums = if (recent) recentAlbums else albums
         val matchedAlbums =
-            if (term.isEmpty()) {
+            if (query.isBlank()) {
                 sourceAlbums
             } else {
-                sourceAlbums
-                    .filter {
-                        data.index.albumTerms
-                            .getValue(it.key)
-                            .contains(term)
-                    }.toPersistentList()
+                val filtered = sourceAlbums.asSequence().filter { term.matches(data.index.albumTerms.getValue(it.key)) }
+                term.ranked(filtered, sourceAlbums.size) { term.rank(it.title, it.artist) }.toPersistentList()
             }
         return LibrarySearchResult(tracks, matchedAlbums)
     }
 
+    internal fun matchingAlbums(query: String): Sequence<Album> {
+        val term = MusicQuery(query)
+        return albums.asSequence().filter { term.matches(data.index.albumNames.getValue(it.key)) }
+    }
+
     /** Read just enough of the existing song index to fill a bounded track result. */
     internal fun matchingSongs(query: String): Sequence<Song> {
-        val term = query.trim().lowercase(Locale.ROOT)
+        val term = MusicQuery(query)
         return songs.asSequence().filter {
-            data.index.songTerms
-                .getValue(it.id)
-                .contains(term)
+            term.matches(data.index.songTerms.getValue(it.id))
         }
     }
 }
@@ -145,7 +139,7 @@ private class LibraryIndex(
                 }
             }
         }
-    val songTerms = songs.associate { it.id to "${it.title} ${it.album} ${it.artist}".lowercase(Locale.ROOT) }
+    val songTerms = songs.associate { it.id to MusicQuery.normalize("${it.title} ${it.album} ${it.artist}") }
     val localGrantRoots =
         songs
             .asSequence()
@@ -154,7 +148,8 @@ private class LibraryIndex(
             .map { if ("/tree/" in it) it.substringBefore("/document/") else it }
             .toSet()
     val hasFileBackedLocalTracks = songs.any { it.sourceUri.startsWith("file://") }
-    val albumTerms = albums.associate { it.key to "${it.title} ${it.artist} ${it.songs.joinToString { song -> song.title }}".lowercase(Locale.ROOT) }
+    val albumNames = albums.associate { it.key to MusicQuery.normalize("${it.title} ${it.artist}") }
+    val albumTerms = albums.associate { it.key to MusicQuery.normalize("${it.title} ${it.artist} ${it.songs.joinToString { song -> song.title }}") }
     val recentSongIds by lazy { songs.sortedByDescending { it.importedAt }.map { it.id } }
     val recentAlbumKeys by lazy { albums.sortedByDescending { album -> album.songs.maxOf { it.importedAt } }.map { it.key } }
 }

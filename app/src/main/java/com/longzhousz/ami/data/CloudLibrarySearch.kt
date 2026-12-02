@@ -4,6 +4,7 @@ import com.longzhousz.ami.core.CloudLikes
 import com.longzhousz.ami.core.CloudPlaylist
 import com.longzhousz.ami.core.CloudTrack
 import com.longzhousz.ami.core.CloudTracks
+import com.longzhousz.ami.core.MusicQuery
 import com.longzhousz.ami.core.ErrorCode
 import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.PersistentMap
@@ -43,10 +44,11 @@ internal fun CloudMusic.searchPersonalLibrary(
 ) = flow {
     require(direct && term.isNotBlank())
     requireSearchSession(session)
+    val query = MusicQuery(term)
     val sources = collections.distinctBy { it.key }
     var result =
         previous?.copy(loading = true, failedOffsets = persistentMapOf()) ?: CloudLibrarySearchResult(
-            collections = if (favorites) persistentListOf() else sources.filter { it.matches(term) }.toPersistentList(),
+            collections = if (favorites) persistentListOf() else sources.filter { query.matches(MusicQuery.normalize("${it.title} ${it.artist}")) }.toPersistentList(),
         )
     val initial = result
     val matches = SearchMatches(initial)
@@ -60,7 +62,7 @@ internal fun CloudMusic.searchPersonalLibrary(
         val start = previous?.failedOffsets?.get(collection.key) ?: 0
         val next =
             scanCachedSearchTracks(collection, favorites, start, session) { page ->
-                result = matches.addPage(result, page.tracks, collection, term, likes.value.takeIf { favorites })
+                result = matches.addPage(result, page.tracks, collection, query, likes.value.takeIf { favorites })
                 result.needsTracks(collection)
             }
         if (next != null) remaining.add(SearchSource(collection, next))
@@ -69,11 +71,15 @@ internal fun CloudMusic.searchPersonalLibrary(
     if (remaining.isNotEmpty()) {
         // Typing only delays network reads. Previously read tracks can match on each edit.
         if (previous == null) delay(150)
-        result = scanMissingSearchTracks(remaining, result, matches, term, session, favorites) { emit(it) }
+        result = scanMissingSearchTracks(remaining, result, matches, query, session, favorites) { emit(it) }
     }
 
     requireSearchSession(session)
-    emit(result.copy(loading = false))
+    emit(result.copy(
+        loading = false,
+        tracks = query.ranked(result.tracks.asSequence(), result.tracks.size) { query.rank(it.title, it.artist) }.toPersistentList(),
+        collections = query.ranked(result.collections.asSequence(), result.collections.size) { query.rank(it.title, it.artist) }.toPersistentList(),
+    ))
 }.flowOn(Dispatchers.IO).buffer(0)
 
 private data class SearchSource(
@@ -100,7 +106,7 @@ private suspend fun CloudMusic.scanMissingSearchTracks(
     sources: List<SearchSource>,
     initial: CloudLibrarySearchResult,
     matches: SearchMatches,
-    term: String,
+    term: MusicQuery,
     session: Long,
     favorites: Boolean,
     onMatch: suspend (CloudLibrarySearchResult) -> Unit,
@@ -186,17 +192,16 @@ private class SearchMatches(
         result: CloudLibrarySearchResult,
         tracks: List<CloudTrack>,
         collection: CloudPlaylist,
-        term: String,
+        term: MusicQuery,
         likes: CloudLikes?,
     ): CloudLibrarySearchResult {
         val isAlbum = collection.kind == "album"
-        val collectionTitleMatches = isAlbum && collection.title.contains(term, ignoreCase = true)
         val additions = mutableListOf<CloudTrack>()
         var matched = false
         var limited = result.tracksLimited
         for (track in tracks) {
             currentCoroutineContext().ensureActive()
-            if (!track.matches(term, collectionTitleMatches) || !likes.includes(track)) continue
+            if (!term.matches(MusicQuery.normalize("${track.title} ${track.artist} ${track.album.ifBlank { if (isAlbum) collection.title else "" }}")) || !likes.includes(track)) continue
             matched = true
             if (limited || track.id in songIds) continue
             if (songIds.size == MAX_SEARCH_TRACKS) {
@@ -215,14 +220,5 @@ private class SearchMatches(
         )
     }
 }
-
-private fun CloudPlaylist.matches(term: String): Boolean = title.contains(term, ignoreCase = true) || artist.contains(term, ignoreCase = true)
-
-private fun CloudTrack.matches(
-    term: String,
-    collectionTitleMatches: Boolean,
-): Boolean =
-    title.contains(term, ignoreCase = true) || artist.contains(term, ignoreCase = true) ||
-        album.contains(term, ignoreCase = true) || (album.isBlank() && collectionTitleMatches)
 
 private fun CloudLikes?.includes(track: CloudTrack): Boolean = this == null || !ready || track.originalId in ids || track.originalId in pending

@@ -184,7 +184,7 @@ internal class ExperienceRuntime(
         val snapshot = store.state.value
         val projection = pageSession.project(snapshot)
         val selected = pageSession.reconcileSelection(snapshot, projection)?.id
-        val capabilities = harness.catalog(origin.accountSession)
+        val capabilities = harness.catalog(origin.accountSession).filter { snapshot.layout.showsSource(it.providerId) }
         val search = harness.currentBatch(origin.accountSession, capabilities)
         val info =
             pageInfo(snapshot, projection, selected)
@@ -236,13 +236,19 @@ internal class ExperienceRuntime(
             addAll(capabilities.mapNotNull(HarnessCapability::nativeTool))
         }
 
+    override suspend fun searchNamed(request: NamedTrackRequest, origin: ExperienceChatContext): ExperienceChatReceipt =
+        harness.search(request.arguments(), origin.accountSession, origin.capabilities, named = request.target) { musicContextCurrent(origin) }
+
     override suspend fun execute(
         name: String,
         arguments: JSONObject,
         origin: ExperienceChatContext,
     ): ExperienceChatReceipt {
+        if (name == READ_RESULT_ALBUM) {
+            return harness.albumTracks(arguments.getString("batchId"), arguments.getInt("number"), origin) { musicContextCurrent(origin) }
+        }
         if (name == ONLINE_SEARCH) {
-            val result = harness.search(arguments, origin.accountSession, origin.capabilities) { assistantPageCurrent(origin) }
+            val result = harness.search(arguments, origin.accountSession, origin.capabilities) { musicContextCurrent(origin) }
             return if (staleAssistantPage(origin)) ExperienceChatReceipt("stale_page") else result
         }
         if (name == LOAD_SKILL) return loadSkill(arguments)
@@ -322,7 +328,7 @@ internal class ExperienceRuntime(
         origin: ExperienceChatContext,
     ): suspend () -> ExperienceChatReceipt {
         if (name == ONLINE_PLAY) {
-            val commit = harness.preparePlay(arguments, origin.accountSession, origin.searchBatchId) { assistantPageCurrent(origin) }
+            val commit = harness.preparePlay(arguments, origin.accountSession, origin.searchBatchId) { musicContextCurrent(origin) }
             return { if (staleAssistantPage(origin)) ExperienceChatReceipt("stale_page") else commit() }
         }
         if (name != "playback_action" || arguments.length() != 1 || arguments.opt("action") != SHUFFLE_LOCAL_FAVORITES) {
@@ -449,6 +455,9 @@ internal class ExperienceRuntime(
     private fun layoutTargetCurrent(selected: String?): Boolean = selected == null || (selected == pageSession.selectedComponent.value?.id && pageSession.playerCurrent(playerAccess(presentedPage)))
 
     private fun current(origin: ExperienceChatContext) = current(origin.pageVisit, origin.accountSession)
+
+    private fun musicContextCurrent(origin: ExperienceChatContext): Boolean =
+        assistantPageCurrent(origin) && origin.capabilities.filter { it.key == MusicOperations.Search }.all { store.state.value.layout.showsSource(it.providerId) }
 
     private fun assistantPageCurrent(origin: ExperienceChatContext) = origin.pageVisit == pageSession.visit && origin.assistantVisit == assistantVisit
 

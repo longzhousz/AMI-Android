@@ -8,6 +8,7 @@ import com.longzhousz.ami.core.harness.MusicOperations
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal const val READ_RESULT_ALBUM = "read_result_album"
 internal const val ONLINE_SEARCH = "online_search"
 internal const val ONLINE_PLAY = "online_play"
 internal const val PLAYLIST_TOOL = "manage_playlist"

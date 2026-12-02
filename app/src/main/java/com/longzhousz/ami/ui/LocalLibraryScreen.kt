@@ -84,6 +84,7 @@ internal fun LocalLibraryScreen(
     layout: ExperienceLayout = ExperienceLayout(),
     playlists: LocalPlaylistStore? = null,
     albumList: LazyListState? = null,
+    onNetworkSearch: ((String, Boolean) -> Unit)? = null,
 ) {
     var visit by rememberSaveable { mutableIntStateOf(0) }
     val localVisible = layout.showsSource("local")
@@ -145,6 +146,7 @@ internal fun LocalLibraryScreen(
                         showContent = showContent,
                         searchAvailable = searchAvailable,
                         onPresentation = onPresentation,
+                        onNetworkSearch = onNetworkSearch,
                         layout = layout,
                         onPlaylists = rememberLocalPlaylistAction(playlists, library, layout, sceneActive, favorites, onPlay),
                     )
@@ -324,6 +326,7 @@ private fun LocalLibraryHome(
     showContent: Boolean,
     searchAvailable: Boolean,
     onPresentation: (Boolean) -> Unit,
+    onNetworkSearch: ((String, Boolean) -> Unit)?,
     layout: ExperienceLayout,
     onPlaylists: (() -> Unit)?,
 ) {
@@ -369,6 +372,7 @@ private fun LocalLibraryHome(
         toolbarVisibility,
         hasToolbar = sourceSelector != null || searchAvailable || showModeRow || onPlaylists != null,
         toolbar = { toolbarModifier ->
+            Column {
             LocalLibraryToolbar(
                 layout,
                 sourceSelector,
@@ -388,6 +392,12 @@ private fun LocalLibraryHome(
                 toolbarModifier,
                 onPlaylists,
             )
+                if (active && onNetworkSearch != null && !loading && query.isNotBlank() && localModeEmpty(mode, results, favoriteLayout)) {
+                    TextButton({ onNetworkSearch(query.trim(), mode == 0) }, Modifier.testTag("local-search-online")) {
+                        Text(stringResource(R.string.music_search_online))
+                    }
+                }
+            }
         },
     ) { contentTop ->
         if (showItems) {
