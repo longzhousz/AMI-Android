@@ -29,7 +29,7 @@ PY
 apk=$(find preview-apk -name '*.apk' -print -quit)
 test -n "$apk"
 package=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest application-id "$apk")
-[[ "$package" == com.longzhousz.ami.preview || "$package" == com.longzhousz.ami.musicpreview ]]
+[[ "$package" == com.longzhousz.ami.preview || "$package" == com.longzhousz.ami.music ]]
 sha256sum "$apk" | tee preview-smoke-results/apk-sha256.txt
 if [ -d baseline-apk ]; then
   baseline=$(find baseline-apk -name '*.apk' -print -quit)
@@ -136,7 +136,7 @@ if adb logcat -b crash -d | grep -F "Process: $package,"; then
   exit 1
 fi
 if [ -d music-preview-apk ]; then
-  music_package=com.longzhousz.ami.musicpreview
+  music_package=com.longzhousz.ami.music
   music_apk=$(find music-preview-apk -name '*.apk' -print -quit)
   test -n "$music_apk"
   sha256sum "$music_apk" > preview-smoke-results/music-apk-sha256.txt

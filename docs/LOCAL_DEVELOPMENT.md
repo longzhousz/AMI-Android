@@ -81,7 +81,7 @@ Windows PowerShell：
 | Preview | `com.longzhousz.ami.preview` | 压缩版体验、系统媒体接入；不可调试 |
 | Release | `com.longzhousz.ami` | 正式发行；默认产物未签名 |
 | PhonePreview | `com.longzhousz.ami.phonepreview` | 只用手机的网易云随播，`assemblePhonePreview` |
-| MusicPreview | `com.longzhousz.ami.musicpreview` | 当前云端交付的在线版，`assembleMusicPreview`；0.3 起版本名与发布文件名不带 preview |
+| MusicPreview | `com.longzhousz.ami.music` | 0.6.0 起的在线版，`assembleMusicPreview`；0.3 起版本名与发布文件名不带 preview |
 | AssistantTest | `com.longzhousz.ami.assistanttest` | AMI 助手的独立本地测试安装，`assembleAssistantTest` |
 | NeteasePreview | `com.longzhousz.ami.neteasepreview` | 保留旧本地签名安装的构建类型，`assembleNeteasePreview` |
 | CloudPreview | `com.longzhousz.ami.cloudpreview` | 历史 Windows 连接端试验，`assembleCloudPreview` |
@@ -167,8 +167,8 @@ adb -s emulator-5554 emu kill
 先在手机播放一首待排查歌曲。在仓库根目录为**当前云端在线包**采集：
 
 ```sh
-python3 .github/scripts/ami-device-check.py --serial YOUR_SERIAL --package com.longzhousz.ami.musicpreview --scenario snapshot --output artifacts/vivo-snapshot
-python3 .github/scripts/ami-device-check.py --serial YOUR_SERIAL --package com.longzhousz.ami.musicpreview --scenario island --output artifacts/vivo-island
+python3 .github/scripts/ami-device-check.py --serial YOUR_SERIAL --package com.longzhousz.ami.music --scenario snapshot --output artifacts/vivo-snapshot
+python3 .github/scripts/ami-device-check.py --serial YOUR_SERIAL --package com.longzhousz.ami.music --scenario island --output artifacts/vivo-island
 ```
 
 调试 Debug 时将 `--package` 改为 `com.longzhousz.ami`；其他安装先查实际包名。脚本只采集状态，不点击、不安装、不清数据、不替用户修改设置。`island` 是证据分类，不会自动判断原子岛成功。
@@ -176,7 +176,7 @@ python3 .github/scripts/ami-device-check.py --serial YOUR_SERIAL --package com.l
 熄屏播放采集使用同一包名，先由用户开始播放并熄屏，再运行：
 
 ```sh
-python3 .github/scripts/ami-device-check.py --serial YOUR_SERIAL --package com.longzhousz.ami.musicpreview --scenario screen-off --duration 1800 --output artifacts/vivo-screen-off
+python3 .github/scripts/ami-device-check.py --serial YOUR_SERIAL --package com.longzhousz.ami.music --scenario screen-off --duration 1800 --output artifacts/vivo-screen-off
 ```
 
 蓝牙、来电与进程恢复使用 `--scenario bluetooth`、`call`、`recovery`。实际插拔耳机、接听电话或回收操作由用户执行，脚本只保存证据。标准媒体面板、厂商原子岛、真实耳机输出分别记录；USB 供电与调试会影响耗电观察。

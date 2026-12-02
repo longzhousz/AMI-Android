@@ -13,8 +13,8 @@ android {
         applicationId = "com.longzhousz.ami"
         minSdk = 33
         targetSdk = 37
-        versionCode = 53
-        versionName = "0.5.0"
+        versionCode = 54
+        versionName = "0.6.0"
         testInstrumentationRunner =
             if (assistantHarnessInstrument) "com.longzhousz.ami.AssistantHarnessInstrumentation" else "com.longzhousz.ami.RecoverySeedInstrumentation"
         buildConfigField("boolean", "ASSISTANT_HARNESS_FIXTURE", "false")
@@ -75,7 +75,7 @@ android {
         create("musicPreview") {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")
-            applicationIdSuffix = ".musicpreview"
+            applicationIdSuffix = ".music"
             matchingFallbacks += "release"
         }
         create("assistantTest") {

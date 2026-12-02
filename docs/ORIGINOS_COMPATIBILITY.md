@@ -57,7 +57,7 @@ AMI 使用 Media3，并按 Android 标准提供以下声明和接口：
 3. 在系统提供的播放源列表中检查 AMI 是否可选，确认正式包与预览包的实际包名。
 4. 如果系统仅开放给获准应用，继续依官方渠道确认该具体能力的准入条件，而不是把“允许后台运行”当成音乐分类注册。
 
-当前云端在线版包名为 `com.longzhousz.ami.musicpreview`；旧 Preview 为 `com.longzhousz.ami.preview`，正式／Debug 包为 `com.longzhousz.ami`。设备上的最终识别结果需以实际安装包和系统版本验证。
+0.6.0 的包名为 `com.longzhousz.ami.music`，此前在线版为 `com.longzhousz.ami.musicpreview`；旧 Preview 为 `com.longzhousz.ami.preview`，正式／Debug 包为 `com.longzhousz.ami`。设备上的最终识别结果需以实际安装包和系统版本验证。
 
 ## Android 官方依据
 

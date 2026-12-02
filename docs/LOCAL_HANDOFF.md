@@ -1,6 +1,6 @@
 # AMI 当前交接
 
-本地交付 **AMI 0.5.0 / versionCode 53**，使用原版包名 `com.longzhousz.ami.musicpreview`，最低 Android 13。GitHub 上一次发布为 **0.4.4 / 52**。助手独立测试线最近一次交付为 **0.5.15-test / 73**。
+本地交付 **AMI 0.6.0 / versionCode 54**，使用新包名 `com.longzhousz.ami.music`，可与 0.5.0 并存，最低 Android 13。GitHub 上一次发布为 **0.4.4 / 52**。助手独立测试线最近一次交付为 **0.5.15-test / 73**。
 
 ## 当前方向
 
@@ -28,6 +28,6 @@ AMI 的应用内助手支持查歌与选曲、播放与队列控制、按来源�
 
 2026-12-01 在独立 API 36 模拟器上使用专用账号和真实 DeepSeek 对话验收网易云歌单。0.5.8-test 按第 2 首、第 1 首加入临时歌单，原生核对回执与独立远端读回一致，临时歌单已清理。建单、改名、加减歌曲、显式重排与删除确认另有上一版记录。[有序加歌回归](../.trellis/tasks/archive/2026-12/11-30-ami-agent-capabilities/verification.md#2026-12-01-指定加歌顺序回归) · [网易云初验](../.trellis/tasks/archive/2026-12/11-30-ami-netease-playlists/verification.md)
 
-本地安装包为 `artifacts/AMI-Android-0.5.0.apk`，文件摘要见本轮验收记录。签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
+本地安装包为 `artifacts/AMI-Android-0.6.0.apk`，文件摘要见[新包验收](../.trellis/tasks/archive/2026-12/12-02-music-package-060/verification.md)。签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
 
 0.4.4 的发布说明、行为清单与验证数字保留在 [0.4.4 归档](archive/LOCAL_HANDOFF_0.4.4.md)；更早记录见 Git 历史。构建、真机与测试边界见 [本地开发](LOCAL_DEVELOPMENT.md)。

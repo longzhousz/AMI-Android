@@ -1,6 +1,6 @@
 # 封面、逐字歌词与发现音乐
 
-当前使用 `com.longzhousz.ami.musicpreview`，本地曲库与缓存版本见 [当前交接](LOCAL_HANDOFF.md)。手机独立运行；保留原有封面、歌词、迷你播放器和数据。
+当前使用 `com.longzhousz.ami.music`，本地曲库与缓存版本见 [当前交接](LOCAL_HANDOFF.md)。手机独立运行；保留原有封面、歌词、迷你播放器和数据。
 
 ## 曲库封面回看
 
