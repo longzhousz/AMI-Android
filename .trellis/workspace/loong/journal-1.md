@@ -406,3 +406,35 @@ AMI Test 使用个人 Key 接入 QQ 音乐官方歌曲搜索，并从当前候�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 15: 开发分支并入 main 与界面验收结项
+<!-- trellis-session: v=2 fp=c93b36f0e263366e -->
+
+**Date**: 2026-12-02
+**Task**: 开发分支并入 main 与界面验收结项
+**Branch**: `main`
+
+### Summary
+
+本地 main 已包含 AssistantTest 0.5.15-test / 73 的开发历史，22 个旧分支已删除。用户接受界面子任务已有的验证范围。
+
+### Main Changes
+
+- main 快进至 cdd77df。20 个分支的全部提交均可从 main 追溯，另按用户决定删除 2 个含独有提交的历史分支。
+- 界面子任务已归档，完整 TalkBack 播报与真机帧时序未实测。架构总任务在 main 继续跟踪其他真机项目。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `814e050` | Consolidate AMI development on main and close UI acceptance |
+
+### Testing
+
+- [OK] spotlessCheck、detekt、testDebugUnitTest、lintDebug、assembleDebug 均通过。JVM 300 项通过，Lint 0 错误、102 项警告。
+- [OK] 核对本地仅有 main、应用源码与合并前一致、原有标签完整及界面任务归档链接。
+
+### Status
+
+[OK] **Completed**
