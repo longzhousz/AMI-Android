@@ -1,6 +1,6 @@
 # AMI 当前交接
 
-本地交付 **AMI 0.6.6 / versionCode 60**，沿用 `com.longzhousz.ami.music`，可覆盖同签名的 0.6.x，最低 Android 13。GitHub 上一次发布为 **0.4.4 / 52**。助手独立测试线最近一次交付为 **0.5.15-test / 73**。
+当前公开版为 **[AMI 0.6.6](https://github.com/longzhousz/AMI-Android/releases/tag/android-v0.6.6) / versionCode 60**，包名 `com.longzhousz.ami.music`，最低 Android 13。同签名的 0.6.x 可直接覆盖安装；从旧公开版 0.4.4 迁移时，请在旧应用导出备份，在新应用导入并重新授权音乐目录。[备份与恢复](DATA_BACKUP.md)助手独立测试线最近一次交付为 **0.5.15-test / 73**。
 
 ## 当前方向
 
