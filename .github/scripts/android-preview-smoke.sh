@@ -84,7 +84,7 @@ python3 - <<'PY'
 import xml.etree.ElementTree as ET
 nodes = list(ET.parse('preview-smoke-results/settings.xml').iter('node'))
 assert any(n.get('text') == '我的聆听' for n in nodes), 'Settings did not render'
-assert any(n.get('text') == '网易云账号' for n in nodes), 'Account entry is missing from settings'
+assert any(n.get('text') == '账号' for n in nodes), 'Account entry is missing from settings'
 PY
 python3 - "$package" <<'PY'
 import re
@@ -100,7 +100,11 @@ def tap(path, label):
     node = next(n for n in ET.parse(path).iter('node') if n.get('text') == label)
     x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get('bounds')))
     subprocess.run(['adb', 'shell', 'input', 'tap', str((x1+x2)//2), str((y1+y2)//2)], check=True)
-tap('preview-smoke-results/settings.xml', '我的聆听')
+tap('preview-smoke-results/settings.xml', '账号')
+wait('accounts', '网易云账号')
+subprocess.run(['adb', 'shell', 'input', 'keyevent', 'KEYCODE_BACK'], check=True)
+path = wait('settings-after-account', '我的聆听')
+tap(path, '我的聆听')
 path = wait('listening-month', '这一月的音乐时光')
 texts = {n.get('text') for n in ET.parse(path).iter('node')}
 assert {'周', '月', '年', '听过的歌', '听歌天数', '最长连续'} <= texts, 'Listening summary did not render'
