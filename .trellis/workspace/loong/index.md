@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 16
-- **Last Active**: 2026-12-02
+- **Total Sessions**: 17
+- **Last Active**: 2026-12-03
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~462 | Active |
+| `journal-1.md` | ~486 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 17 | 2026-12-03 | AMI 0.6.6 曲库搜索及模型接入收尾 | `08ba223`, `b8eadb5`, `aca4f7d` | `main` |
 | 16 | 2026-12-02 | 专辑长按选曲与原版 AMI 0.5.0 | `df11b06` | `main` |
 | 15 | 2026-12-02 | 开发分支并入 main 与界面验收结项 | `814e050` | `main` |
 | 14 | 2026-12-02 | 曲库搜索点歌与助手面板八项改进 | `14bb0b6`, `aa555e2`, `f6cad97`, `bfe0616` | `codex/ai-native-library-modularity` |

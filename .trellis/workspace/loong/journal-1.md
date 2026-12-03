@@ -460,3 +460,27 @@ AMI Test 使用个人 Key 接入 QQ 音乐官方歌曲搜索，并从当前候�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 17: AMI 0.6.6 曲库搜索及模型接入收尾
+<!-- trellis-session: v=2 fp=09fce3740c759afc -->
+
+**Date**: 2026-12-03
+**Task**: AMI 0.6.6 曲库搜索及模型接入收尾
+**Branch**: `main`
+
+### Summary
+
+完成曲库搜索、公开专辑返回和 TalkBack 选区修复，归档全界面与国内模型验收。0.6.5 同签直接升级至交付包；329 项 JVM 和 396 项仪器测试通过。记录队列读屏焦点及系统歌词选择器的验收边界。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `08ba223` | Preserve music search context and reading positions in AMI 0.6.6 |
+| `b8eadb5` | Expose the actual search selection to Android accessibility services |
+| `aca4f7d` | Record final AMI 0.6.6 acceptance and signed upgrade |
+
+### Status
+
+[OK] **Completed**
