@@ -106,7 +106,7 @@ internal fun ChatModelChoiceDialog(
             }
         },
         confirmButton = {
-            TextButton({
+            GlassButton({
                 choose(selection, allowTools)
                 dismiss()
             }, enabled = valid) { Text("保存") }

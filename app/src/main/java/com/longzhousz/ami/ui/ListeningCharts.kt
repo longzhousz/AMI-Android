@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -21,9 +23,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -114,7 +118,7 @@ internal data class ListeningBar(
                         val label = "${days.first().date.monthValue} 月"
                         Column(Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "查看每日聆听时长") { openMonth = days.first().date.monthValue }) {
                             Text(label, style = MaterialTheme.typography.labelMedium)
-                            CalendarMonth(days, maximum, true, progress)
+                            CalendarMonth(days, maximum, selected, true, progress)
                         }
                     }
                 }
@@ -133,7 +137,7 @@ internal data class ListeningBar(
             }
         }
         // A week crossing a month is still one continuous row.
-        CalendarMonth(report.days, maximum, false, progress, week = report.period.scale == ListeningScale.WEEK) { selectedEpoch = it.date.toEpochDay() }
+        CalendarMonth(report.days, maximum, selected, false, progress, week = report.period.scale == ListeningScale.WEEK) { selectedEpoch = it.date.toEpochDay() }
     }
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
         Text("少  ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -183,6 +187,7 @@ private fun MonthDayPicker(
 @Composable private fun CalendarMonth(
     days: List<ListeningDay>,
     maximum: Long,
+    selected: ListeningDay,
     mini: Boolean,
     progress: () -> Float,
     week: Boolean = false,
@@ -198,6 +203,7 @@ private fun MonthDayPicker(
         }
     val rows = if (week) 1 else (offset + days.size + 6) / 7
     val primary = MaterialTheme.colorScheme.primary
+    val selectionRing = MaterialTheme.colorScheme.onSurface
     val neutral = MaterialTheme.colorScheme.surfaceContainerHigh
     val outline = MaterialTheme.colorScheme.outlineVariant
     val hitTarget =
@@ -241,6 +247,7 @@ private fun MonthDayPicker(
             } else {
                 drawRoundRect(outline.copy(alpha = .6f), position, cell, CornerRadius(2.dp.toPx()), style = Stroke(1.dp.toPx()))
             }
+            if (day.date == selected.date) drawRoundRect(selectionRing, position, cell, CornerRadius(2.dp.toPx()), style = Stroke(2.dp.toPx()))
         }
     }
 }
@@ -251,6 +258,7 @@ private fun MonthDayPicker(
 ) {
     var selected by remember(values) { mutableIntStateOf(values.indices.maxByOrNull { values[it] } ?: 0) }
     val primary = MaterialTheme.colorScheme.primary
+    val selectionRing = MaterialTheme.colorScheme.onSurface
     val neutral = MaterialTheme.colorScheme.surfaceContainerHigh
     val maximum = values.maxOrNull()?.coerceAtLeast(1) ?: 1
     val weekdays = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
@@ -291,12 +299,11 @@ private fun MonthDayPicker(
             val height = size.height / 7
             values.forEachIndexed { i, ms ->
                 val color = if (ms == 0L) neutral else primary.copy(alpha = (.18f + .82f * ms.toFloat() / maximum) * progress())
-                drawRoundRect(
-                    color,
-                    Offset(i % 24 * width + 1.dp.toPx(), i / 24 * height + 1.dp.toPx()),
-                    Size((width - 2.dp.toPx()).coerceAtLeast(1f), height - 2.dp.toPx()),
-                    CornerRadius(1.5.dp.toPx()),
-                )
+                val corner = CornerRadius(2.dp.toPx())
+                val origin = Offset(i % 24 * width + 1.dp.toPx(), i / 24 * height + 1.dp.toPx())
+                val cell = Size((width - 2.dp.toPx()).coerceAtLeast(1f), height - 2.dp.toPx())
+                drawRoundRect(color, origin, cell, corner)
+                if (i == selected) drawRoundRect(selectionRing, origin, cell, corner, style = Stroke(2.dp.toPx()))
             }
         }
     }
@@ -366,8 +373,14 @@ private fun MonthDayPicker(
     progress: () -> Float,
 ) {
     val primary = MaterialTheme.colorScheme.primary
-    val old = Color(0xFF9383CB)
-    Canvas(Modifier.fillMaxWidth().height(26.dp).semantics { contentDescription = "初遇与重逢的听歌时长比例" }) {
+    val old = MaterialTheme.colorScheme.tertiary
+    Canvas(
+        Modifier
+            .fillMaxWidth()
+            .height(16.dp)
+            .clip(CircleShape)
+            .semantics { contentDescription = "初遇与重逢的听歌时长比例" },
+    ) {
         val first = size.width * newMillis.toFloat() / totalMillis.coerceAtLeast(1)
         drawRect(old.copy(alpha = .6f * progress()), size = size)
         drawRect(primary.copy(alpha = progress()), size = Size(first, size.height))
@@ -375,5 +388,5 @@ private fun MonthDayPicker(
 }
 
 @Composable internal fun ChartSelection(text: String) {
-    Text(text, Modifier.fillMaxWidth().padding(top = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(text, Modifier.fillMaxWidth().padding(top = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

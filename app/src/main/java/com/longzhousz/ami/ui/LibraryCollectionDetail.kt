@@ -13,6 +13,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.R
@@ -180,22 +182,20 @@ private fun LibraryCollectionArtwork(
             )
         }
         if (hasCaption) {
-            val style = MaterialTheme.typography.bodySmall
-            val color = MaterialTheme.colorScheme.artworkSupportingText
-            if (artist.isNotBlank()) {
-                Text(artist, Modifier.padding(top = if (showCover) 12.dp else 0.dp), style = style, color = color)
-            }
-            if (trackCount != null) {
-                val summary = if (duration != null) "$trackCount 首歌曲 · ${durationLabel(duration)}" else "$trackCount 首歌曲"
-                val top =
+            GlassCard(Modifier.padding(top = if (showCover) 12.dp else 0.dp)) {
+                Column(
+                    Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     if (artist.isNotBlank()) {
-                        4.dp
-                    } else if (showCover) {
-                        12.dp
-                    } else {
-                        0.dp
+                        Text(artist, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                     }
-                Text(summary, Modifier.padding(top = top), style = style, color = color)
+                    if (trackCount != null) {
+                        val summary = if (duration != null) "$trackCount 首歌曲 · ${durationLabel(duration)}" else "$trackCount 首歌曲"
+                        Text(summary, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.artworkSupportingText, textAlign = TextAlign.Center)
+                    }
+                }
             }
         }
     }

@@ -1,0 +1,5 @@
+<resources>
+    <color name="ami_launch_background">#101217</color>
+    <color name="ami_launch_accent">#A7C8FF</color>
+    <bool name="ami_light_system_bars">false</bool>
+</resources>

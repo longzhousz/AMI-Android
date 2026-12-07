@@ -264,7 +264,7 @@ internal val LocalTrackSlots = staticCompositionLocalOf { defaultSurfaceComponen
     val slots = LocalTrackSlots.current
     if (slots.isEmpty()) return
     val background by animateColorAsState(
-        if (playing) MaterialTheme.colorScheme.primary.copy(alpha = .08f) else Color.Transparent,
+        if (playing) MaterialTheme.colorScheme.primaryContainer.copy(alpha = .70f) else Color.Transparent,
         tween(220),
         label = "track-highlight",
     )
@@ -286,9 +286,10 @@ internal val LocalTrackSlots = staticCompositionLocalOf { defaultSurfaceComponen
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .then(if (slots.none { it.type == "row_heading" }) Modifier.semantics { contentDescription = song.title } else Modifier)
+            .clip(RoundedCornerShape(14.dp))
             .background(background)
             .then(gesture)
-            .padding(vertical = 7.dp),
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SongRowSlots(song, slots, playing, number, albumTrack) {
@@ -418,7 +419,7 @@ private fun SongRowLeading(
             }
         }
     } else {
-        Cover(song.cover, song.album, Modifier.size(50.dp))
+        Cover(song.cover, song.album, Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)))
         Spacer(Modifier.width(12.dp))
     }
 }
@@ -449,7 +450,7 @@ private fun LocalSongOptions(
 @Composable fun SectionLabel(text: String) {
     Text(
         text,
-        Modifier.padding(start = 4.dp, top = 18.dp, bottom = 10.dp),
+        Modifier.padding(start = 4.dp, top = 20.dp, bottom = 8.dp),
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -465,14 +466,15 @@ private fun LocalSongOptions(
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
+            .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(18.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 12.dp),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        val colors = MaterialTheme.colorScheme
+        Box(Modifier.size(32.dp).background(colors.surfaceContainerHigh, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = colors.onSurface, modifier = Modifier.size(18.dp))
         }
         Spacer(Modifier.width(12.dp))
         Text(title, Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.titleMedium)

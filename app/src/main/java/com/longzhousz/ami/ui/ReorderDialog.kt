@@ -74,7 +74,7 @@ import kotlin.math.roundToInt
                             label = "drag-release",
                         )
                     val background by animateColorAsState(
-                        if (floating) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
+                        if (floating) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                         label = "drag-highlight",
                     )
                     Row(
@@ -87,7 +87,7 @@ import kotlin.math.roundToInt
                                 translationY = if (held) offset else placement.value
                                 shadowElevation = if (floating) 6.dp.toPx() else 0f
                                 shape =
-                                    RoundedCornerShape(12.dp)
+                                    RoundedCornerShape(20.dp)
                                 clip = true
                             }.testTag("reorder-row-${song.id}")
                             .background(background),
@@ -96,33 +96,35 @@ import kotlin.math.roundToInt
                         Icon(
                             Icons.Rounded.DragHandle,
                             "长按拖动 ${song.title}",
-                            Modifier.size(36.dp).pointerInput(song.id, rowHeight) {
-                                detectDragGesturesAfterLongPress(onDragStart = {
-                                    floatingId = song.id
-                                    dragging = true
-                                    distance = 0f
-                                    startIndex = currentSongs.indexOfFirst { it.id == song.id }
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                }, onDragEnd = ::finishDrag, onDragCancel = ::finishDrag, onDrag = { change, drag ->
-                                    change.consume()
-                                    distance += drag.y
-                                    val from = currentSongs.indexOfFirst { it.id == song.id }
-                                    val to = (startIndex + distance / rowHeight).roundToInt().coerceIn(currentSongs.indices)
-                                    if (from != to) move(from, to)
-                                })
-                            },
+                            Modifier
+                                .size(48.dp)
+                                .pointerInput(song.id, rowHeight) {
+                                    detectDragGesturesAfterLongPress(onDragStart = {
+                                        floatingId = song.id
+                                        dragging = true
+                                        distance = 0f
+                                        startIndex = currentSongs.indexOfFirst { it.id == song.id }
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }, onDragEnd = ::finishDrag, onDragCancel = ::finishDrag, onDrag = { change, drag ->
+                                        change.consume()
+                                        distance += drag.y
+                                        val from = currentSongs.indexOfFirst { it.id == song.id }
+                                        val to = (startIndex + distance / rowHeight).roundToInt().coerceIn(currentSongs.indices)
+                                        if (from != to) move(from, to)
+                                    })
+                                }.padding(10.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(song.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         ActionIcon(Icons.Rounded.ArrowUpward, "上移 ${song.title}", {
                             move(index, index - 1)
-                        }, enabled = index > 0, modifier = Modifier.size(36.dp))
+                        }, enabled = index > 0, modifier = Modifier.size(48.dp))
                         ActionIcon(Icons.Rounded.ArrowDownward, "下移 ${song.title}", {
                             move(index, index + 1)
-                        }, enabled = index < songs.lastIndex, modifier = Modifier.size(36.dp))
+                        }, enabled = index < songs.lastIndex, modifier = Modifier.size(48.dp))
                     }
                 }
             }
         }
-    }, confirmButton = { TextButton({ onSave(songs.map { it.id }) }) { Text("保存曲序") } }, dismissButton = { TextButton(onDismiss) { Text("取消") } })
+    }, confirmButton = { GlassButton({ onSave(songs.map { it.id }) }) { Text("保存曲序") } }, dismissButton = { TextButton(onDismiss) { Text("取消") } })
 }

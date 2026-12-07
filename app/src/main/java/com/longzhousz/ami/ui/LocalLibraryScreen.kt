@@ -425,9 +425,7 @@ private fun LocalSearchOnlineButton(
     onNetworkSearch: ((String, Boolean) -> Unit)?,
 ) {
     if (ready && empty && query.isNotBlank() && onNetworkSearch != null) {
-        TextButton({ onNetworkSearch(query.trim(), mode == 0) }, Modifier.testTag("local-search-online")) {
-            Text(stringResource(R.string.music_search_online))
-        }
+        LibraryOnlineSearchAction("local-search-online") { onNetworkSearch(query.trim(), mode == 0) }
     }
 }
 

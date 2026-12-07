@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.core.Song
 import kotlinx.coroutines.launch
@@ -31,6 +32,40 @@ import kotlinx.coroutines.launch
 private enum class ArtworkPage { Artwork, Lyrics }
 
 private val ArtworkSpring = spring<Float>(dampingRatio = .88f, stiffness = 230f)
+
+internal fun BoxWithConstraintsScope.playerArtworkSide(): Dp {
+    val gutter = if (maxWidth < 360.dp) 16.dp else 24.dp
+    return minOf(maxWidth - gutter * 2, maxHeight - 16.dp, 440.dp).coerceAtLeast(0.dp)
+}
+
+/** The artwork and controls share a centered column, or two panes in a short window. */
+@Composable internal fun PlayerStageLayout(
+    wide: Boolean,
+    header: @Composable () -> Unit,
+    stage: @Composable (Modifier) -> Unit,
+    controls: @Composable () -> Unit,
+) {
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        header()
+        if (wide) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .widthIn(max = 1080.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+            ) {
+                stage(Modifier.weight(1f).fillMaxHeight())
+                Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
+                    controls()
+                }
+            }
+        } else {
+            stage(Modifier.weight(1f).fillMaxWidth())
+            controls()
+        }
+    }
+}
 
 /** One image moves between two measured anchors. Frame updates only move/draw layers. */
 @Composable internal fun PlayerArtworkScene(
@@ -48,7 +83,7 @@ private val ArtworkSpring = spring<Float>(dampingRatio = .88f, stiffness = 230f)
     var thumbnailBounds by remember { mutableStateOf(Rect.Zero) }
     var artworkBounds by remember { mutableStateOf(Rect.Zero) }
     BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().onGloballyPositioned { rootBounds = it.boundsInRoot() }) {
-        val landscape = maxWidth > 600.dp && maxWidth > maxHeight
+        val landscape = maxWidth >= 560.dp && maxWidth > maxHeight
         val distance = with(density) { minOf(maxHeight * .45f, 280.dp).toPx().coerceAtLeast(1f) }
         val anchors =
             remember(distance) {
@@ -87,7 +122,7 @@ private val ArtworkSpring = spring<Float>(dampingRatio = .88f, stiffness = 230f)
                 .onGloballyPositioned { thumbnailBounds = it.boundsInRoot() }
         val stage: @Composable (Modifier) -> Unit = { modifier ->
             BoxWithConstraints(modifier) {
-                val side = minOf(maxWidth - 48.dp, maxHeight - 24.dp).coerceAtLeast(48.dp)
+                val side = playerArtworkSide()
                 Box(
                     Modifier
                         .size(side)
@@ -108,20 +143,7 @@ private val ArtworkSpring = spring<Float>(dampingRatio = .88f, stiffness = 230f)
         }
         // The gesture owner stays still while its image moves/scales under the finger.
         Box(Modifier.fillMaxSize().then(gesture)) {
-            Column(Modifier.fillMaxSize()) {
-                header()
-                if (landscape) {
-                    Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
-                        stage(Modifier.weight(.55f).fillMaxHeight())
-                        Column(Modifier.weight(.45f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
-                            controls(lyricsMode, progress, thumbnail, toggle)
-                        }
-                    }
-                } else {
-                    stage(Modifier.weight(1f).fillMaxWidth())
-                    controls(lyricsMode, progress, thumbnail, toggle)
-                }
-            }
+            PlayerStageLayout(landscape, header, stage) { controls(lyricsMode, progress, thumbnail, toggle) }
             if (artworkBounds.width > 0f && thumbnailBounds.width > 0f) {
                 val side = artworkBounds.width
                 // Root-relative anchors keep system bars, font scaling and window resizing honest.

@@ -2,6 +2,7 @@ package com.longzhousz.ami.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -24,7 +25,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -35,8 +40,11 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.longzhousz.ami.core.LyricLine
 import com.longzhousz.ami.core.Lyrics
 import kotlin.math.abs
@@ -108,12 +116,16 @@ import kotlin.math.abs
             }
             relocation.animateTo(1f, tween(180))
         }
+        val returnButton = remember { MutableTransitionState(false) }
+        returnButton.targetState = !following && synced
+        val lyricLayer = rememberLayerBackdrop()
         LazyColumn(
             state = list,
             modifier =
                 Modifier
                     .fillMaxSize()
                     .testTag("lyrics-list")
+                    .then(if (returnButton.currentState || returnButton.targetState) Modifier.layerBackdrop(lyricLayer) else Modifier)
                     .graphicsLayer {
                         alpha = relocation.value
                         compositingStrategy = CompositingStrategy.Offscreen
@@ -124,7 +136,7 @@ import kotlin.math.abs
                             blendMode = BlendMode.DstIn,
                         )
                     },
-            contentPadding = PaddingValues(top = anchor, bottom = maxHeight * .75f, start = 30.dp, end = 30.dp),
+            contentPadding = PaddingValues(top = anchor, bottom = maxHeight * .75f, start = 16.dp, end = 26.dp),
         ) {
             itemsIndexed(lines, key = { index, line -> "$songId:$index:${line.time}" }, contentType = { _, _ -> "lyric" }) { index, line ->
                 val current = active >= 0 && line.time != null && line.time == lines[active].time
@@ -162,7 +174,14 @@ import kotlin.math.abs
                                 following = true
                                 onSeek(it)
                             }
-                        }.padding(vertical = 15.dp)
+                        }.drawBehind {
+                            if (current) {
+                                val width = 3.dp.toPx()
+                                val height = minOf(24.dp.toPx(), size.height)
+                                val x = if (layoutDirection == LayoutDirection.Ltr) 1.dp.toPx() else size.width - width - 1.dp.toPx()
+                                drawRoundRect(Color(0xFF97CEFF), Offset(x, (size.height - height) / 2), Size(width, height), CornerRadius(width / 2))
+                            }
+                        }.padding(start = 14.dp, top = 15.dp, bottom = 15.dp)
                         .graphicsLayer {
                             alpha = opacity.value
                             scaleX = scale.value
@@ -203,19 +222,18 @@ import kotlin.math.abs
             }
         }
         AnimatedVisibility(
-            !following && synced,
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+            visibleState = returnButton,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
             enter = fadeIn(tween(160)) + slideInVertically(tween(220)) { it / 3 },
             exit = fadeOut(tween(120)) + slideOutVertically(tween(180)) { it / 3 },
         ) {
-            FilledTonalButton(
-                { following = true },
-                modifier = Modifier.liquidGlass(androidx.compose.foundation.shape.CircleShape),
-                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color.Transparent, contentColor = Color.White),
-            ) {
-                Icon(Icons.Rounded.MyLocation, null, Modifier.size(16.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("回到当前句")
+            val backdrop = rememberGlassBackdropOver(LocalGlassBackdrop.current, lyricLayer)
+            CompositionLocalProvider(LocalGlassBackdrop provides backdrop, LocalInsideGlass provides false) {
+                GlassButton({ following = true }) {
+                    Icon(Icons.Rounded.MyLocation, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("回到当前句")
+                }
             }
         }
         if (!synced) {

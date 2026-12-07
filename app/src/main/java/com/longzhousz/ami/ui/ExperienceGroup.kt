@@ -1,7 +1,7 @@
 package com.longzhousz.ami.ui
 
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -26,6 +26,16 @@ private val LocalStyledGroup = staticCompositionLocalOf { false }
 
 private object GroupChild
 
+private fun groupShape(role: ExperienceSurfaceRole) =
+    RoundedCornerShape(
+        when (role) {
+            ExperienceSurfaceRole.Panel -> 32.dp
+            ExperienceSurfaceRole.Floating -> 24.dp
+            ExperienceSurfaceRole.Group -> 20.dp
+            else -> 16.dp
+        },
+    )
+
 /** Arrange visible siblings in document order. A gap between groups follows that pair across a line break. */
 @Composable
 internal fun ExperienceGroup(
@@ -39,7 +49,7 @@ internal fun ExperienceGroup(
     val role = if (inStyledGroup && group.properties["surface"] == "card") ExperienceSurfaceRole.Plain else style.surface
     val report = LocalExperienceGroupReport.current
     val lastReport = remember(group, report) { intArrayOf(-1) }
-    WithGlassSurface(modifier.layoutId(GroupChild), MaterialTheme.shapes.large, role) { surface ->
+    WithGlassSurface(modifier.layoutId(GroupChild), groupShape(role), role) { surface ->
         val inset = if (role == ExperienceSurfaceRole.Plain) Modifier else Modifier.padding(12.dp)
         Layout(
             content = { CompositionLocalProvider(LocalStyledGroup provides (inStyledGroup || role != ExperienceSurfaceRole.Plain), content = content) },

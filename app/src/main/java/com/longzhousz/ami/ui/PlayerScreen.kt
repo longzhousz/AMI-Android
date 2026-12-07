@@ -1,7 +1,6 @@
 package com.longzhousz.ami.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -11,8 +10,12 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -23,17 +26,22 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.LyricLine
@@ -314,19 +322,28 @@ internal val PlayerColors =
     lyrics: @Composable () -> Unit,
     controls: @Composable () -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        header()
-        if (coverVisible || lyricsVisible) {
-            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                if (coverVisible) {
-                    val side = minOf(maxWidth - 48.dp, maxHeight - 24.dp).coerceAtLeast(0.dp)
-                    Cover(song.cover, song.album, Modifier.size(side).testTag("player-cover"), animateChanges = true)
-                } else {
-                    lyrics()
-                }
-            }
+    if (!coverVisible && !lyricsVisible) {
+        Column(Modifier.fillMaxSize().systemBarsPadding()) {
+            header()
+            controls()
         }
-        controls()
+        return
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding()) {
+        PlayerStageLayout(
+            wide = maxWidth >= 560.dp && maxWidth > maxHeight,
+            header = header,
+            stage = { modifier ->
+                BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+                    if (coverVisible) {
+                        Cover(song.cover, song.album, Modifier.size(playerArtworkSide()).testTag("player-cover"), animateChanges = true)
+                    } else {
+                        lyrics()
+                    }
+                }
+            },
+            controls = controls,
+        )
     }
 }
 
@@ -582,9 +599,15 @@ private fun PlayerControls(
     val selection: @Composable (String) -> Modifier = { type -> nativePlayerSelection(type, layout, actions, onSelectNative) }
 
     BoxWithConstraints(modifier) {
-        val horizontal = if (maxWidth < 360.dp) 16.dp else 28.dp
-        val contentWidth = maxWidth - horizontal * 2
-        Column(Modifier.fillMaxWidth().padding(horizontal = horizontal).padding(bottom = 6.dp)) {
+        val horizontal = if (maxWidth < 360.dp) 16.dp else 24.dp
+        val contentWidth = (maxWidth - horizontal * 2).coerceIn(0.dp, 440.dp)
+        Column(
+            Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = horizontal)
+                .width(contentWidth)
+                .padding(bottom = 6.dp),
+        ) {
             sections.forEach { section ->
                 key(section) {
                     when (section) {
@@ -702,34 +725,38 @@ private fun PlayerTools(
     onChooseTranslation: (Boolean) -> Unit,
     onLyrics: (() -> Unit)?,
 ) {
-    Row(
-        Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        types.forEach { type ->
-            key(type) {
-                when (type) {
-                    "player_lyrics_toggle" -> {
-                        if (onLyrics != null) {
-                            val label =
-                                when {
-                                    !artworkScene -> R.string.experience_player_show_lyrics
-                                    showLyrics -> R.string.player_switch_cover
-                                    else -> R.string.player_switch_lyrics
+    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+        GlassSurface(shape = CircleShape) {
+            Row(
+                Modifier.padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                types.forEach { type ->
+                    key(type) {
+                        when (type) {
+                            "player_lyrics_toggle" -> {
+                                if (onLyrics != null) {
+                                    val label =
+                                        when {
+                                            !artworkScene -> R.string.experience_player_show_lyrics
+                                            showLyrics -> R.string.player_switch_cover
+                                            else -> R.string.player_switch_lyrics
+                                        }
+                                    ActionIcon(
+                                        if (showLyrics) Icons.Rounded.Album else Icons.Rounded.Lyrics,
+                                        stringResource(label),
+                                        onLyrics,
+                                        tint = Color.White.copy(alpha = .65f),
+                                        glass = false,
+                                    )
                                 }
-                            ActionIcon(
-                                if (showLyrics) Icons.Rounded.Album else Icons.Rounded.Lyrics,
-                                stringResource(label),
-                                onLyrics,
-                                tint = Color.White.copy(alpha = .65f),
-                                glass = false,
-                            )
-                        }
-                    }
+                            }
 
-                    "player_translation" -> {
-                        TranslationControl(song, translating, translated, showTranslation, onTranslation, onChooseTranslation)
+                            "player_translation" -> {
+                                TranslationControl(song, translating, translated, showTranslation, onTranslation, onChooseTranslation)
+                            }
+                        }
                     }
                 }
             }
@@ -768,8 +795,8 @@ private fun PlayerTransport(
             }
         }
     }
-    val modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp).testTag("player-transport")
-    val gap = if (fullRow) 0.dp else 12.dp
+    val modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp).testTag("player-transport")
+    val gap = if (fullRow) 0.dp else 8.dp
     if (width < buttonWidth + gap * (types.size - 1)) {
         FlowRow(
             modifier,
@@ -933,11 +960,15 @@ internal fun PlayerTimeline(
     var seeking by remember(songId) { mutableStateOf<Float?>(null) }
     val interaction = remember { MutableInteractionSource() }
     val dragged by interaction.collectIsDraggedAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    val thumbSize by animateDpAsState(if (dragged || pressed) 13.dp else 6.dp, spring(dampingRatio = .9f, stiffness = 500f), label = "seek-thumb")
-    val trackSize by animateDpAsState(if (dragged || pressed) 5.dp else 3.dp, spring(dampingRatio = .9f, stiffness = 500f), label = "seek-track")
-    val displayed = (seeking ?: position().toFloat()).coerceIn(0f, duration.coerceAtLeast(1).toFloat())
-    val colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White.copy(alpha = .8f), inactiveTrackColor = Color.White.copy(alpha = .15f))
+    val focused by interaction.collectIsFocusedAsState()
+    var pressed by remember(songId) { mutableStateOf(false) }
+    val pressure = animateFloatAsState(if (dragged || pressed) 1f else 0f, spring(dampingRatio = .82f, stiffness = 560f), label = "seek-lens")
+    val rail = rememberLayerBackdrop()
+    val lensBackdrop = rememberGlassBackdropOver(LocalGlassBackdrop.current, rail)
+    val end = duration.coerceAtLeast(1).toFloat()
+    val displayed = (seeking ?: position().toFloat()).coerceIn(0f, end)
+    val enabled = duration > 0 && seekEnabled
+    val thumbWidth = 40.dp
     Column {
         Slider(
             value = displayed,
@@ -946,28 +977,60 @@ internal fun PlayerTimeline(
                 seeking?.toLong()?.let(onSeek)
                 seeking = null
             },
-            valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
-            enabled = duration > 0 && seekEnabled,
-            colors = colors,
+            valueRange = 0f..end,
+            enabled = enabled,
             interactionSource = interaction,
             thumb = {
-                Box(Modifier.width(16.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(thumbSize).background(Color.White.copy(alpha = if (duration > 0) 1f else .3f), CircleShape))
+                Box(Modifier.size(thumbWidth, 48.dp), contentAlignment = Alignment.Center) {
+                    val amount = pressure.value.coerceIn(0f, 1f)
+                    // The distance from a damped follower grows with drag speed and decays
+                    // when the finger pauses. Only the lens changes shape, never the input.
+                    val stretch =
+                        if (dragged) {
+                            val fraction = displayed / end
+                            val follower by animateFloatAsState(fraction, spring(dampingRatio = 1f, stiffness = 600f), label = "seek-motion")
+                            1f + (abs(fraction - follower) * 3f).coerceAtMost(.18f)
+                        } else {
+                            1f
+                        }
+                    CompositionLocalProvider(LocalInsideGlass provides false) {
+                        Box(
+                            Modifier
+                                .requiredSize((16.dp + 24.dp * amount) * stretch, (13.dp + 13.dp * amount) / stretch)
+                                .liquidGlass(CircleShape, backdrop = lensBackdrop, lensMotion = { pressure.value.coerceIn(0f, 1f) })
+                                .background(Color.White.copy(alpha = if (enabled) .82f * (1f - amount) else .28f), CircleShape)
+                                .then(if (focused) Modifier.border(2.dp, Color.White, CircleShape) else Modifier)
+                                .testTag("playback-seek-lens"),
+                        )
+                    }
                 }
             },
             track = {
-                SliderDefaults.Track(
-                    it,
-                    Modifier.height(trackSize),
-                    enabled = duration > 0 && seekEnabled,
-                    colors = colors,
-                    drawStopIndicator = null,
-                    thumbTrackGapSize = 0.dp,
-                    trackInsideCornerSize = 0.dp,
-                )
+                // Capture the complete uninterrupted rail. Slider places the thumb above it.
+                Box(Modifier.fillMaxWidth().height(48.dp).layerBackdrop(rail), contentAlignment = Alignment.CenterStart) {
+                    val track = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape)
+                    Box(track.background(Color.White.copy(alpha = if (enabled) .24f else .12f))) {
+                        Box(Modifier.fillMaxWidth(displayed / end).fillMaxHeight().background(Color(0xFF81BDFF).copy(alpha = if (enabled) 1f else .38f)))
+                    }
+                }
             },
-            // Bound the full-height thumb so the weighted artwork stage keeps its share of the player.
-            modifier = modifier.fillMaxWidth().height(48.dp).testTag("playback-seek"),
+            modifier =
+                modifier.fillMaxWidth().height(48.dp).testTag("playback-seek").pointerInput(songId, enabled) {
+                    if (!enabled) return@pointerInput
+                    // Material 3 emits a drag interaction only after slop. Observe the initial
+                    // contact without consuming it, so holding a stationary thumb opens it too.
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        pressed = true
+                        try {
+                            do {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                            } while (event.changes.any { it.id == down.id && it.pressed })
+                        } finally {
+                            pressed = false
+                        }
+                    }
+                },
         )
         val labelColor = lerp(MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.onSurface, .8f)
         Row(Modifier.fillMaxWidth()) {

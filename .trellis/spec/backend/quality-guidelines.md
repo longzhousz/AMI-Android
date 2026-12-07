@@ -28,7 +28,7 @@
 - 持久化与内存状态由同一持有者更新：`AmiViewModel.kt:55-61` 的 `setTheme` 同时写 `prefs` 与 `_theme.value`；`PlaybackStateHolder.kt:262-267` 的 `setTranslationStyle` 同理，避免重启前后不一致。
 - 旧结果不能清掉新状态：`AmiViewModel.kt:52` 用 `_message.compareAndSet(value, null)` 只消费同一条消息，旧 Snackbar 结束时不会吞掉更新的错误。
 - 组合函数禁止直接写偏好或可变流：`ui/` 下没有 `prefs.edit()`；新增设置写入经 `AmiViewModel` 或对应 holder 的意图方法。既有 `SettingsScreen` 调用 `repo.setAudioCacheLimit()`/`repo.scan()`/`repo.forgetRoot()` 与 `ui/AmiApp.kt:283` 读取统计尺度是已记录例外，不要扩大。
-- 改界面前先读 [界面设计规范](../../../docs/UI_DESIGN.md)；玻璃控件优先复用 `ui/LiquidGlass.kt:169` 的 `GlassSurface`、`:180` 的 `GlassAlertDialog`、`:237` 的 `GlassDropdownMenu`，实际使用见 `ui/AmiApp.kt:435`、`:517`。
+- 改界面前先读[界面设计规范](../../../docs/UI_DESIGN.md)。普通列表和结构面板使用主题表面。小内容卡使用 `GlassCard`，独立控件、分组和弹窗沿用 `LiquidGlass.kt` 中的共享材质。需要折射标签或轨道的透镜采样独立的兄弟图层，文字及操作各保留一份无障碍节点。
 - 触控目标至少 48 dp、纯图标有可读无障碍名称、选中态有语义：规范见 [UI_DESIGN.md](../../../docs/UI_DESIGN.md) 的手势与动效一节。
 - 滚动顶栏在当前可交互的列表或网格中观察手势实际消耗的垂直位移，始终返回零消费。手势收展只改变工具栏的绘制和可见性，列表继续使用展开时的顶部留白。搜索和顶栏菜单可固定显示，玻璃采样的内容层位于控件之外。见 [UI_DESIGN.md](../../../docs/UI_DESIGN.md) 的手势与动效一节。
 - 新用户可见文案写进 `res/values/strings.xml`；迁移期间允许旧硬编码继续存在，但新代码不要增加硬编码（[目录结构](./directory-structure.md) 的 Placement Rules；`docs/ENGINEERING.md:38`）。

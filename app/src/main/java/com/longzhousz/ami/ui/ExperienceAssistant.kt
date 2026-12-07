@@ -1,7 +1,11 @@
 package com.longzhousz.ami.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -9,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -30,7 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -92,10 +97,9 @@ internal fun ExperienceEntry(
     if (label.isBlank()) {
         ActionIcon(icon, action, onOpen, modifier = entry)
     } else {
-        Button(
+        GlassButton(
             onOpen,
-            entry.widthIn(max = 148.dp).heightIn(min = 48.dp).liquidGlass(CircleShape),
-            colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface),
+            entry.widthIn(max = 148.dp),
             contentPadding = PaddingValues(horizontal = 16.dp),
         ) {
             Icon(icon, action, Modifier.size(24.dp))
@@ -314,11 +318,9 @@ private fun AssistantActions(
                 stringResource(if (editing) R.string.experience_back_to_layout else R.string.experience_back_to_chat),
                 onBack,
                 modifier = Modifier.testTag("experience-panel-back"),
-                tint = Color.White,
-                glass = false,
             )
         } else if (!manage) {
-            ActionIcon(Icons.Rounded.Tune, stringResource(R.string.experience_manage), onManage, tint = Color.White, modifier = Modifier.testTag("experience-manage"), glass = false)
+            ActionIcon(Icons.Rounded.Tune, stringResource(R.string.experience_manage), onManage, modifier = Modifier.testTag("experience-manage"))
         }
     }
 }
@@ -544,17 +546,18 @@ private fun AssistantMessage(
         ExperienceChatMessageKind.USER -> {
             val speaker = stringResource(R.string.experience_speaker_user)
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                Text(
-                    text,
-                    Modifier
-                        .fillMaxWidth(.86f)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(MaterialTheme.colorScheme.secondaryContainer)
-                        .padding(12.dp)
-                        .semantics { stateDescription = speaker },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
+                Box(Modifier.fillMaxWidth(.86f), contentAlignment = Alignment.CenterEnd) {
+                    Text(
+                        text,
+                        Modifier
+                            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp))
+                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .semantics { stateDescription = speaker },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
             }
         }
 
@@ -574,7 +577,17 @@ private fun AssistantMessage(
         ExperienceChatMessageKind.RECEIPT, ExperienceChatMessageKind.STATUS -> {
             val receipt = message.text.takeIf { code != null && it.isNotBlank() }?.let { "$text\n$it" } ?: text
             val role = stringResource(if (message.kind == ExperienceChatMessageKind.RECEIPT) R.string.experience_operation_result else R.string.experience_status_update)
-            Text(receipt, Modifier.padding(horizontal = 4.dp).semantics { stateDescription = role }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .padding(horizontal = 4.dp)
+                    .semantics(mergeDescendants = true) { stateDescription = role },
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Spacer(Modifier.width(3.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant, CircleShape))
+                Text(receipt, Modifier.padding(vertical = 2.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
@@ -585,14 +598,19 @@ private fun AssistantSearchResults(
     onOpenResult: (Int) -> Unit,
 ) {
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("experience-search-results"),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .72f), RoundedCornerShape(20.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .testTag("experience-search-results"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (results.incomplete) {
             Text(stringResource(R.string.music_library_partial), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         results.sourceLabel?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         results.tracks.forEachIndexed { index, track ->
+            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))
             Column(
                 Modifier.fillMaxWidth().testTag("experience-search-result-${index + 1}").semantics(mergeDescendants = true) {},
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -680,7 +698,6 @@ private fun AssistantComposer(
     val picker: @Composable () -> Unit = {
         if (selectedCount > 0) AssistantTrackSelectionButton(selectedCount, compact, onReview)
     }
-    if (!compact) picker()
     if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (hasKey || selectedCount > 0 || hasSentSelection || running) {
         key(accountSession) {
@@ -696,28 +713,68 @@ private fun AssistantComposer(
             val draft = stored?.takeIf { it.accountSession == accountSession }
             var composition by remember { mutableStateOf<TextRange?>(null) }
             val input = TextFieldValue(draft?.text.orEmpty(), TextRange(draft?.selectionStart ?: 0, draft?.selectionEnd ?: 0), composition)
-            Row(
-                Modifier.fillMaxWidth().padding(top = if (compact) 0.dp else 8.dp, bottom = bottom),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (compact) picker()
-                OutlinedTextField(
-                    input,
-                    {
-                        composition = it.composition
-                        chat.updateDraft(accountSession, it.text, it.selection.start, it.selection.end)
-                    },
-                    Modifier.weight(1f).focusRequester(focus).testTag("experience-input"),
-                    placeholder = { Text(stringResource(R.string.experience_prompt)) },
-                    maxLines = if (compact) 1 else 4,
-                    shape = RoundedCornerShape(20.dp),
-                )
-                Spacer(Modifier.width(4.dp))
-                AssistantSendAction(chat, accountSession, running, input.text.isNotBlank(), onSent)
-            }
+            AssistantInputDock(
+                input,
+                focus,
+                compact,
+                picker,
+                onChange = {
+                    composition = it.composition
+                    chat.updateDraft(accountSession, it.text, it.selection.start, it.selection.end)
+                },
+                sendAction = { AssistantSendAction(chat, accountSession, running, input.text.isNotBlank(), onSent) },
+            )
         }
     } else {
         OutlinedButton(onKey, Modifier.fillMaxWidth().padding(bottom = bottom)) { Text(stringResource(R.string.experience_set_key)) }
+    }
+}
+
+@Composable
+private fun AssistantInputDock(
+    input: TextFieldValue,
+    focus: FocusRequester,
+    compact: Boolean,
+    picker: @Composable () -> Unit,
+    onChange: (TextFieldValue) -> Unit,
+    sendAction: @Composable () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val colors = MaterialTheme.colorScheme
+    val shell = RoundedCornerShape(26.dp)
+    val outline by animateColorAsState(if (focused) colors.primary else colors.outlineVariant, label = "composer-focus")
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = if (compact) 0.dp else 8.dp, bottom = if (compact) 0.dp else 12.dp)
+            .background(colors.surfaceContainerHigh.copy(alpha = .82f), shell)
+            .border(1.dp, outline, shell)
+            .padding(4.dp),
+    ) {
+        if (!compact) picker()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (compact) picker()
+            BasicTextField(
+                value = input,
+                onValueChange = onChange,
+                modifier = Modifier.weight(1f).focusRequester(focus).testTag("experience-input"),
+                interactionSource = interaction,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                cursorBrush = SolidColor(colors.primary),
+                maxLines = if (compact) 1 else 4,
+                decorationBox = { field ->
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (input.text.isEmpty()) Text(stringResource(R.string.experience_prompt), style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+                        field()
+                    }
+                },
+            )
+            sendAction()
+        }
     }
 }
 
@@ -730,22 +787,37 @@ private fun AssistantSendAction(
     onSent: (Long) -> Unit,
 ) {
     if (running) {
-        ActionIcon(Icons.Rounded.Stop, stringResource(R.string.experience_stop), chat::cancel, glass = false)
+        ActionIcon(
+            Icons.Rounded.Stop,
+            stringResource(R.string.experience_stop),
+            chat::cancel,
+            tint = MaterialTheme.colorScheme.onErrorContainer,
+            modifier = Modifier.background(MaterialTheme.colorScheme.errorContainer, CircleShape),
+            glass = false,
+        )
         return
     }
     val keyboard = LocalSoftwareKeyboardController.current
-    ActionIcon(Icons.AutoMirrored.Rounded.Send, stringResource(R.string.experience_send), {
-        keyboard?.hide()
-        val beforeSend =
-            chat.state.value.messages
-                .lastOrNull()
-                ?.id ?: 0L
-        chat.sendDraft(accountSession)
-        val sent =
-            chat.state.value.messages
-                .lastOrNull { it.kind == ExperienceChatMessageKind.USER }
-        if (sent != null && sent.id > beforeSend) onSent(sent.id)
-    }, enabled = enabled, glass = false)
+    ActionIcon(
+        Icons.AutoMirrored.Rounded.Send,
+        stringResource(R.string.experience_send),
+        {
+            keyboard?.hide()
+            val beforeSend =
+                chat.state.value.messages
+                    .lastOrNull()
+                    ?.id ?: 0L
+            chat.sendDraft(accountSession)
+            val sent =
+                chat.state.value.messages
+                    .lastOrNull { it.kind == ExperienceChatMessageKind.USER }
+            if (sent != null && sent.id > beforeSend) onSent(sent.id)
+        },
+        tint = if (enabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        enabled = enabled,
+        modifier = Modifier.background(if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+        glass = false,
+    )
 }
 
 @Composable
@@ -895,6 +967,8 @@ private fun ExperienceSaveDialog(
                     label = if (compact) null else nameLabel,
                     placeholder = if (compact) nameLabel else null,
                     singleLine = true,
+                    shape = GlassFieldShape,
+                    colors = glassFieldColors(),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions =
                         KeyboardActions(onDone = {
@@ -970,7 +1044,7 @@ private fun ExperienceChoice(
             enabled -> colors.onSurface
             else -> colors.onSurfaceVariant
         }
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(20.dp)
     val deleteLabel = stringResource(R.string.experience_delete_title, name)
     Box {
         Row(
@@ -978,7 +1052,7 @@ private fun ExperienceChoice(
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .clip(shape)
-                .then(if (active) Modifier.background(colors.primaryContainer) else Modifier)
+                .background(if (active) colors.primaryContainer else colors.surfaceContainerHigh.copy(alpha = .58f))
                 .combinedClickable(
                     enabled = enabled,
                     role = Role.Button,
@@ -986,7 +1060,8 @@ private fun ExperienceChoice(
                     onLongClickLabel = deleteLabel.takeIf { onRequestDelete != null },
                     onLongClick = onRequestDelete?.let { { menuRevision = revision } },
                 ).semantics { selected = active }
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(name, Modifier.weight(1f), color = ink, style = MaterialTheme.typography.bodyLarge)

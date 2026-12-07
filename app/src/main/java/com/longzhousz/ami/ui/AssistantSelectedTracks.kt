@@ -1,5 +1,6 @@
 package com.longzhousz.ami.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,13 +12,15 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -103,30 +106,41 @@ internal fun AssistantTrackReview(
     }
     LazyColumn(
         Modifier.fillMaxWidth().testTag("experience-track-review"),
-        contentPadding = PaddingValues(start = 8.dp, top = 16.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(vertical = 16.dp),
     ) {
         item(key = "selection-title") {
             Text(
                 stringResource(R.string.chat_tracks_count, tracks.size),
-                Modifier.padding(bottom = 8.dp).semantics { heading() },
+                Modifier.padding(start = 4.dp, bottom = 8.dp).semantics { heading() },
                 style = MaterialTheme.typography.titleLarge,
             )
         }
         itemsIndexed(tracks, key = { _, track -> track.songId }) { index, track ->
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text((index + 1).toString(), Modifier.widthIn(min = 24.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                    Text(track.title, style = MaterialTheme.typography.titleSmall)
-                    val source = stringResource(if (track.source == "netease") R.string.chat_track_source_netease else R.string.chat_track_source_local)
+            val top = if (index == 0) 20.dp else 0.dp
+            val bottom = if (index == tracks.lastIndex) 20.dp else 0.dp
+            val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .68f), shape).padding(horizontal = 10.dp)) {
+                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        listOf(source, track.artist, track.album).filter(String::isNotBlank).joinToString(" · "),
-                        Modifier.padding(top = 4.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        (index + 1).toString(),
+                        Modifier.background(MaterialTheme.colorScheme.secondaryContainer, CircleShape).padding(horizontal = 9.dp, vertical = 3.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                        Text(track.title, style = MaterialTheme.typography.titleSmall)
+                        val source = stringResource(if (track.source == "netease") R.string.chat_track_source_netease else R.string.chat_track_source_local)
+                        Text(
+                            listOf(source, track.artist, track.album).filter(String::isNotBlank).joinToString(" · "),
+                            Modifier.padding(top = 4.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    ActionIcon(Icons.Rounded.Close, stringResource(R.string.chat_track_remove, index + 1, track.title), { onRemove(track.songId) }, glass = false)
                 }
-                ActionIcon(Icons.Rounded.Close, stringResource(R.string.chat_track_remove, index + 1, track.title), { onRemove(track.songId) }, glass = false)
             }
         }
     }

@@ -22,7 +22,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
@@ -192,11 +194,9 @@ fun AmiApp(
         val assistant = if (assistantEnabled) layout.shell.first { it.type == EXPERIENCE_ASSISTANT } else null
         var assistantSize by remember(assistant?.properties?.get("label")) { mutableStateOf(IntSize.Zero) }
         val clearance = if (assistant == null) AssistantClearance() else assistantClearance(assistant, assistantSize)
-        val chromeInset =
-            (if (tabs.isNotEmpty()) 88.dp else 0.dp) +
-                (if (showMiniPlayer) 68.dp else 0.dp) +
-                (if (showCustomReturn) 52.dp else 0.dp)
-        val floatingInset = maxOf(chromeInset, if (clearance.bottom > 0.dp) 12.dp else 0.dp) + clearance.bottom
+        val density = LocalDensity.current
+        var chromeHeight by remember(tabs, showMiniPlayer, showCustomReturn) { mutableIntStateOf(0) }
+        val floatingInset = if (chromeHeight == 0 && clearance.bottom == 0.dp) 0.dp else with(density) { chromeHeight.toDp() } + clearance.bottom + 24.dp
         var localLibraryRefresh by rememberSaveable { mutableIntStateOf(0) }
         var localFavoritesRefresh by rememberSaveable { mutableIntStateOf(0) }
         var onlineLibraryRefresh by rememberSaveable { mutableIntStateOf(0) }
@@ -507,22 +507,23 @@ fun AmiApp(
                         ) { padding ->
                             Column(Modifier.fillMaxSize().padding(padding)) {
                                 AnimatedVisibility(importing.running && localVisible && layout.hasControl("library_import")) {
-                                    Column(
+                                    GlassCard(
                                         Modifier
                                             .fillMaxWidth()
                                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-                                            .padding(top = clearance.topInset)
-                                            .background(MaterialTheme.colorScheme.primaryContainer)
-                                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                                            .padding(start = 16.dp, end = 16.dp, top = 8.dp + clearance.topInset, bottom = 8.dp),
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text("${importing.done}/${importing.total}  ${importing.message}", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
-                                            TextButton({ model.repository.cancelScan() }) { Text("取消") }
-                                        }
-                                        if (importing.total > 0) {
-                                            LinearProgressIndicator(progress = { importing.done.toFloat() / importing.total }, modifier = Modifier.fillMaxWidth())
-                                        } else {
-                                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text(importing.message, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                                                if (importing.total > 0) Text("${importing.done}/${importing.total}", style = MaterialTheme.typography.labelSmall)
+                                                TextButton({ model.repository.cancelScan() }) { Text(stringResource(R.string.common_cancel)) }
+                                            }
+                                            if (importing.total > 0) {
+                                                LinearProgressIndicator(progress = { importing.done.toFloat() / importing.total }, modifier = Modifier.fillMaxWidth())
+                                            } else {
+                                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                                            }
                                         }
                                     }
                                 }
@@ -795,6 +796,7 @@ fun AmiApp(
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
                             .padding(start = 12.dp, end = 12.dp, bottom = 12.dp + clearance.bottom)
+                            .onSizeChanged { chromeHeight = it.height }
                             .then(if (fullPlayer) Modifier.clearAndSetSemantics {} else Modifier),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -1017,26 +1019,41 @@ private fun assistantPage(
         shape = RoundedCornerShape(20.dp),
         role = ExperienceSurfaceRole.Group,
     ) {
-        Column {
-            Row(Modifier.padding(start = 9.dp, top = 7.dp, bottom = 7.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                Cover(song.cover, song.album, Modifier.size(46.dp).clip(RoundedCornerShape(9.dp)))
-                Spacer(Modifier.width(12.dp))
-                AnimatedContent(song.title to song.artist, Modifier.weight(1f), transitionSpec = { AmiMotion.page(true) }, label = "mini-track") { track ->
+        Row(Modifier.padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Cover(song.cover, song.album, Modifier.size(46.dp).clip(RoundedCornerShape(9.dp)))
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                AnimatedContent(song.title to song.artist, transitionSpec = { AmiMotion.page(true) }, label = "mini-track") { track ->
                     Column {
                         Text(track.first, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(track.second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        Text(track.second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (playback.buffering) CircularProgressIndicator(Modifier.size(24.dp).padding(4.dp), strokeWidth = 2.dp)
+                if (showProgress) {
+                    LinearProgressIndicator(
+                        progress = { if (duration > 0) (clock.value.toFloat() / duration).coerceIn(0f, 1f) else 0f },
+                        modifier =
+                            Modifier
+                                .padding(top = 3.dp)
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(50)),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = .14f),
+                        drawStopIndicator = {},
+                    )
+                }
+            }
+            if (playback.buffering) CircularProgressIndicator(Modifier.size(24.dp).padding(4.dp), strokeWidth = 2.dp)
+            Row(
+                Modifier.background(MaterialTheme.colorScheme.onSurface.copy(alpha = .07f), RoundedCornerShape(50)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 layout.shell.forEach { component ->
                     when (component.type) {
                         "mini_play" -> ActionIcon(if (playback.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playback.playing) "暂停" else "播放", onToggle, glass = false)
                         "mini_next" -> ActionIcon(Icons.Rounded.SkipNext, "下一首", onNext, glass = false)
                     }
                 }
-            }
-            if (showProgress) {
-                LinearProgressIndicator(progress = { if (duration > 0) (clock.value.toFloat() / duration).coerceIn(0f, 1f) else 0f }, modifier = Modifier.fillMaxWidth().height(2.dp), color = MaterialTheme.colorScheme.primary, trackColor = Color.Transparent, drawStopIndicator = {})
             }
         }
     }

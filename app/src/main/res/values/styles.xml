@@ -1,9 +1,13 @@
 <resources>
     <style name="Theme.AMI" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightStatusBar">@bool/ami_light_system_bars</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:colorAccent">#315BD6</item>
-        <item name="android:windowBackground">#F8F9FD</item>
+        <item name="android:colorAccent">@color/ami_launch_accent</item>
+        <item name="android:windowBackground">@color/ami_launch_background</item>
+        <item name="android:windowSplashScreenBackground">@color/ami_launch_background</item>
     </style>
+    <color name="ami_launch_background">#F7F8FA</color>
+    <color name="ami_launch_accent">#1756B8</color>
+    <bool name="ami_light_system_bars">true</bool>
 </resources>

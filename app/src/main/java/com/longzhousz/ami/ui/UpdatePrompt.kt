@@ -61,7 +61,7 @@ import com.longzhousz.ami.data.ManualUpdateCheck
             title = { Text("发现新版本") },
             text = { Text("AMI ${update!!.version} 已下载，是否现在安装？") },
             confirmButton = {
-                TextButton({
+                GlassButton({
                     offered = null
                     onInstall()
                 }) { Text("安装") }

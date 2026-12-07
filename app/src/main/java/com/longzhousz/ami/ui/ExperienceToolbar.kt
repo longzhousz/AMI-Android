@@ -2,16 +2,12 @@ package com.longzhousz.ami.ui
 
 import androidx.compose.animation.core.Transition
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -22,6 +18,7 @@ import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperienceSpacing
+import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
 
 internal fun librarySearchControl(favorites: Boolean): String = if (favorites) "favorites_search" else "library_search"
 
@@ -65,13 +62,15 @@ private fun LibraryToolbarActions(
         content = {
             if (selector != null) Box { selector() }
             if (actionCount > 0) {
-                FlowRow(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(actionGap, Alignment.End),
-                    verticalArrangement = Arrangement.spacedBy(actionGap),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                    content = actions,
-                )
+                WithGlassSurface(Modifier, RoundedCornerShape(24.dp), ExperienceSurfaceRole.Floating) { surface ->
+                    FlowRow(
+                        surface,
+                        horizontalArrangement = Arrangement.spacedBy(actionGap, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(actionGap),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                        content = actions,
+                    )
+                }
             }
         },
         modifier = modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(horizontal = 16.dp),
@@ -108,7 +107,7 @@ private fun LibraryToolbarActions(
         val height = maxOf(controlsBottom, (clearance.libraryRowOffsetBelowEntry - 8.dp).roundToPx())
         layout(constraints.maxWidth, height.coerceIn(constraints.minHeight, constraints.maxHeight)) {
             source?.placeRelative(start, top + sourceTop)
-            actionRow?.placeRelative(start + actionsStart, top + actionsTop)
+            actionRow?.placeRelative(start + rowWidth - actionRow.width, top + actionsTop)
         }
     }
 }
@@ -151,17 +150,10 @@ internal fun ExperienceActionButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    Button(
+    GlassButton(
         onClick = onClick,
-        modifier = modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).liquidGlass(CircleShape),
+        modifier = modifier,
         enabled = enabled,
-        shape = CircleShape,
-        colors =
-            ButtonDefaults.buttonColors(
-                containerColor = Color.Transparent,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                disabledContainerColor = Color.Transparent,
-            ),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Text(component.properties["label"].orEmpty().ifBlank { stringResource(R.string.experience_library_action) }, textAlign = TextAlign.Center)

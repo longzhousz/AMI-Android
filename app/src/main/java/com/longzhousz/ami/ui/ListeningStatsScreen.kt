@@ -2,6 +2,7 @@ package com.longzhousz.ami.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -24,12 +26,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -37,7 +42,6 @@ import com.longzhousz.ami.R
 import com.longzhousz.ami.core.*
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperiencePage
-import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
 import com.longzhousz.ami.core.experience.surfaceSlots
 import com.longzhousz.ami.data.ListeningStatsStore
 import kotlinx.coroutines.CancellationException
@@ -70,7 +74,6 @@ internal fun ListeningStatsScreen(
     var dialog by remember { mutableStateOf<String?>(null) }
     var dates by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<Pair<String, String>?>(null) }
-    val scope = rememberCoroutineScope()
     val visible = report?.takeIf { it.period == period }
 
     fun movePeriod(amount: Long) {
@@ -101,34 +104,15 @@ internal fun ListeningStatsScreen(
     CompositionLocalProvider(SeenCharts provides seen) {
         Column(Modifier.fillMaxSize().testTag("listening-screen")) {
             ListeningToolbar(onBack) { dialog = it }
-            GlassSurface(
-                Modifier.padding(horizontal = 24.dp).fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                role = ExperienceSurfaceRole.Group,
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ListeningScale.entries.forEach { value ->
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .padding(4.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(if (value == scale) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                                .selectable(value == scale, role = Role.Tab, onClick = {
-                                    scaleName = value.name
-                                    onScaleChanged(value)
-                                })
-                                .padding(vertical = 10.dp)
-                                .testTag("listening-${value.name}"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                value.label,
-                                color = if (value == scale) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = if (value == scale) FontWeight.Bold else FontWeight.Normal,
-                            )
-                        }
-                    }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                LibrarySegments(
+                    ListeningScale.entries.map { it.label },
+                    scale.ordinal,
+                    ListeningScale.entries.map { "listening-${it.name}" },
+                ) { index ->
+                    val next = ListeningScale.entries[index]
+                    scaleName = next.name
+                    onScaleChanged(next)
                 }
             }
             ListeningPeriodToolbar(period, report?.firstDay, today, ::movePeriod) { dates = true }
@@ -146,28 +130,11 @@ internal fun ListeningStatsScreen(
         }, confirmButton = { TextButton({ dialog = null }) { Text("知道了") } })
     }
     if (dialog == "clear") {
-        GlassAlertDialog(
-            { dialog = null },
-            title = { Text("清除全部聆听记录？") },
-            text = { Text("周报、月报和年报将从下一次播放重新积累。歌曲、账号、缓存与译文会保留。") },
-            confirmButton = {
-                TextButton({
-                    dialog = null
-                    scope.launch {
-                        try {
-                            store.clear()
-                            anchor = today.toEpochDay()
-                            refresh++
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            error = "聆听记录未能清除，请重试"
-                        }
-                    }
-                }) { Text("清除记录", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton({ dialog = null }) { Text("取消") } },
-        )
+        ClearListeningDialog(store, onDismiss = { dialog = null }) {
+            anchor = today.toEpochDay()
+            refresh++
+            dialog = null
+        }
     }
     detail?.let { (title, body) ->
         GlassAlertDialog({ detail = null }, title = { Text(title) }, text = { Text(body) }, confirmButton = {
@@ -177,6 +144,47 @@ internal fun ListeningStatsScreen(
             }) { Text("关闭") }
         })
     }
+}
+
+@Composable
+private fun ClearListeningDialog(
+    store: ListeningStatsStore,
+    onDismiss: () -> Unit,
+    onCleared: () -> Unit,
+) {
+    var clearing by remember { mutableStateOf(false) }
+    var clearError by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    GlassAlertDialog(
+        { if (!clearing) onDismiss() },
+        title = { Text("清除全部聆听记录？") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("周报、月报和年报将从下一次播放重新积累。歌曲、账号、缓存与译文会保留。")
+                if (clearError) Text("聆听记录未能清除，请重试", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            GlassSlideToConfirm("滑动以清除记录", "正在清除…", pending = clearing, modifier = Modifier.testTag("clear-listening-records")) {
+                if (clearing) return@GlassSlideToConfirm
+                clearing = true
+                clearError = false
+                scope.launch {
+                    try {
+                        store.clear()
+                        onCleared()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        clearError = true
+                    } finally {
+                        clearing = false
+                    }
+                }
+            }
+        },
+        dismissButton = { TextButton(onDismiss, enabled = !clearing) { Text("取消") } },
+    )
 }
 
 private val SeenCharts = compositionLocalOf<MutableSet<String>> { mutableSetOf() }
@@ -190,14 +198,22 @@ private fun ListeningPeriodToolbar(
     onPickDate: () -> Unit,
 ) {
     val scale = period.scale
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         ActionIcon(
             Icons.Rounded.ChevronLeft,
             "上一${scale.label}",
             { onMove(-1) },
             enabled = firstDay?.let { period.start > ListeningPeriod(scale, it).start } == true,
         )
-        Column(Modifier.weight(1f).clickable(onClick = onPickDate).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClickLabel = "选择日期", onClick = onPickDate)
+                .padding(vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
             Text(period.label, style = MaterialTheme.typography.titleMedium)
             if (today >= period.start &&
                 today < period.end
@@ -268,7 +284,7 @@ private fun ListeningToolbar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ActionIcon(Icons.AutoMirrored.Rounded.ArrowBack, "返回设置", onBack)
-        Text("我的聆听", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+        Text("我的聆听", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
         Box {
             ActionIcon(Icons.Rounded.MoreVert, "聆听选项", { menu = true })
             GlassDropdownMenu(menu, { menu = false }) {
@@ -305,7 +321,7 @@ private fun ListeningReportList(
             state = list,
             modifier = Modifier.fillMaxSize().testTag("listening-report"),
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 28.dp + bottomInset),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (error != null) {
                 item {
@@ -315,11 +331,13 @@ private fun ListeningReportList(
                     }
                 }
             }
-            if (visible == null) {
+            if (visible == null && error == null) {
                 item {
-                    GlassSurface(Modifier.fillMaxWidth().height(230.dp), shape = RoundedCornerShape(28.dp)) {}
+                    Box(Modifier.fillMaxWidth().heightIn(min = 120.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+                    }
                 }
-            } else {
+            } else if (visible != null) {
                 if (visible.totalMillis == 0L) {
                     if (slots.any { it.type == "report_overview" }) item(key = "overview") { ListeningOverview(visible) }
                     item {
@@ -371,18 +389,18 @@ private fun ReportSlot(
         }
 
         "report_trend" -> {
-            ReportCard("01", "音乐的起伏", "${if (scale == ListeningScale.YEAR) "每个月" else "每一天"}，留给音乐的时间", visible, "trend") { progress ->
+            ReportCard("音乐的起伏", "${if (scale == ListeningScale.YEAR) "每个月" else "每一天"}，留给音乐的时间", visible, "trend") { progress ->
                 val bars = remember(visible, scale) { reportBars(visible, scale) }
                 ListeningBars(bars, progress)
             }
         }
 
         "report_calendar" -> {
-            ReportCard("02", "听过的日子", "颜色越深，音乐停留得越久", visible, "calendar") { ListeningCalendar(visible, it) }
+            ReportCard("听过的日子", "颜色越深，音乐停留得越久", visible, "calendar") { ListeningCalendar(visible, it) }
         }
 
         "report_songs" -> {
-            ReportCard("03", "反复相伴的歌", "累计听得最久的十首", visible, "songs") { progress ->
+            ReportCard("反复相伴的歌", "累计听得最久的十首", visible, "songs") { progress ->
                 visible.topSongs.forEachIndexed { index, row ->
                     ListeningSongRank(row, index, visible.totalMillis, visible.topSongs.first().millis, progress) {
                         onDetail(row.title, "${row.subtitle}\n${listeningTimeLabel(row.millis)} · 本期 ${shareLabel(row.millis, visible.totalMillis)}")
@@ -392,13 +410,13 @@ private fun ReportSlot(
         }
 
         "report_artists" -> {
-            ReportCard("04", "耳朵偏爱的声音", "歌手的聆听时长占比", visible, "artists") { progress ->
+            ReportCard("耳朵偏爱的声音", "歌手的聆听时长占比", visible, "artists") { progress ->
                 ArtistDistribution(visible, progress)
             }
         }
 
         "report_albums" -> {
-            ReportCard("05", "常驻的唱片", "陪伴时间最长的六张专辑", visible, "albums") { progress ->
+            ReportCard("常驻的唱片", "陪伴时间最长的六张专辑", visible, "albums") { progress ->
                 visible.albums.chunked(2).forEach { rows ->
                     Row(Modifier.fillMaxWidth().padding(bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         rows.forEach { row ->
@@ -435,11 +453,11 @@ private fun ReportSlot(
         }
 
         "report_hours" -> {
-            ReportCard("06", "音乐里的作息", "一周七天，二十四小时", visible, "hours") { ListeningHours(visible.hours, it) }
+            ReportCard("音乐里的作息", "一周七天，二十四小时", visible, "hours") { ListeningHours(visible.hours, it) }
         }
 
         "report_discovery" -> {
-            ReportCard("07", "初遇，也重逢", "新遇到的声音，与熟悉的旋律", visible, "discovery") { progress ->
+            ReportCard("初遇，也重逢", "新遇到的声音，与熟悉的旋律", visible, "discovery") { progress ->
                 val portions =
                     remember(visible) { listeningPercentages(listOf(visible.newMillis, visible.totalMillis - visible.newMillis)) }
                 ListeningShare(visible.newMillis, visible.totalMillis, progress)
@@ -484,7 +502,7 @@ private fun reportBars(
     }
 
 @Composable private fun ListeningOverview(report: ListeningReport) {
-    GlassSurface(shape = RoundedCornerShape(28.dp), role = ExperienceSurfaceRole.Group, modifier = Modifier.fillMaxWidth().testTag("listening-overview")) {
+    GlassCard(Modifier.fillMaxWidth().testTag("listening-overview")) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(
                 "${when (report.period.scale) {
@@ -493,7 +511,7 @@ private fun reportBars(
                     ListeningScale.YEAR -> "这一年"
                 }}的音乐时光",
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                color = MaterialTheme.colorScheme.onSurface,
             )
             val hours = report.totalMillis / 3_600_000
             val number =
@@ -504,14 +522,13 @@ private fun reportBars(
                 } else {
                     report.totalMillis / 1000
                 }
-            Row(verticalAlignment = Alignment.Bottom) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.Bottom) {
                 Text(
                     number.toString(),
                     Modifier.testTag("listening-duration"),
-                    fontSize = 58.sp,
+                    style = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-2).sp,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     if (hours > 0) {
@@ -521,8 +538,8 @@ private fun reportBars(
                     } else {
                         "秒"
                     },
-                    Modifier.padding(start = 10.dp, bottom = 10.dp),
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    Modifier.padding(bottom = 6.dp),
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
             }
             report.previousMillis?.let { previous ->
@@ -535,15 +552,15 @@ private fun reportBars(
                         "较上期同天数 ${if (report.totalMillis >= previous) "+" else ""}${((report.totalMillis.toDouble() / previous - 1) * 100).roundToInt()}%"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .12f))
+            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .12f))
             Row(Modifier.fillMaxWidth()) {
                 listOf(report.songs to "听过的歌", report.activeDays to "听歌天数", report.longestStreak to "最长连续").forEach { (value, label) ->
                     Column(Modifier.weight(1f)) {
-                        Text(value.toString(), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .75f))
+                        Text(value.toString(), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface)
+                        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -552,7 +569,6 @@ private fun reportBars(
 }
 
 @Composable private fun ReportCard(
-    number: String,
     title: String,
     caption: String,
     report: ListeningReport,
@@ -568,13 +584,17 @@ private fun reportBars(
             if (seen.add(key)) progress.animateTo(1f, tween(360)) else progress.snapTo(1f)
         }
     }
-    GlassSurface(Modifier.fillMaxWidth().testTag("listening-$id"), shape = RoundedCornerShape(24.dp)) {
-        Column(Modifier.padding(20.dp)) {
-            Text(number, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-            Text(title, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleLarge)
+    Surface(
+        modifier = Modifier.fillMaxWidth().testTag("listening-$id"),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
             Text(
                 caption,
-                Modifier.padding(top = 6.dp, bottom = 24.dp),
+                Modifier.padding(top = 4.dp, bottom = 16.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -657,17 +677,28 @@ private fun reportBars(
         }
     }
     Spacer(Modifier.height(16.dp))
-    report.artists.forEachIndexed { index, row ->
-        Row(Modifier.fillMaxWidth().clickable { selected = index }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Canvas(Modifier.size(9.dp)) { drawCircle(colors[index]) }
-            Text(
-                row.title,
-                Modifier.weight(1f).padding(horizontal = 10.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(percentLabel(percentages[index]), style = MaterialTheme.typography.labelLarge)
+    Column(Modifier.selectableGroup()) {
+        report.artists.forEachIndexed { index, row ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (selected == index) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                    .selectable(selected == index, role = Role.RadioButton) { selected = index }
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Canvas(Modifier.size(9.dp)) { drawCircle(colors[index]) }
+                Text(
+                    row.title,
+                    Modifier.weight(1f).padding(horizontal = 10.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(percentLabel(percentages[index]), style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
     ChartSelection("${report.artists[selected].title} · ${listeningTimeLabel(report.artists[selected].millis)}")

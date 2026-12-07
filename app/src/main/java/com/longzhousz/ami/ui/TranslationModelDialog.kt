@@ -3,7 +3,6 @@ package com.longzhousz.ami.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
@@ -67,7 +66,7 @@ internal fun TranslationModelDialog(
                                 Text("自动更新预设", style = MaterialTheme.typography.titleSmall)
                                 Text("保存密钥后，前台每天检查一次", style = MaterialTheme.typography.bodySmall)
                             }
-                            Switch(updates, null)
+                            GlassSwitchThumb(updates)
                         }
                         TextButton(refresh, enabled = hasKey && !state.refreshing, contentPadding = PaddingValues(vertical = 8.dp)) {
                             if (state.refreshing) {
@@ -130,7 +129,7 @@ internal fun TranslationModelDialog(
             }
         },
         confirmButton = {
-            TextButton({
+            GlassButton({
                 automaticUpdates(updates)
                 select(selected)
             }, enabled = validSelection) { Text("保存") }
@@ -147,22 +146,5 @@ internal fun ModelChoice(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected, null, enabled = enabled)
-        Column(Modifier.weight(1f).padding(start = 10.dp)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (subtitle != title) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
+    GlassChoiceRow(title, selected, enabled = enabled, subtitle = subtitle, onClick = onClick)
 }

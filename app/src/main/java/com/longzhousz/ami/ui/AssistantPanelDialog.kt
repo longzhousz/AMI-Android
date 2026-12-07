@@ -50,12 +50,14 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Shared by the toolbar, panel placement and scrim. Only the handle changes its offset. */
+/** Shared by the toolbar, panel placement and scrim. The handle can interrupt its entrance and settling motion. */
 private class AssistantPanelMotion(
     private val scope: CoroutineScope,
 ) {
     var height by mutableIntStateOf(0)
-    var fraction by mutableFloatStateOf(0f)
+
+    // Open already within reach of the handle. A drag can take over the same settling spring.
+    var fraction by mutableFloatStateOf(.07f)
         private set
     private var settling: Job? = null
 
@@ -74,7 +76,7 @@ private class AssistantPanelMotion(
 
     fun settle(
         close: Boolean,
-        onDismiss: () -> Unit,
+        onDismiss: () -> Unit = {},
     ) {
         interrupt()
         settling =
@@ -216,6 +218,7 @@ internal fun AssistantPanelDialog(
             }
         val scope = rememberCoroutineScope()
         val motion = remember(scope) { AssistantPanelMotion(scope) }
+        LaunchedEffect(motion) { motion.settle(close = false) }
         val currentClose by rememberUpdatedState(close)
         val collapse = stringResource(R.string.experience_collapse_assistant)
         val handle =

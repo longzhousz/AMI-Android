@@ -9,7 +9,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
@@ -163,9 +162,7 @@ internal fun SettingsScreen(
                 SettingsSection.HOME -> {
                     if (showHome) {
                         item {
-                            SettingsGroup {
-                                SettingRow(Icons.Rounded.EditNote, stringResource(R.string.experience_manage), onManageExperience)
-                            }
+                            ExperienceSettingsCard(onManageExperience)
                         }
                         item {
                             SettingsHome(
@@ -553,6 +550,8 @@ internal fun TranslationStyleEditor(
                 .padding(top = if (compact) 0.dp else 12.dp)
                 .onFocusChanged { onFocus(it.isFocused) }
                 .semantics { contentDescription = title },
+            shape = GlassFieldShape,
+            colors = glassFieldColors(),
             minLines = if (compact) 1 else 3,
             maxLines = 10,
         )
@@ -670,6 +669,14 @@ private fun CredentialDialog(
                 enabled = !saving,
                 isError = failed,
                 supportingText = if (failed && !compact) ({ Text(failureMessage) }) else null,
+                shape = GlassFieldShape,
+                colors = glassFieldColors(),
+                trailingIcon = {
+                    GlassFieldClearButton(key.isNotEmpty() && !saving, "清空输入的密钥") {
+                        key = ""
+                        failed = false
+                    }
+                },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Done),
                 keyboardActions =
@@ -753,7 +760,7 @@ internal fun PermissionToggle(
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
     ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Switch(checked, null, enabled = enabled)
+        GlassSwitchThumb(checked, enabled)
     }
 }
 
@@ -798,17 +805,7 @@ private fun AgentPendingRow(
         Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()).selectableGroup()) {
             if (description != null) Text(description, Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodyMedium)
             choices.forEach { (value, label) ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .selectable(selected == value, role = Role.RadioButton) { onChoice(value) }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected == value, null, Modifier.padding(end = 12.dp))
-                    Text(label)
-                }
+                GlassChoiceRow(label, selected == value) { onChoice(value) }
             }
         }
     }, confirmButton = { TextButton(onDismiss) { Text(stringResource(R.string.common_cancel)) } })

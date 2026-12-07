@@ -131,6 +131,10 @@ class TranslationModelDialogTest {
         field.performTextInput("fixture-only")
         field.performImeAction()
         save.assertIsEnabled()
+        compose.onNodeWithContentDescription("清空输入的密钥").performClick()
+        save.assertIsNotEnabled()
+        compose.runOnIdle { assertEquals(0, writes) }
+        field.performTextInput("fresh-draft")
         compose.onNodeWithText("取消").performClick()
         compose.runOnIdle { open.value = true }
         save.assertIsNotEnabled()

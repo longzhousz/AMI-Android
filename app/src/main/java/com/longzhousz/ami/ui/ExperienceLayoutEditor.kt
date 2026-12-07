@@ -1,6 +1,7 @@
 package com.longzhousz.ami.ui
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -8,6 +9,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -17,9 +19,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.ExperienceRuntime
 import com.longzhousz.ami.R
@@ -89,16 +95,12 @@ internal fun ExperienceLayoutEditor(
     val header = remember(layout, headerVisible) { layout.libraryHeader(headerVisible) }
     val editShell: (JSONObject) -> Unit = { runtime.editShellInUi(JSONArray().put(it), state.revision, preview, expectedVisit = editVisit) }
     Column(modifier.fillMaxWidth()) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            EditorSection.entries.forEach { option ->
-                FilterChip(
-                    section == option,
-                    { section = option },
-                    { Text(stringResource(option.title)) },
-                    modifier = Modifier.testTag("experience-editor-${option.name.lowercase()}"),
-                )
-            }
-        }
+        LibrarySegments(
+            labels = EditorSection.entries.map { stringResource(it.title) },
+            selected = section.ordinal,
+            tags = EditorSection.entries.map { "experience-editor-${it.name.lowercase()}" },
+            scrollable = true,
+        ) { section = EditorSection.entries[it] }
         val page = section.page
         val projection = page?.let { runtime.editorPage(it, state) }
         if (page != null) {
@@ -187,10 +189,23 @@ private fun EditorPreviewActions(
     onView: () -> Unit,
     onManage: (String, String?) -> Unit,
 ) {
+    val checked = preview || state.previewing
+    val canToggle = enabled && !state.previewing
     Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-        FilterChip(preview || state.previewing, onPreview, { Text("预览编辑") }, enabled = enabled && !state.previewing)
+        Row(
+            Modifier
+                .heightIn(min = 48.dp)
+                .clip(GlassFieldShape)
+                .toggleable(checked, enabled = canToggle, role = Role.Switch) { onPreview() }
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            GlassSwitchThumb(checked, canToggle)
+            Text("预览编辑", style = MaterialTheme.typography.labelLarge)
+        }
         ExperienceRevertButton(state, enabled, onManage)
-        if (canView) TextButton(onView) { Text("查看页面") }
+        if (canView) TextButton(onView, Modifier.heightIn(min = 48.dp)) { Text("查看页面") }
     }
 }
 
@@ -242,6 +257,8 @@ private fun AssistantEntrySettings(
             modifier = Modifier.fillMaxWidth().testTag("experience-editor-assistant-label"),
             enabled = enabled,
             singleLine = true,
+            shape = GlassFieldShape,
+            colors = glassFieldColors(),
             label = { Text(stringResource(R.string.experience_entry_label)) },
         )
         TextButton({ onConfigure("label", label.trim()) }, Modifier.heightIn(min = 48.dp).testTag("experience-editor-apply-label"), enabled = enabled && label.trim() != appliedLabel) {
@@ -258,25 +275,34 @@ private fun EntryOptions(
     enabled: Boolean,
     onConfigure: (String, String) -> Unit,
 ) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        options.forEach { (value, title) ->
-            FilterChip(
-                selected == value,
-                { onConfigure(property, value) },
-                { Text(stringResource(title)) },
-                modifier = Modifier.testTag("experience-assistant-$property-$value"),
-                enabled = enabled,
-            )
+    val cellWidth =
+        with(LocalDensity.current) {
+            MaterialTheme.typography.bodyLarge.fontSize
+                .toDp()
+        } * 4 + 68.dp
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .6f), GlassFieldShape).padding(4.dp),
+    ) {
+        val columns = (maxWidth / cellWidth).toInt().coerceIn(1, options.size)
+        FlowRow(Modifier.fillMaxWidth().selectableGroup(), maxItemsInEachRow = columns) {
+            options.forEach { (value, title) ->
+                GlassChoiceRow(
+                    title = stringResource(title),
+                    selected = selected == value,
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f).testTag("experience-assistant-$property-$value"),
+                ) { onConfigure(property, value) }
+            }
         }
     }
 }
 
 private val entryPositions =
     mapOf(
-        "top_end" to R.string.experience_entry_top_end,
         "top_start" to R.string.experience_entry_top_start,
-        "bottom_end" to R.string.experience_entry_bottom_end,
+        "top_end" to R.string.experience_entry_top_end,
         "bottom_start" to R.string.experience_entry_bottom_start,
+        "bottom_end" to R.string.experience_entry_bottom_end,
         "toolbar" to R.string.experience_entry_toolbar,
     )
 
@@ -408,7 +434,7 @@ private fun EditorToggle(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Switch(checked, onCheckedChange = null, enabled = enabled)
+        GlassSwitchThumb(checked, enabled)
     }
 }
 
@@ -416,7 +442,11 @@ private fun EditorToggle(
 private fun EditorHeading(
     @StringRes title: Int,
 ) {
-    Text(stringResource(title), Modifier.padding(start = 4.dp, top = 8.dp), style = MaterialTheme.typography.titleSmall)
+    Text(
+        stringResource(title),
+        Modifier.padding(start = 4.dp, top = 12.dp, bottom = 2.dp).semantics { heading() },
+        style = MaterialTheme.typography.titleMedium,
+    )
 }
 
 internal fun layoutOperation(

@@ -22,6 +22,7 @@ uniform float bevel;
 uniform float displacement;
 uniform float hairline;
 uniform float dark;
+uniform float frosted;
 uniform float motion;
 uniform float2 tintRange;
 layout(color) uniform half4 tint;
@@ -59,8 +60,9 @@ half4 main(float2 position) {
     // A thin reflection follows the surface normal around corners, under the foreground.
     float facing = dot(normal, float2(-0.6, -0.8));
     float rim = 1.0 - smoothstep(0.0, hairline, depth);
-    body = mix(body, half3(1.0), rim * (0.12 + 0.56 * max(facing, 0.0)));
-    body *= 1.0 - rim * 0.15 * max(-facing, 0.0);
+    float specular = 0.12 + 0.56 * max(facing, 0.0);
+    body = mix(body, half3(1.0), rim * mix(specular, 0.24 * dark, frosted));
+    body *= 1.0 - rim * (1.0 - frosted) * 0.15 * max(-facing, 0.0);
     return half4(body, 1.0);
 }
 """
@@ -73,6 +75,7 @@ internal fun BackdropEffectScope.glassOptics(
     maximumTint: Float,
     rimWidth: Dp,
     motion: Float,
+    frosted: Boolean,
 ) {
     if (!size.isSpecified || size.isEmpty()) return
     val halfShortSide = size.minDimension / 2f
@@ -92,6 +95,7 @@ internal fun BackdropEffectScope.glassOptics(
     shader.setFloatUniform("displacement", minOf(bevel * 1.65f, halfShortSide * .7f))
     shader.setFloatUniform("hairline", 1.25.dp.toPx())
     shader.setFloatUniform("motion", motion.coerceIn(0f, 1f))
+    shader.setFloatUniform("frosted", if (frosted) 1f else 0f)
     shader.setFloatUniform("dark", if (dark) 1f else 0f)
     shader.setFloatUniform("tintRange", minimumTint, maximumTint)
     shader.setColorUniform("tint", tint.toArgb())

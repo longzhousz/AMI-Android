@@ -76,7 +76,7 @@ import kotlinx.coroutines.withContext
                 model.online.onNeteaseLogin()
             }
         }
-    return { login.launch(Intent(context, NeteaseLoginActivity::class.java)) }
+    return { login.launch(Intent(context, NeteaseLoginActivity::class.java).putExtra("theme", model.theme.value)) }
 }
 
 internal data class LibraryNetworkQuery(
@@ -855,13 +855,13 @@ internal fun OnlineLibraryContent(
                                                     if (globalSearchAvailable && emptyMode && !personalResults.loading && !waitingForLibrary &&
                                                         personalResults.failedOffsets.isEmpty() && libraryFailure == null
                                                     ) {
-                                                        TextButton(onClick = {
+                                                        LibraryOnlineSearchAction("personal-search-online") {
                                                             query = personal.query.trim()
                                                             albumSearch = showMode && personal.mode == 1
                                                             submitted = query
                                                             savedSearchExpanded = true
                                                             focus.clearFocus()
-                                                        }, modifier = Modifier.testTag("personal-search-online")) { Text(stringResource(R.string.music_search_online)) }
+                                                        }
                                                     }
                                                     if (personalPlaybackUnavailable) OnlineLibraryNotice(unavailableText)
                                                 }

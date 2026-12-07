@@ -3,6 +3,7 @@ package com.longzhousz.ami.data
 import android.graphics.Bitmap
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -192,7 +193,18 @@ class ListeningStatsScreenTest {
         assertTrue(runBlocking { store.report(ListeningPeriod(ListeningScale.MONTH, today)) }.totalMillis > 0)
         compose.onNodeWithContentDescription("聆听选项").performClick()
         compose.onNodeWithText("清除聆听记录").performClick()
-        compose.onNodeWithText("清除记录").performClick()
+        val confirmation = compose.onNodeWithTag("clear-listening-records")
+        confirmation.performTouchInput {
+            click(centerRight)
+            swipe(start = center, end = centerRight)
+            swipe(start = Offset(8f, centerY), end = center)
+            down(Offset(8f, centerY))
+            moveTo(centerRight)
+            cancel()
+        }
+        confirmation.assertIsDisplayed()
+        assertTrue(runBlocking { store.report(ListeningPeriod(ListeningScale.MONTH, today)) }.totalMillis > 0)
+        confirmation.performTouchInput { swipe(start = Offset(8f, centerY), end = centerRight) }
         compose.waitUntil(10000) { compose.onAllNodesWithText("从下一首歌，开始积累").fetchSemanticsNodes().isNotEmpty() }
         assertTrue(db.songs().single().favorite)
         screenshot("listening-empty")

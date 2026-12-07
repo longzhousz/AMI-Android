@@ -5,14 +5,21 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -20,9 +27,13 @@ import androidx.compose.foundation.lazy.grid.LazyGridItemScope
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.DropdownMenuItem
@@ -34,16 +45,32 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.core.OnlineAlbumOrder
 import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable internal fun LibraryNavigationRefresh(
     request: Int,
@@ -95,8 +122,8 @@ import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
         state = state,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = contentTop, bottom = bottomInset),
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
         content = content,
     )
 }
@@ -125,8 +152,16 @@ import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
             .clickable(enabled = enabled, onClick = onClick),
     ) {
         Cover(cover, title, Modifier.fillMaxWidth().aspectRatio(1f).then(coverModifier))
-        Text(title, Modifier.padding(top = 10.dp, start = 2.dp), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(subtitle, Modifier.padding(start = 2.dp, top = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -190,9 +225,10 @@ internal val LocalLibrarySortMenu = staticCompositionLocalOf<MutableState<Boolea
     albumOrder: OnlineAlbumOrder? = null,
     onAlbumOrder: (OnlineAlbumOrder) -> Unit = {},
 ) {
-    LibrarySegmentRow {
-        if (showLocal) LibrarySegment("本地", local, "library-source-local", onLocal)
-        Box {
+    val sourceIndex = if (local || !showLocal) 0 else 1
+    LibrarySegmentRow(if (showLocal) 2 else 1, sourceIndex, { index -> if (showLocal && index == 0) onLocal() else onCloud() }) { keyboard ->
+        if (showLocal) LibrarySegment("本地", local, "library-source-local", onLocal, Modifier.weight(1f).then(keyboard(0)))
+        Box(Modifier.weight(1f)) {
             val sortMenu = LocalLibrarySortMenu.current ?: remember { mutableStateOf(false) }
             var menu by sortMenu
             val canSortAlbums = !local && albumOrder != null
@@ -201,6 +237,7 @@ internal val LocalLibrarySortMenu = staticCompositionLocalOf<MutableState<Boolea
                 !local,
                 "library-source-cloud",
                 onCloud,
+                Modifier.fillMaxWidth().then(keyboard(if (showLocal) 1 else 0)),
                 onLongClick = if (canSortAlbums) ({ menu = true }) else null,
             )
             if (canSortAlbums) {
@@ -229,28 +266,182 @@ internal val LocalLibrarySortMenu = staticCompositionLocalOf<MutableState<Boolea
     tags: List<String>,
     onSelect: (Int) -> Unit,
 ) {
-    LibrarySegmentRow {
+    LibrarySegments(labels, selected, tags, scrollable = false, onSelect)
+}
+
+@Composable internal fun LibrarySegments(
+    labels: List<String>,
+    selected: Int,
+    tags: List<String>,
+    scrollable: Boolean,
+    onSelect: (Int) -> Unit,
+) {
+    LibrarySegmentRow(labels.size, selected, onSelect, scrollable) { keyboard ->
         labels.forEachIndexed { index, label ->
-            LibrarySegment(label, selected == index, tags[index], { onSelect(index) })
+            val active = selected == index
+            val bringIntoView =
+                if (scrollable) {
+                    val requester = remember { BringIntoViewRequester() }
+                    if (active) LaunchedEffect(requester) { requester.bringIntoView() }
+                    Modifier.bringIntoViewRequester(requester)
+                } else {
+                    Modifier
+                }
+            LibrarySegment(label, active, tags[index], { onSelect(index) }, Modifier.weight(1f).then(bringIntoView).then(keyboard(index)))
         }
     }
 }
 
-@Composable private fun LibrarySegmentRow(content: @Composable RowScope.() -> Unit) {
-    GlassSurface(shape = CircleShape, role = ExperienceSurfaceRole.Group) {
+@Composable private fun LibrarySegmentRow(
+    count: Int,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    scrollable: Boolean = false,
+    content: @Composable RowScope.((Int) -> Modifier) -> Unit,
+) {
+    if (count == 0) return
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    var drag by remember(count, rtl) { mutableStateOf<Float?>(null) }
+    var pressed by remember(count, rtl) { mutableStateOf<Int?>(null) }
+    val select by rememberUpdatedState(onSelect)
+    val position by animateFloatAsState(drag ?: (pressed ?: selected).toFloat(), if (drag == null) spring(stiffness = 480f) else snap(), label = "segment-lens")
+    val held = drag != null || pressed != null
+    val touching by animateFloatAsState(if (held) 1f else 0f, tween(120), label = "segment-lens-touch")
+    val moving = held || touching > .001f || abs(position - selected) > .001f
+    val requests = remember(count) { List(count) { FocusRequester() } }
+    val labels = if (moving) rememberGlassLayer() else null
+    val selectionColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .78f)
+    val scrolling = if (scrollable) Modifier.clip(CircleShape).horizontalScroll(rememberScrollState()) else Modifier
+    val track =
+        if (LocalInsideGlass.current) {
+            Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)
+        } else {
+            Modifier.liquidGlass(CircleShape, ExperienceSurfaceRole.Group)
+        }
+    val gestures =
+        if (scrollable) {
+            Modifier
+        } else {
+            Modifier.segmentGestures(count, rtl, { pressed = it }, { drag = it }) {
+                drag?.roundToInt()?.let(select)
+                drag = null
+            }
+        }
+    Box(scrolling) {
         Row(
-            Modifier.padding(horizontal = 4.dp).selectableGroup(),
+            (labels?.capture(Modifier) ?: Modifier)
+                .then(track)
+                .padding(horizontal = 4.dp)
+                .width(IntrinsicSize.Max)
+                .then(if (moving) Modifier else Modifier.segmentHighlight(count, selected, rtl, selectionColor))
+                .selectableGroup()
+                .then(gestures),
             verticalAlignment = Alignment.CenterVertically,
-            content = content,
-        )
+        ) {
+            content { index -> Modifier.segmentKeyboard(index, rtl, requests, select) }
+        }
+        // Repaint the covered pixels from the one real row, including its labels, at the lens's sample coordinates.
+        if (labels != null) {
+            CompositionLocalProvider(LocalInsideGlass provides false) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .padding(4.dp)
+                        .layout { measurable, constraints ->
+                            val slot = constraints.maxWidth.toFloat() / count
+                            val lens = measurable.measure(Constraints.fixed(slot.roundToInt(), constraints.maxHeight))
+                            layout(constraints.maxWidth, constraints.maxHeight) { lens.placeRelative((slot * position).roundToInt(), 0) }
+                        }.liquidGlass(CircleShape, ExperienceSurfaceRole.Floating, backdrop = labels, material = GlassMaterial.TextLens, lensMotion = {
+                            maxOf(touching, abs(position - selected) * 2f).coerceIn(0f, 1f)
+                        })
+                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .35f), CircleShape),
+                )
+            }
+        }
     }
 }
+
+private fun Modifier.segmentGestures(
+    count: Int,
+    rtl: Boolean,
+    onPress: (Int?) -> Unit,
+    onDrag: (Float?) -> Unit,
+    onRelease: () -> Unit,
+): Modifier =
+    pointerInput(count, rtl) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val column = (down.position.x / size.width.coerceAtLeast(1) * count).toInt().coerceIn(0, count - 1)
+            onPress(if (rtl) count - 1 - column else column)
+            try {
+                do {
+                    val change = awaitPointerEvent(PointerEventPass.Final).changes.firstOrNull { it.id == down.id }
+                } while (change != null && change.pressed && !(change.position != change.previousPosition && change.isConsumed))
+            } finally {
+                onPress(null)
+            }
+        }
+    }.pointerInput(count, rtl) {
+        if (count < 2) return@pointerInput
+
+        fun segmentAt(x: Float): Float {
+            val fraction = x / size.width.coerceAtLeast(1)
+            return ((if (rtl) 1f - fraction else fraction) * count - .5f).coerceIn(0f, (count - 1).toFloat())
+        }
+        detectHorizontalDragGestures(
+            onDragStart = { onDrag(segmentAt(it.x)) },
+            onHorizontalDrag = { change, _ ->
+                change.consume()
+                onDrag(segmentAt(change.position.x))
+            },
+            onDragCancel = { onDrag(null) },
+            onDragEnd = onRelease,
+        )
+    }
+
+private fun Modifier.segmentKeyboard(
+    index: Int,
+    rtl: Boolean,
+    requests: List<FocusRequester>,
+    onSelect: (Int) -> Unit,
+): Modifier =
+    focusRequester(requests[index]).onPreviewKeyEvent { event ->
+        val count = requests.size
+        if (event.type != KeyEventType.KeyDown || count < 2) return@onPreviewKeyEvent false
+        val step = if (rtl) -1 else 1
+        val next =
+            when (event.key) {
+                Key.DirectionRight -> (index + step + count) % count
+                Key.DirectionLeft -> (index - step + count) % count
+                Key.MoveHome -> 0
+                Key.MoveEnd -> count - 1
+                else -> return@onPreviewKeyEvent false
+            }
+        requests[next].requestFocus()
+        onSelect(next)
+        true
+    }
+
+private fun Modifier.segmentHighlight(
+    count: Int,
+    selected: Int,
+    rtl: Boolean,
+    color: Color,
+): Modifier =
+    drawBehind {
+        val slot = size.width / count
+        val inset = 4.dp.toPx()
+        val pillHeight = (size.height - 2f * inset).coerceAtLeast(0f)
+        val column = if (rtl) count - 1 - selected else selected
+        drawRoundRect(color, Offset(slot * column, inset), Size(slot, pillHeight), CornerRadius(pillHeight / 2f))
+    }
 
 @Composable private fun LibrarySegment(
     label: String,
     active: Boolean,
     tag: String,
     onClick: () -> Unit,
+    modifier: Modifier,
     onLongClick: (() -> Unit)? = null,
 ) {
     val input =
@@ -262,23 +453,21 @@ internal val LocalLibrarySortMenu = staticCompositionLocalOf<MutableState<Boolea
                 .semantics { selected = active }
         }
     Box(
-        Modifier
-            .height(48.dp)
+        modifier
+            .heightIn(min = 48.dp)
             .clip(CircleShape)
             .then(input)
-            .testTag(tag),
+            .testTag(tag)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .fillMaxHeight()
-                .padding(vertical = 4.dp)
-                .clip(CircleShape)
-                .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                .padding(horizontal = 14.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

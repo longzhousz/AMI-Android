@@ -8,18 +8,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -32,9 +35,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -89,17 +95,23 @@ internal fun AppNavigation(
     val selectedPage = page.coerceAtMost(AppNavigationTab.SETTINGS.ordinal)
     val activeIndex = tabs.indexOfFirst { it.ordinal == selectedPage }
     val presses = remember(tabs) { tabs.map { MutableInteractionSource() } }
-    // Both surfaces sample the page. Painting the buttons last keeps their glyphs outside the optics.
-    Box(Modifier.liquidGlass(RoundedCornerShape(32.dp), ExperienceSurfaceRole.Group)) {
-        NavigationLens(activeIndex, presses)
-        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            tabs.forEachIndexed { index, tab ->
-                val active = tab.ordinal == selectedPage
-                val refreshable = tab != AppNavigationTab.SETTINGS
-                var releasedAt by remember(tab) { mutableStateOf<Long?>(null) }
-                IconButton(
-                    onClick = {
-                        val touchTime = releasedAt
+    if (tabs.isEmpty()) return
+    val measurer = rememberTextMeasurer()
+    val type = MaterialTheme.typography.labelLarge
+    val density = LocalDensity.current
+    val widest = with(density) { tabs.maxOf { measurer.measure(it.label, type).size.width }.toDp() }
+    val height = with(density) { maxOf(48.dp, type.lineHeight.toDp() + 12.dp) }
+    BoxWithConstraints {
+        val available = (maxWidth - 8.dp) / tabs.size
+        val showIcons = available >= widest + 44.dp
+        val width = minOf(available, maxOf(48.dp, widest + if (showIcons) 46.dp else 20.dp))
+        Box(Modifier.liquidGlass(CircleShape, ExperienceSurfaceRole.Group)) {
+            NavigationLens(activeIndex, presses, width, height)
+            Row(Modifier.padding(4.dp).selectableGroup()) {
+                tabs.forEachIndexed { index, tab ->
+                    val refreshable = tab != AppNavigationTab.SETTINGS
+                    val refresh = if (refreshable) ({ onRefresh(tab.ordinal) }) else null
+                    NavigationDestination(tab, index == activeIndex, presses[index], width, height, showIcons, refresh) { touchTime ->
                         val now = touchTime ?: SystemClock.uptimeMillis()
                         val prior = previousTap
                         val doubleTap =
@@ -107,35 +119,7 @@ internal fun AppNavigation(
                                 now - prior.time in 0L..ViewConfiguration.getDoubleTapTimeout().toLong()
                         previousTap = if (doubleTap) null else NavigationTap(tab, now, touchTime != null)
                         if (doubleTap) onRefresh(tab.ordinal) else onNavigate(tab.ordinal)
-                    },
-                    interactionSource = presses[index],
-                    modifier =
-                        Modifier
-                            .size(52.dp)
-                            .pointerInput(tab) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                                        // IconButton decides whether the release is a click during the Main pass.
-                                        releasedAt = event.changes.firstOrNull { it.previousPressed && !it.pressed }?.uptimeMillis
-                                        awaitPointerEvent(PointerEventPass.Final)
-                                        releasedAt = null
-                                    }
-                                }
-                            }.semantics {
-                                selected = active
-                                if (refreshable) {
-                                    customActions =
-                                        listOf(
-                                            CustomAccessibilityAction("刷新${tab.label}") {
-                                                onRefresh(tab.ordinal)
-                                                true
-                                            },
-                                        )
-                                }
-                            },
-                ) {
-                    Icon(tab.icon, tab.label, tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                    }
                 }
             }
         }
@@ -143,24 +127,73 @@ internal fun AppNavigation(
 }
 
 @Composable
+private fun NavigationDestination(
+    tab: AppNavigationTab,
+    selected: Boolean,
+    interaction: MutableInteractionSource,
+    width: Dp,
+    height: Dp,
+    showIcon: Boolean,
+    refresh: (() -> Unit)?,
+    activate: (Long?) -> Unit,
+) {
+    var releasedAt by remember(tab) { mutableStateOf<Long?>(null) }
+    Row(
+        Modifier
+            .size(width, height)
+            .clip(CircleShape)
+            .pointerInput(tab) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        releasedAt = event.changes.firstOrNull { it.previousPressed && !it.pressed }?.uptimeMillis
+                        awaitPointerEvent(PointerEventPass.Final)
+                        releasedAt = null
+                    }
+                }
+            }.selectable(selected, interaction, ripple(), role = Role.Tab, onClick = { activate(releasedAt) })
+            .semantics {
+                contentDescription = tab.label
+                refresh?.let {
+                    customActions =
+                        listOf(
+                            CustomAccessibilityAction("刷新${tab.label}") {
+                                it()
+                                true
+                            },
+                        )
+                }
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+    ) {
+        val ink = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+        if (showIcon) Icon(tab.icon, null, Modifier.size(18.dp), tint = ink)
+        Text(tab.label, Modifier.clearAndSetSemantics {}, maxLines = 1, color = ink, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
 private fun NavigationLens(
     activeIndex: Int,
     presses: List<MutableInteractionSource>,
+    width: Dp,
+    height: Dp,
 ) {
     val pressedIndex = presses.map { it.collectIsPressedAsState().value }.indexOfLast { it }
     val lensIndex = if (pressedIndex >= 0) pressedIndex else activeIndex
     if (lensIndex < 0) return
-    val target = 8.dp + 60.dp * lensIndex
+    val target = 4.dp + width * lensIndex
     val x by animateDpAsState(target, spring(dampingRatio = .78f, stiffness = 450f), label = "glass-tab")
     val growth by animateDpAsState(if (pressedIndex >= 0) 2.dp else 0.dp, spring(stiffness = 600f), label = "glass-tab-press")
     Box(
         Modifier
             .offset { IntOffset((x - growth).roundToPx(), (4.dp - growth).roundToPx()) }
-            .size(52.dp + growth * 2)
+            .size(width + growth * 2, height + growth * 2)
             .liquidGlass(CircleShape, ExperienceSurfaceRole.Floating, lensMotion = {
                 maxOf(growth / 2.dp, kotlin.math.abs((target - x) / 28.dp)).coerceIn(0f, 1f)
             })
-            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = .38f), CircleShape),
+            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = .58f), CircleShape),
     )
 }
 

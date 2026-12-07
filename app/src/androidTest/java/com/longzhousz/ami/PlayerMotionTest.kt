@@ -8,7 +8,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -21,6 +23,7 @@ import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.PlayerActions
 import com.longzhousz.ami.ui.PlayerContent
 import com.longzhousz.ami.ui.PlayerSheet
+import com.longzhousz.ami.ui.PlayerTimeline
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -261,6 +264,29 @@ class PlayerMotionTest {
             1f,
         )
         assertEquals(0, dismissed)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun seekLensWidensOnStationaryContactAndPreservesKeyboardAndScreenReaderActions() {
+        var position by mutableLongStateOf(5000L)
+        compose.setContent { AmiTheme("dark") { PlayerTimeline("lens", 10000, false, { position }, { position = it }) } }
+        val slider = compose.onNodeWithTag("playback-seek")
+        val lens = compose.onNodeWithTag("playback-seek-lens", useUnmergedTree = true)
+        val resting = lens.fetchSemanticsNode().boundsInRoot
+        slider.performTouchInput { down(center) }
+        compose.waitForIdle()
+        val held = lens.fetchSemanticsNode().boundsInRoot
+        assertTrue("Holding the thumb opens a wide lens", held.width > resting.width * 2f)
+        assertEquals(resting.center.x, held.center.x, 1f)
+        slider.performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(resting.width, lens.fetchSemanticsNode().boundsInRoot.width, 1f)
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(4000f) }
+        compose.runOnIdle { assertEquals(4000L, position) }
+        slider.performSemanticsAction(SemanticsActions.RequestFocus)
+        slider.performKeyInput { pressKey(Key.DirectionRight) }
+        compose.runOnIdle { assertEquals(4100L, position) }
     }
 
     @Test fun scrubbingKeepsTheThumbUnderTheFingerAndSeeksOnlyOnRelease() {

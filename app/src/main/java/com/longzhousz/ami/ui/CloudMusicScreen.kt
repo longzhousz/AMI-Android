@@ -11,8 +11,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -22,10 +20,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -148,35 +146,27 @@ import kotlinx.coroutines.launch
                 }
             }
         } else {
-            OutlinedTextField(
+            LibrarySearchField(
                 query,
                 { query = it },
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).testTag("cloud-search"),
-                placeholder = { Text("搜索网易云歌曲、艺人") },
-                leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                singleLine = true,
-                shape = RoundedCornerShape(18.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions =
-                    KeyboardActions(onSearch = {
-                        focus.clearFocus()
-                        selected = null
-                        submitted = query.trim()
-                        offset = 0
-                        refresh++
-                    }),
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        ActionIcon(Icons.Rounded.Close, "清空网易云搜索", {
-                            query = ""
-                            submitted = ""
-                            selected = null
-                            offset =
-                                0
-                        })
-                    }
+                remember { FocusRequester() },
+                "搜索网易云歌曲、艺人",
+                "cloud-search",
+                Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                onClear = {
+                    query = ""
+                    submitted = ""
+                    selected = null
+                    offset = 0
                 },
-            )
+                clearDescription = "清空网易云搜索",
+            ) {
+                focus.clearFocus()
+                selected = null
+                submitted = query.trim()
+                offset = 0
+                refresh++
+            }
             if (error != null) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
                     Text(error!!, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
@@ -323,7 +313,9 @@ import kotlinx.coroutines.launch
                     OutlinedTextField(
                         address,
                         { address = it },
-                        Modifier.testTag("cloud-address"),
+                        Modifier.fillMaxWidth().testTag("cloud-address"),
+                        shape = GlassFieldShape,
+                        colors = glassFieldColors(),
                         label = { Text("电脑端连接地址") },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),

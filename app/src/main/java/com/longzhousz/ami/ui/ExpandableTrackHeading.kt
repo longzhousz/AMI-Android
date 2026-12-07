@@ -40,15 +40,15 @@ internal fun ExpandableTrackHeading(
         ExpandableHeading(
             title,
             "歌名",
-            style = LocalTextStyle.current.copy(color = Color.White, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold),
+            style = LocalTextStyle.current.copy(color = Color.White, fontSize = 24.sp, lineHeight = 30.sp, letterSpacing = (-.4).sp, fontWeight = FontWeight.Bold),
             modifier = modifier.testTag("player-track-heading"),
             titleModifier = Modifier.testTag("player-track-title"),
         ) {
             Text(
                 artist,
                 Modifier.padding(top = 4.dp),
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
                 color = MaterialTheme.colorScheme.artworkSupportingText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

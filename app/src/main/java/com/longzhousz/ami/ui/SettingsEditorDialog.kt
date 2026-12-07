@@ -96,6 +96,9 @@ internal fun ModelIdField(
             } else {
                 { Text(label) }
             },
+        trailingIcon = { GlassFieldClearButton(value.isNotEmpty(), "清空模型 ID") { onValueChange("") } },
+        shape = GlassFieldShape,
+        colors = glassFieldColors(),
         singleLine = true,
         isError = isError,
         supportingText =

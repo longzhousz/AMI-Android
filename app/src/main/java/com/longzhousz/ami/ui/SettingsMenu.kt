@@ -1,6 +1,9 @@
 package com.longzhousz.ami.ui
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -9,14 +12,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -26,7 +31,6 @@ import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.experience.ExperienceSpacing
-import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
 import com.longzhousz.ami.core.experience.surfaceSlots
 
 internal enum class SettingsSection(
@@ -54,15 +58,17 @@ internal fun SettingsMenu(
     content: LazyListScope.() -> Unit,
 ) {
     val clearance = LocalAssistantClearance.current
-    Column(Modifier.fillMaxSize().testTag("settings-${section.name.lowercase(java.util.Locale.ROOT)}")) {
+    Column(
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).testTag("settings-${section.name.lowercase(java.util.Locale.ROOT)}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         if (section != SettingsSection.HOME) {
             Row(
                 Modifier
+                    .widthIn(max = 680.dp)
                     .fillMaxWidth()
-                    .heightIn(min = clearance.topInset)
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                    .padding(start = 16.dp + clearance.start, end = 16.dp + clearance.end, top = 12.dp + clearance.rowOffset, bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(start = 16.dp + clearance.start, end = 16.dp + clearance.end, top = 12.dp + clearance.rowOffset, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ActionIcon(Icons.Rounded.ArrowBack, stringResource(backLabel), onBack)
@@ -70,7 +76,7 @@ internal fun SettingsMenu(
             }
         }
         LazyColumn(
-            Modifier.weight(1f),
+            Modifier.widthIn(max = 680.dp).fillMaxWidth().weight(1f),
             contentPadding =
                 PaddingValues(
                     start = 24.dp,
@@ -97,7 +103,8 @@ internal fun SettingsHome(
     Column(verticalArrangement = Arrangement.spacedBy(ExperienceSpacing.Compact.sectionDp.dp)) {
         layout.settingsHomeGroups(showAccounts).forEach { group ->
             SettingsGroup {
-                group.forEach { type ->
+                group.forEachIndexed { index, type ->
+                    if (index > 0) SettingsDivider()
                     when (type) {
                         "unavailable" -> {
                             Text(stringResource(R.string.experience_library_component_unavailable), Modifier.padding(16.dp))
@@ -135,6 +142,7 @@ internal fun SettingsHome(
                             SettingRow(Icons.Rounded.SystemUpdate, stringResource(R.string.settings_check_updates), onCheckUpdates, trailing = {
                                 if (checkingUpdates) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             })
+                            SettingsDivider()
                             SettingRow(Icons.Rounded.MoreHoriz, stringResource(R.string.settings_more), { onSection(SettingsSection.MORE) })
                         }
                     }
@@ -180,6 +188,34 @@ private fun ExperienceLayout.settingsHomeGroups(showAccounts: Boolean): List<Lis
 }
 
 @Composable
+private fun SettingsDivider() {
+    HorizontalDivider(Modifier.padding(start = 62.dp, end = 18.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .52f))
+}
+
+@Composable
+internal fun ExperienceSettingsCard(onOpen: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(28.dp)
+    GlassCard(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(Brush.linearGradient(listOf(colors.primaryContainer.copy(alpha = .76f), colors.tertiaryContainer.copy(alpha = .32f))))
+                .clickable(role = Role.Button, onClick = onOpen)
+                .heightIn(min = 86.dp)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.EditNote, null, Modifier.size(38.dp), tint = colors.onSurface)
+            Text(stringResource(R.string.experience_manage), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            Icon(Icons.Rounded.ChevronRight, null, Modifier.size(22.dp), tint = colors.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
 internal fun AssistantVisibilitySetting(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
@@ -195,13 +231,20 @@ internal fun AssistantVisibilitySetting(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(stringResource(R.string.settings_assistant_toggle), Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.titleMedium)
-        Switch(checked, onCheckedChange = null)
+        GlassSwitchThumb(checked)
     }
 }
 
 @Composable
 internal fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    GlassSurface(Modifier.fillMaxWidth(), role = ExperienceSurfaceRole.Panel) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = colors.surfaceContainerLow,
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .55f)),
+    ) {
         Column(Modifier.fillMaxWidth(), content = content)
     }
 }

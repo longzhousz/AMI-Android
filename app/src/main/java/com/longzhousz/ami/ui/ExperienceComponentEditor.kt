@@ -1,14 +1,18 @@
 package com.longzhousz.ami.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,7 +48,7 @@ internal fun LazyListScope.compositionEditor(
             .mapTo(mutableSetOf()) { it.id } + components.map { it.id }
     val insertable = if (page in nativeSlotPages) types.filter { type -> components.none { it.type == type.id } } else types
     item(key = "compose-actions") {
-        FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             InsertComponent(insertable, occupied, enabled, onEdit)
             if (page == ExperiencePage.PLAYER) {
                 ChoiceMenu("播放器样例", listOf("commute" to "通勤播放器", "lyrics_first" to "歌词优先"), enabled) {
@@ -66,17 +70,22 @@ internal fun LazyListScope.compositionEditor(
         val title = labels.getValue(node.id)
         val dropColor = MaterialTheme.colorScheme.primary
         val row =
-            Modifier.fillMaxWidth().padding(start = (depth * 8).dp).drawBehind {
-                val mark = drop.value?.takeIf { it.targetId == node.id } ?: return@drawBehind
-                val line = 2.dp.toPx()
-                when (mark.side) {
-                    EditorDropSide.Before -> drawLine(dropColor, Offset.Zero, Offset(size.width, 0f), line)
-                    EditorDropSide.After -> drawLine(dropColor, Offset(0f, size.height), Offset(size.width, size.height), line)
-                    EditorDropSide.Inside -> drawRect(dropColor, style = Stroke(line))
+            Modifier
+                .fillMaxWidth()
+                .padding(start = (depth * 8).dp)
+                .background(
+                    if (node.isGroup) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = .6f) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .55f),
+                    RoundedCornerShape(18.dp),
+                ).drawBehind {
+                    val mark = drop.value?.takeIf { it.targetId == node.id } ?: return@drawBehind
+                    val line = 2.dp.toPx()
+                    when (mark.side) {
+                        EditorDropSide.Before -> drawLine(dropColor, Offset.Zero, Offset(size.width, 0f), line)
+                        EditorDropSide.After -> drawLine(dropColor, Offset(0f, size.height), Offset(size.width, size.height), line)
+                        EditorDropSide.Inside -> drawRect(dropColor, style = Stroke(line))
+                    }
                 }
-            }
         Row(row, verticalAlignment = Alignment.CenterVertically) {
-            ReorderComponent(title, siblings, siblings.indexOf(node), enabled, onEdit)
             TextButton(
                 { adjusting = true },
                 Modifier.weight(1f).testTag("edit-node-" + node.id).editorDrag(page, node, components, list, drop, enabled, onEdit),
@@ -84,8 +93,9 @@ internal fun LazyListScope.compositionEditor(
             ) {
                 Icon(Icons.Rounded.DragHandle, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Text(title, Modifier.weight(1f), style = if (node.isGroup) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)
             }
+            ReorderComponent(title, siblings, siblings.indexOf(node), enabled, onEdit)
         }
         if (adjusting) {
             AdjustComponent(page, node, components, byType, labels, insertable, occupied, enabled, { adjusting = false }, onEdit)
@@ -166,7 +176,7 @@ private fun AdjustComponent(
         dismiss,
         title = { Text(componentName(node, types)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(node.id, style = MaterialTheme.typography.labelMedium)
                 if (node.type == "play_controls") {
                     TextButton({ send(layoutOperation("expand", node.id)) }, Modifier.testTag("expand-" + node.id), enabled = enabled) { Text("展开原生播放控件") }
@@ -219,7 +229,16 @@ private fun ComponentProperties(
             )
         } else {
             var input by rememberSaveable(node.id, key, value) { mutableStateOf(value) }
-            OutlinedTextField(input, { if (it.length <= ExperienceLimits.TEXT) input = it }, label = { Text(spec.description) }, singleLine = true)
+            OutlinedTextField(
+                input,
+                { if (it.length <= ExperienceLimits.TEXT) input = it },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = enabled,
+                label = { Text(spec.description) },
+                singleLine = true,
+                shape = GlassFieldShape,
+                colors = glassFieldColors(),
+            )
             TextButton({ set(input) }, enabled = enabled && spec.accepts(input) && input != value) { Text("应用文字") }
         }
     }
@@ -333,7 +352,17 @@ private fun ChoiceMenu(
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
-        TextButton({ open = true }, enabled = enabled && items.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp)) { Text(label) }
+        TextButton(
+            { open = true },
+            enabled = enabled && items.isNotEmpty(),
+            modifier = Modifier.heightIn(min = 48.dp),
+            colors = ButtonDefaults.textButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .7f)),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Text(label, Modifier.weight(1f, fill = false))
+            Spacer(Modifier.width(6.dp))
+            Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
+        }
         GlassDropdownMenu(open, { open = false }) {
             for ((id, name) in items) {
                 DropdownMenuItem(text = { Text(name) }, onClick = {
