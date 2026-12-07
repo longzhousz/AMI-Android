@@ -3,6 +3,7 @@ package com.longzhousz.ami.data
 import android.content.Intent
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -179,10 +180,12 @@ class AppUpdatesTest {
         runBlocking { updates.check() }
         var active by mutableStateOf(false)
         var installs = 0
-        compose.setContent { AmiTheme("light") { UpdatePrompt(updates, active) { installs++ } } }
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { AmiTheme("light") { UpdatePrompt(updates, active) { installs++ } } }
         compose.onNodeWithText("发现新版本").assertDoesNotExist()
         compose.runOnIdle { active = true }
         compose.onNodeWithText("发现新版本").assertIsDisplayed()
+        restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("稍后").performClick()
         compose.runOnIdle { active = false }
         compose.runOnIdle { active = true }

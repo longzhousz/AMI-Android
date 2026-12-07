@@ -34,6 +34,18 @@ class ReorderMotionTest {
         compose.runOnIdle { assertEquals(listOf(songs[1].id, songs[0].id, songs[2].id), saved) }
     }
 
+    @Test fun changingTracksOnTheOpenAlbumDiscardsItsOutdatedDraft() {
+        var current by mutableStateOf(album)
+        var saved: List<String>? = null
+        compose.setContent { AmiTheme("dark") { ReorderDialog(current, {}, { saved = it }) } }
+        compose.onNodeWithContentDescription("下移 第一首").performClick()
+        val updated = listOf(songs[2], songs[0], songs[1].copy(id = "replacement", title = "新曲目"))
+        compose.runOnIdle { current = album.copy(songs = updated) }
+        compose.onNodeWithText("新曲目").assertIsDisplayed()
+        compose.onNodeWithText("保存曲序").performClick()
+        compose.runOnIdle { assertEquals(updated.map { it.id }, saved) }
+    }
+
     @Test fun grabbedRowTracksTheFingerAndSavesItsDestination() {
         var saved: List<String>? = null
         compose.setContent { AmiTheme("dark") { ReorderDialog(album, {}, { saved = it }) } }

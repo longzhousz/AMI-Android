@@ -73,6 +73,9 @@ class LibraryRepository internal constructor(
     val loading = MutableStateFlow(true)
     val importState = MutableStateFlow(ImportState())
     val importLock = Mutex()
+    internal val backupBusy = MutableStateFlow(false)
+    internal val backupNotice = MutableStateFlow<Int?>(null)
+    internal val personalDataRevision = MutableStateFlow(0L)
 
     @Volatile private var uiActive = false
 

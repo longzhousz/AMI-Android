@@ -123,6 +123,7 @@ fun AmiApp(
         val selection by model.playerSelection.collectAsStateWithLifecycle()
         val importing by model.repository.importState.collectAsStateWithLifecycle()
         val message by model.message.collectAsStateWithLifecycle()
+        val backupNotice by model.library.backupNotice.collectAsStateWithLifecycle()
         val songsById = library.songsById
         val albumsByKey = library.albumsByKey
         var librarySource by rememberSaveable { mutableStateOf("local") }
@@ -318,6 +319,12 @@ fun AmiApp(
         }
         val context = LocalContext.current
         val resources = LocalResources.current
+        LaunchedEffect(backupNotice) {
+            backupNotice?.let {
+                snackbar.showSnackbar(resources.getString(it))
+                model.library.consumeBackupNotice(it)
+            }
+        }
 
         fun pressExperienceButton(
             page: ExperiencePage,
@@ -556,41 +563,39 @@ fun AmiApp(
                                             destination.page == 2 -> {
                                                 val settingsKey = settingsShortcut?.name ?: "settings"
                                                 pageState.SaveableStateProvider(settingsKey) {
-                                                    Box(Modifier.padding(bottom = floatingInset)) {
-                                                        val colors = MaterialTheme.colorScheme
-                                                        MaterialTheme(colorScheme = if (darkTheme) colors.copy(primary = Color.White, onSurfaceVariant = Color.White.copy(alpha = .72f)) else colors) {
-                                                            SettingsScreen(
-                                                                model,
-                                                                onImport,
-                                                                onNotifications,
-                                                                onBridgeFolder,
-                                                                onLyricsFolder,
-                                                                onManageExperience = { layoutManagerOpen = true },
-                                                                onListening = { page = 6 },
-                                                                onInstallUpdate = onInstallUpdate,
-                                                                settingsVisible = page == 2 && !fullPlayer && !queue && selectedAlbum == null && remove == null && !assistantOpen,
-                                                                layout = settingsLayout,
-                                                                initialSection = settingsShortcut ?: SettingsSection.HOME,
-                                                                initialSectionRevision = settingsVisit?.revision ?: 0,
-                                                                onExitAccountsShortcut = if (settingsShortcut == SettingsSection.ACCOUNTS) returnFromSettings else null,
-                                                            )
-                                                        }
+                                                    val colors = MaterialTheme.colorScheme
+                                                    MaterialTheme(colorScheme = if (darkTheme) colors.copy(primary = Color.White, onSurfaceVariant = Color.White.copy(alpha = .72f)) else colors) {
+                                                        SettingsScreen(
+                                                            model,
+                                                            onImport,
+                                                            onNotifications,
+                                                            onBridgeFolder,
+                                                            onLyricsFolder,
+                                                            onManageExperience = { layoutManagerOpen = true },
+                                                            onListening = { page = 6 },
+                                                            onInstallUpdate = onInstallUpdate,
+                                                            settingsVisible = page == 2 && !fullPlayer && !queue && selectedAlbum == null && remove == null && !assistantOpen,
+                                                            layout = settingsLayout,
+                                                            bottomInset = floatingInset,
+                                                            initialSection = settingsShortcut ?: SettingsSection.HOME,
+                                                            initialSectionRevision = settingsVisit?.revision ?: 0,
+                                                            onExitAccountsShortcut = if (settingsShortcut == SettingsSection.ACCOUNTS) returnFromSettings else null,
+                                                        )
                                                     }
                                                 }
                                             }
 
                                             destination.page == 6 && statsVisible -> {
-                                                Box(Modifier.padding(bottom = floatingInset)) {
-                                                    ListeningStatsScreen(
-                                                        model.repository.listeningStats,
-                                                        { page = 2 },
-                                                        ListeningScale.entries.firstOrNull { it.name == model.repository.prefs.getString("listeningScale", "MONTH") } ?: ListeningScale.MONTH,
-                                                        {
-                                                            model.library.setListeningScale(it)
-                                                        },
-                                                        settingsLayout,
-                                                    )
-                                                }
+                                                ListeningStatsScreen(
+                                                    model.repository.listeningStats,
+                                                    { page = 2 },
+                                                    ListeningScale.entries.firstOrNull { it.name == model.repository.prefs.getString("listeningScale", "MONTH") } ?: ListeningScale.MONTH,
+                                                    {
+                                                        model.library.setListeningScale(it)
+                                                    },
+                                                    settingsLayout,
+                                                    bottomInset = floatingInset,
+                                                )
                                             }
 
                                             destination.page in 0..1 && !localVisible && !neteaseVisible -> {

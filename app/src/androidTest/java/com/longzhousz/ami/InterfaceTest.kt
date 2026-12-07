@@ -20,7 +20,9 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -74,6 +76,19 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(AndroidJUnit4::class)
 class InterfaceTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun settingsScrollsBehindNavigationAndTheLastRowClearsIt() {
+        val navigation = compose.onNodeWithContentDescription("设置")
+        navigation.performClick()
+        val list = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex) and hasAnyAncestor(hasTestTag("settings-home")))
+        val bar = navigation.fetchSemanticsNode().boundsInRoot
+        assertTrue(list.fetchSemanticsNode().boundsInRoot.bottom >= bar.bottom)
+        list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
+        val more = compose.onNodeWithText("更多设置").assertIsDisplayed()
+        assertTrue(more.fetchSemanticsNode().boundsInRoot.bottom < bar.top)
+        more.performTouchInput { click() }
+        compose.onNodeWithTag("settings-more").assertIsDisplayed()
+    }
 
     @Test fun titleOnlySettingsKeepBackupInformationAndSubmenuBackNavigation() {
         compose.onNodeWithContentDescription("设置").performClick()
@@ -215,6 +230,14 @@ class InterfaceTest {
         compose.onNodeWithContentDescription("设置").performClick()
         compose.onNodeWithText("我的聆听").assertIsDisplayed().performClick()
         compose.onNodeWithTag("listening-screen").assertIsDisplayed()
+        val report = compose.onNodeWithTag("listening-report").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            report.bottom >=
+                compose
+                    .onNodeWithContentDescription("设置")
+                    .fetchSemanticsNode()
+                    .boundsInRoot.bottom,
+        )
         compose.onNodeWithContentDescription("返回设置").performClick()
         compose.onNodeWithText("我的聆听").assertIsDisplayed()
         assertEquals("The report must not request the local library", loading, model.repository.loading.value)

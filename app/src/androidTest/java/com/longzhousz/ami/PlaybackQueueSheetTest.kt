@@ -67,6 +67,29 @@ class PlaybackQueueSheetTest {
         compose.runOnIdle { assertEquals(700, selected) }
     }
 
+    @Test fun filteredRowsDisplayContiguousNumbersAndPlayTheirOriginalQueueIndex() {
+        val hidden = songs[1].copy(id = "netease:1")
+        val mixed = listOf(songs[0], hidden, songs[2])
+        var selected = -1
+        compose.setContent {
+            AmiTheme("dark") {
+                PlaybackQueueSheet(
+                    mixed.map { it.id },
+                    songs[0].id,
+                    null,
+                    { id -> mixed.first { it.id == id } },
+                    {},
+                    { selected = it },
+                    {},
+                    visible = { !it.startsWith("netease:") },
+                )
+            }
+        }
+        compose.onNodeWithText(hidden.title).assertDoesNotExist()
+        compose.onNode(hasText(songs[2].title) and hasText("02")).performClick()
+        compose.runOnIdle { assertEquals(2, selected) }
+    }
+
     @Test fun queueUsesItsOwnCoverPaletteAndDarkThemeOverALightPlayerHost() {
         val cover = File(context.cacheDir, "qa-queue-green.png")
         val source = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF16884B.toInt()) }

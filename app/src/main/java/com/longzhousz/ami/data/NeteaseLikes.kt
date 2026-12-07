@@ -18,15 +18,29 @@ internal class NeteaseLikes(
     val state = MutableStateFlow(CloudLikes())
     private val lock = Any()
     private val network = Mutex()
+    private var automaticAttempts = 0
 
-    fun reset() = synchronized(lock) { state.value = CloudLikes(session = state.value.session + 1) }
+    fun reset() =
+        synchronized(lock) {
+            automaticAttempts = 0
+            state.value = CloudLikes(session = state.value.session + 1)
+        }
 
     suspend fun refresh(force: Boolean = false) {
         val session = state.value.session
         withContext(Dispatchers.IO) {
             network.withLock {
-                if (state.value.session != session || (state.value.ready && !force)) return@withLock
-                var ids = read(session).toPersistentSet()
+                synchronized(lock) {
+                    if (state.value.session != session || (!force && (state.value.ready || automaticAttempts >= 2))) return@withLock
+                    if (!force) automaticAttempts++
+                }
+                var ids =
+                    try {
+                        read(session).toPersistentSet()
+                    } catch (cancelled: CancellationException) {
+                        synchronized(lock) { if (!force && state.value.session == session) automaticAttempts-- }
+                        throw cancelled
+                    }
                 synchronized(lock) {
                     val current = state.value
                     if (current.session != session) return@synchronized

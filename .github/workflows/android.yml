@@ -67,6 +67,8 @@ jobs:
       - name: Check personal NetEase bridge
         run: node --test tools/netease-bridge/bridge.test.mjs tools/netease-bridge/adapter.test.mjs
       - run: ./gradlew spotlessCheck detekt testDebugUnitTest lintDebug assemblePreview assembleMusicPreview assembleRelease
+      - name: Build and exercise the ADK assistant runtime
+        run: ./gradlew -PamiAssistantAdk=true assembleAssistantTest testAssistantTestUnitTest --tests com.longzhousz.ami.BuiltInExperienceTurnRuntimeTest
       - uses: actions/upload-artifact@v4
         with:
           name: AMI-Android-preview

@@ -1,11 +1,18 @@
 package com.longzhousz.ami.data
 
 import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.longzhousz.ami.AmiApplication
+import com.longzhousz.ami.AmiViewModel
+import com.longzhousz.ami.R
 import com.longzhousz.ami.core.*
 import com.longzhousz.ami.core.ModelProvider
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.*
@@ -13,6 +20,7 @@ import org.junit.Assert.*
 import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.time.LocalDate
 
 @RunWith(AndroidJUnit4::class)
@@ -66,6 +74,57 @@ class PersonalDataBackupTest {
         databases.forEach { it.close() }
         names.forEach { context.deleteDatabase(it) }
     }
+
+    @Test fun closingTheRestoreWindowBeforeOrAfterCommitSettlesTheResultForTheNextWindow() =
+        runBlocking {
+            val app = context.applicationContext as AmiApplication
+            val source = database()
+            record(source, 1500)
+            LocalLibraryFixture(app).use { fixture ->
+                val repository = fixture.repository
+                val file = File(fixture.directory, "restore.json")
+                file.writeBytes(export(source, mapOf("theme" to "dark")))
+                val uri = Uri.fromFile(file)
+
+                fun window(store: ViewModelStore) =
+                    AmiViewModel(app, { repo, catalog -> TranslationClient(repo, catalog) }, repository = repository)
+                        .also { store.put("backup", it) }
+
+                val first = ViewModelStore()
+                repository.importLock.withLock {
+                    withContext(Dispatchers.Main) {
+                        val model = window(first)
+                        model.library.restoreData(uri)
+                        assertTrue(model.library.backupBusy.value)
+                        first.clear()
+                    }
+                    withTimeout(5_000) { repository.backupBusy.first { !it } }
+                }
+                assertEquals(R.string.backup_restore_cancelled, repository.backupNotice.value)
+                assertEquals(0L, total(repository.db))
+
+                val second = ViewModelStore()
+                val observerStore = ViewModelStore()
+                val observer = withContext(Dispatchers.Main) { window(observerStore) }
+                try {
+                    withContext(Dispatchers.Main) {
+                        try {
+                            window(second).library.restoreData(uri)
+                            // Keep main occupied until the database commits; cancellation wins the return to main.
+                            runBlocking { withTimeout(10_000) { while (total(repository.db) == 0L) delay(10) } }
+                        } finally {
+                            second.clear()
+                        }
+                    }
+                    withTimeout(5_000) { repository.backupBusy.first { !it } }
+                    assertEquals(R.string.backup_restored, repository.backupNotice.value)
+                    withTimeout(5_000) { observer.theme.first { it == "dark" } }
+                    assertEquals("dark", repository.prefs.getString("theme", null))
+                } finally {
+                    withContext(Dispatchers.Main) { observerStore.clear() }
+                }
+            }
+        }
 
     @Test fun repeatIncrementalAndThreeDeviceImportsNeverDoubleCountOrEraseNewListening() =
         runBlocking {

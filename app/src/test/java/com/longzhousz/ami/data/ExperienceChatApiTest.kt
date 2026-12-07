@@ -302,10 +302,13 @@ class ExperienceChatApiTest {
                 assertTrue(prompt.length < 512 && "text only" in prompt && "user's language" in prompt)
                 assertTrue("native results" in prompt && "Never claim" in prompt)
                 assertFalse("edit_layout" in prompt || "manage_playlist" in prompt || "online_play" in prompt)
-                assertEquals("library", JSONObject(prompt.substringAfterLast('\n')).getString("page"))
-                val attachment = JSONObject(messages.getJSONObject(1).getString("content"))
+                assertFalse("library" in prompt || song.title in prompt)
+                assertEquals(listOf("system", "user", "user", "user"), List(messages.length()) { messages.getJSONObject(it).getString("role") })
+                val snapshot = JSONObject(messages.getJSONObject(1).getString("content"))
+                assertEquals("library", snapshot.getJSONObject("pageData").getString("page"))
+                val attachment = JSONObject(messages.getJSONObject(2).getString("content"))
                 assertEquals("北岸", attachment.getJSONArray("selectedTracks").getJSONObject(0).getString("title"))
-                assertEquals(question, messages.getJSONObject(2).getString("content"))
+                assertEquals(question, messages.getJSONObject(3).getString("content"))
             }
         }
 

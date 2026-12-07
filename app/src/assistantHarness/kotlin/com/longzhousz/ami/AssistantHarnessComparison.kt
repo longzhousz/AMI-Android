@@ -656,7 +656,8 @@ internal class AssistantHarnessComparison private constructor() {
             val user = messages.indexOfLast { it.optString("role") == "user" }
             val input = messages[user].getString("content")
             val receipts = messages.drop(user + 1).filter { it.optString("role") == "tool" }.map { JSONObject(it.getString("content")) }
-            val page = JSONObject(messages.first().getString("content").substringAfter("Current AMI page data:\n"))
+            val snapshot = messages.single { it.optString("role") == "user" && it.optString("content").startsWith("""{"pageData":""") }
+            val page = JSONObject(snapshot.getString("content")).getJSONObject("pageData")
             val reply =
                 when (input) {
                     SEARCH, EMPTY, SAME_TURN -> searchReply(input, receipts)

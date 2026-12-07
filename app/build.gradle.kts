@@ -102,6 +102,11 @@ android {
 }
 
 androidComponents {
+    if (assistantAdk) {
+        beforeVariants(selector().withBuildType("assistantTest")) { variant ->
+            variant.hostTests.getValue(com.android.build.api.variant.HostTestBuilder.UNIT_TEST_TYPE).enable = true
+        }
+    }
     onVariants { variant ->
         val useAdk = assistantAdk && variant.buildType == "assistantTest"
         val runtime = if (useAdk) "assistantAdk" else "assistantKotlin"

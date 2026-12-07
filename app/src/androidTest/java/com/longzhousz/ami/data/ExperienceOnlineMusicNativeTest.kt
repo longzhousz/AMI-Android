@@ -23,9 +23,12 @@ import com.longzhousz.ami.core.harness.HarnessContext
 import com.longzhousz.ami.core.harness.HarnessFailure
 import com.longzhousz.ami.core.harness.HarnessKernel
 import com.longzhousz.ami.core.harness.HarnessResult
+import com.longzhousz.ami.core.harness.HarnessScope
 import com.longzhousz.ami.core.harness.MusicOperations
 import com.longzhousz.ami.core.harness.MusicSearch
 import com.longzhousz.ami.core.harness.MusicSelection
+import com.longzhousz.ami.core.harness.PlaylistSession
+import com.longzhousz.ami.core.harness.PlaylistSummary
 import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.stopPreviousPlaybackSession
 import kotlinx.coroutines.CompletableDeferred
@@ -687,9 +690,24 @@ class ExperienceOnlineMusicNativeTest {
                         model.setBridgeEnabled(true)
                         AgentProtocol.permissionDefaults.keys.forEach { model.setBridgePermission(it, true) }
                     }
-                    model.bridge.describePlaylistDeletion = { "Synthetic playlist" }
+                    model.bridge.playlistDeletionTarget = {
+                        PlaylistSession.DeletionTarget(HarnessScope(HarnessCaller.Bridge, "registry", 0), "local", "fixture", PlaylistSummary("id", "Synthetic playlist", 0))
+                    }
                     val token = withContext(Dispatchers.IO) { model.bridge.newToken() }
                     assertSafRoutes(model, folder, token)
+                    val invalid =
+                        listOf(
+                            "player.mode" to JSONObject().put("mode", 1),
+                            "online.discover" to JSONObject().put("kind", 1),
+                            "online.search" to JSONObject().put("query", JSONObject.NULL),
+                            "stats.report" to JSONObject().put("scale", "bogus").put("anchor", "2026-01-01"),
+                            "stats.report" to JSONObject().put("scale", "month").put("anchor", "2026-02-30"),
+                        )
+                    for ((index, request) in invalid.withIndex()) {
+                        val result = safRequest(model, folder, "invalid-$index", request.first, token, request.second)
+                        assertEquals(AgentProtocol.STATUS_INVALID, result.getString("status"))
+                        assertEquals(AgentProtocol.ERROR_INVALID_PAYLOAD, result.getString("error"))
+                    }
                 } finally {
                     withContext(Dispatchers.Main) { owner.clear() }
                     folder.deleteRecursively()

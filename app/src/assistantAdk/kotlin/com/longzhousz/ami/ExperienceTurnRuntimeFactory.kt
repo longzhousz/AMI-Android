@@ -106,14 +106,17 @@ private class AmiAdkTool(
     override suspend fun run(
         context: ToolContext,
         args: Map<String, Any?>,
-    ): String =
-        exchange.execute(
+    ): String {
+        val call =
             ExperienceChatCall(
                 id = checkNotNull(context.functionCallId),
                 name = tool?.name ?: args.getValue(ORIGINAL_NAME) as String,
                 arguments = args.getValue(RAW_ARGUMENTS) as String,
-            ),
-        )
+            )
+        val result = exchange.execute(call)
+        if (exchange.canFinishAfterTools()) context.actions.skipSummarization = true
+        return result
+    }
 }
 
 // ADK uses structured argument maps. Carry the raw JSON so AMI owns validation and deduplication.

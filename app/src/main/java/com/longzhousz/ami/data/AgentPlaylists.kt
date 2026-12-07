@@ -18,10 +18,9 @@ internal class AgentPlaylists(
 ) {
     private val playlists = PlaylistSession(kernel)
 
-    fun describeDeletion(payload: JSONObject): String? {
+    fun deletionTarget(payload: JSONObject): PlaylistSession.DeletionTarget? {
         if (payload.length() != 2) return null
-        val args = JSONObject(payload.toString()).put("operation", "delete")
-        return playlists.deleteLabel(context("playlist.delete", args, null), args)
+        return playlists.deletionTarget(context("playlist.delete", payload, null), payload)
     }
 
     suspend fun execute(

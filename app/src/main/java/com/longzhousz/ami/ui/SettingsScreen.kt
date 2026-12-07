@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.longzhousz.ami.AmiViewModel
@@ -85,6 +86,7 @@ internal fun SettingsScreen(
     initialSectionRevision: Int = 0,
     onExitAccountsShortcut: (() -> Unit)? = null,
     onManageExperience: () -> Unit = {},
+    bottomInset: Dp = 0.dp,
 ) {
     val repo = model.repository
     val songs by repo.songs.collectAsStateWithLifecycle()
@@ -156,7 +158,7 @@ internal fun SettingsScreen(
     AnimatedContent(selectedSection, transitionSpec = { AmiMotion.page(targetState != SettingsSection.HOME) }, label = "settings-section") { current ->
         if (current != SettingsSection.HOME && !current.visibleIn(layout)) return@AnimatedContent
         val backLabel = if (current == SettingsSection.ACCOUNTS && exitShortcut != null) R.string.settings_back_source else R.string.settings_back
-        SettingsMenu(current, backFromSection, backLabel) {
+        SettingsMenu(current, backFromSection, backLabel, bottomInset) {
             when (current) {
                 SettingsSection.HOME -> {
                     if (showHome) {
@@ -721,6 +723,7 @@ private fun CredentialDialog(
                     "agentLibrary" to "曲库与本地红心",
                     "agentStats" to "聆听统计",
                     "agentPlaylists" to "编辑自建歌单",
+                    "agentCancel" to "取消其他自动化请求",
                 )
             AgentProtocol.permissionDefaults.forEach { (key, default) ->
                 val allowed = permissions[key] ?: default

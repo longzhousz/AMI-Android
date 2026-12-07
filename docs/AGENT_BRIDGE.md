@@ -33,11 +33,11 @@ AMI 是 agent-music-interface。Agent 通过用户显式授权的 SAF 交换文�
 
 `status` 可以是 `success`、`duplicate`、`invalid_request`、`unauthorized`、`blocked`、`unknown_action`、`requires_ui`、`requires_confirmation`、`cancelled`、`timeout`、`conflict` 或 `failed`。只有 `success` 的 `ok` 为 `true`；失败时可能带固定枚举 `error`，不会带原始异常文本、URL、路径或令牌。
 
-`payload` 禁止携带 `uri`、`path`、`token`、`cookie`、`apiKey`、`lyrics` 等字段，以及 `://` 或以 `/` 开头的字符串。命中时返回 `invalid_request` 和 `unsupported_field`。需要 SAF 授权或登录的操作只能在界面完成，对应 action 返回 `requires_ui`。
+`payload` 禁止携带 `uri`、`path`、`token`、`cookie`、`apiKey`、`lyrics` 等字段，以及 `://` 或以 `/` 开头的字符串。命中时返回 `invalid_request` 和 `unsupported_field`。显式传入的 `payload` 须为 JSON 对象。`player.mode`、在线搜索与发现、曲目分页和统计报告的字段类型、枚举或日期格式错误时返回 `invalid_request` 和 `invalid_payload`。需要 SAF 授权或登录的操作只能在界面完成，对应 action 返回 `requires_ui`。
 
 ## 权限与动作
 
-`agentPlayback` 默认开启。`agentQueue`、`agentReorder`、`agentTranslation`、`agentCache`、`agentOnline`、`agentLibrary`、`agentStats`、`agentPlaylists` 默认关闭。`like.read` 与 `like.set` 按 `payload.target` 追加检查来源权限。`lyrics.import`、`lyrics.clear` 同时需要 `agentLibrary`。
+`agentPlayback` 默认开启。`agentQueue`、`agentReorder`、`agentTranslation`、`agentCache`、`agentOnline`、`agentLibrary`、`agentStats`、`agentPlaylists`、`agentCancel` 默认关闭。`like.read` 与 `like.set` 按 `payload.target` 追加检查来源权限。`lyrics.import`、`lyrics.clear` 同时需要 `agentLibrary`。
 
 | action | 所需权限 |
 | --- | --- |
@@ -57,7 +57,8 @@ AMI 是 agent-music-interface。Agent 通过用户显式授权的 SAF 交换文�
 | `library.scan` / `library.scan.cancel` / `library.remove` / `library.roots.read` / `library.roots.remove` | `agentLibrary` |
 | `cache.getStats` / `cache.cleanupDryRun` / `cache.cleanupApply` / `online.cache.cleanupApply` | `agentCache` |
 | `stats.report` / `stats.clear` | `agentStats` |
-| `bridge.status` / `agent.cancel` / `agent.requests` | 无额外权限 |
+| `bridge.status` / `agent.requests` | 无额外权限 |
+| `agent.cancel` | `agentCancel` |
 
 ### 播放与当前队列
 
@@ -91,7 +92,7 @@ AMI 是 agent-music-interface。Agent 通过用户显式授权的 SAF 交换文�
 
 网易云歌单暂以首 50 项提供曲目资料。曲数大于已读回数量时仍可按已显示的序号选曲，整单重排需要完整曲序。
 
-`playlist.delete` 的 payload 只带 `source` 和 `ref`。待确认界面显示目标歌单，由用户确认后执行。歌单引用最长 15 分钟，账号切换、令牌重置、权限撤销或更换交换文件夹后重新读取。调用返回结果未知时，先读取歌单核对，避免用新编号重发建单。
+`playlist.delete` 的 payload 只带 `source` 和 `ref`。待确认界面显示目标歌单。确认时核对授权轮次、账号、来源、完整引用和歌单摘要（含原生 ID、名称与曲目数），变更后须重新发起请求。歌单引用最长 15 分钟，账号切换、令牌重置、权限撤销或更换交换文件夹后重新读取。调用返回结果未知时，先读取歌单核对，避免用新编号重发建单。
 
 ### 歌词、曲库、缓存与统计
 
@@ -105,6 +106,6 @@ AMI 是 agent-music-interface。Agent 通过用户显式授权的 SAF 交换文�
 
 确认和原生播放提交都会复核扫描时的授权轮次。准备期间撤销目录授权、重置令牌或关闭 Bridge 时，`online.play`、`player.pause`、`player.seek`、`player.jump` 和待确认动作均会被拦截。目录仍可写时，结果文件的状态为 `blocked`。
 
-`agent.cancel` 用 `target_request_id` 取消尚未完成的执行，或取消尚待确认的歌单删除。被取消请求的结果为 `cancelled`。找不到目标时返回 `conflict`。`agent.requests` 返回待确认和执行中请求的 ID、动作、状态、时间与字节数。`online.prepare.cancel`、`library.scan.cancel` 分别取消对应的应用流程。
+拥有「取消其他自动化请求」权限的令牌持有者可以用 `agent.cancel` 和 `target_request_id` 取消尚未完成的执行，或取消尚待确认的歌单删除。被取消请求的结果为 `cancelled`。找不到目标时返回 `conflict`。`agent.requests` 返回待确认和执行中请求的 ID、动作、状态、时间与字节数。`online.prepare.cancel`、`library.scan.cancel` 分别取消对应的应用流程。
 
 登录、退出、Webview Cookie、令牌生成／重置、交换文件夹和曲库文件夹授权、手动关联歌词、备份导出／恢复、更新安装只允许在界面操作；其 action 若被 JSON 调用，返回 `requires_ui`。Bridge 不接受 JSON 调用方传入的 URI 或路径，只使用此前在界面授权的 SAF 目录；打开 `agentLibrary` 后，`library.scan` 会扫描已授权音乐与歌词根目录，`lyrics.import` 会扫描已授权歌词根目录。Bridge 不保存请求 payload 或令牌，不新增网络监听端口。

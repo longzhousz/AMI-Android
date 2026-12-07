@@ -6,8 +6,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.core.ModelProvider
 import com.longzhousz.ami.data.ExperienceChatClient
 import com.longzhousz.ami.data.ExperienceChatReply
+import com.longzhousz.ami.data.FakeDeepSeekApi
 import com.longzhousz.ami.data.LocalLibraryFixture
 import com.longzhousz.ami.data.TranslationClient
+import com.longzhousz.ami.data.TranslationModelCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -111,6 +113,41 @@ class ModelKeyConversationTest {
                     assertEquals("replacement-fixture-key", observer.playback.readChatKey(observer.translationModels.state.value))
                     assertTrue(withContext(Dispatchers.Main) { writer.saveProviderKey(provider, "") })
                     assertFalse(withTimeout(5_000) { observer.hasKey.first { !it } })
+                } finally {
+                    withContext(Dispatchers.Main) { owner.clear() }
+                }
+            }
+        }
+
+    @Test fun cancellingTheSavingPageCommitsTheKeyWithoutStartingAModelRefresh() =
+        runBlocking {
+            val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AmiApplication
+            LocalLibraryFixture(app).use { fixture ->
+                val repo = fixture.repository
+                val provider = ModelProvider.DEEPSEEK
+                val secret = repo.modelSecret(provider)
+                val api = FakeDeepSeekApi()
+                val catalog = TranslationModelCatalog(repo.prefs, { secret.read() }, api)
+                val owner = ViewModelStore()
+                val model =
+                    withContext(Dispatchers.Main) {
+                        AmiViewModel(app, { library, models -> TranslationClient(library, models) }, { catalog }, repository = repo)
+                            .also { owner.put("test", it) }
+                    }
+                try {
+                    val saving =
+                        synchronized(secret) {
+                            val write = async(Dispatchers.Main) { model.saveProviderKey(provider, "fixture-key") }
+                            runBlocking { withTimeout(5_000) { catalog.state.first { it.updatingKey } } }
+                            write.cancel()
+                            write
+                        }
+                    saving.join()
+                    withTimeout(5_000) { model.hasKey.first { it } }
+                    assertEquals("fixture-key", secret.read())
+                    assertFalse(catalog.state.value.updatingKey)
+                    assertNull(model.message.value)
+                    assertEquals(0, api.listCalls)
                 } finally {
                     withContext(Dispatchers.Main) { owner.clear() }
                 }

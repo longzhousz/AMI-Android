@@ -23,6 +23,10 @@ import com.longzhousz.ami.AmiApplication
 import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.BridgeFixtureDocumentsProvider
 import com.longzhousz.ami.R
+import com.longzhousz.ami.core.harness.HarnessCaller
+import com.longzhousz.ami.core.harness.HarnessScope
+import com.longzhousz.ami.core.harness.PlaylistSession
+import com.longzhousz.ami.core.harness.PlaylistSummary
 import com.longzhousz.ami.ui.AmiApp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +48,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -137,7 +142,7 @@ class AgentBridgePendingConfirmationTest {
 
                 fixture.request("second")
                 bridge.process(execute)
-                assertEquals(listOf(AgentBridge.PendingConfirmation("second", "playlist.delete", "删除合成歌单")), snapshots.receive())
+                assertEquals(listOf(AgentBridge.PendingConfirmation("second", "playlist.delete", fixtureTarget.label)), snapshots.receive())
                 assertEquals(AgentProtocol.STATUS_SUCCESS, bridge.cancelRequest("second").status)
                 bridge.confirm("second", true, execute)
                 assertTrue(snapshots.receive().isEmpty())
@@ -179,6 +184,66 @@ class AgentBridgePendingConfirmationTest {
             assertTrue(bridge.pendingConfirmations.value.isEmpty())
         }
 
+    @Test fun changedDeletionIdentityCannotReuseAnIdenticalConfirmationLabel() =
+        withBridge { fixture ->
+            val bridge = fixture.bridge
+            val neverExecute: suspend (String, JSONObject) -> AgentBridge.ActionResult = { _, _ -> error("Changed target") }
+            fixture.request("changed-target")
+            bridge.process(neverExecute)
+            val replacement = fixtureTarget.copy(summary = fixtureTarget.summary.copy(id = "replacement"))
+            assertEquals(
+                replacement.label,
+                bridge.pendingConfirmations.value
+                    .single()
+                    .label,
+            )
+            bridge.playlistDeletionTarget = { replacement }
+            bridge.confirm("changed-target", true, neverExecute)
+            assertEquals(AgentProtocol.STATUS_BLOCKED, fixture.status("changed-target"))
+        }
+
+    @Test fun cancelRequiresExplicitPermissionAtTheFileBoundary() =
+        withBridge { fixture ->
+            val bridge = fixture.bridge
+            val neverExecute: suspend (String, JSONObject) -> AgentBridge.ActionResult = { _, _ -> error("Unexpected execution") }
+            fixture.request("waiting")
+            bridge.process(neverExecute)
+            val target = JSONObject().put("target_request_id", "waiting")
+            fixture.request("denied", "agent.cancel", target)
+            bridge.process(neverExecute)
+            assertEquals(AgentProtocol.STATUS_BLOCKED, fixture.status("denied"))
+            assertEquals(
+                "waiting",
+                bridge.pendingConfirmations.value
+                    .single()
+                    .requestId,
+            )
+
+            fixture.repository.prefs
+                .edit()
+                .putBoolean("agentCancel", true)
+                .apply()
+            fixture.grant.set(false)
+            fixture.request("revoked-grant", "agent.cancel", target)
+            bridge.process(neverExecute)
+            assertEquals(AgentProtocol.STATUS_BLOCKED, fixture.status("revoked-grant"))
+            assertEquals(
+                "waiting",
+                bridge.pendingConfirmations.value
+                    .single()
+                    .requestId,
+            )
+
+            fixture.grant.set(true)
+            fixture.request("granted", "agent.cancel", target)
+            bridge.process(neverExecute)
+            assertEquals(AgentProtocol.STATUS_SUCCESS, fixture.status("granted"))
+            assertEquals(AgentProtocol.STATUS_CANCELLED, fixture.status("waiting"))
+        }
+
+    private val fixtureTarget =
+        PlaylistSession.DeletionTarget(HarnessScope(HarnessCaller.Bridge, "session", 0), "local", "fixture", PlaylistSummary("playlist", "合成歌单", 0))
+
     private fun withBridge(
         timeoutMillis: Long = 10_000,
         block: suspend CoroutineScope.(Fixture) -> Unit,
@@ -187,6 +252,7 @@ class AgentBridgePendingConfirmationTest {
         val name = "fixture-pending-${System.nanoTime()}"
         val folder = File(BridgeFixtureDocumentsProvider.directory(app), name).apply { check(mkdirs()) }
         val privateDir = File(app.cacheDir, "$name-private").apply { check(mkdirs()) }
+        val grant = AtomicBoolean(true)
         val context =
             object : ContextWrapper(app) {
                 override fun getNoBackupFilesDir() = privateDir
@@ -214,7 +280,12 @@ class AgentBridgePendingConfirmationTest {
                     pid: Int,
                     uid: Int,
                     modeFlags: Int,
-                ): Int = if (uri.authority == BridgeFixtureDocumentsProvider.AUTHORITY) PackageManager.PERMISSION_GRANTED else super.checkUriPermission(uri, pid, uid, modeFlags)
+                ): Int =
+                    when {
+                        uri.authority != BridgeFixtureDocumentsProvider.AUTHORITY -> super.checkUriPermission(uri, pid, uid, modeFlags)
+                        grant.get() -> PackageManager.PERMISSION_GRANTED
+                        else -> PackageManager.PERMISSION_DENIED
+                    }
             }
         val repository = LibraryRepository(context)
         try {
@@ -229,8 +300,8 @@ class AgentBridgePendingConfirmationTest {
                 .apply()
             val clock = AtomicLong(System.currentTimeMillis())
             val bridge = AgentBridge(repository, clock::get)
-            bridge.describePlaylistDeletion = { "删除合成歌单" }
-            withTimeout(timeoutMillis) { block(Fixture(folder, repository, bridge, clock, bridge.newToken())) }
+            bridge.playlistDeletionTarget = { fixtureTarget }
+            withTimeout(timeoutMillis) { block(Fixture(folder, repository, bridge, clock, grant, bridge.newToken())) }
         } finally {
             repository.scope.cancel()
             repository.db.close()
@@ -245,18 +316,20 @@ class AgentBridgePendingConfirmationTest {
         val repository: LibraryRepository,
         val bridge: AgentBridge,
         val clock: AtomicLong,
+        val grant: AtomicBoolean,
         private val token: String,
     ) {
         fun request(
             id: String,
             action: String = "playlist.delete",
+            payload: JSONObject = if (action == "playlist.delete") JSONObject().put("source", "local").put("ref", "fixture") else JSONObject(),
         ) {
             File(folder, "$id.request.json").writeText(
                 JSONObject()
                     .put("request_id", id)
                     .put("token", token)
                     .put("action", action)
-                    .put("payload", if (action == "playlist.delete") JSONObject().put("source", "local").put("ref", "fixture") else JSONObject())
+                    .put("payload", payload)
                     .toString(),
             )
         }

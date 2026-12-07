@@ -82,6 +82,33 @@ class IncrementalScanTest {
             assertEquals(0, FixtureDocumentsProvider.opened["album.cue"]?.get() ?: 0)
         }
 
+    @Test fun largeCueTracksAreCommittedBeforeProcessingTheNextEntry() =
+        scenario { repo, _ ->
+            val fixtures = File(context.cacheDir, "saf-fixtures")
+            val directory = File(fixtures, "large-cue-${System.nanoTime()}").apply { mkdirs() }
+            try {
+                File(fixtures, "single.wav").copyTo(File(directory, "whole.wav"))
+                File(directory, "large.cue").writeText(
+                    buildString {
+                        appendLine("FILE \"whole.wav\" WAVE")
+                        repeat(65) { index ->
+                            appendLine("TRACK ${index + 1} AUDIO")
+                            appendLine("INDEX 01 00:00:$index")
+                        }
+                    },
+                )
+                var tracksAtNextEntry = 0
+                val scanner =
+                    LibraryScanner({ index ->
+                        if (index == 1) tracksAtNextEntry = repo.db.songSummaries().count { it.sourceUri.endsWith("large.cue") }
+                    }, context, repo)
+                scanner.scan(setOf(root.substringBeforeLast('/') + "/" + directory.name))
+                assertEquals(65, tracksAtNextEntry)
+            } finally {
+                directory.deleteRecursively()
+            }
+        }
+
     @Test fun unknownModificationTimesAlwaysRecheckSourceFiles() =
         scenario { _, scanner ->
             FixtureDocumentsProvider.unknownModified = true

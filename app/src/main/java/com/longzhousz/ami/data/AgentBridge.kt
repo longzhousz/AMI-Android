@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Process
 import android.provider.DocumentsContract
+import com.longzhousz.ami.core.harness.PlaylistSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -53,7 +54,7 @@ class AgentBridge(
     private val requestSize = mutableMapOf<String, Long>()
 
     @Volatile private var playlistSession = UUID.randomUUID().toString()
-    internal var describePlaylistDeletion: (JSONObject) -> String? = { null }
+    internal var playlistDeletionTarget: (JSONObject) -> PlaylistSession.DeletionTarget? = { null }
 
     data class ActionResult(
         val status: String = AgentProtocol.STATUS_SUCCESS,
@@ -118,9 +119,14 @@ class AgentBridge(
 
     private class Scan(
         val root: Uri,
-        val token: String,
+        private val token: String,
         val playlistSession: String,
-    )
+    ) {
+        fun accepts(
+            tokenFromRequest: String,
+            currentSession: String,
+        ): Boolean = token.isNotBlank() && currentSession == playlistSession && MessageDigest.isEqual(token.toByteArray(), tokenFromRequest.toByteArray())
+    }
 
     data class RequestInfo(
         val requestId: String,
@@ -249,7 +255,7 @@ class AgentBridge(
         val id = request.optString("request_id")
         if (!AgentProtocol.requestId.matches(id)) return
         val action = request.optString("action")
-        val payload = request.optJSONObject("payload") ?: JSONObject()
+        val payload = if (request.has("payload")) request.optJSONObject("payload") else JSONObject()
         val sent = request.optString("token")
         val processed = processed()
         requestSize[id] = size
@@ -265,7 +271,7 @@ class AgentBridge(
         scan: Scan,
         id: String,
         action: String,
-        payload: JSONObject,
+        payload: JSONObject?,
         sent: String,
         uri: Uri,
         size: Long,
@@ -276,8 +282,7 @@ class AgentBridge(
         val authorized = authorization(action, scan)
         val result =
             when {
-                scan.token.isBlank() || playlistSessionId() != scan.playlistSession ||
-                    !MessageDigest.isEqual(scan.token.toByteArray(), sent.toByteArray()) -> {
+                !scan.accepts(sent, playlistSessionId()) -> {
                     ActionResult(AgentProtocol.STATUS_UNAUTHORIZED, error = AgentProtocol.ERROR_INVALID_TOKEN)
                 }
 
@@ -298,12 +303,12 @@ class AgentBridge(
                     ActionResult(AgentProtocol.STATUS_REQUIRES_UI)
                 }
 
-                AgentProtocol.forbiddenPayloadField(payload) != null -> {
-                    ActionResult(AgentProtocol.STATUS_INVALID, error = AgentProtocol.ERROR_UNSUPPORTED_FIELD)
+                payload == null -> {
+                    ActionResult(AgentProtocol.STATUS_INVALID, error = AgentProtocol.ERROR_INVALID_PAYLOAD)
                 }
 
-                action == "agent.cancel" -> {
-                    cancelRequest(payload.optString("target_request_id"))
+                AgentProtocol.forbiddenPayloadField(payload) != null -> {
+                    ActionResult(AgentProtocol.STATUS_INVALID, error = AgentProtocol.ERROR_UNSUPPORTED_FIELD)
                 }
 
                 !hasPermissions(action, payload) -> {
@@ -312,6 +317,10 @@ class AgentBridge(
 
                 !authorized() -> {
                     ActionResult(AgentProtocol.STATUS_BLOCKED)
+                }
+
+                action == "agent.cancel" -> {
+                    cancelAuthorized(payload, authorized)
                 }
 
                 action in AgentProtocol.confirmationActions -> {
@@ -393,7 +402,7 @@ class AgentBridge(
         action: String,
         scan: Scan,
     ): () -> Boolean {
-        if (!AgentProtocol.isPlaylist(action) && !AgentProtocol.commitsPlayback(action) && action !in AgentProtocol.confirmationActions) return { true }
+        if (action != "agent.cancel" && !AgentProtocol.isPlaylist(action) && !AgentProtocol.commitsPlayback(action) && action !in AgentProtocol.confirmationActions) return { true }
         val session = scan.playlistSession
         return {
             playlistSessionId() == session && repository.prefs.getBoolean("bridgeEnabled", false) &&
@@ -481,6 +490,15 @@ class AgentBridge(
         }
     }
 
+    private suspend fun cancelAuthorized(
+        payload: JSONObject,
+        authorized: () -> Boolean,
+    ): ActionResult =
+        withContext(Dispatchers.Main.immediate) {
+            if (!authorized() || !permissionsGranted("agent.cancel", payload)) return@withContext ActionResult(AgentProtocol.STATUS_BLOCKED)
+            cancelRequest(payload.opt("target_request_id") as? String ?: "")
+        }
+
     internal fun cancelRequest(target: String): ActionResult {
         if (!AgentProtocol.requestId.matches(target)) return ActionResult(AgentProtocol.STATUS_INVALID, error = AgentProtocol.ERROR_INVALID_REQUEST_ID)
         val waiting = claimPending(target) { it.action == "playlist.delete" }
@@ -540,9 +558,9 @@ class AgentBridge(
         authorized: () -> Boolean,
     ): ActionResult =
         withContext(Dispatchers.IO) {
-            val label =
+            val target =
                 if (action == "playlist.delete") {
-                    describePlaylistDeletion(payload)
+                    playlistDeletionTarget(payload)
                         ?: return@withContext ActionResult(AgentProtocol.STATUS_INVALID, error = "stale_reference")
                 } else {
                     null
@@ -571,10 +589,10 @@ class AgentBridge(
                 return@withContext ActionResult(AgentProtocol.STATUS_FAILED)
             }
             if (!isActiveRequest(id)) reserve(id)
-            val stillAuthorized = { authorized() && (label == null || describePlaylistDeletion(payload) == label) }
+            val stillAuthorized = { authorized() && (target == null || playlistDeletionTarget(payload) == target) }
             requestSize[id] = size
             synchronized(pending) {
-                pending[id] = PendingRequest(action, payload, uri, destination, root, createdAt, size, label, stillAuthorized)
+                pending[id] = PendingRequest(action, payload, uri, destination, root, createdAt, size, target?.label, stillAuthorized)
                 publishPendingConfirmations()
             }
             ActionResult()

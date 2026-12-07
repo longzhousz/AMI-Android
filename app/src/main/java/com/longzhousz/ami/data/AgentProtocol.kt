@@ -38,6 +38,7 @@ internal object AgentProtocol {
             "agentLibrary" to false,
             "agentStats" to false,
             "agentPlaylists" to false,
+            "agentCancel" to false,
         )
 
     val permissions =
@@ -93,7 +94,7 @@ internal object AgentProtocol {
             "stats.report" to setOf("agentStats"),
             "stats.clear" to setOf("agentStats"),
             "bridge.status" to emptySet<String>(),
-            "agent.cancel" to emptySet<String>(),
+            "agent.cancel" to setOf("agentCancel"),
             "agent.requests" to emptySet<String>(),
         )
 

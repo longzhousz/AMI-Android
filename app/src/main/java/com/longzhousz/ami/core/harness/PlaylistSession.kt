@@ -23,6 +23,15 @@ internal class PlaylistSession(
         val interrupted: (() -> Result)? = null,
     )
 
+    internal data class DeletionTarget(
+        val scope: HarnessScope,
+        val source: String,
+        val ref: String,
+        val summary: PlaylistSummary,
+    ) {
+        val label get() = summary.confirmationLabel(ref)
+    }
+
     private data class Reference(
         val scope: HarnessScope,
         val source: String,
@@ -54,13 +63,13 @@ internal class PlaylistSession(
         return JSONArray(references.map { (ref, value) -> value.summary.json(ref).put("source", value.source) })
     }
 
-    @Synchronized fun deleteLabel(
+    @Synchronized fun deletionTarget(
         context: HarnessContext,
         args: JSONObject,
-    ): String? {
+    ): DeletionTarget? {
         val source = args.opt("source") as? String ?: return null
         val ref = args.opt("ref") as? String ?: return null
-        return reference(context, source, ref)?.summary?.confirmationLabel(ref)
+        return reference(context, source, ref)?.let { DeletionTarget(it.scope, source, ref, it.summary) }
     }
 
     suspend fun execute(
@@ -557,8 +566,6 @@ internal class PlaylistSession(
 
     private fun PlaylistSummary.json(ref: String) = JSONObject().put("ref", ref).put("name", name.display()).put("count", count)
 
-    private fun PlaylistSummary.confirmationLabel(ref: String) = "删除歌单「${name.display()}」 · $count 首 · ${ref.takeLast(6)}"
-
     private fun trackRows(tracks: List<MusicCandidate>) =
         JSONArray(
             tracks.mapIndexed { index, track ->
@@ -583,10 +590,12 @@ internal class PlaylistSession(
 
     private fun invalid() = Result(HarnessFailure.INVALID_ARGUMENTS)
 
-    private fun String.display(max: Int = 120) = filterNot(Char::isISOControl).take(max).dropLastWhile(Char::isHighSurrogate)
-
     private companion object {
         const val TTL_MS = 15 * 60_000L
         const val MAX_SEARCH_TRACKS = 10
     }
 }
+
+private fun PlaylistSummary.confirmationLabel(ref: String) = "删除歌单「${name.display()}」 · $count 首 · ${ref.takeLast(6)}"
+
+private fun String.display(max: Int = 120) = filterNot(Char::isISOControl).take(max).dropLastWhile(Char::isHighSurrogate)

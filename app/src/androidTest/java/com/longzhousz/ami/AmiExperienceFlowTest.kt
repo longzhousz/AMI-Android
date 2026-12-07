@@ -940,6 +940,19 @@ class AmiExperienceFlowTest {
                     .count { it.code == HarnessFailure.CANCELLED },
             )
             assertEquals(0, writes.get())
+
+            compose.onNodeWithTag("experience-manage").performClick()
+            compose.runOnIdle { model.experienceChat.send("再请求一次合成写入") }
+            compose.waitUntil(5_000) { model.experienceChat.state.value.confirmationLabel != null }
+            prompt.assertIsDisplayed()
+            pressSystemBack()
+            compose.waitUntil(5_000) {
+                model.experienceChat.state.value.messages
+                    .count { it.code == HarnessFailure.CANCELLED } == 2
+            }
+            prompt.assertDoesNotExist()
+            compose.onNodeWithTag("experience-edit-layout").assertIsDisplayed()
+            assertEquals(0, writes.get())
         }
     }
 
@@ -1583,7 +1596,7 @@ class AmiExperienceFlowTest {
                 if (messages.last().optString("role") == "tool") {
                     ExperienceChatReply("已预览。")
                 } else {
-                    val page = JSONObject(messages.first().getString("content").substringAfter("Current AMI page data:\n"))
+                    val page = messages.pageData()
                     val args = moveSelectedAfterPlay(page.getString("selectedInstanceId"), page.getLong("visit"), page.getLong("revision"))
                     ExperienceChatReply(toolCalls = listOf(ExperienceChatCall("move-selected", "edit_layout", args.toString())))
                 }
@@ -1784,7 +1797,7 @@ class AmiExperienceFlowTest {
                 if (messages.last().optString("role") == "tool") {
                     ExperienceChatReply("已预览。")
                 } else {
-                    val page = JSONObject(messages.first().getString("content").substringAfter("Current AMI page data:\n"))
+                    val page = messages.pageData()
                     val args =
                         JSONObject()
                             .put("visit", page.getLong("visit"))
@@ -1993,7 +2006,7 @@ class AmiExperienceFlowTest {
 
     private fun previewShelf(messages: List<JSONObject>): ExperienceChatReply {
         if (messages.last().optString("role") == "tool") return ExperienceChatReply("可以先看看唱片架。")
-        val page = JSONObject(messages.first().getString("content").substringAfter("Current AMI page data:\n"))
+        val page = messages.pageData()
         val arguments =
             JSONObject()
                 .put("visit", page.getLong("visit"))
@@ -2594,7 +2607,7 @@ class AmiExperienceFlowTest {
                 }
 
                 "把刚才找到的第一首加入队列" -> {
-                    val origin = JSONObject(messages.first().getString("content").substringAfter("Current AMI page data:\n"))
+                    val origin = messages.pageData()
                     val batch = origin.getJSONObject("musicSearch").getString("batchId")
                     call(tools, "queue_add", JSONObject().put("batchId", batch).put("number", 1))
                 }
@@ -2629,7 +2642,7 @@ class AmiExperienceFlowTest {
                     .takeIf { it.optString("role") == "tool" }
                     ?.getString("content")
                     ?.let(::JSONObject)
-            val page = JSONObject(messages.first().getString("content").substringAfter("Current AMI page data:\n"))
+            val page = messages.pageData()
             if (turn == "把这份布局保存为练歌") {
                 if (result?.optString("code") == "experience_saved") return ExperienceChatReply("等你继续调整。")
                 return tool("save", "manage_experience", JSONObject().put("operation", "save").put("name", "练歌").put("revision", page.getLong("revision")))
@@ -2686,4 +2699,9 @@ class AmiExperienceFlowTest {
             arguments: JSONObject,
         ) = ExperienceChatReply(toolCalls = listOf(ExperienceChatCall(id, name, arguments.toString())))
     }
+}
+
+private fun List<JSONObject>.pageData(): JSONObject {
+    val snapshot = single { it.optString("role") == "user" && it.optString("content").startsWith("""{"pageData":""") }
+    return JSONObject(snapshot.getString("content")).getJSONObject("pageData")
 }

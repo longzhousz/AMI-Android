@@ -34,8 +34,8 @@ import kotlin.math.roundToInt
     album: Album,
     onDismiss: () -> Unit,
     onSave: (List<String>) -> Unit,
-) {
-    var songs by remember(album.key) { mutableStateOf(album.songs) }
+) = key(album.key, remember(album.songs) { album.songs.map { it.id } }) {
+    var songs by remember { mutableStateOf(album.songs) }
 
     fun move(
         from: Int,

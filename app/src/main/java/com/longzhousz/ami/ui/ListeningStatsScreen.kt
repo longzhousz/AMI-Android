@@ -27,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -54,6 +55,7 @@ internal fun ListeningStatsScreen(
     initialScale: ListeningScale = ListeningScale.MONTH,
     onScaleChanged: (ListeningScale) -> Unit = {},
     layout: ExperienceLayout = ExperienceLayout(),
+    bottomInset: Dp = 0.dp,
 ) {
     var scaleName by rememberSaveable { mutableStateOf(initialScale.name) }
     var anchor by rememberSaveable { mutableLongStateOf(LocalDate.now().toEpochDay()) }
@@ -130,7 +132,7 @@ internal fun ListeningStatsScreen(
                 }
             }
             ListeningPeriodToolbar(period, report?.firstDay, today, ::movePeriod) { dates = true }
-            ListeningReportList(visible, scale, list, loading, error, { refresh++ }, { title, summary -> detail = title to summary }, Modifier.weight(1f), layout)
+            ListeningReportList(visible, scale, list, loading, error, { refresh++ }, { title, summary -> detail = title to summary }, Modifier.weight(1f), layout, bottomInset)
         }
     }
     if (dates) {
@@ -295,13 +297,14 @@ private fun ListeningReportList(
     onDetail: (String, String) -> Unit,
     modifier: Modifier,
     layout: ExperienceLayout,
+    bottomInset: Dp,
 ) {
     val slots = layout.surfaceSlots(ExperiencePage.LISTENING)
     PullToRefreshBox(loading && visible != null, onRefresh, modifier) {
         LazyColumn(
             state = list,
             modifier = Modifier.fillMaxSize().testTag("listening-report"),
-            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 28.dp + bottomInset),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             if (error != null) {

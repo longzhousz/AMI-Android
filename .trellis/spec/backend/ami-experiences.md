@@ -31,9 +31,9 @@
 | `online_play` | `batchId` 必须匹配发送此轮时仍可见的候选批次，`number` 从 1 开始。模型按序号选曲时必须与用户明确说出的序号一致。对明确的按名点歌，原生层可以在同一轮从新的已展示批次中解析唯一吻合的曲目，再提交该曲目的序号。没有候选时可省略批次以取得拒绝回执。准备阶段复查所选歌曲权限。提交阶段复查会话与批次。原生入口接收后回传 `online_play_submitted`，播放器状态负责汇报起播。 |
 | `load_skill` | `name` 只接受 `find-and-play-music` 或 `edit-layout`。从 `assets/assistant-skills/<name>/SKILL.md` 读取工作流，返回 `skill_loaded`。 |
 
-模型可为独立的查歌、选曲或指定相对顺序的加歌调用设置 `finishAfterResult=true`。唯一实质操作发布原生结束回执后，Kotlin 运行时直接结束该轮。查歌与选曲的结束回执分别为 `online_search_results` 和 `online_play_submitted`。顺序加歌的结束回执为 `playlist_order_verified` 或 `playlist_order_unverified`，都直接展示原生的曲序核对状态。[歌单曲序契约](harness-kernel.md#自建歌单与组合整理)
+模型可为独立的查歌、选曲或指定相对顺序的加歌调用设置 `finishAfterResult=true`。唯一实质操作发布原生结束回执后，Kotlin 和 ADK 运行时都会直接结束该轮。查歌与选曲的结束回执分别为 `online_search_results` 和 `online_play_submitted`。顺序加歌的结束回执为 `playlist_order_verified` 或 `playlist_order_unverified`，都直接展示原生的曲序核对状态。[歌单曲序契约](harness-kernel.md#自建歌单与组合整理)
 
-体验存为 `noBackupFilesDir/experiences.json`，使用 `AtomicFile`，最多 16 份。版本 `3` 以先序实例列表保存页面树。子项的 `parentId` 引用同页父组；根项省略该字段。版本 `2` 的有序项读为根成员，保留 `pages.shell`、`hiddenSources`、显式空白页与旧复合控件。读取或取消预览保留原字节，主动保存后写版本 3。版本 1/2 读者打开版本 3 时进入只读保护，回退版本需保留版本 3 读取器。读取版本 `1` 时保留页面顺序与绑定，外壳和来源可见性取默认值。`pages.shell` 缺省时使用内置模板，显式空值只补上可用的 `ami_assistant`。草稿、预览、撤销快照和会话保留在内存。会话上下文与体验资料均使用最少的界面语义数据。DeepSeek 和 QQ 音乐 Skills 分别使用独立的 `SecretStore`，密钥加密保存在 `noBackupFilesDir`，只发送到各自的官方 HTTPS 认证端点。
+体验存为 `noBackupFilesDir/experiences.json`，使用 `AtomicFile`，最多 16 份。版本 `3` 以先序实例列表保存页面树。子项的 `parentId` 引用同页父组；根项省略该字段。版本 `2` 的有序项读为根成员，保留 `pages.shell`、`hiddenSources`、显式空白页与旧复合控件。读取或取消预览保留原字节，主动保存后写版本 3。版本 1/2 读者打开版本 3 时进入只读保护，回退版本需保留版本 3 读取器。读取版本 `1` 时保留页面顺序与绑定，外壳和来源可见性取默认值。`pages.shell` 缺省时使用内置模板，显式空值只补上可用的 `ami_assistant`。草稿、预览、撤销快照和会话保留在内存。会话上下文与体验资料均使用最少的界面语义数据。页面快照、选曲与历史原生回执以用户角色的 JSON 数据发送，系统消息只包含固定指令。DeepSeek 和 QQ 音乐 Skills 分别使用独立的 `SecretStore`，密钥加密保存在 `noBackupFilesDir`，只发送到各自的官方 HTTPS 认证端点。
 
 ### 树编辑与恢复
 
@@ -50,7 +50,7 @@
 | --- | --- |
 | 离开页面、账号换轮或提交修订过期 | 返回 `stale_page` 或 `stale_revision`。重新读取实际页面后可重新发起。 |
 | 模型调用未经本轮展示的原生别名，或已展示别名在执行时已不可用 | 返回 `unknown_tool`。新启用的来源在下一次发送进入来源列表与工具定义。 |
-| 重复调用 ID 或重复的同参数写入 | 复用该轮回执。相同 ID 携带不同操作时报告冲突。 |
+| 重复调用 ID | 同一轮内相同 ID、动作和参数复用回执。相同 ID 携带不同操作或参数时报告冲突。不同 ID 分别执行原生校验。 |
 | 取消或断开模型请求 | 可中止尚未提交的调用。已提交的变更保留原生回执。 |
 | 模型漏掉保存调用或写入失败 | 应用保留当前布局，分别显示 `no_operation` 或 `storage_failed`。有待保存修改时可直接使用原生「保存布局」，写入成功才出现 `experience_saved`。 |
 | 未知组件、参数或动作 | 编辑按组拒绝，缺失的已保存组件在原位显示不可用。 |
@@ -80,7 +80,7 @@
 - 唱片架配置 `source=netease`，底部按钮绑定 `shuffle_local_favorites`，展示与点按时的播放来源各自独立。
 - 模型返回带旧 `visit` 的 `move` 时，整组编辑保持原状，当前界面可继续交互。
 - 当前页面数据的 `musicSearch` 保留最近一批的短编号与展示字段。原始曲目、账号与音源资料留在本机。收起助手或取消未完成的同账号重搜后，仍可引用最近展示且未过期的一批。新结果替换旧批次，空结果使旧批次失效。原序号以展示顺序为准，构建队列时再过滤不可播放项。[Harness 能力契约](harness-kernel.md)
-- 查找按真实来源和类型发布原生候选。个人曲库、红心和收藏、公开目录按顺序读取。选择混合来源中的歌曲时，播放队列只使用与所选歌曲同一来源的可播曲目。同一轮内，模型换关键词重试并收到相同的搜索状态时，界面只展示一条提示，每次调用仍向模型返回原生回执。后续轮可以提交一次指定项，重复参数复用既有回执。出现拒绝时不替换歌曲。同一轮的已提交回执和列表直接显示，起播以播放器状态为准。
+- 查找按真实来源和类型发布原生候选。个人曲库、红心和收藏、公开目录按顺序读取。选择混合来源中的歌曲时，播放队列只使用与所选歌曲同一来源的可播曲目。同一轮内，模型换关键词重试并收到相同的搜索状态时，界面只展示一条提示，每次调用仍向模型返回原生回执。后续轮可以提交一次指定项，相同调用 ID 的重试复用既有回执，同轮其他播放调用返回已处理。出现拒绝时不替换歌曲。同一轮的已提交回执和列表直接显示，起播以播放器状态为准。
 - QQ 音乐 Skills 查歌当前用于 Debug 和 AssistantTest 的应用内助手。用户点按「在 QQ 音乐打开」时，原生层按当前凭据轮次、批次号和显示序号重新解析，打开对应版本的官方 HTTPS 歌曲页。歌曲页地址、`songMid` 和个人 Key 留在原生接入层。登录、播放和权益判定在 QQ 音乐侧完成。
 - `CloudMusic.verifyAgentTrack` 固定网易云访问轮次，读取所选曲目的最新权限和实际时长。明确授权后才复用同账号完整音频缓存，否则用现有原生音源解析验证完整可播。准备阶段可取消，试听、短音源和拒绝回执保持当前队列。Bridge 在准备后于同一结算边界复查权限并提交。
 
@@ -101,7 +101,7 @@
 
 应用内模型的工具能力由服务协议和用户对完整型号的本机设置共同决定。文字模式使用简短上下文提示，HTTP 请求省略工具定义；客户端和回合运行时均在写历史及执行前拒绝意外的工具调用。切换模式使已发助手请求与待确认操作失效，保留翻译配置和用户明确发起的原生选曲建单。
 
-长耗时工具应声明 `ExperienceChatTool.cancellable=true`。删除、清理或组合写入可从 `ExperienceChatReceipt.confirmation` 发布原生对话。只有 `ExperienceChatHolder.finishConfirmation(true)` 才能执行确认回调，账号变化和面板关闭会取消待确认项。中断的组合写入提供逐项原生回执。
+长耗时工具应声明 `ExperienceChatTool.cancellable=true`。删除、清理或组合写入可从 `ExperienceChatReceipt.confirmation` 发布原生对话。只有 `ExperienceChatHolder.finishConfirmation(true)` 才能执行确认回调，账号变化和面板关闭会取消待确认项。同一批次已有待确认写入时，后续写入返回 `confirmation_pending`。中断的组合写入提供逐项原生回执。
 
 `ami_system` 的 `open_native` 为一次性导航。AmiApp 消费请求并调用官方登录、现有文件夹授权、备份 SAF 选择或原生更新界面。模型参数只描述目的地；Activity Result 和业务持有者处理结果。缓存清理用预估票据绑定实际可清文件，确认后重核快照。歌词翻译绑定发送时的媒体 revision，换歌后不发布上一首的译文。
 

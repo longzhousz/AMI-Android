@@ -1658,6 +1658,20 @@ class OnlineLibraryTest {
             assertEquals("ami-cloud://song/${track.id}", cloud.catalog.value[logical.id]!!.uri)
         }
 
+    @Test fun failedCacheCandidatesDoNotBlockAnOlderPlayableTrack() =
+        runBlocking(Dispatchers.IO) {
+            val account = cache.scope()!!
+            val now = System.currentTimeMillis()
+            // This fixture returns full audio only for 201. Both newer candidates fail identity validation.
+            for (id in 201..203) {
+                repeat(3) { cache.record(account, id.toString(), 6000, now + (id - 201) * 10 + it) }
+            }
+            cloud.fillAudioCache(account)
+            assertNotNull(cache.get(account, "201", now))
+            assertTrue(cache.candidates(account, now).isEmpty())
+            assertEquals(listOf("203", "202"), cache.candidates(account, now + 2 * OnlineAudioCache.DAY).map { it.id })
+        }
+
     @Test fun yieldingCacheWorkKeepsCandidatesReadyForTheNextIdleWindow() =
         runBlocking(Dispatchers.IO) {
             val account = cache.scope()!!

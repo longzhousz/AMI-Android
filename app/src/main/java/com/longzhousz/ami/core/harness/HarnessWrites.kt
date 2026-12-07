@@ -22,7 +22,7 @@ internal sealed interface HarnessReconciliation<out R> {
     data object Unknown : HarnessReconciliation<Nothing>
 }
 
-/** Retains request outcomes for this kernel's lifetime. A saturated journal fails closed. */
+/** Keeps unresolved writes and a bounded window of settled receipts for replay. */
 internal class HarnessWrites(
     private val limit: Int = 128,
     private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000 },
@@ -162,7 +162,14 @@ internal class HarnessWrites(
         confirmation: String?,
     ): Decision {
         if (confirmation != null) return Decision.Return(HarnessResult.Failed(HarnessFailure.INVALID_CONFIRMATION))
-        if (records.size >= limit) return Decision.Return(HarnessResult.Failed(HarnessFailure.REQUEST_LIMIT))
+        if (records.size >= limit) {
+            val now = nowMillis()
+            val oldest =
+                records.entries.firstOrNull { (_, record) ->
+                    record.phase == Phase.Finished || (record.phase == Phase.Pending && now >= record.expiresAt)
+                } ?: return Decision.Return(HarnessResult.Failed(HarnessFailure.REQUEST_LIMIT))
+            records.remove(oldest.key)
+        }
         val ticket = if (binding.key.requiresConfirmation) UUID.randomUUID().toString() else null
         val phase = if (ticket == null) Phase.Committing else Phase.Pending
         val record = Record(binding, nowMillis() + CONFIRMATION_MS, ticket, phase)

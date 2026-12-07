@@ -73,7 +73,7 @@ internal fun ExperienceChatReceipt.modelPayload(maxChars: Int): String {
     return JSONObject().put("code", code).put("bodyOmitted", true).toString()
 }
 
-/** The opening system message and subsequent tools use the same compact layout representation. */
+/** The opening page snapshot and subsequent tools use the same compact layout representation. */
 internal fun JSONObject.modelPageInfo(maxChars: Int): JSONObject = if (hasLayoutInstances() && toString().length > maxChars) layoutInstanceIndex() else this
 
 private fun JSONObject.hasLayoutInstances(): Boolean = optJSONArray("instances") != null && optJSONArray("editableInstances") != null

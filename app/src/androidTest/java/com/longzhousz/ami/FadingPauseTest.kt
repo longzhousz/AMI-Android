@@ -80,6 +80,30 @@ class FadingPauseTest {
         }
     }
 
+    @Test fun volumeCommandDuringFadeKeepsTheNewGainWithoutRestoringTheOldOne() {
+        withAudio { audio, controls ->
+            instrumentation.runOnMainSync { controls.pause() }
+            await { audio.volume < .55f }
+            val changes = mutableListOf<Float>()
+            instrumentation.runOnMainSync {
+                audio.addListener(
+                    object : Player.Listener {
+                        override fun onVolumeChanged(volume: Float) {
+                            changes += volume
+                        }
+                    },
+                )
+                controls.volume = .2f
+                assertFalse(audio.playWhenReady)
+            }
+            Thread.sleep(450)
+            instrumentation.runOnMainSync {
+                assertEquals(listOf(.2f), changes)
+                assertEquals(.2f, audio.volume, .001f)
+            }
+        }
+    }
+
     @Test fun nativeInterruptionCutsTheFadeImmediatelyAndKeepsItPaused() {
         withAudio { audio, controls ->
             instrumentation.runOnMainSync { controls.pause() }

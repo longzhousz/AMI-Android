@@ -135,9 +135,10 @@
     <string name="experience_playlist_workflow_cancelled">已停止余下操作</string>
     <string name="experience_private_fm_queue_locked">私人 FM 当前不允许调整队列</string>
     <string name="experience_playlist_choices_required">请选择待定版本，或跳过该曲目</string>
+    <string name="experience_confirmation_pending">已有操作等待确认，本项未执行</string>
     <string name="experience_native_confirmation">等待确认</string>
     <string name="experience_native_unknown">结果待核对，请先读取实际状态</string>
-    <string name="experience_native_request_limit">本次运行已达到写入记录上限</string>
+    <string name="experience_native_request_limit">待处理的写入已达到上限</string>
     <string name="experience_system_stats_ready">已读取本周聆听统计</string>
     <string name="experience_system_translation_ready">当前歌词译文已就绪</string>
     <string name="experience_system_scan_submitted">已开始重扫授权目录</string>

@@ -111,12 +111,13 @@ internal class OnlineAudioCache(
     @Synchronized fun candidates(
         account: String,
         now: Long,
+        limit: Int = 2,
     ): List<Candidate> {
         if (scope() != account) return emptyList()
         return readableDatabase
             .rawQuery(
-                "SELECT id,duration FROM audio WHERE t3>=? AND file IS NULL AND retry<=? ORDER BY t1 DESC LIMIT 2",
-                arrayOf((now - WEEK).toString(), now.toString()),
+                "SELECT id,duration FROM audio WHERE t3>=? AND file IS NULL AND retry<=? ORDER BY t1 DESC LIMIT ?",
+                arrayOf((now - WEEK).toString(), now.toString(), limit.toString()),
             ).use { rows ->
                 buildList { while (rows.moveToNext()) add(Candidate(rows.getString(0), rows.getLong(1))) }
             }

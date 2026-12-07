@@ -59,8 +59,13 @@ class QueueRecoveryMediaSessionTest {
             val snapshotB = replacement
             try {
                 usingController { controller ->
+                    withContext(Dispatchers.Main) {
+                        controller.repeatMode = Player.REPEAT_MODE_ALL
+                        controller.shuffleModeEnabled = true
+                    }
                     setQueue(controller, a, snapshotA, localFirst = true)
                     awaitRadio(radioA)
+                    awaitCheckpoint(snapshotA.copy(repeat = Player.REPEAT_MODE_OFF, shuffle = false))
                     withContext(Dispatchers.Main) { controller.repeatMode = snapshotA.repeat }
                     val savedA = awaitCheckpoint(snapshotA)
                     assertEquals(
@@ -96,6 +101,7 @@ class QueueRecoveryMediaSessionTest {
                     withContext(Dispatchers.Main) {
                         assertEquals(1250L, controller.currentPosition)
                         assertEquals(Player.REPEAT_MODE_ONE, controller.repeatMode)
+                        assertFalse(controller.shuffleModeEnabled)
                     }
                     assertEquals(x.title, cloud.catalog.value[x.song().id]?.title)
 
@@ -111,6 +117,7 @@ class QueueRecoveryMediaSessionTest {
                     withContext(Dispatchers.Main) {
                         assertEquals(2400L, controller.currentPosition)
                         assertEquals(Player.REPEAT_MODE_OFF, controller.repeatMode)
+                        assertFalse(controller.shuffleModeEnabled)
                     }
                     assertEquals(radioB, cloud.radio.value)
                     assertEquals("X from B", cloud.catalog.value[x.song().id]?.title)

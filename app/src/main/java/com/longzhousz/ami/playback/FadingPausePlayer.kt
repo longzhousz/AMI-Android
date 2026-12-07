@@ -78,12 +78,15 @@ internal class FadingPausePlayer(
         if (progress >= 1f) finish(pause = true) else handler.postDelayed(frame, 16)
     }
 
-    private fun finish(pause: Boolean) {
+    private fun finish(
+        pause: Boolean,
+        restoreVolume: Boolean = true,
+    ) {
         val pending = fade ?: return
         fade = null
         handler.removeCallbacks(frame)
         if (pause) audio.pause()
-        audio.volume = pending.volume
+        if (restoreVolume) audio.volume = pending.volume
         pending.completion.set(null)
     }
 
@@ -110,7 +113,7 @@ internal class FadingPausePlayer(
         volume: Float,
         flags: Int,
     ): ListenableFuture<*> {
-        finish(pause = true)
+        finish(pause = true, restoreVolume = false)
         return super.handleSetVolume(volume, flags)
     }
 

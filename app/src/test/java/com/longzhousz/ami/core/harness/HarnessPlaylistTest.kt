@@ -155,71 +155,70 @@ class HarnessPlaylistTest {
             assertEquals(listOf("duplicate"), provider.commits)
         }
 
-    @Test fun defaultLimitRetainsCompletedAndCancelledRequestsUntilKernelRestart() =
+    @Test fun defaultLimitRetainsPendingWritesAndRecyclesSettledReceipts() =
         runBlocking {
             val provider = PlaylistFixture()
             val kernel = HarnessKernel(listOf(provider.registration))
             val args = Create("Fixture playlist")
-            val requests = (1..127).map { context("create-$it") }
-            val completed = requests.map { value(kernel.execute(PROVIDER, provider.create, it, args)) }
-            val first = requests.first()
-            val playlist = completed.first()
-            assertEquals(127, provider.commits.size)
-            val delete = context("delete-128")
+            val playlist = value(kernel.execute(PROVIDER, provider.create, context("original"), args))
+            val delete = context("delete")
             val pending = kernel.execute(PROVIDER, provider.delete, delete, playlist) as HarnessResult.Pending
-            val overflow = context("create-129")
-            val limit = HarnessResult.Failed(HarnessFailure.REQUEST_LIMIT)
-            assertEquals(limit, kernel.execute(PROVIDER, provider.create, overflow, args))
-            assertEquals(HarnessResult.Complete(playlist), kernel.execute(PROVIDER, provider.create, first, args))
-            assertEquals(
-                HarnessResult.Failed(HarnessFailure.REQUEST_CONFLICT),
-                kernel.execute(PROVIDER, provider.create, first, Create("Different title")),
-            )
-            assertEquals(
-                HarnessResult.Failed(HarnessFailure.STALE_CONTEXT),
-                kernel.execute(PROVIDER, provider.create, first.copy(account = 2), args),
-            )
+            for (number in 1..150) {
+                val create = context("create-$number")
+                val result = value(kernel.execute(PROVIDER, provider.create, create, args))
+                assertEquals(result, value(kernel.execute(PROVIDER, provider.create, create, args)))
+            }
             assertEquals(pending, kernel.execute(PROVIDER, provider.delete, delete, playlist))
             assertEquals(HarnessResult.Complete(Unit), kernel.cancelWrite(delete))
             assertEquals(
                 HarnessResult.Failed(HarnessFailure.CANCELLED),
                 kernel.execute(PROVIDER, provider.delete, delete, playlist, pending.confirmation),
             )
-            assertEquals(limit, kernel.execute(PROVIDER, provider.create, overflow, args))
-            assertEquals(completed.toSet(), provider.playlists.keys)
-            assertEquals((1..127).map { "create-$it" }, provider.commits)
-
-            val reopened = HarnessKernel(listOf(provider.registration))
-            assertEquals(HarnessResult.Failed(HarnessFailure.INVALID_CONFIRMATION), reopened.cancelWrite(delete))
-            assertEquals("playlist-128", value(reopened.execute(PROVIDER, provider.create, overflow, args)).id)
-            assertEquals((1..127).map { "create-$it" } + "create-129", provider.commits)
+            assertEquals(151, provider.commits.size)
         }
 
-    @Test fun saturatedKernelReconcilesAnInterruptedLastSlotWithoutRepeatingTheWrite() =
+    @Test fun saturatedJournalOnlyRecyclesCancelledOrExpiredApprovals() =
+        runBlocking {
+            var now = 0L
+            val provider = PlaylistFixture()
+            val kernel = HarnessKernel(listOf(provider.registration), HarnessWrites(1) { now })
+            val args = Create("Fixture playlist")
+            val playlist = value(kernel.execute(PROVIDER, provider.create, context("original"), args))
+            val delete = context("delete")
+            val pending = kernel.execute(PROVIDER, provider.delete, delete, playlist) as HarnessResult.Pending
+            val next = context("next")
+            assertEquals(HarnessResult.Failed(HarnessFailure.REQUEST_LIMIT), kernel.execute(PROVIDER, provider.delete, next, playlist))
+            assertEquals(HarnessResult.Complete(Unit), kernel.cancelWrite(delete))
+            val replacement = kernel.execute(PROVIDER, provider.delete, next, playlist) as HarnessResult.Pending
+            assertEquals(HarnessResult.Failed(HarnessFailure.INVALID_CONFIRMATION), kernel.execute(PROVIDER, provider.delete, delete, playlist, pending.confirmation))
+            now = 15 * 60 * 1000L
+            value(kernel.execute(PROVIDER, provider.create, context("after-expiry"), args))
+            assertEquals(HarnessResult.Failed(HarnessFailure.INVALID_CONFIRMATION), kernel.execute(PROVIDER, provider.delete, next, playlist, replacement.confirmation))
+            assertEquals(listOf("original", "after-expiry"), provider.commits)
+        }
+
+    @Test fun saturatedKernelReconcilesAnInterruptedWriteWithoutRepeatingIt() =
         runBlocking {
             val provider = PlaylistFixture()
-            val kernel = HarnessKernel(listOf(provider.registration))
+            val kernel = HarnessKernel(listOf(provider.registration), HarnessWrites(1))
             val args = Create("Fixture playlist")
-            (1..127).forEach { number -> value(kernel.execute(PROVIDER, provider.create, context("create-$number"), args)) }
-
-            val last = context("create-128")
+            val last = context("interrupted")
             provider.hangAfterApply = true
             val interrupted = async(start = CoroutineStart.UNDISPATCHED) { kernel.execute(PROVIDER, provider.create, last, args) }
+            val another = context("another")
+            val limit = HarnessResult.Failed(HarnessFailure.REQUEST_LIMIT)
             assertFalse(interrupted.isCompleted)
-            assertEquals(128, provider.playlists.size)
-            assertEquals(HarnessResult.Failed(HarnessFailure.IN_FLIGHT), kernel.execute(PROVIDER, provider.create, last, args))
+            assertEquals(limit, kernel.execute(PROVIDER, provider.create, another, args))
             interrupted.cancelAndJoin()
             assertEquals(HarnessResult.Failed(HarnessFailure.UNKNOWN_OUTCOME), kernel.cancelWrite(last))
-            assertEquals(
-                HarnessResult.Failed(HarnessFailure.REQUEST_LIMIT),
-                kernel.execute(PROVIDER, provider.create, context("create-129"), args),
-            )
+            assertEquals(limit, kernel.execute(PROVIDER, provider.create, another, args))
             provider.hangAfterApply = false
-            val settled = HarnessResult.Complete(provider.playlists.keys.last())
+            val settled = HarnessResult.Complete(provider.playlists.keys.single())
             assertEquals(settled, kernel.execute(PROVIDER, provider.create, last, args))
             assertEquals(settled, kernel.execute(PROVIDER, provider.create, last, args))
-            assertEquals((1..128).map { "create-$it" }, provider.commits)
-            assertEquals(listOf("create-128"), provider.reconciliations)
+            value(kernel.execute(PROVIDER, provider.create, another, args))
+            assertEquals(listOf("interrupted", "another"), provider.commits)
+            assertEquals(listOf("interrupted"), provider.reconciliations)
         }
 
     private data class Create(

@@ -951,24 +951,27 @@ class CloudMusic internal constructor(
         expectedAccount: String,
         idle: () -> Boolean = { true },
     ) = withContext(Dispatchers.IO) {
-        if (!direct || !configured.value || runCatching { account.accountKey() }.getOrNull() != expectedAccount || audioCache.scope() != expectedAccount) return@withContext
-        if (!idle()) return@withContext
-        audioCache.cleanup(System.currentTimeMillis(), active = idle)
+        if (!direct || !configured.value || runCatching { account.accountKey() }.getOrNull() != expectedAccount) return@withContext
+        val active = { idle() && audioCache.scope() == expectedAccount }
+        if (!active()) return@withContext
+        audioCache.cleanup(System.currentTimeMillis(), active = active)
         val coroutine = currentCoroutineContext()
-        for (candidate in audioCache.candidates(expectedAccount, System.currentTimeMillis())) {
+        var downloaded = 0
+        for (candidate in audioCache.candidates(expectedAccount, System.currentTimeMillis(), limit = 8)) {
             ensureActive()
-            if (audioCache.scope() != expectedAccount || !idle()) break
+            if (!active()) break
             try {
                 val audio = account.stream(candidate.id, candidate.duration)
                 audioCache.download(expectedAccount, candidate, audio, System.currentTimeMillis()) {
-                    coroutine.isActive && idle() && audioCache.scope() == expectedAccount
+                    coroutine.isActive && active()
                 }
+                if (++downloaded >= 2) break
             } catch (cancelled: CancellationException) {
                 ensureActive()
                 break
             } catch (_: Exception) {
                 ensureActive()
-                if (!idle()) break // Yielding to the UI or playback is not a network failure.
+                if (!active()) break // Yielding to the UI or playback is not a network failure.
                 audioCache.failed(expectedAccount, candidate.id, System.currentTimeMillis())
             }
         }

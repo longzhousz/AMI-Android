@@ -17,6 +17,7 @@ import com.longzhousz.ami.data.PersonalDataBackup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,32 +44,36 @@ class LibraryStateHolder internal constructor(
     val bridge = AgentBridge(repository)
     private val agentPlaylists =
         AgentPlaylists(harness, repository.cloud, bridge).also { actions ->
-            bridge.describePlaylistDeletion = actions::describeDeletion
+            bridge.playlistDeletionTarget = actions::deletionTarget
         }
     private val _bridgeEnabled = MutableStateFlow(repository.prefs.getBoolean("bridgeEnabled", false))
     val bridgeEnabled = _bridgeEnabled.asStateFlow()
     private val _bridgeAlbum = MutableStateFlow<String?>(null)
     val bridgeAlbum = _bridgeAlbum.asStateFlow()
-    private val _backupBusy = MutableStateFlow(false)
-    val backupBusy = _backupBusy.asStateFlow()
+    val backupBusy = repository.backupBusy.asStateFlow()
+    internal val backupNotice = repository.backupNotice.asStateFlow()
+
+    internal fun consumeBackupNotice(notice: Int) {
+        repository.backupNotice.compareAndSet(notice, null)
+    }
 
     fun exportData(uri: Uri) =
-        backupOperation(ErrorCode.BACKUP_EXPORT) {
+        backupOperation(ErrorCode.BACKUP_EXPORT) { checkActive ->
             withContext(Dispatchers.IO) {
                 val temporary = File.createTempFile("ami-export-", ".json", app.cacheDir)
                 try {
-                    val coroutine = currentCoroutineContext()
                     repository.listeningStats.withFlushedSnapshot {
                         temporary.outputStream().buffered().use { output ->
-                            PersonalDataBackup(repository.db, app.cacheDir).write(output, PersonalDataBackup.settings(repository.prefs)) { coroutine.ensureActive() }
+                            PersonalDataBackup(repository.db, app.cacheDir).write(output, PersonalDataBackup.settings(repository.prefs), checkActive)
                         }
                     }
+                    checkActive()
                     app.contentResolver.openOutputStream(uri, "wt").use { output ->
                         checkNotNull(output)
                         temporary.inputStream().use { input ->
                             val buffer = ByteArray(32 * 1024)
                             while (true) {
-                                coroutine.ensureActive()
+                                checkActive()
                                 val size = input.read(buffer)
                                 if (size < 0) break
                                 output.write(buffer, 0, size)
@@ -79,43 +84,53 @@ class LibraryStateHolder internal constructor(
                     temporary.delete()
                 }
             }
-            message(app.getString(com.longzhousz.ami.R.string.backup_exported))
         }
 
     fun restoreData(uri: Uri) =
-        backupOperation(ErrorCode.BACKUP_RESTORE) {
+        backupOperation(ErrorCode.BACKUP_RESTORE) { checkActive ->
             val settings =
                 withContext(Dispatchers.IO) {
-                    val coroutine = currentCoroutineContext()
                     app.contentResolver.openInputStream(uri).use { input ->
                         checkNotNull(input)
-                        PersonalDataBackup(repository.db, app.cacheDir).read(input) { coroutine.ensureActive() }.use { document ->
-                            repository.listeningStats.withFlushedSnapshot { document.merge { coroutine.ensureActive() } }
-                            repository.lyrics.trim()
-                            repository.trimCloud()
-                            repository.reload()
+                        PersonalDataBackup(repository.db, app.cacheDir).read(input, checkActive).use { document ->
+                            repository.listeningStats.withFlushedSnapshot { document.merge(checkActive) }
                             document.settings
                         }
                     }
                 }
             restoreSettings(settings)
-            playback.reloadPersonalSettings()
-            message(app.getString(com.longzhousz.ami.R.string.backup_restored))
+            repository.personalDataRevision.value++
+            withContext(Dispatchers.IO) {
+                repository.lyrics.trim()
+                repository.trimCloud()
+                repository.reload()
+            }
         }
 
     @Suppress("TooGenericExceptionCaught") // SAF, JSON and SQLite failures share one user-visible boundary.
-    private fun backupOperation(code: ErrorCode, action: suspend () -> Unit) {
-        if (!_backupBusy.compareAndSet(false, true)) return
+    private fun backupOperation(
+        code: ErrorCode,
+        action: suspend (checkActive: () -> Unit) -> Unit,
+    ) {
         scope.launch {
+            if (!repository.backupBusy.compareAndSet(false, true)) return@launch
+            val export = code == ErrorCode.BACKUP_EXPORT
+            val caller = currentCoroutineContext()
             try {
-                repository.importLock.withLock { action() }
+                repository.importLock.withLock {
+                    // Staging, stream copies and the merge transaction poll the caller. After commit,
+                    // finish applying the paired settings even if the originating window has closed.
+                    withContext(NonCancellable) { action { caller.ensureActive() } }
+                }
+                repository.backupNotice.value = if (export) R.string.backup_exported else R.string.backup_restored
             } catch (cancelled: CancellationException) {
+                repository.backupNotice.value = if (export) R.string.backup_export_cancelled else R.string.backup_restore_cancelled
                 throw cancelled
             } catch (failure: Exception) {
                 AppDiagnostics.errors.record(code, failure)
-                message(app.getString(if (code == ErrorCode.BACKUP_EXPORT) com.longzhousz.ami.R.string.backup_export_failed else com.longzhousz.ami.R.string.backup_restore_failed))
+                repository.backupNotice.value = if (export) R.string.backup_export_failed else R.string.backup_restore_failed
             } finally {
-                _backupBusy.value = false
+                repository.backupBusy.value = false
             }
         }
     }

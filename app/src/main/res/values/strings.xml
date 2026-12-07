@@ -7,6 +7,8 @@
     <string name="backup_restore" formatted="false">导入恢复</string>
     <string name="backup_exported" formatted="false">个人数据已导出</string>
     <string name="backup_restored" formatted="false">个人数据已合并恢复。换机后请重新登录网易云，并授权本地音乐文件夹。</string>
+    <string name="backup_export_cancelled">导出已取消，请重新导出完整的备份文件</string>
+    <string name="backup_restore_cancelled">恢复已取消，备份数据尚未合并</string>
     <string name="backup_export_failed" formatted="false">导出未完成，请检查存储空间和文件写入权限后重试</string>
     <string name="backup_restore_failed" formatted="false">恢复未完成，请确认文件是完整的 AMI 备份，并检查存储空间。原有数据已保留。</string>
     <string name="common_close" formatted="false">关闭</string>

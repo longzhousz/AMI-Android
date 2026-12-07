@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -331,28 +332,31 @@ class PlaybackStateHolder internal constructor(
         value: String,
     ): Boolean =
         repository.modelKeyMutex.withLock {
-            withContext(NonCancellable) {
-                translationModels.keyChange(provider, writing = true)
-                var saved = false
-                try {
+            translationModels.keyChange(provider, writing = true)
+            var saved = false
+            try {
+                withContext(NonCancellable) {
                     withContext(Dispatchers.IO) { repository.modelSecret(provider).save(value) }
-                    saved = true
-                } catch (failure: Exception) {
-                    if (failure is CancellationException) throw failure
-                    AppDiagnostics.errors.record(ErrorCode.TRANSLATION_KEY, failure)
-                    if (translationModels.state.value.provider == provider) message("密钥保存失败，请重试")
-                    return@withContext false
-                } finally {
-                    translationModels.keyChange(provider, writing = false, saved = saved)
                 }
-                if (translationModels.state.value.provider == provider) {
+                saved = true
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                AppDiagnostics.errors.record(ErrorCode.TRANSLATION_KEY, failure)
+            } finally {
+                translationModels.keyChange(provider, writing = false, saved = saved)
+            }
+            currentCoroutineContext().ensureActive()
+            if (translationModels.state.value.provider == provider) {
+                if (saved) {
                     keyStatusRevision++
                     _hasKey.value = value.isNotBlank()
                     message(if (value.isBlank()) "API Key 已删除" else "API Key 已加密保存")
                     if (value.isNotBlank() && translationModels.state.value.automaticUpdates) refreshModels(force = true)
+                } else {
+                    message("密钥保存失败，请重试")
                 }
-                true
             }
+            saved
         }
 
     fun testConnection() {

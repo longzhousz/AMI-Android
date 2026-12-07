@@ -51,6 +51,7 @@ class AmiViewModel internal constructor(
     val cloud = repository.cloud
     private val _message = MutableStateFlow<String?>(null)
     val message = _message.asStateFlow()
+    private val initialPersonalDataRevision = repository.personalDataRevision.value
     private val _theme = MutableStateFlow(repository.prefs.getString("theme", "system")!!)
     val theme = _theme.asStateFlow()
     private val assistantEnabledState = MutableStateFlow(repository.prefs.getBoolean(ASSISTANT_BUTTON_ENABLED, false))
@@ -112,6 +113,14 @@ class AmiViewModel internal constructor(
     val bridgePermissions get() = library.bridgePermissions
 
     init {
+        viewModelScope.launch {
+            repository.personalDataRevision.collect { revision ->
+                if (revision != initialPersonalDataRevision) {
+                    _theme.value = repository.prefs.getString("theme", "system")!!
+                    playback.reloadPersonalSettings()
+                }
+            }
+        }
         viewModelScope.launch {
             translationModels.state
                 .map { it.requestRevision }

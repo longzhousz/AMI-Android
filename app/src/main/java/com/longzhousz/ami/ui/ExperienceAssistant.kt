@@ -164,10 +164,11 @@ internal fun ExperienceAssistantPanel(
         namingRevision = layout.revision
     }
     val back: (() -> Unit)? = page.parent(manageOnly)?.let { parent -> { page = parent } }
+    val confirmationLabel = chat.confirmationLabel.takeUnless { manageOnly }
     AssistantPanelDialog(
         dragEnabled = !manage && namingRevision == null && chat.confirmationLabel == null,
         onDismiss = onDismiss,
-        onBack = back,
+        onBack = if (confirmationLabel == null) back else ({ model.experienceChat.finishConfirmation(false) }),
         actions = { modifier -> AssistantActions(manage, editing, { page = AssistantPanelPage.Manage }, back, modifier) },
         overlays = {
             namingRevision?.let { revision ->
@@ -183,7 +184,7 @@ internal fun ExperienceAssistantPanel(
                     { runtime.manageInUi("save", it, revision) },
                 )
             }
-            if (!manageOnly) AssistantConfirmationDialog(chat.confirmationLabel, chat.running, model.experienceChat::finishConfirmation)
+            AssistantConfirmationDialog(confirmationLabel, chat.running, model.experienceChat::finishConfirmation)
         },
     ) { availableHeight ->
         if (page == AssistantPanelPage.Tracks) {
@@ -1104,6 +1105,7 @@ private fun nativeExperienceStatus(code: String): Int =
         "playlist_workflow_cancelled" -> R.string.experience_playlist_workflow_cancelled
         "playlist_choices_required" -> R.string.experience_playlist_choices_required
         "requires_confirmation" -> R.string.experience_native_confirmation
+        "confirmation_pending" -> R.string.experience_confirmation_pending
         "stale_context" -> R.string.experience_search_account_changed
         "stale_reference" -> R.string.experience_search_stale
         "invalid_number" -> R.string.experience_search_number_invalid

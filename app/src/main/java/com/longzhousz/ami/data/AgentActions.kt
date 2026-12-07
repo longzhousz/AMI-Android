@@ -27,9 +27,11 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.time.LocalDate
+import java.time.format.DateTimeParseException
 
 /** JSON boundary for Agent actions. No raw exception text, URL, path, credential or lyrics leave here. */
 internal class AgentActions(
@@ -278,7 +280,8 @@ internal class AgentActions(
     private fun checked(applied: Boolean) = if (applied) AgentBridge.ActionResult() else AgentBridge.ActionResult(AgentProtocol.STATUS_FAILED)
 
     private fun mode(payload: JSONObject): AgentBridge.ActionResult {
-        val mode = PlayMode.valueOf(payload.getString("mode").replaceFirstChar { it.uppercase() })
+        val value = payload.opt("mode") as? String ?: return invalidPayload()
+        val mode = PlayMode.entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: return invalidPayload()
         playback.actForAgent("player.mode") { player.mode(mode) }
         return AgentBridge.ActionResult()
     }
@@ -496,12 +499,22 @@ internal class AgentActions(
             .apply { if (collection.artist.isNotBlank()) put("artist", collection.artist) }
 
     private suspend fun onlineTracks(payload: JSONObject): AgentBridge.ActionResult {
+        val rawId = payload.optString("id")
+        val id =
+            try {
+                neteaseId(rawId)
+            } catch (_: IllegalArgumentException) {
+                return invalidPayload()
+            }
+        val kind =
+            when (val value = payload.opt("kind")) {
+                null -> "playlist"
+                is String -> value.ifBlank { "playlist" }
+                else -> return invalidPayload()
+            }
+        if (kind !in setOf("album", "playlist", "created", "liked", "collected")) return invalidPayload()
+        val offset = payload.offset()?.takeIf { it in 0..20_000 } ?: return invalidPayload()
         check(repository.cloud.direct && repository.cloud.configured.value) { "请先登录网易云音乐" }
-        val id = neteaseId(payload.getString("id"))
-        val kind = payload.optString("kind").ifBlank { "playlist" }
-        require(kind in setOf("album", "playlist", "created", "liked", "collected"))
-        val offset = payload.optInt("offset", 0)
-        require(offset in 0..20_000)
         val page =
             repository.cloud.tracks(
                 CloudPlaylist(id, "", null, 0, if (kind == "album") "album" else "playlist"),
@@ -511,8 +524,8 @@ internal class AgentActions(
     }
 
     private suspend fun onlineSearch(payload: JSONObject): AgentBridge.ActionResult {
-        val query = payload.getString("query")
-        val offset = payload.optInt("offset", 0).coerceIn(0, 10_000)
+        val query = payload.opt("query") as? String ?: return invalidPayload()
+        val offset = payload.offset()?.coerceIn(0, 10_000) ?: return invalidPayload()
         val key = "search:${query.trim()}:$offset"
         val context = musicContext("online.search", payload, MusicOperations.Search.name)
         val execution = harness.execute(NETEASE_HARNESS_SOURCE, MusicOperations.Search, context, MusicSearch(query, offset = offset))
@@ -549,7 +562,8 @@ internal class AgentActions(
     }
 
     private suspend fun onlineDiscover(payload: JSONObject): AgentBridge.ActionResult {
-        val kind = payload.getString("kind")
+        val kind = payload.opt("kind") as? String ?: return invalidPayload()
+        if (kind != "fm" && kind != "daily") return invalidPayload()
         val tracks = repository.cloud.discovery(kind)
         repository.cloud.savePage(
             false,
@@ -721,8 +735,15 @@ internal class AgentActions(
         }
 
     private suspend fun statsReport(payload: JSONObject): AgentBridge.ActionResult {
-        val scale = ListeningScale.valueOf(payload.getString("scale").uppercase())
-        val anchor = LocalDate.parse(payload.getString("anchor"))
+        val value = payload.opt("scale") as? String ?: return invalidPayload()
+        val scale = ListeningScale.entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: return invalidPayload()
+        val date = payload.opt("anchor") as? String ?: return invalidPayload()
+        val anchor =
+            try {
+                LocalDate.parse(date)
+            } catch (_: DateTimeParseException) {
+                return invalidPayload()
+            }
         val report = repository.listeningStats.report(ListeningPeriod(scale, anchor))
         val ranks = { items: List<com.longzhousz.ami.core.ListeningRank> ->
             JSONArray(items.take(10).map { item -> JSONObject().put("title", item.title).put("millis", item.millis) })
@@ -784,6 +805,19 @@ internal class AgentActions(
     private fun JSONArray.strings(): List<String> = (0 until length()).map { getString(it) }
 
     private fun digest(value: String): String = MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    private fun JSONObject.offset(): Int? =
+        if (!has("offset")) {
+            0
+        } else {
+            try {
+                getInt("offset")
+            } catch (_: JSONException) {
+                null
+            }
+        }
+
+    private fun invalidPayload() = AgentBridge.ActionResult(AgentProtocol.STATUS_INVALID, error = AgentProtocol.ERROR_INVALID_PAYLOAD)
 
     private fun result(data: JSONObject) = AgentBridge.ActionResult(data = data)
 

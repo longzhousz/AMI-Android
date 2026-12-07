@@ -6,6 +6,34 @@ import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
 
 class NeteaseLikesTest {
+    @Test fun initialReadAllowsOneAutomaticRetryPerAccountAndCanStillBeRefreshedManually() =
+        runBlocking {
+            var reads = 0
+            var available = false
+            val likes =
+                NeteaseLikes({
+                    reads++
+                    if (reads == 1) throw CancellationException("interrupted")
+                    check(available)
+                    setOf("20")
+                }, { _, _, _ -> })
+            assertTrue(runCatching { likes.refresh() }.exceptionOrNull() is CancellationException)
+            repeat(2) { assertTrue(runCatching { likes.refresh() }.isFailure) }
+            likes.refresh()
+            assertEquals(3, reads)
+            assertFalse(likes.state.value.ready)
+
+            likes.reset()
+            repeat(2) { assertTrue(runCatching { likes.refresh() }.isFailure) }
+            likes.refresh()
+            assertEquals(5, reads)
+            available = true
+            likes.refresh(force = true)
+            likes.refresh()
+            assertEquals(6, reads)
+            assertEquals(setOf("20"), likes.state.value.ids)
+        }
+
     @Test(timeout = 10000)
     fun optimisticTapIsDeduplicatedAndOnlyFailuresRollItBack() =
         runBlocking {

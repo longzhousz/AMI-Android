@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.ExperienceLayout
@@ -49,6 +50,7 @@ internal fun SettingsMenu(
     section: SettingsSection,
     onBack: () -> Unit,
     @StringRes backLabel: Int = R.string.settings_back,
+    bottomInset: Dp,
     content: LazyListScope.() -> Unit,
 ) {
     val clearance = LocalAssistantClearance.current
@@ -74,7 +76,7 @@ internal fun SettingsMenu(
                     start = 24.dp,
                     end = 24.dp,
                     top = if (section == SettingsSection.HOME) maxOf(12.dp, clearance.topInset) else 0.dp,
-                    bottom = 30.dp,
+                    bottom = 30.dp + bottomInset,
                 ),
             verticalArrangement = Arrangement.spacedBy(ExperienceSpacing.Compact.sectionDp.dp),
             content = content,
