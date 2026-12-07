@@ -1,7 +1,11 @@
 package com.longzhousz.ami.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
@@ -12,12 +16,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
@@ -33,13 +39,14 @@ import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
-import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
 import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
 
 internal val LocalGlassBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+
+// A native window can sample the finished page, including its text and artwork.
+internal val LocalWindowGlassBackdrop = staticCompositionLocalOf<GlassLayer?> { null }
 private val LocalInsideGlass = staticCompositionLocalOf { false }
 internal val LocalVisualsActive = compositionLocalOf { true }
 internal val ColorScheme.isDark: Boolean get() = surface.luminance() < .5f
@@ -137,7 +144,7 @@ internal class GlassLayer(
 
 /** An independent window samples the same screen position, including when opened from another popup. */
 @Composable internal fun popupGlassBackdrop(): Backdrop? {
-    val source = LocalGlassBackdrop.current
+    val source = LocalWindowGlassBackdrop.current ?: LocalGlassBackdrop.current
     return (source as? GlassLayer)?.inPopup ?: source
 }
 
@@ -161,10 +168,12 @@ internal class GlassLayer(
     shape: CornerBasedShape = RoundedCornerShape(24.dp),
     role: ExperienceSurfaceRole = ExperienceSurfaceRole.Floating,
     backdrop: Backdrop? = LocalGlassBackdrop.current,
+    lensMotion: () -> Float = { 0f },
 ): Modifier {
     val colors = MaterialTheme.colorScheme
     val dark = colors.isDark
-    val tintAlpha =
+    val base = if (dark) Color(0xFF202633) else Color.White
+    val maximumTint =
         when (role) {
             ExperienceSurfaceRole.Plain -> return this
             ExperienceSurfaceRole.Solid -> return background(colors.surfaceContainer, shape)
@@ -172,17 +181,21 @@ internal class GlassLayer(
             ExperienceSurfaceRole.Group -> if (dark) .71f else .64f
             ExperienceSurfaceRole.Panel -> if (dark) .74f else .68f
         }
-    val base = if (dark) Color(0xFF202633) else Color.White
-    val tint = base.copy(alpha = tintAlpha)
     if (LocalInsideGlass.current) {
-        return if (role == ExperienceSurfaceRole.Panel) background(tint, shape) else this
+        return if (role == ExperienceSurfaceRole.Panel) background(base.copy(alpha = maximumTint), shape) else this
     }
     if (backdrop == null) return background(base, shape)
+    val panel = role == ExperienceSurfaceRole.Panel
+    val floating = role == ExperienceSurfaceRole.Floating
+    val minimumTint = if (panel) .4f else .12f
+    val rimWidth = if (floating) 8.dp else 12.dp
     val blurRadius =
-        when (role) {
-            ExperienceSurfaceRole.Panel -> 18.dp
-            ExperienceSurfaceRole.Group -> 10.dp
-            else -> 6.dp
+        if (panel) {
+            14.dp
+        } else if (floating) {
+            2.dp
+        } else {
+            3.dp
         }
     return drawBackdrop(
         backdrop,
@@ -190,11 +203,10 @@ internal class GlassLayer(
         effects = {
             vibrancy()
             blur(blurRadius.toPx())
-            lens(12.dp.toPx(), 24.dp.toPx(), depthEffect = true, chromaticAberration = role == ExperienceSurfaceRole.Group)
+            glassOptics(shape, base, dark, minimumTint, maximumTint, rimWidth, lensMotion())
         },
-        highlight = { Highlight(width = .7.dp, alpha = if (dark) .65f else .85f) },
-        shadow = { Shadow(radius = if (role == ExperienceSurfaceRole.Group) 20.dp else 10.dp, color = Color.Black.copy(alpha = if (dark) .19f else .08f)) },
-        onDrawSurface = { drawRect(tint) },
+        highlight = null,
+        shadow = { Shadow(radius = if (floating) 8.dp else 12.dp, color = Color.Black.copy(alpha = if (dark) .22f else .11f)) },
     )
 }
 
@@ -319,6 +331,21 @@ internal class GlassLayer(
     }
 }
 
+/** Apply pressure in the draw pass so the Material button keeps its original hit area. */
+@Composable internal fun Modifier.buttonGlass(
+    interaction: MutableInteractionSource,
+    role: ExperienceSurfaceRole?,
+): Modifier {
+    val pressed by interaction.collectIsPressedAsState()
+    val progress = animateFloatAsState(if (pressed) 1f else 0f, spring(dampingRatio = .78f, stiffness = 700f), label = "button-press")
+    val surface =
+        drawWithContent {
+            val factor = 1f + progress.value * (if (role == null) -.14f else .04f)
+            scale(factor) { this@drawWithContent.drawContent() }
+        }
+    return if (role == null) surface else surface.liquidGlass(CircleShape, role, lensMotion = { progress.value.coerceIn(0f, 1f) })
+}
+
 @Composable internal fun GlassButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -326,10 +353,12 @@ internal class GlassLayer(
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     content: @Composable RowScope.() -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
     Button(
         onClick,
-        modifier.liquidGlass(CircleShape, ExperienceSurfaceRole.Group),
+        modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).buttonGlass(interaction, ExperienceSurfaceRole.Group),
         enabled = enabled,
+        interactionSource = interaction,
         colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface),
         contentPadding = contentPadding,
         content = content,

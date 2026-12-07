@@ -496,12 +496,14 @@ fun AmiApp(
                 GlassBackdropHost(contentBackdrop.capture(Modifier.fillMaxSize()), background = {
                     MaterialTheme(colorScheme = floatingColors) { GlassCanvas() }
                 }) {
-                    CompositionLocalProvider(LocalVisualsActive provides !fullPlayer) {
+                    CompositionLocalProvider(
+                        LocalVisualsActive provides !fullPlayer,
+                        LocalWindowGlassBackdrop provides contentBackdrop.takeIf { page == 2 || page == 6 },
+                    ) {
                         Scaffold(
                             modifier = if (fullPlayer) Modifier.clearAndSetSemantics {} else Modifier,
                             containerColor = Color.Transparent,
                             contentWindowInsets = WindowInsets.systemBars.only(WindowInsetsSides.Bottom),
-                            snackbarHost = { GlassSnackbarHost(snackbar, Modifier.padding(bottom = floatingInset)) },
                         ) { padding ->
                             Column(Modifier.fillMaxSize().padding(padding)) {
                                 AnimatedVisibility(importing.running && localVisible && layout.hasControl("library_import")) {
@@ -784,6 +786,9 @@ fun AmiApp(
                         }
                     }
                 }
+                if (playerBackdrop == null) {
+                    GlassSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = floatingInset))
+                }
                 MaterialTheme(colorScheme = floatingColors) {
                     Column(
                         Modifier
@@ -847,23 +852,31 @@ fun AmiApp(
                             }
                         }
                     }) { close, dragHandle ->
-                        Box(playerBackdrop.capture(Modifier.fillMaxSize())) {
-                            CompositionLocalProvider(LocalVisualsActive provides !queue, LocalExperienceGroupReport provides playerGroupReport) {
-                                PlayerScreen(
-                                    current,
-                                    model,
-                                    close,
-                                    { queueRequested = true },
-                                    { onLyricFile(current) },
-                                    dragHandle,
-                                    lyricsPage,
-                                    customPlayer = customPlayer,
-                                    onExperienceAction = { pressExperienceButton(ExperiencePage.PLAYER, it) },
-                                    onSelectComponent = selectForAssistant(ExperiencePage.PLAYER),
-                                    layout = layout,
-                                )
+                        Box(Modifier.fillMaxSize()) {
+                            Box(playerBackdrop.capture(Modifier.matchParentSize())) {
+                                CompositionLocalProvider(
+                                    LocalVisualsActive provides !queue,
+                                    LocalExperienceGroupReport provides playerGroupReport,
+                                    LocalWindowGlassBackdrop provides playerBackdrop,
+                                ) {
+                                    PlayerScreen(
+                                        current,
+                                        model,
+                                        close,
+                                        { queueRequested = true },
+                                        { onLyricFile(current) },
+                                        dragHandle,
+                                        lyricsPage,
+                                        customPlayer = customPlayer,
+                                        onExperienceAction = { pressExperienceButton(ExperiencePage.PLAYER, it) },
+                                        onSelectComponent = selectForAssistant(ExperiencePage.PLAYER),
+                                        layout = layout,
+                                    )
+                                }
                             }
-                            GlassSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 64.dp + clearance.bottom))
+                            CompositionLocalProvider(LocalGlassBackdrop provides playerBackdrop) {
+                                GlassSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 64.dp + clearance.bottom))
+                            }
                         }
                     }
                 }

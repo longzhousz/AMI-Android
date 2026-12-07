@@ -1,6 +1,8 @@
 # 液态玻璃与封面光晕
 
-当前使用 [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass/tree/1.0.6) 的原生 Android **Backdrop 1.0.6**，依赖 `io.github.kyant0:backdrop:1.0.6`。保留 Apache-2.0 许可，光学算法由上游提供，AMI 负责材质参数、页面取色和交互整合。不是苹果官方组件，也不依赖厂商系统插件。
+当前使用 [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass/tree/1.0.6) 的原生 Android **Backdrop 1.0.6**，依赖 `io.github.kyant0:backdrop:1.0.6`。Backdrop 负责捕获和对齐页面图层、模糊、饱和度与投影。AMI 的 AGSL 着色器负责圆角轮廓折射、方向性高光、染色及按压时的放大与边缘色散。
+
+交互参考了 Liquid Glass UI 的卡片、按钮和滑动透镜。滚动时可以沿着玻璃边缘观察封面与文字的弯折；静止卡片中央保留背景原有位置。前景文字、封面和图标在光学处理后绘制。[参考演示](https://liquidglass.onemorethink.dev/docs)
 
 ## 选型
 

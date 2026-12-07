@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -89,6 +90,53 @@ class LiquidGlassTest {
             }
         }
         return total.toDouble() / count.coerceAtLeast(1)
+    }
+
+    @Test fun floatingLensBendsTheBackdropAtBothEdgesAndKeepsTheMiddleAligned() {
+        var role by mutableStateOf(ExperienceSurfaceRole.Plain)
+        compose.setContent {
+            AmiTheme("light") {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    GlassBackdropHost(Modifier.size(168.dp, 136.dp), background = {
+                        Canvas(Modifier.fillMaxSize()) {
+                            drawRect(Color(0xFF3078D0))
+                            val diagonal =
+                                Path().apply {
+                                    moveTo(0f, 0f)
+                                    lineTo(size.width, 0f)
+                                    lineTo(size.width, size.height * .75f)
+                                    lineTo(0f, size.height * .25f)
+                                    close()
+                                }
+                            drawPath(diagonal, Color(0xFFE05040))
+                        }
+                    }) {
+                        GlassSurface(Modifier.fillMaxSize().testTag("lens"), role = role) {}
+                    }
+                }
+            }
+        }
+        val lens = compose.onNodeWithTag("lens")
+        val source = lens.captureToImage().asAndroidBitmap()
+        compose.runOnIdle { role = ExperienceSurfaceRole.Floating }
+        val glass = lens.captureToImage().asAndroidBitmap()
+        val pxPerDp = glass.width / 168f
+
+        // The red/blue crossing stays at the same coordinate under an ordinary tint or uniform blur.
+        fun crossing(
+            bitmap: Bitmap,
+            x: Int,
+        ): Int =
+            (bitmap.height / 6 until bitmap.height * 5 / 6).first { y ->
+                val color = bitmap.getPixel(x, y)
+                android.graphics.Color.blue(color) > android.graphics.Color.red(color)
+            }
+
+        fun shift(x: Int) = (crossing(glass, x) - crossing(source, x)) / pxPerDp
+        val inset = (2f * pxPerDp).roundToInt()
+        assertTrue("Left bevel should sample farther right", shift(inset) >= 1f)
+        assertTrue("Right bevel should sample farther left", shift(glass.width - 1 - inset) <= -1f)
+        assertTrue("The center should preserve alignment", abs(shift(glass.width / 2)) <= 1f)
     }
 
     @Test fun auroraMovesWhileVisibleAndStopsWhenCovered() {
@@ -182,33 +230,39 @@ class LiquidGlassTest {
         var markerCenter = Offset.Unspecified
         compose.setContent {
             AmiTheme(theme) {
-                GlassBackdropHost(Modifier.fillMaxSize(), background = {
+                val page = rememberGlassLayer()
+                val samplePage = theme == "dark"
+                val stripes: @Composable () -> Unit = {
                     Canvas(Modifier.fillMaxSize().onGloballyPositioned { backdropOrigin = it.localToScreen(Offset.Zero) }) {
                         val split = colorBoundary.toPx()
                         drawRect(Color(0xFFE1463E))
                         drawRect(Color(0xFF3056D2), topLeft = Offset(0f, split), size = Size(size.width, size.height - split))
                     }
-                }) {
-                    Box(Modifier.offset(54.dp, 96.dp)) {
-                        Spacer(Modifier.size(48.dp))
-                        GlassDropdownMenu(
-                            true,
-                            {},
-                            Modifier.width(160.dp).onGloballyPositioned { menuOrigin = it.localToScreen(Offset.Zero) },
-                        ) {
-                            DropdownMenuItem(
-                                { Text("默认") },
+                }
+                GlassBackdropHost(page.capture(Modifier.fillMaxSize()), background = { if (samplePage) GlassCanvas() else stripes() }) {
+                    if (samplePage) stripes()
+                    CompositionLocalProvider(LocalWindowGlassBackdrop provides page.takeIf { samplePage }) {
+                        Box(Modifier.offset(54.dp, 96.dp)) {
+                            Spacer(Modifier.size(48.dp))
+                            GlassDropdownMenu(
+                                true,
                                 {},
-                                leadingIcon = {
-                                    // This foreground marker identifies the composited theme independently of the blur.
-                                    Spacer(
-                                        Modifier.size(8.dp).background(markers.getValue(theme)).onGloballyPositioned {
-                                            markerCenter = it.localToScreen(Offset(it.size.width / 2f, it.size.height / 2f))
-                                        },
-                                    )
-                                },
-                            )
-                            DropdownMenuItem({ Text("随机") }, {})
+                                Modifier.width(160.dp).onGloballyPositioned { menuOrigin = it.localToScreen(Offset.Zero) },
+                            ) {
+                                DropdownMenuItem(
+                                    { Text("默认") },
+                                    {},
+                                    leadingIcon = {
+                                        // This foreground marker identifies the composited theme independently of the blur.
+                                        Spacer(
+                                            Modifier.size(8.dp).background(markers.getValue(theme)).onGloballyPositioned {
+                                                markerCenter = it.localToScreen(Offset(it.size.width / 2f, it.size.height / 2f))
+                                            },
+                                        )
+                                    },
+                                )
+                                DropdownMenuItem({ Text("随机") }, {})
+                            }
                         }
                     }
                 }

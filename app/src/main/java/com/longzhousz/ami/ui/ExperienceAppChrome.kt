@@ -5,6 +5,8 @@ import android.view.ViewConfiguration
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +36,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.core.experience.ExperienceComponent
@@ -85,13 +88,12 @@ internal fun AppNavigation(
     var previousTap by remember { mutableStateOf<NavigationTap?>(null) }
     val selectedPage = page.coerceAtMost(AppNavigationTab.SETTINGS.ordinal)
     val activeIndex = tabs.indexOfFirst { it.ordinal == selectedPage }
-    GlassSurface(shape = RoundedCornerShape(32.dp), role = ExperienceSurfaceRole.Group) {
-        if (activeIndex >= 0) {
-            val indicator by animateDpAsState(8.dp + 60.dp * activeIndex, spring(dampingRatio = .78f, stiffness = 450f), label = "glass-tab")
-            Box(Modifier.offset(x = indicator, y = 4.dp).size(52.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape))
-        }
+    val presses = remember(tabs) { tabs.map { MutableInteractionSource() } }
+    // Both surfaces sample the page. Painting the buttons last keeps their glyphs outside the optics.
+    Box(Modifier.liquidGlass(RoundedCornerShape(32.dp), ExperienceSurfaceRole.Group)) {
+        NavigationLens(activeIndex, presses)
         Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            tabs.forEach { tab ->
+            tabs.forEachIndexed { index, tab ->
                 val active = tab.ordinal == selectedPage
                 val refreshable = tab != AppNavigationTab.SETTINGS
                 var releasedAt by remember(tab) { mutableStateOf<Long?>(null) }
@@ -106,6 +108,7 @@ internal fun AppNavigation(
                         previousTap = if (doubleTap) null else NavigationTap(tab, now, touchTime != null)
                         if (doubleTap) onRefresh(tab.ordinal) else onNavigate(tab.ordinal)
                     },
+                    interactionSource = presses[index],
                     modifier =
                         Modifier
                             .size(52.dp)
@@ -132,11 +135,33 @@ internal fun AppNavigation(
                                 }
                             },
                 ) {
-                    Icon(tab.icon, tab.label, tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(tab.icon, tab.label, tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
                 }
             }
         }
     }
+}
+
+@Composable
+private fun NavigationLens(
+    activeIndex: Int,
+    presses: List<MutableInteractionSource>,
+) {
+    val pressedIndex = presses.map { it.collectIsPressedAsState().value }.indexOfLast { it }
+    val lensIndex = if (pressedIndex >= 0) pressedIndex else activeIndex
+    if (lensIndex < 0) return
+    val target = 8.dp + 60.dp * lensIndex
+    val x by animateDpAsState(target, spring(dampingRatio = .78f, stiffness = 450f), label = "glass-tab")
+    val growth by animateDpAsState(if (pressedIndex >= 0) 2.dp else 0.dp, spring(stiffness = 600f), label = "glass-tab-press")
+    Box(
+        Modifier
+            .offset { IntOffset((x - growth).roundToPx(), (4.dp - growth).roundToPx()) }
+            .size(52.dp + growth * 2)
+            .liquidGlass(CircleShape, ExperienceSurfaceRole.Floating, lensMotion = {
+                maxOf(growth / 2.dp, kotlin.math.abs((target - x) / 28.dp)).coerceIn(0f, 1f)
+            })
+            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = .38f), CircleShape),
+    )
 }
 
 internal data class AssistantClearance(
