@@ -25,6 +25,7 @@
 - 测试、安装包身份和真机结论必须说明实际验证范围；未运行、断连、跳过和失败不能算通过，模拟器不能替代真机听感、帧率、耗电或原子岛证据。
 - README 只作中英产品介绍和稳定入口，不写逐版更新日志、版本号或安装包文件名。更新日志写 GitHub Releases；必要的具体使用规则和验证证据放 docs。
 - main 保留源码和当前文档，APK 放 Releases；保留历史与标签。按当前签名发布，覆盖安装前核对包名和证书，不以卸载解决签名冲突。
+- 应用代码需要交付 MusicPreview 安装包时，先确认构建用户的 `~/.android/debug.keystore` 是原发布密钥。临时 Cloud 从已配置的 Secure File 恢复它，权限设为 `600`。密钥缺失或证书指纹不符时停止签名构建。构建使用 `./gradlew assembleMusicPreview`，产物须经过证书核验。预期指纹和 CI 配置见[本地开发](docs/LOCAL_DEVELOPMENT.md#发布用的-musicpreview)。
 - 本机日志、截图及分析产物放已忽略的 `artifacts/`，不提交账号内容或设备私有资料。
 <!-- TRELLIS:START -->
 # Trellis Instructions

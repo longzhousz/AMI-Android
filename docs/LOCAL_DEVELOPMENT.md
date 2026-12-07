@@ -98,6 +98,14 @@ Release 签名仍使用 `AMI_KEYSTORE_PATH`、`AMI_KEYSTORE_PASSWORD`、`AMI_KEY
 
 格式修正用 `spotlessApply`，提交前保留 `spotlessCheck` 与 `detekt` 通过；首次使用工具配置及既有问题基线见 [状态、检查与诊断](ENGINEERING.md)。个人数据迁移用 [备份恢复](DATA_BACKUP.md)，不复制整个私有数据库或凭据文件。
 
+### 发布用的 MusicPreview
+
+发布用的 MusicPreview 沿用原始 `debug.keystore`。它位于执行 Gradle 的机器上。临时 Cloud 每次先从 Secure File 恢复到构建用户的 `~/.android/debug.keystore`，权限设为 `600`。原证书的 SHA-256 指纹为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
+
+确认原密钥可用后运行 `./gradlew assembleMusicPreview`，再用 `apksigner verify --print-certs app/build/outputs/apk/musicPreview/app-musicPreview.apk` 核对 APK 的证书指纹。
+
+应用代码或构建配置推送到 `main` 时，GitHub Actions 自动运行 **Signed MusicPreview**，也可从 `main` 手动运行。在 `music-preview-signing` 环境将原 keystore 的 Base64 内容保存为加密 Secret `AMI_MUSIC_PREVIEW_KEYSTORE_B64`，并将该环境的部署分支限制为 `main`。工作流在 Gradle 启动前恢复密钥，验签成功后将 APK 保存为 Actions 构建产物。GitHub Release 上传流程也会核验签名。
+
 ## 连接 vivo X300 / OriginOS 7
 
 1. 手机开启开发者选项与 USB 调试，通过可传数据的 USB 线连接电脑。

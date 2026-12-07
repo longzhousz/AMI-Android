@@ -1,0 +1,53 @@
+name: Signed MusicPreview
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - 'gradlew*'
+      - '.github/workflows/music-preview.yml'
+      - '.github/scripts/android-verify-music-preview-signature.sh'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    environment: music-preview-signing
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK packages
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"'
+      - name: Restore the MusicPreview keystore
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.AMI_MUSIC_PREVIEW_KEYSTORE_B64 }}
+        run: |
+          if [[ -z "$KEYSTORE_B64" ]]; then
+            echo '::error::The AMI_MUSIC_PREVIEW_KEYSTORE_B64 secret is required.'
+            exit 1
+          fi
+          keystore=$(mktemp "$RUNNER_TEMP/music-preview-keystore.XXXXXX")
+          trap 'rm -f -- "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$keystore"
+          test -s "$keystore"
+          install -D -m 600 "$keystore" "$HOME/.android/debug.keystore"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew assembleMusicPreview
+      - name: Verify the APK signing certificate
+        run: bash .github/scripts/android-verify-music-preview-signature.sh app/build/outputs/apk/musicPreview/app-musicPreview.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AMI-Android-signed-music-preview
+          path: app/build/outputs/apk/musicPreview/app-musicPreview.apk
+          if-no-files-found: error
