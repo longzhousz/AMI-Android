@@ -13,8 +13,8 @@ android {
         applicationId = "com.longzhousz.ami"
         minSdk = 33
         targetSdk = 37
-        versionCode = 60
-        versionName = "0.6.6"
+        versionCode = 61
+        versionName = "0.6.7"
         testInstrumentationRunner =
             if (assistantHarnessInstrument) "com.longzhousz.ami.AssistantHarnessInstrumentation" else "com.longzhousz.ami.RecoverySeedInstrumentation"
         buildConfigField("boolean", "ASSISTANT_HARNESS_FIXTURE", "false")
