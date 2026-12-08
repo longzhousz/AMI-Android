@@ -28,6 +28,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import com.longzhousz.ami.core.MotionTempo
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.harness.HarnessEffect
@@ -88,6 +89,74 @@ import kotlin.math.abs
 @RunWith(AndroidJUnit4::class)
 class AmiExperienceFlowTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun motionTempoToolsShareAppearanceSettingsAndRejectInvalidOrStaleRequests() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AmiApplication
+        LocalLibraryFixture(app).use { fixture ->
+            withModel(ExperienceChatClient { _, _, _ -> error("Local settings tools use no network") }, keyAvailable = false, fixtureRepository = fixture.repository) { model, _ ->
+                compose.setContent { AmiTheme("system") { SettingsScreen(model, {}, {}, {}, {}) } }
+                compose.onNodeWithText("外观").performScrollTo().performClick()
+                val runtime = model.experienceRuntime
+                val origin =
+                    compose.runOnIdle {
+                        runtime.setAssistantVisible(true)
+                        runtime.context()
+                    }
+                val read = origin.tools.getValue("read_motion_tempo")
+                val write = origin.tools.getValue("set_motion_tempo")
+                assertFalse(read.mutation)
+                assertTrue(write.mutation)
+                val allowed =
+                    write.parameters
+                        .getJSONObject("properties")
+                        .getJSONObject("tempo")
+                        .getJSONArray("enum")
+                assertEquals(setOf("default", "quick"), (0 until allowed.length()).map { allowed.getString(it) }.toSet())
+
+                fun call(
+                    tool: ExperienceChatTool,
+                    args: JSONObject = JSONObject(),
+                ) = runBlocking(Dispatchers.Main) { runtime.execute(tool.name, args, origin) }
+
+                val initial = call(read)
+                assertEquals("motion_tempo_default", initial.code)
+                assertEquals("default", initial.body.getString("tempo"))
+                val quick = call(write, JSONObject().put("tempo", "quick"))
+                assertEquals("motion_tempo_quick", quick.code)
+                assertEquals("quick", quick.body.getString("tempo"))
+                compose.onNodeWithText("快速").performScrollTo().assertIsSelected()
+                assertEquals("quick", fixture.repository.prefs.getString(MotionTempo.PREFERENCE_KEY, null))
+
+                val invalid =
+                    listOf(
+                        JSONObject(),
+                        JSONObject().put("tempo", "Quick"),
+                        JSONObject().put("tempo", "turbo"),
+                        JSONObject().put("tempo", true),
+                        JSONObject().put("tempo", JSONObject.NULL),
+                        JSONObject().put("tempo", "default").put("unknown", true),
+                    )
+                invalid.forEach { assertEquals("invalid_arguments", call(write, it).code) }
+                assertEquals("invalid_arguments", call(read, JSONObject().put("tempo", "default")).code)
+                assertEquals(MotionTempo.Quick, fixture.repository.motionTempo.value)
+                assertEquals("motion_tempo_default", call(write, JSONObject().put("tempo", "default")).code)
+                compose.onNodeWithText("默认").performScrollTo().assertIsSelected()
+                compose.onNodeWithText("快速").performScrollTo().performClick()
+                assertEquals("quick", call(read).body.getString("tempo"))
+
+                val pending = runBlocking(Dispatchers.Main) { runtime.prepareMutation(write.name, JSONObject().put("tempo", "default"), origin) }
+                compose.runOnIdle {
+                    runtime.setAssistantVisible(false)
+                    runtime.setAssistantVisible(true)
+                }
+                assertEquals("stale_page", runBlocking(Dispatchers.Main) { pending() }.code)
+                assertEquals("stale_page", call(read).code)
+                assertEquals(MotionTempo.Quick, fixture.repository.motionTempo.value)
+                assertEquals("quick", fixture.repository.prefs.getString(MotionTempo.PREFERENCE_KEY, null))
+            }
+        }
+    }
 
     @Test
     fun albumSelectionsCreateTheReviewedPlaylistInOrderWithoutAModelKey() {

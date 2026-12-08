@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.longzhousz.ami.core.CloudTrack
 import com.longzhousz.ami.core.ModelProvider
+import com.longzhousz.ami.core.MotionTempo
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.ExperienceCatalog
 import com.longzhousz.ami.core.harness.HarnessKernel
@@ -157,6 +158,7 @@ class AmiViewModel internal constructor(
 
     private fun restoreSettings(values: Map<String, String>) {
         values["theme"]?.let(::setTheme)
+        MotionTempo.fromId(values[MotionTempo.PREFERENCE_KEY])?.let(repository::setMotionTempo)
         values["style"]?.let(playback::setTranslationStyle)
         playback.restoreModels(values)
         experienceChat.modelChanged()

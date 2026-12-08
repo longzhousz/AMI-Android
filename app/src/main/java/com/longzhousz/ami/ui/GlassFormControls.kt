@@ -2,13 +2,17 @@ package com.longzhousz.ami.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -17,8 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,8 +29,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.longzhousz.ami.core.MotionTempo
+import kotlin.math.abs
 
 internal val GlassFieldShape = RoundedCornerShape(20.dp)
 
@@ -43,16 +52,78 @@ internal fun glassFieldColors(): TextFieldColors {
     )
 }
 
-/** The parent row owns toggling, focus and the Switch role. The lens travels within its track. */
+/** The row remains the single toggle/keyboard target. Only horizontal drags are owned by the track. */
 @Composable
 internal fun GlassSwitchThumb(
     checked: Boolean,
     enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit,
 ) {
-    val position by animateFloatAsState(if (checked) 1f else 0f, spring(dampingRatio = .88f, stiffness = 520f), label = "switch-lens")
+    var dragged by remember { mutableStateOf<Float?>(null) }
+    val change by rememberUpdatedState(onCheckedChange)
+    val motion = LocalMotionEnabled.current
+    val quick = LocalMotionTempo.current == MotionTempo.Quick
+    val target = dragged ?: if (checked) 1f else 0f
+    val settled by animateFloatAsState(
+        target,
+        if (dragged != null || !motion) snap() else spring(dampingRatio = .72f, stiffness = if (quick) 940f else 520f),
+        label = "switch-lens",
+    )
+    val position = dragged ?: if (motion) settled else target
+    val currentPosition by rememberUpdatedState(position)
+    val gesture = Modifier.switchTrackDrag(checked, enabled, LocalLayoutDirection.current == LayoutDirection.Rtl, { currentPosition }, { dragged = it }) { change(it) }
+    Box(Modifier.size(52.dp, 48.dp).testTag("glass-switch-track").then(gesture), contentAlignment = Alignment.Center) {
+        SwitchFace(position, enabled, motion)
+    }
+}
+
+private val SwitchTravel = 20.dp
+
+private fun Modifier.switchTrackDrag(
+    checked: Boolean,
+    enabled: Boolean,
+    rtl: Boolean,
+    position: () -> Float,
+    onDrag: (Float?) -> Unit,
+    onCheckedChange: (Boolean) -> Unit,
+): Modifier =
+    pointerInput(checked, enabled, rtl) {
+        if (!enabled) return@pointerInput
+        val travel = SwitchTravel.toPx() * if (rtl) -1f else 1f
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val start = position().coerceIn(0f, 1f)
+            var dragging = false
+            try {
+                do {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed) break
+                    val delta = change.position - down.position
+                    if (!dragging) {
+                        if (abs(delta.y) > viewConfiguration.touchSlop && abs(delta.y) >= abs(delta.x)) break
+                        if (abs(delta.x) <= viewConfiguration.touchSlop) continue
+                        dragging = true
+                    }
+                    val fraction = (start + delta.x / travel).coerceIn(0f, 1f)
+                    change.consume()
+                    onDrag(fraction)
+                    if (!change.pressed && (fraction >= .5f) != checked) onCheckedChange(!checked)
+                } while (change.pressed)
+            } finally {
+                onDrag(null)
+            }
+        }
+    }
+
+@Composable
+private fun SwitchFace(
+    position: Float,
+    enabled: Boolean,
+    motion: Boolean,
+) {
     val colors = MaterialTheme.colorScheme
     val t = position.coerceIn(0f, 1f)
-    val travel = 4f * t * (1f - t)
+    val travel = if (motion) 4f * t * (1f - t) else 0f
     val frame = Modifier.size(52.dp, 32.dp).graphicsLayer { alpha = if (enabled) 1f else .38f }
     val moving = travel > .01f
     val track: @Composable () -> Unit = {
@@ -71,8 +142,9 @@ internal fun GlassSwitchThumb(
         val lens =
             Modifier
                 .align(Alignment.CenterStart)
-                .offset(x = 4.dp + 20.dp * t)
+                .offset(x = 4.dp + SwitchTravel * position.coerceIn(-.08f, 1.08f))
                 .size(24.dp)
+                .testTag("glass-switch-thumb")
                 .graphicsLayer {
                     scaleX = 1f + .40f * travel
                     scaleY = 1f + .17f * travel
@@ -147,7 +219,14 @@ internal fun GlassFieldClearButton(
     description: String,
     onClear: () -> Unit,
 ) {
-    AnimatedVisibility(visible, enter = scaleIn(initialScale = .62f) + fadeIn(), exit = scaleOut(targetScale = .62f) + fadeOut()) {
+    val motion = LocalAmiMotion.current
+    val open = motion.millis(180, 125)
+    val close = motion.millis(140, 100)
+    AnimatedVisibility(
+        visible,
+        enter = scaleIn(tween(open), initialScale = .62f) + fadeIn(tween(open)),
+        exit = scaleOut(tween(close), targetScale = .62f) + fadeOut(tween(close)),
+    ) {
         IconButton(onClear, modifier = Modifier.size(48.dp), enabled = visible) {
             Box(
                 Modifier.size(28.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),

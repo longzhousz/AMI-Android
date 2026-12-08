@@ -119,24 +119,24 @@ internal fun ListeningStatsScreen(
             ListeningReportList(visible, scale, list, loading, error, { refresh++ }, { title, summary -> detail = title to summary }, Modifier.weight(1f), layout, bottomInset)
         }
     }
-    if (dates) {
+    GlassDialogHost(dates) {
         ListeningDatePicker(period.anchor, report?.firstDay ?: today, today, { dates = false }) { anchor = it.toEpochDay() }
     }
-    if (dialog == "info") {
+    GlassDialogHost(dialog == "info") {
         GlassAlertDialog({ dialog = null }, title = { Text("关于我的聆听") }, text = {
             Text(
                 "只记录启用新版之后 AMI 内的实际播放时间。暂停、缓冲和拖动进度不计时，倍速播放十分钟仍记十分钟。\n\n在线与缓存播放合并；有可靠标识的本地歌曲也会归到同一首。合作曲优先归首位署名艺人，旧曲目信息不足时保留原署名。\n\n上期对比按已进入的日历天数计算，本期今日仍在累计；记录不足时不作对比。记录仅保存在本机，清缓存不会清除。异常退出可能遗漏最后约十秒。",
             )
         }, confirmButton = { TextButton({ dialog = null }) { Text("知道了") } })
     }
-    if (dialog == "clear") {
+    GlassDialogHost(dialog == "clear") {
         ClearListeningDialog(store, onDismiss = { dialog = null }) {
             anchor = today.toEpochDay()
             refresh++
             dialog = null
         }
     }
-    detail?.let { (title, body) ->
+    GlassDialogHost(detail) { (title, body) ->
         GlassAlertDialog({ detail = null }, title = { Text(title) }, text = { Text(body) }, confirmButton = {
             TextButton({
                 detail =
@@ -245,8 +245,8 @@ private fun ListeningDatePicker(
         )
     WindowGlassPanel(RoundedCornerShape(28.dp)) { panel ->
         DatePickerDialog(
-            onDismiss,
-            modifier = panel,
+            glassDialogDismiss(onDismiss),
+            modifier = Modifier.glassDialogMotion().then(panel),
             colors = DatePickerDefaults.colors(containerColor = Color.Transparent),
             confirmButton = {
                 TextButton({
@@ -286,8 +286,15 @@ private fun ListeningToolbar(
         ActionIcon(Icons.AutoMirrored.Rounded.ArrowBack, "返回设置", onBack)
         Text("我的聆听", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
         Box {
-            ActionIcon(Icons.Rounded.MoreVert, "聆听选项", { menu = true })
-            GlassDropdownMenu(menu, { menu = false }) {
+            GlassDropdownMenu(
+                menu,
+                { menu = false },
+                kind = GlassMenuKind.Action,
+                onReopen = { menu = true },
+                trigger = {
+                    ActionIcon(Icons.Rounded.MoreVert, "聆听选项", { menu = true })
+                },
+            ) {
                 DropdownMenuItem({ Text("统计说明") }, {
                     menu = false
                     onDialog("info")
@@ -577,11 +584,12 @@ private fun reportBars(
 ) {
     val seen = SeenCharts.current
     val key = "${report.period}:$id"
-    val progress = remember(key) { Animatable(if (key in seen) 1f else 0f) }
+    val duration = LocalAmiMotion.current.trackMillis
+    val progress = remember(key) { Animatable(if (duration == 0 || key in seen) 1f else 0f) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(key, lifecycle) {
+    LaunchedEffect(key, lifecycle, duration) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            if (seen.add(key)) progress.animateTo(1f, tween(360)) else progress.snapTo(1f)
+            if (seen.add(key) && duration > 0) progress.animateTo(1f, tween(duration)) else progress.snapTo(1f)
         }
     }
     Surface(

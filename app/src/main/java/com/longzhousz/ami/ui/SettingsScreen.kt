@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.ModelProvider
+import com.longzhousz.ami.core.MotionTempo
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.data.AgentBridge
@@ -154,7 +155,8 @@ internal fun SettingsScreen(
         }
     }
     BackHandler(settingsVisible && selectedSection != SettingsSection.HOME, onBack = backFromSection)
-    AnimatedContent(selectedSection, transitionSpec = { AmiMotion.page(targetState != SettingsSection.HOME) }, label = "settings-section") { current ->
+    val motion = LocalAmiMotion.current
+    AnimatedContent(selectedSection, transitionSpec = { motion.page(targetState != SettingsSection.HOME) }, label = "settings-section") { current ->
         if (current != SettingsSection.HOME && !current.visibleIn(layout)) return@AnimatedContent
         val backLabel = if (current == SettingsSection.ACCOUNTS && exitShortcut != null) R.string.settings_back_source else R.string.settings_back
         SettingsMenu(current, backFromSection, backLabel, bottomInset) {
@@ -282,231 +284,230 @@ internal fun SettingsScreen(
             }
         }
     }
-    when (selectedDialog) {
-        "backup" -> {
-            GlassAlertDialog(
-                { dialog = null },
-                title = { Text(stringResource(R.string.backup_title)) },
-                text = {
-                    Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
-                        Text(stringResource(R.string.backup_description))
-                    }
-                },
-                confirmButton = {
-                    TextButton({
-                        dialog = null
-                        exportBackup.launch("AMI-backup-${java.time.LocalDate.now()}.json")
-                    }, enabled = !backupBusy && !importState.running) { Text(stringResource(R.string.backup_export)) }
-                },
-                dismissButton = {
-                    TextButton({
-                        dialog = null
-                        restoreBackup()
-                    }, enabled = !backupBusy && !importState.running) { Text(stringResource(R.string.backup_restore)) }
-                },
-            )
-        }
-
-        "audioCacheLimit" -> {
-            ChoiceDialog(
-                stringResource(R.string.settings_cache_limit),
-                OnlineAudioCache.LIMITS.map { it.toString() to cacheLimitLabel(it) },
-                audioCacheLimit.toString(),
-                {
-                    repo.setAudioCacheLimit(it.toLong())
-                    dialog = null
-                },
-                { dialog = null },
-                description = stringResource(R.string.settings_cache_limit_info),
-            )
-        }
-
-        "neteaseAccount" -> {
-            GlassAlertDialog(
-                { dialog = null },
-                title = { Text(stringResource(R.string.settings_account)) },
-                text = {
-                    Text(
-                        if (configured) {
-                            stringResource(R.string.settings_logged_in) + "\n\n" + stringResource(R.string.settings_account_actions)
-                        } else {
-                            stringResource(R.string.settings_sign_in_summary)
-                        },
-                    )
-                },
-                confirmButton = {
-                    TextButton({
-                        dialog = null
-                        signIn()
-                    }) { Text(stringResource(if (configured) R.string.settings_sign_in_again else R.string.settings_sign_in)) }
-                },
-                dismissButton = {
-                    if (configured) {
+    GlassDialogHost(selectedDialog) { shown ->
+        when (shown) {
+            "backup" -> {
+                GlassAlertDialog(
+                    { dialog = null },
+                    title = { Text(stringResource(R.string.backup_title)) },
+                    text = {
+                        Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+                            Text(stringResource(R.string.backup_description))
+                        }
+                    },
+                    confirmButton = {
                         TextButton({
-                            model.disconnectCloud()
                             dialog = null
-                        }) { Text(stringResource(R.string.settings_sign_out)) }
-                    } else {
-                        TextButton({ dialog = null }) { Text(stringResource(R.string.common_cancel)) }
-                    }
-                },
-            )
-        }
-
-        "neteaseLyrics" -> {
-            GlassAlertDialog(
-                { dialog = null },
-                title = { Text(stringResource(R.string.settings_netease_lyrics)) },
-                text = {
-                    Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
-                        Text("将 LrcDownload 文件夹整体导入，数字文件名无需修改。AMI 会读取 NCM 内的歌曲 ID，自动找到对应歌词。", style = MaterialTheme.typography.bodyMedium)
-                        Text("网易云原目录", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.labelLarge)
-                        Text("Android/data/com.netease.cloudmusic/files/LrcDownload", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)
-                        Text("Android 11 及以上限制读取其他应用的 Android/data。请先用有权限的文件管理器或电脑，将 LrcDownload 复制到 Music/AMI-Lyrics 等普通文件夹，再在这里选择。", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("支持没有扩展名的数字文件、LRC 和网易云 JSON 缓存。原文与已有译文会保存在本机，之后可离线使用。", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall)
-                        Text("没有歌曲 ID 的音频，可在播放页右上角的歌词选项中手动选择文件。", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
-                        Text("已保存 $lyricCount 份 · 已关联 ${songs.count { it.lyricsSource.startsWith("网易云 ·") }} 首", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.labelLarge)
-                        lyricRoots.forEach { root ->
-                            Text(Uri.decode(Uri.parse(root).lastPathSegment.orEmpty()), Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall)
-                            TextButton({
-                                repo.forgetLyricRoot(root)
-                                lyricRoots = repo.lyricRoots()
-                            }) { Text("停止扫描此歌词文件夹") }
-                        }
-                        if (lyricRoots.isNotEmpty()) {
-                            TextButton({
-                                repo.scan()
-                                dialog = null
-                            }, enabled = !importState.running) { Text("重新扫描并匹配歌词") }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton({
-                        dialog = null
-                        onLyricsFolder()
-                    }, enabled = !importState.running) { Text("选择歌词文件夹") }
-                },
-                dismissButton = { TextButton({ dialog = null }) { Text(stringResource(R.string.common_done)) } },
-            )
-        }
-
-        "key" -> {
-            ModelKeyDialog(modelState.provider, savedKey, model::saveProviderKey) { dialog = null }
-        }
-
-        "model" -> {
-            TranslationModelDialog(
-                modelState,
-                savedKey,
-                { model.refreshModels(force = true) },
-                model::setAutomaticModelUpdates,
-                {
-                    model.selectTranslationModel(it)
-                    dialog = null
-                },
-                { dialog = null },
-            )
-        }
-
-        "provider" -> {
-            ProviderChoiceDialog(modelState.provider, model::selectModelProvider) { dialog = null }
-        }
-
-        "chatModel" -> {
-            ChatModelChoiceDialog(modelState, model::selectChatModel) { dialog = null }
-        }
-
-        "theme" -> {
-            ChoiceDialog(stringResource(R.string.settings_theme), listOf("system" to stringResource(R.string.settings_system), "light" to stringResource(R.string.settings_light), "dark" to stringResource(R.string.settings_dark)), theme, {
-                model.setTheme(it)
-                dialog = null
-            }, { dialog = null })
-        }
-
-        "style" -> {
-            var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(style)) }
-            var focused by remember { mutableStateOf(false) }
-            SettingsEditorDialog(
-                dismiss = { dialog = null },
-                title = stringResource(R.string.settings_style),
-                editing = focused,
-                confirmButton = {
-                    TextButton({
-                        model.setTranslationStyle(draft.text)
-                        dialog = null
-                    }, enabled = draft.text.isNotBlank()) { Text("保存") }
-                },
-                dismissButton = { TextButton({ dialog = null }) { Text(stringResource(R.string.common_cancel)) } },
-            ) { compact ->
-                TranslationStyleEditor(draft, { draft = it }, compact, { focused = it })
+                            exportBackup.launch("AMI-backup-${java.time.LocalDate.now()}.json")
+                        }, enabled = !backupBusy && !importState.running) { Text(stringResource(R.string.backup_export)) }
+                    },
+                    dismissButton = {
+                        TextButton({
+                            dialog = null
+                            restoreBackup()
+                        }, enabled = !backupBusy && !importState.running) { Text(stringResource(R.string.backup_restore)) }
+                    },
+                )
             }
-        }
 
-        "roots" -> {
-            GlassAlertDialog({ dialog = null }, title = { Text("音乐文件夹") }, text = {
-                LazyColumn {
-                    if (roots.isEmpty()) item { Text("还没有添加文件夹") }
-                    roots.forEach { root ->
-                        item {
-                            Column(Modifier.padding(vertical = 8.dp)) {
-                                Text(Uri.decode(Uri.parse(root).lastPathSegment.orEmpty()), style = MaterialTheme.typography.bodyMedium)
+            "audioCacheLimit" -> {
+                ChoiceDialog(
+                    stringResource(R.string.settings_cache_limit),
+                    OnlineAudioCache.LIMITS.map { it.toString() to cacheLimitLabel(it) },
+                    audioCacheLimit.toString(),
+                    {
+                        repo.setAudioCacheLimit(it.toLong())
+                        dialog = null
+                    },
+                    { dialog = null },
+                    description = stringResource(R.string.settings_cache_limit_info),
+                )
+            }
+
+            "neteaseAccount" -> {
+                GlassAlertDialog(
+                    { dialog = null },
+                    title = { Text(stringResource(R.string.settings_account)) },
+                    text = {
+                        Text(
+                            if (configured) {
+                                stringResource(R.string.settings_logged_in) + "\n\n" + stringResource(R.string.settings_account_actions)
+                            } else {
+                                stringResource(R.string.settings_sign_in_summary)
+                            },
+                        )
+                    },
+                    confirmButton = {
+                        TextButton({
+                            dialog = null
+                            signIn()
+                        }) { Text(stringResource(if (configured) R.string.settings_sign_in_again else R.string.settings_sign_in)) }
+                    },
+                    dismissButton = {
+                        if (configured) {
+                            TextButton({
+                                model.disconnectCloud()
+                                dialog = null
+                            }) { Text(stringResource(R.string.settings_sign_out)) }
+                        } else {
+                            TextButton({ dialog = null }) { Text(stringResource(R.string.common_cancel)) }
+                        }
+                    },
+                )
+            }
+
+            "neteaseLyrics" -> {
+                GlassAlertDialog(
+                    { dialog = null },
+                    title = { Text(stringResource(R.string.settings_netease_lyrics)) },
+                    text = {
+                        Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+                            Text("将 LrcDownload 文件夹整体导入，数字文件名无需修改。AMI 会读取 NCM 内的歌曲 ID，自动找到对应歌词。", style = MaterialTheme.typography.bodyMedium)
+                            Text("网易云原目录", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.labelLarge)
+                            Text("Android/data/com.netease.cloudmusic/files/LrcDownload", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)
+                            Text("Android 11 及以上限制读取其他应用的 Android/data。请先用有权限的文件管理器或电脑，将 LrcDownload 复制到 Music/AMI-Lyrics 等普通文件夹，再在这里选择。", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("支持没有扩展名的数字文件、LRC 和网易云 JSON 缓存。原文与已有译文会保存在本机，之后可离线使用。", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall)
+                            Text("没有歌曲 ID 的音频，可在播放页右上角的歌词选项中手动选择文件。", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
+                            Text("已保存 $lyricCount 份 · 已关联 ${songs.count { it.lyricsSource.startsWith("网易云 ·") }} 首", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.labelLarge)
+                            lyricRoots.forEach { root ->
+                                Text(Uri.decode(Uri.parse(root).lastPathSegment.orEmpty()), Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall)
                                 TextButton({
-                                    repo.forgetRoot(root)
-                                    roots = repo.roots()
-                                }) { Text("停止扫描此文件夹") }
+                                    repo.forgetLyricRoot(root)
+                                    lyricRoots = repo.lyricRoots()
+                                }) { Text("停止扫描此歌词文件夹") }
+                            }
+                            if (lyricRoots.isNotEmpty()) {
+                                TextButton({
+                                    repo.scan()
+                                    dialog = null
+                                }, enabled = !importState.running) { Text("重新扫描并匹配歌词") }
                             }
                         }
-                    }
-                    item { Text("停止扫描后，已导入的音乐仍会保留。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                }
-            }, confirmButton = {
-                TextButton({
-                    dialog = null
-                    onImport()
-                }) { Text("添加文件夹") }
-            }, dismissButton = { TextButton({ dialog = null }) { Text(stringResource(R.string.common_done)) } })
-        }
-
-        "import" -> {
-            InfoDialog("最近导入结果", importState.message + if (importState.errors.isEmpty()) "\n\n没有发现问题。" else "\n\n" + importState.errors.joinToString("\n"), { dialog = null })
-        }
-
-        "cache" -> {
-            GlassAlertDialog(
-                { dialog = null },
-                title = { Text(stringResource(R.string.settings_cache)) },
-                text = {
-                    Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
-                        Text(stringResource(R.string.settings_cache_info, megabytes(cache.bytes), cache.files, megabytes(cache.reclaimable)))
-                    }
-                },
-                confirmButton = {
-                    TextButton({
-                        scope.launch {
-                            model.library.cleanCache()
+                    },
+                    confirmButton = {
+                        TextButton({
                             dialog = null
+                            onLyricsFolder()
+                        }, enabled = !importState.running) { Text("选择歌词文件夹") }
+                    },
+                    dismissButton = { TextButton({ dialog = null }) { Text(stringResource(R.string.common_done)) } },
+                )
+            }
+
+            "key" -> {
+                ModelKeyDialog(modelState.provider, savedKey, model::saveProviderKey) { dialog = null }
+            }
+
+            "model" -> {
+                TranslationModelDialog(
+                    modelState,
+                    savedKey,
+                    { model.refreshModels(force = true) },
+                    model::setAutomaticModelUpdates,
+                    {
+                        model.selectTranslationModel(it)
+                        dialog = null
+                    },
+                    { dialog = null },
+                )
+            }
+
+            "provider" -> {
+                ProviderChoiceDialog(modelState.provider, model::selectModelProvider) { dialog = null }
+            }
+
+            "chatModel" -> {
+                ChatModelChoiceDialog(modelState, model::selectChatModel) { dialog = null }
+            }
+
+            "theme" -> {
+                AppearanceDialog(theme, repo.motionTempo.collectAsStateWithLifecycle().value, model::setTheme, repo::setMotionTempo) { dialog = null }
+            }
+
+            "style" -> {
+                var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(style)) }
+                var focused by remember { mutableStateOf(false) }
+                SettingsEditorDialog(
+                    dismiss = { dialog = null },
+                    title = stringResource(R.string.settings_style),
+                    editing = focused,
+                    confirmButton = {
+                        TextButton({
+                            model.setTranslationStyle(draft.text)
+                            dialog = null
+                        }, enabled = draft.text.isNotBlank()) { Text("保存") }
+                    },
+                    dismissButton = { TextButton({ dialog = null }) { Text(stringResource(R.string.common_cancel)) } },
+                ) { compact ->
+                    TranslationStyleEditor(draft, { draft = it }, compact, { focused = it })
+                }
+            }
+
+            "roots" -> {
+                GlassAlertDialog({ dialog = null }, title = { Text("音乐文件夹") }, text = {
+                    LazyColumn {
+                        if (roots.isEmpty()) item { Text("还没有添加文件夹") }
+                        roots.forEach { root ->
+                            item {
+                                Column(Modifier.padding(vertical = 8.dp)) {
+                                    Text(Uri.decode(Uri.parse(root).lastPathSegment.orEmpty()), style = MaterialTheme.typography.bodyMedium)
+                                    TextButton({
+                                        repo.forgetRoot(root)
+                                        roots = repo.roots()
+                                    }) { Text("停止扫描此文件夹") }
+                                }
+                            }
                         }
-                    }, enabled = !importState.running && cache.reclaimable > 0) { Text("清理未引用缓存") }
-                },
-                dismissButton = { TextButton({ dialog = null }) { Text(stringResource(R.string.common_close)) } },
-            )
-        }
+                        item { Text("停止扫描后，已导入的音乐仍会保留。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                }, confirmButton = {
+                    TextButton({
+                        dialog = null
+                        onImport()
+                    }) { Text("添加文件夹") }
+                }, dismissButton = { TextButton({ dialog = null }) { Text(stringResource(R.string.common_done)) } })
+            }
 
-        "logs" -> {
-            InfoDialog(stringResource(R.string.settings_history), stringResource(R.string.settings_history_summary) + "\n\n" + logs.joinToString("\n\n").ifBlank { "还没有操作记录" }, { dialog = null })
-        }
+            "import" -> {
+                InfoDialog("最近导入结果", importState.message + if (importState.errors.isEmpty()) "\n\n没有发现问题。" else "\n\n" + importState.errors.joinToString("\n"), { dialog = null })
+            }
 
-        "agent" -> {
-            AgentDialog(model, onBridgeFolder, { dialog = null })
-        }
+            "cache" -> {
+                GlassAlertDialog(
+                    { dialog = null },
+                    title = { Text(stringResource(R.string.settings_cache)) },
+                    text = {
+                        Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+                            Text(stringResource(R.string.settings_cache_info, megabytes(cache.bytes), cache.files, megabytes(cache.reclaimable)))
+                        }
+                    },
+                    confirmButton = {
+                        TextButton({
+                            scope.launch {
+                                model.library.cleanCache()
+                                dialog = null
+                            }
+                        }, enabled = !importState.running && cache.reclaimable > 0) { Text("清理未引用缓存") }
+                    },
+                    dismissButton = { TextButton({ dialog = null }) { Text(stringResource(R.string.common_close)) } },
+                )
+            }
 
-        "qqMusicKey" -> {
-            QqMusicKeyDialog(model) { dialog = null }
-        }
+            "logs" -> {
+                InfoDialog(stringResource(R.string.settings_history), stringResource(R.string.settings_history_summary) + "\n\n" + logs.joinToString("\n\n").ifBlank { "还没有操作记录" }, { dialog = null })
+            }
 
-        "privacy" -> {
-            InfoDialog(stringResource(R.string.settings_privacy), stringResource(R.string.settings_privacy_body) + if (com.longzhousz.ami.BuildConfig.BUILD_TYPE == "cloudPreview") "\n\n电脑连接试验包的搜索、歌单和播放请求经你选择的电脑连接端发送到网易云，开放平台凭证只在电脑保存，连接码在 Android 加密保存。" else "", { dialog = null })
+            "agent" -> {
+                AgentDialog(model, onBridgeFolder, { dialog = null })
+            }
+
+            "qqMusicKey" -> {
+                QqMusicKeyDialog(model) { dialog = null }
+            }
+
+            "privacy" -> {
+                InfoDialog(stringResource(R.string.settings_privacy), stringResource(R.string.settings_privacy_body) + if (com.longzhousz.ami.BuildConfig.BUILD_TYPE == "cloudPreview") "\n\n电脑连接试验包的搜索、歌单和播放请求经你选择的电脑连接端发送到网易云，开放平台凭证只在电脑保存，连接码在 Android 加密保存。" else "", { dialog = null })
+            }
         }
     }
 }
@@ -760,7 +761,7 @@ internal fun PermissionToggle(
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
     ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        GlassSwitchThumb(checked, enabled)
+        GlassSwitchThumb(checked, enabled, change)
     }
 }
 
@@ -791,6 +792,30 @@ private fun AgentPendingRow(
             Text(stringResource(R.string.settings_agent_reject))
         }
     }
+}
+
+@Composable private fun AppearanceDialog(
+    theme: String,
+    tempo: MotionTempo,
+    onTheme: (String) -> Unit,
+    onTempo: (MotionTempo) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    GlassAlertDialog(onDismiss, title = { Text(stringResource(R.string.settings_theme)) }, text = {
+        Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+            Text(stringResource(R.string.settings_color_theme), style = MaterialTheme.typography.titleSmall)
+            Column(Modifier.selectableGroup()) {
+                listOf("system" to R.string.settings_system, "light" to R.string.settings_light, "dark" to R.string.settings_dark).forEach { (value, label) ->
+                    GlassChoiceRow(stringResource(label), theme == value) { onTheme(value) }
+                }
+            }
+            Text(stringResource(R.string.settings_motion_tempo), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
+            Column(Modifier.selectableGroup()) {
+                GlassChoiceRow(stringResource(R.string.settings_motion_default), tempo == MotionTempo.Default) { onTempo(MotionTempo.Default) }
+                GlassChoiceRow(stringResource(R.string.settings_motion_quick), tempo == MotionTempo.Quick) { onTempo(MotionTempo.Quick) }
+            }
+        }
+    }, confirmButton = { TextButton(onDismiss) { Text(stringResource(R.string.common_done)) } })
 }
 
 @Composable private fun ChoiceDialog(

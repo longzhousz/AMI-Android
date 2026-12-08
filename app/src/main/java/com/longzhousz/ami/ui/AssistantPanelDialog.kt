@@ -35,6 +35,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -44,48 +45,20 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import com.longzhousz.ami.R
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Shared by the toolbar, panel placement and scrim. The handle can interrupt its entrance and settling motion. */
 private class AssistantPanelMotion(
-    private val scope: CoroutineScope,
+    animateEntrance: Boolean,
 ) {
     var height by mutableIntStateOf(0)
 
-    // Open already within reach of the handle. A drag can take over the same settling spring.
-    var fraction by mutableFloatStateOf(.07f)
-        private set
-    private var settling: Job? = null
-
-    fun interrupt() {
-        settling?.cancel()
-    }
-
-    fun reset() {
-        interrupt()
-        fraction = 0f
-    }
+    var fraction by mutableFloatStateOf(if (animateEntrance) .07f else 0f)
+    var target by mutableStateOf<Float?>(0f)
 
     fun drag(delta: Float) {
         if (height > 0) fraction = (fraction + delta / height).coerceIn(0f, 1f)
-    }
-
-    fun settle(
-        close: Boolean,
-        onDismiss: () -> Unit = {},
-    ) {
-        interrupt()
-        settling =
-            scope.launch {
-                animate(fraction, if (close) 1f else 0f, animationSpec = AmiMotion.sheet) { value, _ ->
-                    fraction = value.coerceIn(0f, 1f)
-                }
-                if (close) onDismiss()
-            }
     }
 }
 
@@ -102,14 +75,13 @@ private fun assistantDragCloses(
 
 private fun Modifier.dragAssistantPanel(
     motion: AssistantPanelMotion,
-    onDismiss: () -> Unit,
 ): Modifier =
     pointerInput(motion) {
         val flingThreshold = 800.dp.toPx()
         try {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                motion.interrupt()
+                motion.target = null
                 val tracker = VelocityTracker()
                 var travel = Offset.Zero
                 tracker.addPosition(down.uptimeMillis, travel)
@@ -143,10 +115,10 @@ private fun Modifier.dragAssistantPanel(
                         change.consume()
                     }
                 }
-                if (motion.fraction > 0f) motion.settle(close, onDismiss)
+                motion.target = if (close) 1f else 0f
             }
         } finally {
-            motion.reset()
+            if (motion.target == null) motion.target = 0f
         }
     }
 
@@ -195,8 +167,21 @@ internal fun AssistantPanelDialog(
                 }
             }
         }
+    val enabled = LocalMotionEnabled.current
+    val spec = LocalAmiMotion.current.sheet
+    val motion = remember { AssistantPanelMotion(enabled) }
+    val close = { motion.target = 1f }
+    val target = motion.target
+    LaunchedEffect(target, spec) {
+        if (target == null) return@LaunchedEffect
+        animate(motion.fraction, target, animationSpec = spec) { value, _ ->
+            if (motion.target == target) motion.fraction = value.coerceIn(0f, 1f)
+        }
+        if (target == 1f && motion.target == target) finish()
+    }
     val backdrop = popupGlassBackdrop()
-    Dialog(onDismissRequest = onBack ?: finish, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    val windowContent = rememberDialogGlassLayer()
+    Dialog(onDismissRequest = onBack ?: close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         val dim = remember(window) { (window?.attributes?.dimAmount ?: .48f).coerceAtLeast(.48f) }
         SideEffect {
@@ -209,27 +194,18 @@ internal fun AssistantPanelDialog(
             }
         }
         val keyboard = LocalSoftwareKeyboardController.current
-        val close =
-            remember(keyboard, finish) {
-                {
-                    keyboard?.hide()
-                    finish()
-                }
-            }
-        val scope = rememberCoroutineScope()
-        val motion = remember(scope) { AssistantPanelMotion(scope) }
-        LaunchedEffect(motion) { motion.settle(close = false) }
-        val currentClose by rememberUpdatedState(close)
+        LaunchedEffect(target) { if (target == 1f) keyboard?.hide() }
         val collapse = stringResource(R.string.experience_collapse_assistant)
+        val title = stringResource(R.string.settings_assistant_section)
         val handle =
             Modifier
                 .testTag("experience-panel-handle")
                 .clickable(onClickLabel = collapse, role = Role.Button, onClick = close)
-                .then(if (dragEnabled) Modifier.dragAssistantPanel(motion) { currentClose() } else Modifier)
+                .then(if (dragEnabled) Modifier.dragAssistantPanel(motion) else Modifier)
                 .semantics {
                     contentDescription = collapse
                     dismiss(collapse) {
-                        currentClose()
+                        close()
                         true
                     }
                 }
@@ -237,8 +213,8 @@ internal fun AssistantPanelDialog(
         val outsideTap by rememberUpdatedState(onBack ?: close)
         CompositionLocalProvider(LocalGlassBackdrop provides backdrop, LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             BoxWithConstraints(
-                Modifier
-                    .fillMaxSize()
+                windowContent
+                    .capture(Modifier.fillMaxSize())
                     .drawBehind { drawRect(Color.Black.copy(alpha = dim * (1f - motion.fraction))) }
                     .pointerInput(Unit) {
                         awaitEachGesture {
@@ -269,19 +245,22 @@ internal fun AssistantPanelDialog(
                             .fillMaxWidth()
                             .height(570.dp)
                             .testTag("experience-panel")
+                            .semantics { paneTitle = title }
                             .onGloballyPositioned { panelBounds = it.boundsInRoot() },
                     ) {
                         Box(Modifier.fillMaxWidth()) {
                             AssistantPanelGrip(handle.align(Alignment.Center).size(width = 80.dp, height = 48.dp))
-                            actions(Modifier.align(Alignment.CenterEnd))
+                            CompositionLocalProvider(LocalWindowGlassBackdrop provides windowContent) { actions(Modifier.align(Alignment.CenterEnd)) }
                         }
                         WindowGlassPanel(shape, Modifier.weight(1f).fillMaxWidth()) { surface ->
-                            Column(surface.clip(shape).padding(horizontal = 16.dp)) { content(availableHeight) }
+                            CompositionLocalProvider(LocalWindowGlassBackdrop provides windowContent) {
+                                Column(surface.clip(shape).padding(horizontal = 16.dp)) { content(availableHeight) }
+                            }
                         }
                     }
                 }
             }
-            overlays()
+            CompositionLocalProvider(LocalWindowGlassBackdrop provides windowContent) { overlays() }
         }
     }
 }

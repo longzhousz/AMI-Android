@@ -5,6 +5,7 @@ import androidx.annotation.MainThread
 import com.longzhousz.ami.core.CloudPlaylist
 import com.longzhousz.ami.core.ListeningPeriod
 import com.longzhousz.ami.core.ListeningScale
+import com.longzhousz.ami.core.MotionTempo
 import com.longzhousz.ami.core.experience.ExperienceCatalog
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
@@ -225,6 +226,7 @@ internal class ExperienceRuntime(
         buildList {
             val sources = capabilities.filter { it.key == MusicOperations.Search }.map(HarnessCapability::providerId)
             addAll(layoutExperienceTools)
+            addAll(motionTempoTools)
             add(system.tool)
             if (sources.isNotEmpty()) add(musicSearchTool(sources))
             // The selection tool can report a stale or read-only reference even when playback is unavailable.
@@ -260,6 +262,10 @@ internal class ExperienceRuntime(
                 capabilities(arguments, origin)
             }
 
+            READ_MOTION_TEMPO, SET_MOTION_TEMPO -> {
+                motionTempo(name, arguments, origin)
+            }
+
             "inspect_page" -> {
                 inspectPage(arguments, origin)
             }
@@ -289,6 +295,28 @@ internal class ExperienceRuntime(
                 harness.executeNative(name, arguments, origin) { assistantPageCurrent(origin) }
             }
         }
+    }
+
+    private fun motionTempo(
+        name: String,
+        arguments: JSONObject,
+        origin: ExperienceChatContext,
+    ): ExperienceChatReceipt {
+        if (!assistantPageCurrent(origin)) return ExperienceChatReceipt("stale_page")
+        if (name == SET_MOTION_TEMPO) {
+            if (!arguments.hasOnlyExperienceFields("tempo")) return invalidArguments()
+            val requested = MotionTempo.fromId(arguments.opt("tempo") as? String) ?: return invalidArguments()
+            model.repository.setMotionTempo(requested)
+        } else if (arguments.length() != 0) {
+            return invalidArguments()
+        }
+        val saved = model.repository.motionTempo.value
+        val code =
+            when (saved) {
+                MotionTempo.Default -> "motion_tempo_default"
+                MotionTempo.Quick -> "motion_tempo_quick"
+            }
+        return ExperienceChatReceipt(code, JSONObject().put("tempo", saved.id))
     }
 
     private fun inspectPage(

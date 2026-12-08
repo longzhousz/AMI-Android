@@ -2,6 +2,7 @@ package com.longzhousz.ami.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Transition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -48,10 +49,13 @@ import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
 
 @Composable
 internal fun Transition<Boolean>.LibrarySearchExpansion(content: @Composable () -> Unit) {
+    val motion = LocalAmiMotion.current
+    val open = motion.millis(360, 250)
+    val close = motion.millis(280, 200)
     AnimatedVisibility(
         visible = { it },
-        enter = fadeIn() + expandVertically(),
-        exit = fadeOut() + shrinkVertically(),
+        enter = fadeIn(tween(open)) + expandVertically(tween(open), expandFrom = Alignment.Top),
+        exit = fadeOut(tween(close)) + shrinkVertically(tween(close), shrinkTowards = Alignment.Top),
     ) { content() }
 }
 

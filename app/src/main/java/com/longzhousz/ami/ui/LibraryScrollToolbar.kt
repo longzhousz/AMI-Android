@@ -154,11 +154,12 @@ internal fun LibraryFloatingToolbar(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    val motion = LocalAmiMotion.current
     val travel = with(LocalDensity.current) { 8.dp.roundToPx() }
     visibility.AnimatedVisibility(
         visible = { it },
         modifier = modifier,
-        enter = fadeIn(tween(170)) + slideInVertically(tween(170)) { -travel },
-        exit = fadeOut(tween(150)) + slideOutVertically(tween(150)) { -travel },
+        enter = fadeIn(tween(motion.millis(170, 120))) + slideInVertically(tween(motion.millis(170, 120))) { -travel },
+        exit = fadeOut(tween(motion.millis(150, 105))) + slideOutVertically(tween(motion.millis(150, 105))) { -travel },
     ) { content() }
 }

@@ -2,11 +2,13 @@ package com.longzhousz.ami.data
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.content.edit
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.longzhousz.ami.core.LibrarySnapshot
 import com.longzhousz.ami.core.ModelProvider
+import com.longzhousz.ami.core.MotionTempo
 import com.longzhousz.ami.core.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,6 +58,15 @@ class LibraryRepository internal constructor(
     internal fun modelSecret(provider: ModelProvider): SecretStore = if (provider == ModelProvider.DEEPSEEK) secrets else providerSecrets.getOrPut(provider) { SecretStore(context, "model-${provider.id}") }
 
     val prefs = context.getSharedPreferences("ami", Context.MODE_PRIVATE)
+    private val _motionTempo = MutableStateFlow(MotionTempo.fromId(prefs.getString(MotionTempo.PREFERENCE_KEY, null)) ?: MotionTempo.Default)
+    val motionTempo = _motionTempo.asStateFlow()
+
+    @Synchronized
+    fun setMotionTempo(value: MotionTempo) {
+        prefs.edit { putString(MotionTempo.PREFERENCE_KEY, value.id) }
+        _motionTempo.value = value
+    }
+
     val audioCacheLimit =
         MutableStateFlow(
             prefs

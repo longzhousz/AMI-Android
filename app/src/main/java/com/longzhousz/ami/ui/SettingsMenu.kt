@@ -227,11 +227,11 @@ internal fun AssistantVisibilitySetting(
             .clip(RoundedCornerShape(18.dp))
             .testTag("settings-assistant-toggle")
             .toggleable(checked, role = Role.Switch, onValueChange = onCheckedChange)
-            .padding(horizontal = 18.dp, vertical = 12.dp),
+            .padding(horizontal = 18.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(stringResource(R.string.settings_assistant_toggle), Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.titleMedium)
-        GlassSwitchThumb(checked)
+        GlassSwitchThumb(checked, onCheckedChange = onCheckedChange)
     }
 }
 

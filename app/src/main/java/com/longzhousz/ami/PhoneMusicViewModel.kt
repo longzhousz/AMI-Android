@@ -21,6 +21,7 @@ class PhoneMusicViewModel internal constructor(
     constructor(app: Application) : this(app, PhoneSession(app), PhoneLyrics((app as AmiApplication).repository)::load)
 
     private val repository = (app as AmiApplication).repository
+    internal val motionTempo = repository.motionTempo
     private val models = repository.modelCatalog
     private val client = TranslationClient(repository, models)
     private var displayedModelRevision: Pair<Long, Long>? = null

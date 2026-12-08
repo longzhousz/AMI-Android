@@ -55,11 +55,11 @@ import com.longzhousz.ami.data.ManualUpdateCheck
             }
         }
     }
-    if (settingsVisible && update != null && offered == update!!.code) {
+    GlassDialogHost(update?.takeIf { settingsVisible && offered == it.code }) { available ->
         GlassAlertDialog(
             { offered = null },
             title = { Text("发现新版本") },
-            text = { Text("AMI ${update!!.version} 已下载，是否现在安装？") },
+            text = { Text("AMI ${available.version} 已下载，是否现在安装？") },
             confirmButton = {
                 GlassButton({
                     offered = null

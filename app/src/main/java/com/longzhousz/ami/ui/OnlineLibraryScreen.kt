@@ -5,11 +5,8 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.core.updateTransition
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -693,7 +690,7 @@ internal fun OnlineLibraryContent(
                         )
                     } else {
                         if (globalSearchAvailable) {
-                            AnimatedVisibility(!favorites && selected == null && searchExpanded, enter = expandVertically(), exit = shrinkVertically()) {
+                            GlassDisclosure(!favorites && selected == null && searchExpanded) {
                                 Column {
                                     LibrarySearchField(
                                         query,
@@ -1048,8 +1045,15 @@ private fun LibraryDiscoverMenu(
     onSelect: (String) -> Unit,
 ) {
     Box {
-        ActionIcon(Icons.Rounded.Explore, stringResource(R.string.experience_library_discover), { onExpanded(true) }, enabled = !discovering)
-        GlassDropdownMenu(expanded, { onExpanded(false) }) {
+        GlassDropdownMenu(
+            expanded,
+            { onExpanded(false) },
+            kind = GlassMenuKind.Action,
+            onReopen = { onExpanded(true) },
+            trigger = {
+                ActionIcon(Icons.Rounded.Explore, stringResource(R.string.experience_library_discover), { onExpanded(true) }, enabled = !discovering)
+            },
+        ) {
             items.forEach { action ->
                 val (label, icon) =
                     when (action) {

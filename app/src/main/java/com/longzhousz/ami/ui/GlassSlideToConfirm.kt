@@ -119,7 +119,8 @@ private suspend fun PointerInputScope.readConfirmationDrag(
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val state = remember(pending) { ConfirmSlideState(if (pending) 1f else 0f) }
     var focused by remember { mutableStateOf(false) }
-    val settled by animateFloatAsState(state.progress, label = "confirm-thumb")
+    val motion = LocalAmiMotion.current
+    val settled by animateFloatAsState(state.progress, motion.springSpec(1f, 580f, 950f), label = "confirm-thumb")
     val position = if (state.dragging || state.keyHeld) state.progress else settled
     val thumbPosition = rememberUpdatedState(position)
     val shape = CircleShape

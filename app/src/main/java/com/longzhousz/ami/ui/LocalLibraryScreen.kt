@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.core.Transition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.*
@@ -275,7 +274,7 @@ internal fun LocalAlbumDetail(
             }
         }
     }
-    if (reorder && active) {
+    GlassDialogHost(reorder && active) {
         ReorderDialog(album, { reorder = false }, { ids ->
             onReorder(ids)
             reorder = false
@@ -636,8 +635,9 @@ private fun localLibrarySearchAction(
     searchLayout: List<ExperienceComponent>?,
 ) {
     val hasRowSlots = LocalTrackSlots.current.isNotEmpty()
-    val albumsTransition = remember { AmiMotion.page(false) }
-    val songsTransition = remember { AmiMotion.page(true) }
+    val motion = LocalAmiMotion.current
+    val albumsTransition = remember(motion) { motion.page(false) }
+    val songsTransition = remember(motion) { motion.page(true) }
     SideEffect {
         albumsTransition.targetContentZIndex = if (mode == 0) 1f else 0f
         songsTransition.targetContentZIndex = if (mode == 1) 1f else 0f
@@ -728,7 +728,7 @@ private fun LazyListScope.localSongRows(
                     { if (active) onPlay(songs, index) },
                     { if (active) onFavorite(song) },
                     { if (active) onRemove(song) },
-                    modifier = Modifier.animateItem(placementSpec = spring(stiffness = 320f)),
+                    modifier = Modifier.animateItem(placementSpec = LocalAmiMotion.current.listPlacement),
                     enabled = active,
                     onMenuVisibilityChange = onSongMenuVisibilityChange,
                 )

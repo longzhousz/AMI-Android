@@ -269,7 +269,7 @@ import kotlinx.coroutines.launch
             }
         }
     }
-    if (pairing) {
+    GlassDialogHost(pairing) {
         var address by remember { mutableStateOf("") }
         var busy by remember { mutableStateOf(false) }
         var pairError by remember { mutableStateOf<String?>(null) }

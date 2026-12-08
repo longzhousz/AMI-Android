@@ -135,19 +135,20 @@ class ExperienceEditorDropFlowTest {
                 val list = rememberLazyListState(initialFirstVisibleItemIndex = 1)
                 val state = ExperienceLayoutState(ready = true, layout = layout)
                 Box {
-                    LazyColumn(
-                        Modifier.width(260.dp).testTag("drop-editor"),
-                        state = list,
-                        contentPadding = PaddingValues(vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
+                    val rows =
                         compositionEditor(page, state.layout.pages.getValue(page), catalog.editableTypes(page), state, null, list, drop, true) { operation ->
                             val result = catalog.editLayout(layout, page, emptyList(), JSONArray().put(operation))
                             assertTrue("Editor operation rejected: $result", result is ExperienceEdit.Applied)
                             operations += operation
                             layout = (result as ExperienceEdit.Applied).layout
                         }
-                    }
+                    LazyColumn(
+                        Modifier.width(260.dp).testTag("drop-editor"),
+                        state = list,
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        content = rows,
+                    )
                 }
             }
         }

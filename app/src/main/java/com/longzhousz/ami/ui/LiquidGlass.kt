@@ -1,9 +1,7 @@
 package com.longzhousz.ami.ui
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateOffsetAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -277,6 +275,20 @@ internal enum class GlassMaterial(
     }
 }
 
+@Composable internal fun rememberDialogGlassLayer(): GlassLayer = rememberGlassLayer(LocalWindowGlassBackdrop.current ?: LocalGlassBackdrop.current as? GlassLayer)
+
+/** Sample the parent window for the panel, then publish the finished panel to child windows. */
+@Composable internal fun DialogGlassPanel(
+    shape: CornerBasedShape,
+    modifier: Modifier = Modifier,
+    content: @Composable (Modifier) -> Unit,
+) {
+    val result = rememberDialogGlassLayer()
+    WindowGlassPanel(shape, result.capture(Modifier).then(modifier)) { panel ->
+        CompositionLocalProvider(LocalWindowGlassBackdrop provides result) { content(panel) }
+    }
+}
+
 @Composable internal fun GlassAlertDialog(
     onDismissRequest: () -> Unit,
     confirmButton: @Composable () -> Unit,
@@ -287,17 +299,10 @@ internal enum class GlassMaterial(
     text: (@Composable () -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(38.dp)
-    val entrance = remember { Animatable(.96f) }
-    LaunchedEffect(entrance) { entrance.animateTo(1f, spring(dampingRatio = .78f, stiffness = 520f)) }
-    WindowGlassPanel(
-        shape,
-        modifier.graphicsLayer {
-            scaleX = entrance.value
-            scaleY = entrance.value
-        },
-    ) { panel ->
+    val dismiss = glassDialogDismiss(onDismissRequest)
+    DialogGlassPanel(shape, modifier.glassDialogMotion()) { panel ->
         AlertDialog(
-            onDismissRequest,
+            dismiss,
             confirmButton,
             panel,
             dismissButton = dismissButton,
@@ -318,7 +323,8 @@ internal enum class GlassMaterial(
     // rounded rectangle around the text. Compose the message directly in one glass surface.
     SnackbarHost(state, modifier) { data ->
         var drag by remember(data) { mutableFloatStateOf(0f) }
-        val y by animateFloatAsState(drag, spring(stiffness = 800f), label = "toast-drag")
+        val motion = LocalAmiMotion.current
+        val y by animateFloatAsState(drag, motion.springSpec(1f, 800f, 1100f), label = "toast-drag")
         GlassSurface(
             Modifier
                 .widthIn(max = 440.dp)
@@ -363,39 +369,19 @@ internal enum class GlassMaterial(
     }
 }
 
-@Composable internal fun GlassDropdownMenu(
-    expanded: Boolean,
-    onDismissRequest: () -> Unit,
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val shape = RoundedCornerShape(24.dp)
-    WindowGlassPanel(shape, modifier) { panel ->
-        DropdownMenu(
-            expanded,
-            onDismissRequest,
-            panel,
-            shape = shape,
-            containerColor = Color.Transparent,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
-            content = content,
-        )
-    }
-}
-
 /** Apply pressure in the draw pass so the Material button keeps its original hit area. */
 @Composable internal fun Modifier.buttonGlass(
     interaction: MutableInteractionSource,
     role: ExperienceSurfaceRole?,
 ): Modifier {
     val pressed by interaction.collectIsPressedAsState()
-    val progress = animateFloatAsState(if (pressed) 1f else 0f, spring(dampingRatio = .78f, stiffness = 700f), label = "button-press")
+    val motion = LocalAmiMotion.current
+    val progress = animateFloatAsState(if (motion.enabled && pressed) 1f else 0f, motion.springSpec(.78f, 700f, 1000f), label = "button-press")
     val focused by interaction.collectIsFocusedAsState()
     var pull by remember { mutableStateOf(Offset.Zero) }
-    val offset = animateOffsetAsState(if (pressed) pull else Offset.Zero, spring(stiffness = 800f), label = "button-pull")
+    val offset = animateOffsetAsState(if (motion.enabled && pressed) pull else Offset.Zero, motion.springSpec(1f, 800f, 1100f), label = "button-pull")
     val observer =
-        if (role == null) {
+        if (role == null || !motion.enabled) {
             Modifier
         } else {
             Modifier.pointerInput(Unit) {

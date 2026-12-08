@@ -190,7 +190,7 @@ fun openPhoneMusic(context: Context): Boolean =
         }
     }
     LaunchedEffect(state.playback.error) { state.playback.error?.let { snackbar.showSnackbar(it) } }
-    AmiTheme(preference, immersive = permitted && state.song != null) {
+    AmiTheme(preference, immersive = permitted && state.song != null, motionTempo = model.motionTempo.collectAsStateWithLifecycle().value) {
         val page = rememberGlassLayer()
         Box(Modifier.fillMaxSize()) {
             GlassBackdropHost(page.capture(Modifier.fillMaxSize())) {

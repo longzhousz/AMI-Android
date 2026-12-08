@@ -1,5 +1,6 @@
 package com.longzhousz.ami
 
+import com.longzhousz.ami.core.MotionTempo
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.harness.HarnessCapability
 import com.longzhousz.ami.core.harness.HarnessEffect
@@ -20,6 +21,8 @@ internal const val ONLINE_PLAY_ALREADY_DECIDED = "online_play_already_decided"
 internal const val ONLINE_PLAY_INTENT_REQUIRED = "online_play_intent_required"
 internal const val ONLINE_PLAY_NUMBER_MISMATCH = "online_play_number_mismatch"
 internal const val FINISH_AFTER_RESULT = "finishAfterResult"
+internal const val READ_MOTION_TEMPO = "read_motion_tempo"
+internal const val SET_MOTION_TEMPO = "set_motion_tempo"
 internal const val LOAD_SKILL = "load_skill"
 internal val experienceSkillIds = listOf("find-and-play-music", "edit-layout")
 
@@ -29,6 +32,17 @@ private fun editableAreas() =
             .filter(ExperiencePage::editable)
             .map(ExperiencePage::id)
             .toTypedArray(),
+    )
+
+internal val motionTempoTools =
+    listOf(
+        ExperienceChatTool(READ_MOTION_TEMPO, "读取设置中保存的全局动效节奏。", objectSchema()),
+        ExperienceChatTool(
+            SET_MOTION_TEMPO,
+            "用户要求修改动效节奏时使用。default 为默认，quick 为快速。系统关闭动画时仍保存偏好。",
+            objectSchema(mapOf("tempo" to choices(*MotionTempo.entries.map(MotionTempo::id).toTypedArray())), "tempo"),
+            mutation = true,
+        ),
     )
 
 internal val layoutExperienceTools =

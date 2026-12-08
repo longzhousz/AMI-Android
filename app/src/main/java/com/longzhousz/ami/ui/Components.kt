@@ -3,11 +3,6 @@ package com.longzhousz.ami.ui
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -67,6 +62,7 @@ private val CoverPalette = listOf(Color(0xFF7489B8), Color(0xFF8C9A86), Color(0x
     modifier: Modifier = Modifier,
     animateChanges: Boolean = false,
 ) {
+    val trackMillis = LocalAmiMotion.current.trackMillis
     val imagePath =
         com.longzhousz.ami.data.ArtworkDownloader
             .sharedUrl(path) ?: path
@@ -140,7 +136,7 @@ private val CoverPalette = listOf(Color(0xFF7489B8), Color(0xFF8C9A86), Color(0x
             // One request and one retained painter. Fade only after decoding succeeds, so a slow
             // request cannot fade the old image into an empty frame; memory hits remain immediate.
             val request =
-                remember(imagePath, context, animateChanges, cacheRetry) {
+                remember(imagePath, context, animateChanges, cacheRetry, trackMillis) {
                     ImageRequest
                         .Builder(context)
                         .data(
@@ -153,18 +149,18 @@ private val CoverPalette = listOf(Color(0xFF7489B8), Color(0xFF8C9A86), Color(0x
                         ).apply { if (imagePath.startsWith("https://")) memoryCacheKey(imagePath) }
                         .placeholderMemoryCacheKey(previousImage ?: imagePath.takeIf { it.startsWith("https://") }?.let { MemoryCache.Key(it) })
                         .apply {
-                            if (previousPainter != null && animateChanges) {
+                            if (trackMillis > 0 && previousPainter != null && animateChanges) {
                                 transitionFactory { target, result ->
                                     // Coil normally skips cached results. The player's prewarmed next cover
                                     // still needs the same transition; shelf re-entry stays immediate.
                                     if (result is SuccessResult) {
-                                        CrossfadeTransition(target, result, AmiMotion.TRACK_MILLIS)
+                                        CrossfadeTransition(target, result, trackMillis)
                                     } else {
                                         Transition.Factory.NONE.create(target, result)
                                     }
                                 }
-                            } else if (previousPainter != null) {
-                                crossfade(AmiMotion.TRACK_MILLIS)
+                            } else if (trackMillis > 0 && previousPainter != null) {
+                                crossfade(trackMillis)
                             } else {
                                 crossfade(false)
                             }
@@ -217,13 +213,11 @@ private val CoverPalette = listOf(Color(0xFF7489B8), Color(0xFF8C9A86), Color(0x
     onLongClickLabel: String? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val color by animateColorAsState(if (enabled) tint else tint.copy(alpha = .38f), tween(180), label = "icon-tint")
+    val motion = LocalAmiMotion.current
+    val color by animateColorAsState(if (enabled) tint else tint.copy(alpha = .38f), tween(motion.millis(180, 125)), label = "icon-tint")
     val iconModifier = modifier.size(48.dp).buttonGlass(interaction, if (glass) ExperienceSurfaceRole.Floating else null)
     val content: @Composable () -> Unit = {
-        AnimatedContent(icon to label, transitionSpec = {
-            (fadeIn(tween(140)) + scaleIn(tween(180), initialScale = .8f)) togetherWith
-                (fadeOut(tween(100)) + scaleOut(tween(140), targetScale = .8f))
-        }, label = "action-icon") { target -> Icon(target.first, target.second, tint = color) }
+        AnimatedContent(icon to label, transitionSpec = { motion.iconSwap(.8f) }, label = "action-icon") { target -> Icon(target.first, target.second, tint = color) }
     }
     if (onLongClick == null) {
         IconButton(onClick, iconModifier, enabled = enabled, interactionSource = interaction) { content() }
@@ -265,7 +259,7 @@ internal val LocalTrackSlots = staticCompositionLocalOf { defaultSurfaceComponen
     if (slots.isEmpty()) return
     val background by animateColorAsState(
         if (playing) MaterialTheme.colorScheme.primaryContainer.copy(alpha = .70f) else Color.Transparent,
-        tween(220),
+        tween(LocalAmiMotion.current.millis(220, 150)),
         label = "track-highlight",
     )
     val addToChat = if (albumTrack) LocalAddSongToChat.current else null
@@ -281,31 +275,37 @@ internal val LocalTrackSlots = staticCompositionLocalOf { defaultSurfaceComponen
         } else {
             Modifier.clickable(enabled = enabled, onClick = onPlay)
         }
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .then(if (slots.none { it.type == "row_heading" }) Modifier.semantics { contentDescription = song.title } else Modifier)
-            .clip(RoundedCornerShape(14.dp))
-            .background(background)
-            .then(gesture)
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SongRowSlots(song, slots, playing, number, albumTrack) {
-            if (!albumTrack) SongRowActions(song, enabled, showFavorite, favoriteEnabled, onFavorite, onRemove, onMenuVisibilityChange)
+    val row: @Composable () -> Unit = {
+        Row(
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .then(if (slots.none { it.type == "row_heading" }) Modifier.semantics { contentDescription = song.title } else Modifier)
+                .clip(RoundedCornerShape(14.dp))
+                .background(background)
+                .then(gesture)
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SongRowSlots(song, slots, playing, number, albumTrack) {
+                if (!albumTrack) SongRowActions(song, enabled, showFavorite, favoriteEnabled, onFavorite, onRemove, onMenuVisibilityChange)
+            }
         }
-        if (albumMenu?.value == true) {
-            TrackOptionsMenu(
-                true,
-                { albumMenu.value = false },
-                song,
-                onFavorite.takeIf { rowActions && showFavorite },
-                favoriteEnabled,
-                onRemove.takeIf { rowActions },
-                addToChat,
-            )
-        }
+    }
+    if (albumMenu != null) {
+        TrackOptionsMenu(
+            albumMenu.value,
+            { albumMenu.value = false },
+            song,
+            onFavorite.takeIf { rowActions && showFavorite },
+            favoriteEnabled,
+            onRemove.takeIf { rowActions },
+            addToChat,
+            kind = GlassMenuKind.Context,
+            trigger = row,
+        )
+    } else {
+        row()
     }
 }
 
@@ -441,9 +441,8 @@ private fun LocalSongOptions(
             onDispose { onVisibilityChange(false) }
         }
     }
-    Box {
+    TrackOptionsMenu(expanded, { menu = false }, song, onFavorite, favoriteEnabled = true, onRemove, onAddToChat = null, onReopen = { menu = true }) {
         ActionIcon(Icons.Rounded.MoreVert, "${song.title}的更多操作", { menu = true }, enabled = enabled, glass = false)
-        TrackOptionsMenu(expanded, { menu = false }, song, onFavorite, favoriteEnabled = true, onRemove, onAddToChat = null)
     }
 }
 

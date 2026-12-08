@@ -130,11 +130,11 @@ class ExperienceGroupPlacementTest {
             AmiTheme("light") {
                 val list = rememberLazyListState()
                 val drop = remember { mutableStateOf<EditorDrop?>(null) }
-                LazyColumn(state = list) {
+                val rows =
                     compositionEditor(page, layout.pages.getValue(page), catalog.editableTypes(page), ExperienceLayoutState(ready = true, layout = layout), null, list, drop, true) { operation ->
                         layout = (catalog.editLayout(layout, page, emptyList(), JSONArray().put(operation)) as ExperienceEdit.Applied).layout
                     }
-                }
+                LazyColumn(state = list, content = rows)
             }
         }
 

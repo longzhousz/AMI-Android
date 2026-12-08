@@ -11,7 +11,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,7 +28,8 @@ import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.*
 import org.json.JSONObject
 
-internal fun LazyListScope.compositionEditor(
+@Composable
+internal fun compositionEditor(
     page: ExperiencePage,
     components: List<ExperienceComponent>,
     types: List<ExperienceCatalog.ComponentType>,
@@ -39,7 +39,7 @@ internal fun LazyListScope.compositionEditor(
     drop: MutableState<EditorDrop?>,
     enabled: Boolean,
     onEdit: (JSONObject) -> Unit,
-) {
+): LazyListScope.() -> Unit {
     val byType = types.associateBy { it.id }
     val labels = editorComponentLabels(components, byType)
     val occupied =
@@ -47,58 +47,60 @@ internal fun LazyListScope.compositionEditor(
             .flatten()
             .mapTo(mutableSetOf()) { it.id } + components.map { it.id }
     val insertable = if (page in nativeSlotPages) types.filter { type -> components.none { it.type == type.id } } else types
-    item(key = "compose-actions") {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            InsertComponent(insertable, occupied, enabled, onEdit)
-            if (page == ExperiencePage.PLAYER) {
-                ChoiceMenu("播放器样例", listOf("commute" to "通勤播放器", "lyrics_first" to "歌词优先"), enabled) {
-                    onEdit(JSONObject().put("op", "player_sample").put("name", it))
-                }
-            }
-            if (page in state.layout.pages) {
-                TextButton({ onEdit(JSONObject().put("op", "reset_page")) }, enabled = enabled) { Text("恢复此页默认") }
-            }
-        }
-        if (components.size > 1) {
-            Text("长按组件拖动，或点组件选择放置位置", style = MaterialTheme.typography.labelMedium)
-        }
+    var adjustingId by rememberSaveable(page, selectedId) { mutableStateOf(selectedId) }
+    GlassDialogHost(components.firstOrNull { it.id == adjustingId }) { node ->
+        AdjustComponent(page, node, components, byType, labels, insertable, occupied, enabled, { adjustingId = null }, onEdit)
     }
-    items(components, key = { "node-" + it.id }) { node ->
-        val siblings = components.filter { it.parentId == node.parentId }
-        var adjusting by rememberSaveable(node.id) { mutableStateOf(node.id == selectedId) }
-        val depth = generateSequence(node) { child -> components.firstOrNull { it.id == child.parentId } }.take(ExperienceLimits.DEPTH).count() - 1
-        val title = labels.getValue(node.id)
-        val dropColor = MaterialTheme.colorScheme.primary
-        val row =
-            Modifier
-                .fillMaxWidth()
-                .padding(start = (depth * 8).dp)
-                .background(
-                    if (node.isGroup) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = .6f) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .55f),
-                    RoundedCornerShape(18.dp),
-                ).drawBehind {
-                    val mark = drop.value?.takeIf { it.targetId == node.id } ?: return@drawBehind
-                    val line = 2.dp.toPx()
-                    when (mark.side) {
-                        EditorDropSide.Before -> drawLine(dropColor, Offset.Zero, Offset(size.width, 0f), line)
-                        EditorDropSide.After -> drawLine(dropColor, Offset(0f, size.height), Offset(size.width, size.height), line)
-                        EditorDropSide.Inside -> drawRect(dropColor, style = Stroke(line))
+    return {
+        item(key = "compose-actions") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                InsertComponent(insertable, occupied, enabled, onEdit)
+                if (page == ExperiencePage.PLAYER) {
+                    ChoiceMenu("播放器样例", listOf("commute" to "通勤播放器", "lyrics_first" to "歌词优先"), enabled) {
+                        onEdit(JSONObject().put("op", "player_sample").put("name", it))
                     }
                 }
-        Row(row, verticalAlignment = Alignment.CenterVertically) {
-            TextButton(
-                { adjusting = true },
-                Modifier.weight(1f).testTag("edit-node-" + node.id).editorDrag(page, node, components, list, drop, enabled, onEdit),
-                enabled = enabled,
-            ) {
-                Icon(Icons.Rounded.DragHandle, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(title, Modifier.weight(1f), style = if (node.isGroup) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)
+                if (page in state.layout.pages) {
+                    TextButton({ onEdit(JSONObject().put("op", "reset_page")) }, enabled = enabled) { Text("恢复此页默认") }
+                }
             }
-            ReorderComponent(title, siblings, siblings.indexOf(node), enabled, onEdit)
+            if (components.size > 1) {
+                Text("长按组件拖动，或点组件选择放置位置", style = MaterialTheme.typography.labelMedium)
+            }
         }
-        if (adjusting) {
-            AdjustComponent(page, node, components, byType, labels, insertable, occupied, enabled, { adjusting = false }, onEdit)
+        items(components, key = { "node-" + it.id }) { node ->
+            val siblings = components.filter { it.parentId == node.parentId }
+            val depth = generateSequence(node) { child -> components.firstOrNull { it.id == child.parentId } }.take(ExperienceLimits.DEPTH).count() - 1
+            val title = labels.getValue(node.id)
+            val dropColor = MaterialTheme.colorScheme.primary
+            val row =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = (depth * 8).dp)
+                    .background(
+                        if (node.isGroup) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = .6f) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .55f),
+                        RoundedCornerShape(18.dp),
+                    ).drawBehind {
+                        val mark = drop.value?.takeIf { it.targetId == node.id } ?: return@drawBehind
+                        val line = 2.dp.toPx()
+                        when (mark.side) {
+                            EditorDropSide.Before -> drawLine(dropColor, Offset.Zero, Offset(size.width, 0f), line)
+                            EditorDropSide.After -> drawLine(dropColor, Offset(0f, size.height), Offset(size.width, size.height), line)
+                            EditorDropSide.Inside -> drawRect(dropColor, style = Stroke(line))
+                        }
+                    }
+            Row(row, verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    { adjustingId = node.id },
+                    Modifier.weight(1f).testTag("edit-node-" + node.id).editorDrag(page, node, components, list, drop, enabled, onEdit),
+                    enabled = enabled,
+                ) {
+                    Icon(Icons.Rounded.DragHandle, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(title, Modifier.weight(1f), style = if (node.isGroup) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)
+                }
+                ReorderComponent(title, siblings, siblings.indexOf(node), enabled, onEdit)
+            }
         }
     }
 }
@@ -352,18 +354,25 @@ private fun ChoiceMenu(
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
-        TextButton(
-            { open = true },
-            enabled = enabled && items.isNotEmpty(),
-            modifier = Modifier.heightIn(min = 48.dp),
-            colors = ButtonDefaults.textButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .7f)),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        GlassDropdownMenu(
+            open,
+            { open = false },
+            kind = GlassMenuKind.Select,
+            onReopen = { open = true },
+            trigger = {
+                TextButton(
+                    { open = true },
+                    enabled = enabled && items.isNotEmpty(),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.textButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .7f)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(label, Modifier.weight(1f, fill = false))
+                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Rounded.ExpandMore, null, Modifier.size(18.dp).glassMenuChevron())
+                }
+            },
         ) {
-            Text(label, Modifier.weight(1f, fill = false))
-            Spacer(Modifier.width(6.dp))
-            Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
-        }
-        GlassDropdownMenu(open, { open = false }) {
             for ((id, name) in items) {
                 DropdownMenuItem(text = { Text(name) }, onClick = {
                     open = false

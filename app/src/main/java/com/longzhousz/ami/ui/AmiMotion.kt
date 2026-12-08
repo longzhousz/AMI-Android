@@ -1,12 +1,17 @@
 package com.longzhousz.ami.ui
 
+import android.animation.ValueAnimator
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -32,6 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
@@ -47,28 +53,76 @@ import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
+import com.longzhousz.ami.core.MotionTempo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
-internal object AmiMotion {
-    val sheet = spring<Float>(dampingRatio = .92f, stiffness = 380f)
-    val lyric = spring<Float>(dampingRatio = 1f, stiffness = 170f)
-    const val TRACK_MILLIS = 360
+internal val LocalMotionEnabled = compositionLocalOf { true }
+
+@Composable
+internal fun systemMotionEnabled(): Boolean {
+    val scale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
+    return LocalMotionEnabled.current && (scale?.let { it.scaleFactor > 0f } ?: ValueAnimator.areAnimatorsEnabled())
+}
+
+internal object LocalAmiMotion {
+    private val regular = AmiMotion(true, MotionTempo.Default)
+    private val quick = AmiMotion(true, MotionTempo.Quick)
+    private val reduced = AmiMotion(false, MotionTempo.Default)
+
+    val current: AmiMotion
+        @Composable get() =
+            when {
+                !LocalMotionEnabled.current -> reduced
+                LocalMotionTempo.current == MotionTempo.Quick -> quick
+                else -> regular
+            }
+}
+
+internal class AmiMotion(
+    val enabled: Boolean,
+    private val tempo: MotionTempo,
+) {
+    fun millis(
+        default: Int,
+        quick: Int,
+    ): Int =
+        when {
+            !enabled -> 0
+            tempo == MotionTempo.Quick -> quick
+            else -> default
+        }
+
+    fun <T> springSpec(
+        dampingRatio: Float,
+        defaultStiffness: Float,
+        quickStiffness: Float,
+    ): FiniteAnimationSpec<T> = if (enabled) spring(dampingRatio, if (tempo == MotionTempo.Quick) quickStiffness else defaultStiffness) else snap()
+
+    val sheet = springSpec<Float>(.92f, 380f, 720f)
+    val lyric = springSpec<Float>(1f, 170f, 315f)
+    val listPlacement = springSpec<IntOffset>(1f, 320f, 640f)
+    val trackMillis = millis(360, 250)
+
+    fun iconSwap(scale: Float): ContentTransform =
+        (fadeIn(tween(millis(140, 100))) + scaleIn(tween(millis(180, 125)), initialScale = scale)) togetherWith
+            (fadeOut(tween(millis(100, 70))) + scaleOut(tween(millis(140, 100)), targetScale = scale))
 
     fun track(): ContentTransform =
         (
-            fadeIn(tween(280, 40)) +
-                slideInVertically(tween(TRACK_MILLIS, easing = FastOutSlowInEasing)) { it / 18 }
-        ) togetherWith fadeOut(tween(180))
+            fadeIn(tween(millis(280, 190), millis(40, 20))) +
+                slideInVertically(tween(trackMillis, easing = FastOutSlowInEasing)) { it / 18 }
+        ) togetherWith fadeOut(tween(millis(180, 125)))
 
     fun page(forward: Boolean): ContentTransform {
         val direction = if (forward) 1 else -1
-        return (fadeIn(tween(200, 40)) + slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it / 12 * direction }) togetherWith
-            (fadeOut(tween(140)) + slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 18 * direction })
+        return (fadeIn(tween(millis(200, 140), millis(40, 20))) + slideInHorizontally(tween(millis(300, 210), easing = FastOutSlowInEasing)) { it / 12 * direction }) togetherWith
+            (fadeOut(tween(millis(140, 100))) + slideOutHorizontally(tween(millis(260, 180), easing = FastOutSlowInEasing)) { -it / 18 * direction })
     }
 }
 
@@ -83,6 +137,7 @@ internal fun PlayerSheet(
     onSystemBars: (statusCovered: Boolean, navigationCovered: Boolean) -> Unit = { _, _ -> },
     content: @Composable (close: () -> Unit, dragHandle: Modifier) -> Unit,
 ) {
+    val sheetSpec = LocalAmiMotion.current.sheet
     val density = LocalDensity.current
     val dismissed by rememberUpdatedState(onDismiss)
     val updateBars by rememberUpdatedState(onSystemBars)
@@ -129,10 +184,10 @@ internal fun PlayerSheet(
             }.collect { (status, navigation) -> updateBars(status, navigation) }
         }
         val close: () -> Unit =
-            remember(state, scope) {
+            remember(state, scope, sheetSpec) {
                 {
                     scope.launch {
-                        state.animateTo(SheetAnchor.Collapsed, AmiMotion.sheet)
+                        state.animateTo(SheetAnchor.Collapsed, sheetSpec)
                         finishDismiss()
                     }
                     Unit
@@ -145,7 +200,7 @@ internal fun PlayerSheet(
         val defaultFling =
             AnchoredDraggableDefaults.flingBehavior(
                 state,
-                animationSpec = AmiMotion.sheet,
+                animationSpec = sheetSpec,
                 positionalThreshold = threshold,
             )
         val fling =
@@ -163,16 +218,16 @@ internal fun PlayerSheet(
             remember(state, fling) {
                 Modifier.anchoredDraggable(state, Orientation.Vertical, flingBehavior = fling)
             }
-        LaunchedEffect(state) { state.animateTo(SheetAnchor.Expanded, AmiMotion.sheet) }
+        LaunchedEffect(state) { state.animateTo(SheetAnchor.Expanded, sheetSpec) }
         PredictiveBackHandler { events ->
             try {
                 state.anchoredDrag(dragPriority = MutatePriority.UserInput) {
                     events.collect { dragTo(travel * it.progress.coerceIn(0f, 1f)) }
                 }
-                state.animateTo(SheetAnchor.Collapsed, AmiMotion.sheet)
+                state.animateTo(SheetAnchor.Collapsed, sheetSpec)
                 finishDismiss()
             } catch (cancelled: CancellationException) {
-                scope.launch { state.animateTo(SheetAnchor.Expanded, AmiMotion.sheet) }
+                scope.launch { state.animateTo(SheetAnchor.Expanded, sheetSpec) }
                 throw cancelled
             }
         }

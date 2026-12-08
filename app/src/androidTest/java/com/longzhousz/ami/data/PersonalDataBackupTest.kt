@@ -83,7 +83,7 @@ class PersonalDataBackupTest {
             LocalLibraryFixture(app).use { fixture ->
                 val repository = fixture.repository
                 val file = File(fixture.directory, "restore.json")
-                file.writeBytes(export(source, mapOf("theme" to "dark")))
+                file.writeBytes(export(source, mapOf("theme" to "dark", MotionTempo.PREFERENCE_KEY to MotionTempo.Quick.id)))
                 val uri = Uri.fromFile(file)
 
                 fun window(store: ViewModelStore) =
@@ -120,6 +120,16 @@ class PersonalDataBackupTest {
                     assertEquals(R.string.backup_restored, repository.backupNotice.value)
                     withTimeout(5_000) { observer.theme.first { it == "dark" } }
                     assertEquals("dark", repository.prefs.getString("theme", null))
+                    assertEquals(MotionTempo.Quick, observer.repository.motionTempo.value)
+                    assertEquals("quick", repository.prefs.getString(MotionTempo.PREFERENCE_KEY, null))
+
+                    file.writeBytes(export(source, mapOf("theme" to "light")))
+                    withContext(Dispatchers.Main) { observer.library.restoreData(uri) }
+                    withTimeout(5_000) {
+                        observer.theme.first { it == "light" }
+                        repository.backupBusy.first { !it }
+                    }
+                    assertEquals(MotionTempo.Quick, repository.motionTempo.value)
                 } finally {
                     withContext(Dispatchers.Main) { observerStore.clear() }
                 }
@@ -213,6 +223,36 @@ class PersonalDataBackupTest {
             assertEquals(mapOf("theme" to "dark", "style" to "简洁"), restored)
         } finally {
             context.deleteSharedPreferences(name)
+        }
+    }
+
+    @Test fun motionTempoUsesStableIdsAndOnlyRequiresVersionFourOnceChosen() {
+        LocalLibraryFixture(context).use { fixture ->
+            val repo = fixture.repository
+            val key = MotionTempo.PREFERENCE_KEY
+            assertEquals(MotionTempo.Default, repo.motionTempo.value)
+            assertFalse(PersonalDataBackup.settings(repo.prefs).containsKey(key))
+
+            for (tempo in listOf(MotionTempo.Quick, MotionTempo.Default)) {
+                repo.setMotionTempo(tempo)
+                assertEquals(tempo.id, repo.prefs.getString(key, null))
+                val reopened = LibraryRepository(fixture.context)
+                try {
+                    assertEquals(tempo, reopened.motionTempo.value)
+                } finally {
+                    reopened.scope.cancel()
+                    reopened.db.close()
+                }
+                val bytes = export(repo.db, PersonalDataBackup.settings(repo.prefs))
+                val json = JSONObject(bytes.toString(Charsets.UTF_8))
+                assertEquals(4, json.getInt("version"))
+                assertEquals(tempo.id, restore(database(), bytes)[key])
+                assertThrows(IllegalArgumentException::class.java) {
+                    restore(repo.db, json.put("version", 3).toString().toByteArray())
+                }
+                json.put("version", 4).getJSONObject("settings").put(key, "turbo")
+                assertThrows(IllegalArgumentException::class.java) { restore(repo.db, json.toString().toByteArray()) }
+            }
         }
     }
 

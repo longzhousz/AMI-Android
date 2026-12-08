@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.longzhousz.ami.core.neteaseLoginUrl
 import com.longzhousz.ami.ui.ActionIcon
@@ -50,8 +51,10 @@ class NeteaseLoginActivity : ComponentActivity() {
                     request: WebResourceRequest,
                 ): Boolean = request.isForMainFrame && !neteaseLoginUrl(request.url.toString())
             }
+        val tempo = (application as AmiApplication).repository.motionTempo
         setContent {
-            AmiTheme(intent.getStringExtra("theme") ?: "system") {
+            val motionTempo by tempo.collectAsStateWithLifecycle()
+            AmiTheme(intent.getStringExtra("theme") ?: "system", motionTempo = motionTempo) {
                 GlassBackdropHost(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                         LoginToolbar(confirming, ::finish, ::confirmLogin)

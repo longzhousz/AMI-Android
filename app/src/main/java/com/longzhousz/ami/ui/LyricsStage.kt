@@ -60,6 +60,7 @@ import kotlin.math.abs
     seekEnabled: Boolean = true,
     seekSerial: Int = 0,
 ) {
+    val motion = LocalAmiMotion.current
     val list = rememberLazyListState()
     val clock by rememberUpdatedState(position)
     val active by remember(lines) { derivedStateOf { Lyrics.active(lines, clock()) } }
@@ -82,7 +83,7 @@ import kotlin.math.abs
                 maxWidth > 600.dp -> 36.sp
                 else -> 32.sp
             }
-        LaunchedEffect(songId, lines, active, following, viewport, translation, dragging) {
+        LaunchedEffect(songId, lines, active, following, viewport, translation, dragging, motion) {
             if (!following || dragging || !synced) {
                 relocation.snapTo(1f)
                 return@LaunchedEffect
@@ -93,7 +94,7 @@ import kotlin.math.abs
             val target = active.coerceAtLeast(0)
             val visible = list.layoutInfo.visibleItemsInfo.any { it.index == target }
             val jump = !initiallyPositioned || !visible
-            if (initiallyPositioned && !visible) relocation.animateTo(.25f, tween(80))
+            if (initiallyPositioned && !visible) relocation.animateTo(.25f, tween(motion.millis(80, 55)))
             if (jump) {
                 // A seek across verses should not fly through every intervening paragraph.
                 list.scrollToItem(target)
@@ -110,11 +111,11 @@ import kotlin.math.abs
                     if (jump) {
                         list.scrollToItem(target, (padding - desired).toInt())
                     } else {
-                        list.animateScrollBy(distance, AmiMotion.lyric)
+                        list.animateScrollBy(distance, motion.lyric)
                     }
                 }
             }
-            relocation.animateTo(1f, tween(180))
+            relocation.animateTo(1f, tween(motion.millis(180, 125)))
         }
         val returnButton = remember { MutableTransitionState(false) }
         returnButton.targetState = !following && synced
@@ -151,14 +152,13 @@ import kotlin.math.abs
                         } else {
                             .66f
                         },
-                        tween(300),
+                        tween(motion.millis(300, 210)),
                         label = "lyric-opacity",
                     )
                 val scale =
                     animateFloatAsState(
                         if (current || !following || !synced) 1f else .975f,
-                        androidx.compose.animation.core
-                            .spring(dampingRatio = 1f, stiffness = 320f),
+                        motion.springSpec(1f, 320f, 640f),
                         label = "lyric-scale",
                     )
                 Column(
@@ -224,8 +224,8 @@ import kotlin.math.abs
         AnimatedVisibility(
             visibleState = returnButton,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
-            enter = fadeIn(tween(160)) + slideInVertically(tween(220)) { it / 3 },
-            exit = fadeOut(tween(120)) + slideOutVertically(tween(180)) { it / 3 },
+            enter = fadeIn(tween(motion.millis(160, 110))) + slideInVertically(tween(motion.millis(220, 150))) { it / 3 },
+            exit = fadeOut(tween(motion.millis(120, 85))) + slideOutVertically(tween(motion.millis(180, 125))) { it / 3 },
         ) {
             val backdrop = rememberGlassBackdropOver(LocalGlassBackdrop.current, lyricLayer)
             CompositionLocalProvider(LocalGlassBackdrop provides backdrop, LocalInsideGlass provides false) {

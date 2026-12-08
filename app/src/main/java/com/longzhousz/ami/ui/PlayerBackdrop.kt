@@ -159,13 +159,14 @@ internal val ColorScheme.artworkSupportingText: Color get() = lerp(onSurfaceVari
     val loaded by produceState(cached ?: FallbackColors, cover) {
         value = artworkColors(context, cover)
     }
+    val motion = LocalAmiMotion.current
     val transition = updateTransition(cached ?: loaded, label = "artwork-palette")
-    val top = transition.animateColor({ tween(AmiMotion.TRACK_MILLIS) }, label = "artwork-top") { it.top }
-    val bottom = transition.animateColor({ tween(AmiMotion.TRACK_MILLIS) }, label = "artwork-bottom") { it.bottom }
-    val glow = transition.animateColor({ tween(AmiMotion.TRACK_MILLIS) }, label = "artwork-glow") { it.glow }
-    val accent = transition.animateColor({ tween(AmiMotion.TRACK_MILLIS) }, label = "artwork-accent") { it.accent }
+    val top = transition.animateColor({ tween(motion.trackMillis) }, label = "artwork-top") { it.top }
+    val bottom = transition.animateColor({ tween(motion.trackMillis) }, label = "artwork-bottom") { it.bottom }
+    val glow = transition.animateColor({ tween(motion.trackMillis) }, label = "artwork-glow") { it.glow }
+    val accent = transition.animateColor({ tween(motion.trackMillis) }, label = "artwork-accent") { it.accent }
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val active = LocalVisualsActive.current && lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+    val active = motion.enabled && LocalVisualsActive.current && lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     val lastFrame = remember { floatArrayOf(0f) }
     val startPhase = remember(active) { lastFrame[0] }
     val phase =

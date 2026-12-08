@@ -2,13 +2,6 @@ package com.longzhousz.ami.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -423,8 +416,15 @@ private fun PlayerActions.hasMoreMenu(
 ) {
     var lyricMenu by remember(song.id) { mutableStateOf(false) }
     Box {
-        ActionIcon(Icons.Rounded.MoreHoriz, stringResource(R.string.player_lyrics_options), { lyricMenu = true }, tint = Color.White.copy(alpha = .7f))
-        GlassDropdownMenu(lyricMenu, { lyricMenu = false }) {
+        GlassDropdownMenu(
+            lyricMenu,
+            { lyricMenu = false },
+            kind = GlassMenuKind.Action,
+            onReopen = { lyricMenu = true },
+            trigger = {
+                ActionIcon(Icons.Rounded.MoreHoriz, stringResource(R.string.player_lyrics_options), { lyricMenu = true }, tint = Color.White.copy(alpha = .7f))
+            },
+        ) {
             if (showQuality) {
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.player_quality, audioQuality)) },
@@ -477,6 +477,7 @@ private fun PlayerActions.hasMoreMenu(
     canSeek: Boolean,
     seekSerial: Int,
 ) {
+    val motion = LocalAmiMotion.current
     val latestSongId by rememberUpdatedState(stage.song.id)
     val latestPosition by rememberUpdatedState(position)
     val latestSeek by rememberUpdatedState(onSeek)
@@ -485,7 +486,7 @@ private fun PlayerActions.hasMoreMenu(
         stage,
         Modifier.fillMaxSize(),
         contentKey = { it.song.id },
-        transitionSpec = { AmiMotion.track() },
+        transitionSpec = { motion.track() },
         label = "player-lyrics",
     ) { visibleStage ->
         val stageLines = visibleStage.lines ?: remember(visibleStage.song.lyrics) { Lyrics.parse(visibleStage.song.lyrics) }
@@ -678,6 +679,7 @@ private fun PlayerTrackHeader(
     types: List<String>,
     favoriteModifier: Modifier,
 ) {
+    val motion = LocalAmiMotion.current
     Row(
         Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 5.dp),
         horizontalArrangement = if (thumbnail == null) Arrangement.End else Arrangement.Start,
@@ -696,7 +698,7 @@ private fun PlayerTrackHeader(
                             Modifier.weight(1f).graphicsLayer {
                                 translationX = -60.dp.toPx() * (1f - (artworkProgress?.value ?: 1f))
                             },
-                            transitionSpec = { AmiMotion.track() },
+                            transitionSpec = { motion.track() },
                             label = "player-track",
                         ) { track ->
                             ExpandableTrackHeading(song.id, track.first, track.second)
@@ -822,8 +824,15 @@ internal fun PlayerModeControl(
         Spacer(Modifier.size(48.dp))
     } else {
         Box {
-            TransportButton(mode.icon(), stringResource(R.string.player_mode, mode.label), { menu = true }, modifier, tint = Color.White.copy(alpha = .65f))
-            GlassDropdownMenu(menu, { menu = false }) {
+            GlassDropdownMenu(
+                menu,
+                { menu = false },
+                kind = GlassMenuKind.Select,
+                onReopen = { menu = true },
+                trigger = {
+                    TransportButton(mode.icon(), stringResource(R.string.player_mode, mode.label), { menu = true }, modifier, tint = Color.White.copy(alpha = .65f))
+                },
+            ) {
                 PlayMode.entries.forEach { option ->
                     DropdownMenuItem(
                         text = { Text(option.label) },
@@ -852,21 +861,28 @@ internal fun TranslationControl(
 ) {
     var menu by remember(song.id) { mutableStateOf(false) }
     Box {
-        ActionIcon(
-            Icons.Rounded.Translate,
-            if (translated) {
-                if (showTranslation) stringResource(R.string.player_hide_translation) else stringResource(R.string.player_show_translation)
-            } else {
-                stringResource(R.string.player_translate)
+        GlassDropdownMenu(
+            menu,
+            { menu = false },
+            kind = GlassMenuKind.Select,
+            onReopen = { menu = true },
+            trigger = {
+                ActionIcon(
+                    Icons.Rounded.Translate,
+                    if (translated) {
+                        if (showTranslation) stringResource(R.string.player_hide_translation) else stringResource(R.string.player_show_translation)
+                    } else {
+                        stringResource(R.string.player_translate)
+                    },
+                    { if (!translating) onTranslation() },
+                    enabled = song.lyrics.isNotBlank(),
+                    tint = Color.White.copy(alpha = if (translating || (translated && !showTranslation)) .35f else .65f),
+                    glass = false,
+                    onLongClick = { menu = true },
+                    onLongClickLabel = stringResource(R.string.player_translation_sources),
+                )
             },
-            { if (!translating) onTranslation() },
-            enabled = song.lyrics.isNotBlank(),
-            tint = Color.White.copy(alpha = if (translating || (translated && !showTranslation)) .35f else .65f),
-            glass = false,
-            onLongClick = { menu = true },
-            onLongClickLabel = stringResource(R.string.player_translation_sources),
-        )
-        GlassDropdownMenu(menu, { menu = false }) {
+        ) {
             DropdownMenuItem(text = { Text(stringResource(R.string.player_translation_ai)) }, onClick = {
                 menu = false
                 onChooseTranslation(false)
@@ -906,7 +922,8 @@ private fun PlayMode.icon(): ImageVector =
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale = animateFloatAsState(if (pressed) .92f else 1f, spring(dampingRatio = .75f, stiffness = 600f), label = "transport-press")
+    val motion = LocalAmiMotion.current
+    val scale = animateFloatAsState(if (motion.enabled && pressed) .92f else 1f, motion.springSpec(.75f, 600f, 1000f), label = "transport-press")
     val surface =
         if (primary) {
             Modifier
@@ -926,10 +943,7 @@ private fun PlayMode.icon(): ImageVector =
         enabled = enabled,
         interactionSource = interaction,
     ) {
-        AnimatedContent(icon to label, transitionSpec = {
-            (fadeIn(tween(140)) + scaleIn(tween(180), initialScale = .85f)) togetherWith
-                (fadeOut(tween(100)) + scaleOut(tween(140), targetScale = .85f))
-        }, label = "transport-icon") { target ->
+        AnimatedContent(icon to label, transitionSpec = { motion.iconSwap(.85f) }, label = "transport-icon") { target ->
             Icon(
                 target.first,
                 target.second,
@@ -962,7 +976,8 @@ internal fun PlayerTimeline(
     val dragged by interaction.collectIsDraggedAsState()
     val focused by interaction.collectIsFocusedAsState()
     var pressed by remember(songId) { mutableStateOf(false) }
-    val pressure = animateFloatAsState(if (dragged || pressed) 1f else 0f, spring(dampingRatio = .82f, stiffness = 560f), label = "seek-lens")
+    val motion = LocalAmiMotion.current
+    val pressure = animateFloatAsState(if (motion.enabled && (dragged || pressed)) 1f else 0f, motion.springSpec(.82f, 560f, 890f), label = "seek-lens")
     val rail = rememberLayerBackdrop()
     val lensBackdrop = rememberGlassBackdropOver(LocalGlassBackdrop.current, rail)
     val end = duration.coerceAtLeast(1).toFloat()
@@ -986,9 +1001,9 @@ internal fun PlayerTimeline(
                     // The distance from a damped follower grows with drag speed and decays
                     // when the finger pauses. Only the lens changes shape, never the input.
                     val stretch =
-                        if (dragged) {
+                        if (dragged && motion.enabled) {
                             val fraction = displayed / end
-                            val follower by animateFloatAsState(fraction, spring(dampingRatio = 1f, stiffness = 600f), label = "seek-motion")
+                            val follower by animateFloatAsState(fraction, motion.springSpec(1f, 600f, 900f), label = "seek-motion")
                             1f + (abs(fraction - follower) * 3f).coerceAtMost(.18f)
                         } else {
                             1f

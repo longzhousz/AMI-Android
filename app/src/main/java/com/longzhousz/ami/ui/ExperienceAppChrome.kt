@@ -2,14 +2,8 @@ package com.longzhousz.ami.ui
 
 import android.os.SystemClock
 import android.view.ViewConfiguration
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -18,7 +12,6 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +27,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -42,12 +36,10 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
-import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
 
 internal enum class AppNavigationTab(
     val type: String,
@@ -91,10 +83,9 @@ internal fun AppNavigation(
     onNavigate: (Int) -> Unit,
     onRefresh: (Int) -> Unit,
 ) {
-    var previousTap by remember { mutableStateOf<NavigationTap?>(null) }
+    var previousTap by remember(tabs) { mutableStateOf<NavigationTap?>(null) }
     val selectedPage = page.coerceAtMost(AppNavigationTab.SETTINGS.ordinal)
     val activeIndex = tabs.indexOfFirst { it.ordinal == selectedPage }
-    val presses = remember(tabs) { tabs.map { MutableInteractionSource() } }
     if (tabs.isEmpty()) return
     val measurer = rememberTextMeasurer()
     val type = MaterialTheme.typography.labelLarge
@@ -105,13 +96,23 @@ internal fun AppNavigation(
         val available = (maxWidth - 8.dp) / tabs.size
         val showIcons = available >= widest + 44.dp
         val width = minOf(available, maxOf(48.dp, widest + if (showIcons) 46.dp else 20.dp))
-        Box(Modifier.liquidGlass(CircleShape, ExperienceSurfaceRole.Group)) {
-            NavigationLens(activeIndex, presses, width, height)
-            Row(Modifier.padding(4.dp).selectableGroup()) {
+        key(tabs) {
+            GlassTabStrip(
+                tabs.size,
+                activeIndex,
+                onSelect = { index ->
+                    previousTap = null
+                    if (index != activeIndex) onNavigate(tabs[index].ordinal)
+                },
+                modifier = Modifier.testTag("app-navigation"),
+                verticalPadding = 4.dp,
+                lensTag = "app-navigation-lens",
+                onDragStart = { previousTap = null },
+            ) { keyboard ->
                 tabs.forEachIndexed { index, tab ->
                     val refreshable = tab != AppNavigationTab.SETTINGS
                     val refresh = if (refreshable) ({ onRefresh(tab.ordinal) }) else null
-                    NavigationDestination(tab, index == activeIndex, presses[index], width, height, showIcons, refresh) { touchTime ->
+                    NavigationDestination(tab, index == activeIndex, keyboard(index), width, height, showIcons, refresh) { touchTime ->
                         val now = touchTime ?: SystemClock.uptimeMillis()
                         val prior = previousTap
                         val doubleTap =
@@ -130,7 +131,7 @@ internal fun AppNavigation(
 private fun NavigationDestination(
     tab: AppNavigationTab,
     selected: Boolean,
-    interaction: MutableInteractionSource,
+    modifier: Modifier,
     width: Dp,
     height: Dp,
     showIcon: Boolean,
@@ -139,7 +140,7 @@ private fun NavigationDestination(
 ) {
     var releasedAt by remember(tab) { mutableStateOf<Long?>(null) }
     Row(
-        Modifier
+        modifier
             .size(width, height)
             .clip(CircleShape)
             .pointerInput(tab) {
@@ -151,7 +152,7 @@ private fun NavigationDestination(
                         releasedAt = null
                     }
                 }
-            }.selectable(selected, interaction, ripple(), role = Role.Tab, onClick = { activate(releasedAt) })
+            }.selectable(selected, role = Role.Tab, onClick = { activate(releasedAt) })
             .semantics {
                 contentDescription = tab.label
                 refresh?.let {
@@ -171,30 +172,6 @@ private fun NavigationDestination(
         if (showIcon) Icon(tab.icon, null, Modifier.size(18.dp), tint = ink)
         Text(tab.label, Modifier.clearAndSetSemantics {}, maxLines = 1, color = ink, style = MaterialTheme.typography.labelLarge)
     }
-}
-
-@Composable
-private fun NavigationLens(
-    activeIndex: Int,
-    presses: List<MutableInteractionSource>,
-    width: Dp,
-    height: Dp,
-) {
-    val pressedIndex = presses.map { it.collectIsPressedAsState().value }.indexOfLast { it }
-    val lensIndex = if (pressedIndex >= 0) pressedIndex else activeIndex
-    if (lensIndex < 0) return
-    val target = 4.dp + width * lensIndex
-    val x by animateDpAsState(target, spring(dampingRatio = .78f, stiffness = 450f), label = "glass-tab")
-    val growth by animateDpAsState(if (pressedIndex >= 0) 2.dp else 0.dp, spring(stiffness = 600f), label = "glass-tab-press")
-    Box(
-        Modifier
-            .offset { IntOffset((x - growth).roundToPx(), (4.dp - growth).roundToPx()) }
-            .size(width + growth * 2, height + growth * 2)
-            .liquidGlass(CircleShape, ExperienceSurfaceRole.Floating, lensMotion = {
-                maxOf(growth / 2.dp, kotlin.math.abs((target - x) / 28.dp)).coerceIn(0f, 1f)
-            })
-            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = .58f), CircleShape),
-    )
 }
 
 internal data class AssistantClearance(

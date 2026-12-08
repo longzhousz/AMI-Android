@@ -1,6 +1,8 @@
 package com.longzhousz.ami.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
@@ -36,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -175,7 +179,7 @@ internal fun ExperienceAssistantPanel(
         onBack = if (confirmationLabel == null) back else ({ model.experienceChat.finishConfirmation(false) }),
         actions = { modifier -> AssistantActions(manage, editing, { page = AssistantPanelPage.Manage }, back, modifier) },
         overlays = {
-            namingRevision?.let { revision ->
+            GlassDialogHost(namingRevision) { revision ->
                 ExperienceSaveDialog(
                     draftName,
                     { draftName = it },
@@ -290,17 +294,18 @@ private fun AssistantConfirmationDialog(
     running: Boolean,
     onFinish: (Boolean) -> Unit,
 ) {
-    if (label == null) return
-    val dismiss = { onFinish(false) }
-    GlassAlertDialog(
-        dismiss,
-        title = { Text(stringResource(R.string.experience_confirm_action)) },
-        text = { Text(label, Modifier.verticalScroll(rememberScrollState())) },
-        confirmButton = {
-            TextButton({ onFinish(true) }, Modifier.heightIn(min = 48.dp), enabled = !running) { Text(stringResource(R.string.experience_confirm)) }
-        },
-        dismissButton = { TextButton(dismiss, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.common_cancel)) } },
-    )
+    GlassDialogHost(label) { prompt ->
+        val dismiss = { onFinish(false) }
+        GlassAlertDialog(
+            dismiss,
+            title = { Text(stringResource(R.string.experience_confirm_action)) },
+            text = { Text(prompt, Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = {
+                TextButton({ onFinish(true) }, Modifier.heightIn(min = 48.dp), enabled = !running) { Text(stringResource(R.string.experience_confirm)) }
+            },
+            dismissButton = { TextButton(dismiss, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.common_cancel)) } },
+        )
+    }
 }
 
 @Composable
@@ -671,9 +676,12 @@ private fun AssistantDetail(
                 Modifier.heightIn(min = 48.dp).testTag("experience-assistant-detail").semantics { stateDescription = state },
             ) {
                 Text(stringResource(if (expanded) R.string.experience_assistant_detail else R.string.experience_show_assistant_detail))
+                Spacer(Modifier.width(4.dp))
+                val rotation = animateFloatAsState(if (expanded) 180f else 0f, tween(LocalAmiMotion.current.millis(220, 145)), label = "assistant-detail-arrow")
+                Icon(Icons.Rounded.ExpandMore, null, Modifier.size(18.dp).graphicsLayer { rotationZ = rotation.value })
             }
         }
-        if (currentTurn || expanded) Text(text, style = MaterialTheme.typography.bodyMedium)
+        GlassDisclosure(currentTurn || expanded) { Text(text, style = MaterialTheme.typography.bodyMedium) }
     }
 }
 
@@ -743,7 +751,7 @@ private fun AssistantInputDock(
     val focused by interaction.collectIsFocusedAsState()
     val colors = MaterialTheme.colorScheme
     val shell = RoundedCornerShape(26.dp)
-    val outline by animateColorAsState(if (focused) colors.primary else colors.outlineVariant, label = "composer-focus")
+    val outline by animateColorAsState(if (focused) colors.primary else colors.outlineVariant, tween(LocalAmiMotion.current.millis(180, 125)), label = "composer-focus")
     Column(
         Modifier
             .fillMaxWidth()
@@ -854,8 +862,8 @@ private fun ExperienceManager(
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteRevision by rememberSaveable { mutableLongStateOf(0L) }
     val candidate = state.saved.firstOrNull { it.id == deleteId }
-    if (candidate != null) {
-        val current = candidate.id == state.activeId
+    GlassDialogHost(candidate) { entry ->
+        val current = entry.id == state.activeId
         val message =
             when {
                 current && state.hasUnsavedChanges -> R.string.experience_delete_current_draft
@@ -864,12 +872,14 @@ private fun ExperienceManager(
             }
         GlassAlertDialog(
             { deleteId = null },
-            title = { Text(stringResource(R.string.experience_delete_title, candidate.name)) },
+            title = { Text(stringResource(R.string.experience_delete_title, entry.name)) },
             text = { Text(stringResource(message)) },
             confirmButton = {
                 TextButton({
-                    deleteId = null
-                    onDelete(candidate.id, deleteRevision)
+                    if (deleteId == entry.id) {
+                        deleteId = null
+                        onDelete(entry.id, deleteRevision)
+                    }
                 }, enabled = state.writable && !managing, modifier = Modifier.testTag("experience-delete-confirm")) {
                     Text(stringResource(R.string.experience_delete), color = MaterialTheme.colorScheme.error)
                 }
@@ -1047,36 +1057,42 @@ private fun ExperienceChoice(
     val shape = RoundedCornerShape(20.dp)
     val deleteLabel = stringResource(R.string.experience_delete_title, name)
     Box {
-        Row(
-            modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clip(shape)
-                .background(if (active) colors.primaryContainer else colors.surfaceContainerHigh.copy(alpha = .58f))
-                .combinedClickable(
-                    enabled = enabled,
-                    role = Role.Button,
-                    onClick = onClick,
-                    onLongClickLabel = deleteLabel.takeIf { onRequestDelete != null },
-                    onLongClick = onRequestDelete?.let { { menuRevision = revision } },
-                ).semantics { selected = active }
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        GlassDropdownMenu(
+            expanded = menuRevision != null,
+            onDismissRequest = { menuRevision = null },
+            kind = GlassMenuKind.Context,
+            trigger = {
+                Row(
+                    modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(shape)
+                        .background(if (active) colors.primaryContainer else colors.surfaceContainerHigh.copy(alpha = .58f))
+                        .combinedClickable(
+                            enabled = enabled,
+                            role = Role.Button,
+                            onClick = onClick,
+                            onLongClickLabel = deleteLabel.takeIf { onRequestDelete != null },
+                            onLongClick = onRequestDelete?.let { { menuRevision = revision } },
+                        ).semantics { selected = active }
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(name, Modifier.weight(1f), color = ink, style = MaterialTheme.typography.bodyLarge)
+                    if (active) Icon(Icons.Rounded.Check, stringResource(R.string.experience_selected), tint = ink)
+                }
+            },
         ) {
-            Text(name, Modifier.weight(1f), color = ink, style = MaterialTheme.typography.bodyLarge)
-            if (active) Icon(Icons.Rounded.Check, stringResource(R.string.experience_selected), tint = ink)
-        }
-        menuRevision?.let { captured ->
-            GlassDropdownMenu(true, { menuRevision = null }) {
-                DropdownMenuItem(
-                    text = { Text(deleteLabel, color = MaterialTheme.colorScheme.error) },
-                    onClick = {
+            DropdownMenuItem(
+                text = { Text(deleteLabel, color = MaterialTheme.colorScheme.error) },
+                onClick = {
+                    menuRevision?.let { captured ->
                         menuRevision = null
                         onRequestDelete?.invoke(captured)
-                    },
-                )
-            }
+                    }
+                },
+            )
         }
     }
 }
@@ -1161,6 +1177,8 @@ internal fun experienceStatus(code: String): Int =
 
 private fun nativeExperienceStatus(code: String): Int =
     when (code) {
+        "motion_tempo_default" -> R.string.experience_motion_tempo_default
+        "motion_tempo_quick" -> R.string.experience_motion_tempo_quick
         "native_result" -> R.string.experience_native_result
         "native_submitted" -> R.string.experience_native_submitted
         "playlist_list" -> R.string.experience_playlist_list

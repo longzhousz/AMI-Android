@@ -66,7 +66,7 @@ internal fun TranslationModelDialog(
                                 Text("自动更新预设", style = MaterialTheme.typography.titleSmall)
                                 Text("保存密钥后，前台每天检查一次", style = MaterialTheme.typography.bodySmall)
                             }
-                            GlassSwitchThumb(updates)
+                            GlassSwitchThumb(updates) { updates = it }
                         }
                         TextButton(refresh, enabled = hasKey && !state.refreshing, contentPadding = PaddingValues(vertical = 8.dp)) {
                             if (state.refreshing) {

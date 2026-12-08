@@ -2,7 +2,6 @@ package com.longzhousz.ami.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -111,8 +110,10 @@ fun AmiApp(
     val darkTheme = resolveDarkTheme(theme)
     var playerOverStatusBar by remember { mutableStateOf(false) }
     var playerOverNavigationBar by remember { mutableStateOf(false) }
+    val motionTempo by model.repository.motionTempo.collectAsStateWithLifecycle()
     AmiTheme(
         theme,
+        motionTempo = motionTempo,
         statusBarImmersive = (immersiveFavorites && darkTheme) || (fullPlayer && playerOverStatusBar),
         navigationBarImmersive = (immersiveFavorites && darkTheme) || (fullPlayer && playerOverNavigationBar),
     ) {
@@ -472,6 +473,7 @@ fun AmiApp(
             assistantRequested = true
         }
         val statsVisible = settingsLayout.hasControl("settings_content") && settingsLayout.hasControl("settings_listening")
+        val motion = LocalAmiMotion.current
         val activeDestination = AppDestination(page, selectedAlbum?.key?.takeUnless { localAlbumInline })
         val renderedRevision = experience.revision
         val libraryGroupReport =
@@ -506,7 +508,7 @@ fun AmiApp(
                             contentWindowInsets = WindowInsets.systemBars.only(WindowInsetsSides.Bottom),
                         ) { padding ->
                             Column(Modifier.fillMaxSize().padding(padding)) {
-                                AnimatedVisibility(importing.running && localVisible && layout.hasControl("library_import")) {
+                                GlassDisclosure(importing.running && localVisible && layout.hasControl("library_import")) {
                                     GlassCard(
                                         Modifier
                                             .fillMaxWidth()
@@ -528,7 +530,7 @@ fun AmiApp(
                                     }
                                 }
                                 AnimatedContent(activeDestination, Modifier.weight(1f), transitionSpec = {
-                                    AmiMotion.page(if (targetState.page != initialState.page) targetState.page > initialState.page else targetState.albumKey != null)
+                                    motion.page(if (targetState.page != initialState.page) targetState.page > initialState.page else targetState.albumKey != null)
                                 }, label = "app-destination") { destination ->
                                     val album = albumsByKey[destination.albumKey].takeIf { localVisible }
                                     Box(Modifier.fillMaxSize().then(if ((model.cloud.direct && destination.page in 0..1 && album == null) || album != null) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)))) {
@@ -902,15 +904,17 @@ fun AmiApp(
                         },
                     )
                 }
-                remove?.let { song ->
+                GlassDialogHost(remove) { song ->
                     GlassAlertDialog(
                         { removeRequest = null },
                         title = { Text("从曲库移除？") },
                         text = { Text("《${song.title}》将从 AMI 曲库和播放队列中移除。原始音频会保留，重新扫描可再次导入。") },
                         confirmButton = {
                             TextButton({
-                                model.remove(song)
-                                removeRequest = null
+                                if (removeRequest?.id == song.id) {
+                                    removeRequest = null
+                                    model.remove(song)
+                                }
                             }) { Text("移除") }
                         },
                         dismissButton = { TextButton({ removeRequest = null }) { Text("取消") } },
@@ -1006,6 +1010,7 @@ private fun assistantPage(
     onBounds: (Rect) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val motion = LocalAmiMotion.current
     val showProgress = layout.hasControl("mini_progress")
     val clock = rememberPlaybackClock(player, playback, clockEnabled && showProgress)
     val duration = playback.duration.takeIf { it > 0 } ?: song.duration
@@ -1022,7 +1027,7 @@ private fun assistantPage(
         Row(Modifier.padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Cover(song.cover, song.album, Modifier.size(46.dp).clip(RoundedCornerShape(9.dp)))
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                AnimatedContent(song.title to song.artist, transitionSpec = { AmiMotion.page(true) }, label = "mini-track") { track ->
+                AnimatedContent(song.title to song.artist, transitionSpec = { motion.page(true) }, label = "mini-track") { track ->
                     Column {
                         Text(track.first, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(track.second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)

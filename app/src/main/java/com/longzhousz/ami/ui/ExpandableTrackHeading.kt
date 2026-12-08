@@ -1,7 +1,7 @@
 package com.longzhousz.ami.ui
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -87,7 +87,7 @@ internal fun ExpandableHeading(
                 title,
                 Modifier
                     .fillMaxWidth()
-                    .animateContentSize(spring(dampingRatio = .96f, stiffness = 380f), Alignment.TopStart)
+                    .animateContentSize(tween(LocalAmiMotion.current.millis(230, 150)), Alignment.TopStart)
                     .heightIn(max = 160.dp)
                     .verticalScroll(scroll, enabled = expanded)
                     .then(titleModifier),

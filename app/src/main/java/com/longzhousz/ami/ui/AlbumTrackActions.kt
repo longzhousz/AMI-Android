@@ -26,8 +26,11 @@ internal fun TrackOptionsMenu(
     favoriteEnabled: Boolean,
     onRemove: (() -> Unit)?,
     onAddToChat: ((Song) -> Unit)?,
+    kind: GlassMenuKind = GlassMenuKind.Action,
+    onReopen: (() -> Unit)? = null,
+    trigger: @Composable () -> Unit,
 ) {
-    GlassDropdownMenu(expanded, onDismiss) {
+    GlassDropdownMenu(expanded, onDismiss, kind = kind, onReopen = onReopen, trigger = trigger) {
         if (onAddToChat != null) {
             DropdownMenuItem(
                 { Text(stringResource(R.string.album_song_add_to_chat)) },

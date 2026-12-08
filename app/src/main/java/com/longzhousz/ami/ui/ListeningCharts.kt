@@ -124,7 +124,7 @@ internal data class ListeningBar(
                 }
             }
         }
-        months.firstOrNull { it.first().date.monthValue == openMonth }?.let { days ->
+        GlassDialogHost(months.firstOrNull { it.first().date.monthValue == openMonth }) { days ->
             MonthDayPicker(days, selected, { openMonth = 0 }) {
                 selectedEpoch = it.date.toEpochDay()
                 openMonth = 0

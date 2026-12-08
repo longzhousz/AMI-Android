@@ -243,11 +243,11 @@ class LiquidGlassTest {
                     if (samplePage) stripes()
                     CompositionLocalProvider(LocalWindowGlassBackdrop provides page.takeIf { samplePage }) {
                         Box(Modifier.offset(54.dp, 96.dp)) {
-                            Spacer(Modifier.size(48.dp))
                             GlassDropdownMenu(
                                 true,
                                 {},
                                 Modifier.width(160.dp).onGloballyPositioned { menuOrigin = it.localToScreen(Offset.Zero) },
+                                trigger = { Spacer(Modifier.size(48.dp)) },
                             ) {
                                 DropdownMenuItem(
                                     { Text("默认") },

@@ -34,10 +34,11 @@ internal fun SettingsEditorDialog(
     dismissButton: @Composable () -> Unit,
     text: @Composable (compact: Boolean) -> Unit,
 ) {
-    WindowGlassPanel(RoundedCornerShape(28.dp)) { glass ->
-        Dialog(dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    val onDismiss = glassDialogDismiss(dismiss)
+    DialogGlassPanel(RoundedCornerShape(28.dp), Modifier.glassDialogMotion()) { glass ->
+        Dialog(onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
             var bounds by remember { mutableStateOf<Rect?>(null) }
-            val close by rememberUpdatedState(dismiss)
+            val close by rememberUpdatedState(onDismiss)
             Box(
                 Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { if (bounds?.contains(it) == false) close() } },
                 contentAlignment = Alignment.Center,

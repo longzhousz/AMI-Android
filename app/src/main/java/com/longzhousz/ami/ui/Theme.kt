@@ -10,7 +10,9 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -19,6 +21,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.longzhousz.ami.core.MotionTempo
+
+internal val LocalMotionTempo = compositionLocalOf { MotionTempo.Default }
 
 private val Light =
     lightColorScheme(
@@ -100,6 +105,7 @@ private val Type =
     immersive: Boolean = false,
     statusBarImmersive: Boolean = immersive,
     navigationBarImmersive: Boolean = immersive,
+    motionTempo: MotionTempo = LocalMotionTempo.current,
     content: @Composable () -> Unit,
 ) {
     val dark = resolveDarkTheme(preference)
@@ -117,5 +123,7 @@ private val Type =
             }
         }
     }
-    MaterialTheme(colorScheme = if (dark) Dark else Light, typography = Type, shapes = GlassShapes, content = content)
+    CompositionLocalProvider(LocalMotionEnabled provides systemMotionEnabled(), LocalMotionTempo provides motionTempo) {
+        MaterialTheme(colorScheme = if (dark) Dark else Light, typography = Type, shapes = GlassShapes, content = content)
+    }
 }

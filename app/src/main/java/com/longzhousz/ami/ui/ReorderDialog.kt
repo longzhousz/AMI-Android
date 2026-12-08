@@ -3,7 +3,6 @@ package com.longzhousz.ami.ui
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
@@ -44,6 +43,7 @@ import kotlin.math.roundToInt
         if (from !in songs.indices || to !in songs.indices) return
         songs = songs.toMutableList().apply { add(to, removeAt(from)) }
     }
+    val motion = LocalAmiMotion.current
     val density = LocalDensity.current
     val rowHeight = with(density) { 64.dp.toPx() }
     val currentSongs by rememberUpdatedState(songs)
@@ -69,19 +69,20 @@ import kotlin.math.roundToInt
                     val placement =
                         animateFloatAsState(
                             offset,
-                            if (held) snap() else spring(dampingRatio = .9f, stiffness = 500f),
+                            if (held) snap() else motion.springSpec(.9f, 500f, 900f),
                             finishedListener = { if (!dragging && floatingId == song.id && it == 0f) floatingId = null },
                             label = "drag-release",
                         )
                     val background by animateColorAsState(
                         if (floating) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                        animationSpec = motion.springSpec(1f, 500f, 900f),
                         label = "drag-highlight",
                     )
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .height(64.dp)
-                            .animateItem(placementSpec = if (floating) null else spring(stiffness = 500f))
+                            .animateItem(placementSpec = if (floating) null else motion.springSpec(1f, 500f, 900f))
                             .zIndex(if (floating) 1f else 0f)
                             .graphicsLayer {
                                 translationY = if (held) offset else placement.value

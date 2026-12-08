@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.LibrarySegments
+import com.longzhousz.ami.ui.LocalMotionEnabled
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -30,6 +31,45 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class GlassTabGestureTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun reducedMotionDragCanReturnToTheOriginalSegmentOrCommitOnRelease() {
+        var selection by mutableIntStateOf(0)
+        val changes = mutableListOf<Int>()
+        compose.setContent {
+            AmiTheme("light") {
+                CompositionLocalProvider(LocalMotionEnabled provides false) {
+                    Box(Modifier.testTag("segments")) {
+                        LibrarySegments(listOf("专辑", "歌曲"), selection, listOf("albums", "songs")) {
+                            selection = it
+                            changes += it
+                        }
+                    }
+                }
+            }
+        }
+        val strip = compose.onNodeWithTag("segments")
+        val albums = compose.onNodeWithTag("albums")
+        val songs = compose.onNodeWithTag("songs")
+        val origin = strip.fetchSemanticsNode().boundsInRoot.topLeft
+        val from = albums.fetchSemanticsNode().boundsInRoot.center - origin
+        val to = songs.fetchSemanticsNode().boundsInRoot.center - origin
+        strip.performTouchInput {
+            down(from)
+            moveTo(to)
+            moveTo(from)
+            up()
+        }
+        albums.assertIsSelected()
+        strip.performTouchInput {
+            down(from)
+            moveTo(to)
+        }
+        albums.assertIsSelected()
+        compose.runOnIdle { assertEquals(emptyList<Int>(), changes) }
+        strip.performTouchInput { up() }
+        songs.assertIsSelected()
+        compose.runOnIdle { assertEquals(listOf(1), changes) }
+    }
 
     @OptIn(ExperimentalTestApi::class)
     @Test

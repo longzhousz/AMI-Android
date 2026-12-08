@@ -103,14 +103,14 @@ internal fun ExperienceLayoutEditor(
         ) { section = EditorSection.entries[it] }
         val page = section.page
         val projection = page?.let { runtime.editorPage(it, state) }
-        if (page != null) {
+        GlassDisclosure(page != null) {
             EditorPreviewActions(
                 preview,
                 state,
                 enabled,
                 page == runtime.presentedPage || (canViewAssistant && page == ExperiencePage.ASSISTANT),
                 onPreview = { preview = !preview },
-                onView = { onViewPage(page) },
+                onView = { page?.let(onViewPage) },
                 onManage = { action, id -> runtime.manageInUi(action, id, state.revision) },
             )
         }
@@ -118,6 +118,21 @@ internal fun ExperienceLayoutEditor(
         key(section, editVisit, selected?.id) {
             val list = rememberLazyListState(initialFirstVisibleItemIndex = editorStartIndex(section, projection?.editableInstances, selected?.id, header))
             val drop = remember(state.revision, section) { mutableStateOf<EditorDrop?>(null) }
+            val componentRows =
+                if (page != null && projection != null && projection.editable) {
+                    compositionEditor(
+                        page,
+                        projection.editableInstances,
+                        runtime.editorTypes(page),
+                        state,
+                        selected?.id,
+                        list,
+                        drop,
+                        enabled,
+                    ) { operation -> runtime.editLayoutInUi(page, JSONArray().put(operation), state.revision, preview, expectedVisit = editVisit) }
+                } else {
+                    null
+                }
             LazyColumn(
                 Modifier.fillMaxWidth().weight(1f).testTag("experience-editor-list"),
                 state = list,
@@ -132,32 +147,23 @@ internal fun ExperienceLayoutEditor(
                             runtime.editShellInUi(JSONArray().put(operation), state.revision, preview = true, expectedVisit = editVisit)
                         }
                     }
-                    if (page != null && projection != null && projection.editable) {
-                        compositionEditor(
-                            page,
-                            projection.editableInstances,
-                            runtime.editorTypes(page),
-                            state,
-                            selected?.id,
-                            list,
-                            drop,
-                            enabled,
-                        ) { operation -> runtime.editLayoutInUi(page, JSONArray().put(operation), state.revision, preview, expectedVisit = editVisit) }
-                    }
+                    componentRows?.invoke(this)
                     editorControls(layout, section, header, enabled, editShell)
                 }
             }
         }
     }
-    if (confirmClear) {
+    GlassDialogHost(confirmClear) {
         GlassAlertDialog(
             { confirmClear = false },
             title = { Text(stringResource(R.string.experience_clear_optional)) },
             text = { Text(stringResource(R.string.experience_clear_explanation)) },
             confirmButton = {
                 TextButton({
-                    confirmClear = false
-                    editShell(layoutOperation("clear_optional"))
+                    if (confirmClear) {
+                        confirmClear = false
+                        editShell(layoutOperation("clear_optional"))
+                    }
                 }, Modifier.testTag("experience-editor-confirm-clear"), enabled = enabled) {
                     Text(stringResource(R.string.experience_editor_confirm))
                 }
@@ -201,7 +207,7 @@ private fun EditorPreviewActions(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            GlassSwitchThumb(checked, canToggle)
+            GlassSwitchThumb(checked, canToggle) { onPreview() }
             Text("预览编辑", style = MaterialTheme.typography.labelLarge)
         }
         ExperienceRevertButton(state, enabled, onManage)
@@ -338,16 +344,16 @@ private fun LazyListScope.libraryHeaderSettings(
                     onEdit(operation)
                 }
                 val anchor = control.anchorId
-                if (anchor != null) {
+                GlassDisclosure(anchor != null) {
                     val group = stringResource(if (control.type == "source_switch") R.string.experience_header_sources else R.string.experience_header_views)
                     val label = stringResource(if (index == 0) R.string.experience_header_preview_below else R.string.experience_header_preview_above, group)
                     TextButton(
                         {
                             val field = if (index == 0) "afterId" else "beforeId"
-                            onPreview(layoutOperation("move", control.id).put(field, anchor))
+                            if (anchor != null) onPreview(layoutOperation("move", control.id).put(field, anchor))
                         },
                         Modifier.heightIn(min = 48.dp).testTag("library-header-move-${control.id}"),
-                        enabled = enabled,
+                        enabled = enabled && anchor != null,
                     ) { Text(label) }
                 }
                 when (control.hiddenReason) {
@@ -434,7 +440,7 @@ private fun EditorToggle(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        GlassSwitchThumb(checked, enabled)
+        GlassSwitchThumb(checked, enabled) { onToggle() }
     }
 }
 

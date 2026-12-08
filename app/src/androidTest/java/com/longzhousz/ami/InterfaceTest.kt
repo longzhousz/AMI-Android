@@ -54,6 +54,7 @@ import androidx.media3.session.SessionToken
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import coil.imageLoader
+import com.longzhousz.ami.core.MotionTempo
 import com.longzhousz.ami.core.OnlineAlbumOrder
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.data.ExperienceStore
@@ -893,6 +894,14 @@ class InterfaceTest {
             compose.onNodeWithContentDescription("返回设置").performClick()
             compose.onNodeWithText("外观").performScrollTo().performClick()
             compose.onNodeWithText("深色").performClick()
+            compose.onNodeWithText("快速").performScrollTo().performClick()
+            compose.onNodeWithText("快速").assertIsSelected()
+            compose.runOnIdle {
+                assertEquals(MotionTempo.Quick, model.repository.motionTempo.value)
+                model.repository.setMotionTempo(MotionTempo.Default)
+            }
+            compose.onNodeWithText("默认").assertIsSelected()
+            compose.onNodeWithText("完成").performClick()
             compose.onNodeWithText("外观").assertIsDisplayed()
             screenshot("settings-dark")
             compose.runOnIdle { model.setTheme("system") }
