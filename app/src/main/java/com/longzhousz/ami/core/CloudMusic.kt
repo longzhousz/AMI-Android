@@ -163,6 +163,7 @@ data class CloudTrack(
     val primaryArtistId: String? = null,
     val primaryArtistName: String? = null,
     val albumId: String? = null,
+    val releaseYear: Int? = null,
 ) {
     fun song() =
         Song(
@@ -181,6 +182,7 @@ data class CloudTrack(
             primaryArtistId = primaryArtistId,
             primaryArtistName = primaryArtistName,
             albumId = albumId,
+            releaseYear = releaseYear,
         )
 }
 

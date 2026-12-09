@@ -78,6 +78,19 @@ internal class SearchResultVisit {
     }
 }
 
+internal val LocalSearchAlbumVisit = staticCompositionLocalOf<SearchResultVisit?> { null }
+
+@Composable
+internal fun VisibleSearchAlbum(route: String?) {
+    val visits = LocalSearchAlbumVisit.current ?: return
+    if (route != null) {
+        DisposableEffect(visits, route) {
+            val token = visits.enter(route)
+            onDispose { visits.leave(token) }
+        }
+    }
+}
+
 internal val LocalSearchResultVisit = staticCompositionLocalOf<SearchResultVisit?> { null }
 
 @Composable

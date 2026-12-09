@@ -48,6 +48,12 @@ class LyricStore(
             document
         }
 
+    internal suspend fun searchStored(
+        query: String,
+        onlyFavorites: Boolean,
+        cursor: StoredLyricCursor? = null,
+    ): StoredLyricPage = searchStoredLyrics(db, query, onlyFavorites, cursor)
+
     fun trim() =
         synchronized(cache) {
             generation.incrementAndGet()

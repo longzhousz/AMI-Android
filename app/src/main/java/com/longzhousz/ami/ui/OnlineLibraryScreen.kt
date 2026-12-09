@@ -195,6 +195,8 @@ internal fun OnlineLibraryContent(
     val onlineVisible = layout.showsSource("netease")
     val localVisible = layout.showsSource("local")
     val configured = onlineVisible && accountConfigured
+    val openUnified = LocalOpenLibrarySearch.current
+    val chooseSearchGroup = LocalSendSearchGroup.current
     val hasRowSlots = LocalTrackSlots.current.isNotEmpty()
     val favoriteLayout = if (favorites && ExperiencePage.FAVORITES in layout.pages) layout.surfaceSlots(ExperiencePage.FAVORITES, "netease") else null
     val showContent = if (favorites) layout.showsSlot(ExperiencePage.FAVORITES, "favorite_songs") else layout.hasControl("library_content")
@@ -206,7 +208,7 @@ internal fun OnlineLibraryContent(
     val showMode = layout.hasControl("library_mode")
     val visibleSelector = sourceSelector.takeIf { layout.hasControl("source_switch") && onlineVisible && localVisible }
     val searchControl = librarySearchControl(favorites)
-    val personalSearchAvailable = configured && layout.hasControl(searchControl)
+    val personalSearchAvailable = (configured || (openUnified != null && localVisible)) && layout.hasControl(searchControl)
     val discoverItems =
         if (configured && !favorites && layout.hasControl("discover")) {
             layout.shell.map { it.type }.filter { it in discoverActions }
@@ -265,6 +267,7 @@ internal fun OnlineLibraryContent(
     val personalList = key(cloud, session, favorites, personal.term) { rememberLazyListState() }
     val personalGrid = key(cloud, session, favorites, personal.term) { rememberLazyGridState() }
     var personalPlaybackUnavailable by remember(session, personalTerm) { mutableStateOf(false) }
+    VisibleSearchAlbum(selected?.key?.takeIf { searchActive }?.let { "netease:$it" })
     val searching = globalSearchAvailable && submitted.isNotBlank() && selected == null
     VisibleSearchResults(
         searchActive && (searching || (personalHome && personal.matching)),
@@ -523,9 +526,10 @@ internal fun OnlineLibraryContent(
     }
     val searchLayout = layout.searchSlots()
     val paginates = hasRowSlots && ((searching && layout.showsSlot(ExperiencePage.SEARCH, "search_matches")) || (favorites && showContent) || (selected != null && showAlbumTracks))
+    val publicSearchAction = searching && chooseSearchGroup != null && tracks.any { it.available }
     val headerItems =
         when {
-            searching -> searchLayout.orEmpty().count { it.type != "search_matches" }
+            searching -> searchLayout.orEmpty().count { it.type != "search_matches" } + if (publicSearchAction) 1 else 0
             favorites && favoriteLayout != null -> favoriteLayout.count { it.type != "favorite_songs" }
             favorites && showFavoritesArtwork -> 1
             selected == null -> 0
@@ -621,7 +625,7 @@ internal fun OnlineLibraryContent(
                                             else -> R.string.online_library_search
                                         },
                                     ),
-                                    { if (closing) closeSearch() else personal.open() },
+                                    { if (closing) closeSearch() else (openUnified ?: personal::open)() },
                                 )
                             }
                         } else {
@@ -945,6 +949,8 @@ internal fun OnlineLibraryContent(
                                         val songRows: LazyListScope.() -> Unit = {
                                             if (showRows) {
                                                 if (hasRowSlots) {
+                                                    val picks = if (searching && chooseSearchGroup != null) pageTracks.searchPicks() else emptyList()
+                                                    if (chooseSearchGroup != null && picks.isNotEmpty()) item("search-chat") { SearchGroupAction(picks, chooseSearchGroup) }
                                                     onlineSongRows(
                                                         pageTracks,
                                                         currentId,
@@ -961,6 +967,8 @@ internal fun OnlineLibraryContent(
                                                         onUnavailable = { error = unavailableText },
                                                         insetFavorites = true,
                                                         albumTracks = !favorites && destination?.kind == "album",
+                                                        searchResults = searching,
+                                                        searchNumbers = picks.mapIndexed { i, song -> song.id to i + 1 }.toMap(),
                                                     )
                                                 }
                                                 if (more && loadedKey == key) {
@@ -1175,6 +1183,8 @@ private fun LazyListScope.onlineSongRows(
     onUnavailable: () -> Unit,
     insetFavorites: Boolean = false,
     albumTracks: Boolean = false,
+    searchResults: Boolean = false,
+    searchNumbers: Map<String, Int> = emptyMap(),
 ) {
     itemsIndexed(tracks, key = { _, it -> it.id }) { index, track ->
         SongRow(
@@ -1199,6 +1209,8 @@ private fun LazyListScope.onlineSongRows(
             showFavorite = !favorites,
             enabled = active,
             albumTrack = albumTracks,
+            number = searchNumbers["netease:${track.id}"],
+            searchDetails = if (searchResults) track.song().searchSubtitle() else null,
         )
     }
 }

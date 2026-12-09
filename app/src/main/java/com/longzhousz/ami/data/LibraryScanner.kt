@@ -104,14 +104,14 @@ class LibraryScanner internal constructor(
             missingCover: Boolean,
         ): String? =
             ScanFingerprint.of(
-                if (missingCover && sources.any { it.extension == "ncm" }) "cue-artwork-v1" else "cue-scan-v1",
+                if (missingCover && sources.any { it.extension == "ncm" }) "cue-artwork-v2" else "cue-scan-v2",
                 (listOf(cue) + sources.flatMap { dependencies(it, false) }).distinctBy { it.uri }.map { it.stamp() },
             )
 
         fun audioFingerprint(
             entry: DocumentEntry,
             missingCover: Boolean,
-        ): String? = ScanFingerprint.of(if (missingCover && entry.extension == "ncm") "audio-artwork-v1" else "audio-scan-v1", dependencies(entry, true).map { it.stamp() })
+        ): String? = ScanFingerprint.of(if (missingCover && entry.extension == "ncm") "audio-artwork-v2" else "audio-scan-v2", dependencies(entry, true).map { it.stamp() })
         // The artwork revision revisits old misses once; a source without a usable URL then stays incremental.
         val work = unique.filter { it.extension == "cue" } + unique.filter { it.extension in audioExtensions }
         val handled = mutableSetOf<String>()
@@ -387,6 +387,7 @@ class LibraryScanner internal constructor(
                             }
                         },
                     albumArtist = tag(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST),
+                    releaseYear = tag(MediaMetadataRetriever.METADATA_KEY_YEAR).toIntOrNull()?.takeIf { it in 1000..9999 },
                     track = tag(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER).substringBefore('/').toIntOrNull() ?: 0,
                     disc = tag(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER).substringBefore('/').toIntOrNull() ?: 1,
                     duration = tag(MediaMetadataRetriever.METADATA_KEY_DURATION).toLongOrNull() ?: 0,

@@ -655,6 +655,7 @@ class CloudMusic internal constructor(
             row.optString("primaryArtistId").takeIf { it.matches(Regex("[1-9][0-9]{0,19}")) },
             row.optString("primaryArtistName").takeIf { it.isNotBlank() && it != "null" }?.take(200),
             row.optString("albumId").takeIf { it.matches(Regex("[1-9][0-9]{0,19}")) },
+            row.optInt("releaseYear").takeIf { it in 1000..9999 },
         )
     }
 

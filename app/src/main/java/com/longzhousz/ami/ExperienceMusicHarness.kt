@@ -215,6 +215,33 @@ internal class ExperienceMusicHarness(
         }
     }
 
+    suspend fun prepareAttachment(
+        track: ChatSelectedTrack,
+        origin: ExperienceChatContext,
+        guard: () -> Boolean,
+    ): suspend () -> ExperienceChatReceipt {
+        val context = caller(origin.accountSession, guard)
+        if (track.accountSession != origin.accountSession || !context.isCurrent() ||
+            origin.capabilities.none { it.providerId == track.source && it.key == MusicOperations.PreparePlay }
+        ) {
+            return receipt(ONLINE_STALE_RESULTS)
+        }
+        val selection = MusicSelection(listOf(track.playlistCandidate()), 0)
+        return when (val prepared = kernel.prepareMusic(track.source, context, selection)) {
+            is HarnessResult.Complete -> {
+                { if (context.isCurrent()) commitPlay(context, track.source, prepared.value) else ExperienceChatReceipt(ONLINE_STALE_RESULTS) }
+            }
+
+            is HarnessResult.Failed -> {
+                receipt(assistantFailure(prepared.code))
+            }
+
+            else -> {
+                receipt(ExperienceChatCode.TOOL_FAILED)
+            }
+        }
+    }
+
     suspend fun preparePlay(
         arguments: JSONObject,
         session: Long,

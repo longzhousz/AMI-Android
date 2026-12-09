@@ -800,7 +800,16 @@ internal class NeteaseAccount(
                 .put("primaryArtistId", artists.optJSONObject(0)?.optString("id"))
                 .put("primaryArtistName", artists.optJSONObject(0)?.optString("name")?.take(200))
                 .put("albumId", album?.optString("id"))
-                .put("duration", trackDuration(row))
+                .put(
+                    "releaseYear",
+                    album?.optLong("publishTime")?.takeIf { it > 0 }?.let {
+                        java.time.Instant
+                            .ofEpochMilli(it)
+                            .atZone(java.time.ZoneOffset.UTC)
+                            .year
+                            .takeIf { year -> year in 1000..9999 }
+                    },
+                ).put("duration", trackDuration(row))
                 .put("available", (privilege?.optInt("st", 0) ?: 0) >= 0)
         }
 

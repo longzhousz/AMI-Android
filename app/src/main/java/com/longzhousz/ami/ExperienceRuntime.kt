@@ -238,6 +238,11 @@ internal class ExperienceRuntime(
             addAll(capabilities.mapNotNull(HarnessCapability::nativeTool))
         }
 
+    override suspend fun prepareSelectedTrack(
+        track: ChatSelectedTrack,
+        origin: ExperienceChatContext,
+    ): suspend () -> ExperienceChatReceipt = harness.prepareAttachment(track, origin) { isAccountCurrent(origin.accountSession) && musicContextCurrent(origin) }
+
     override suspend fun searchNamed(
         request: NamedTrackRequest,
         origin: ExperienceChatContext,

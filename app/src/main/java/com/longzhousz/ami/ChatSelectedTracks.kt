@@ -1,5 +1,6 @@
 package com.longzhousz.ami
 
+import com.longzhousz.ami.core.CloudTrack
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.harness.HarnessObject
 import com.longzhousz.ami.core.harness.MusicCandidate
@@ -23,6 +24,7 @@ internal data class ChatSelectedTrack(
     val artist: String,
     val album: String,
     val source: String,
+    private val cloudTrack: CloudTrack? = null,
 ) {
     fun playlistCandidate() =
         MusicCandidate(
@@ -31,6 +33,7 @@ internal data class ChatSelectedTrack(
             artist.metadataPrefix(),
             album.metadataPrefix(),
             available = true,
+            native = cloudTrack,
         )
 
     companion object {
@@ -40,7 +43,14 @@ internal data class ChatSelectedTrack(
         ): ChatSelectedTrack? {
             val source = if (song.isCloudSong()) NETEASE_HARNESS_SOURCE else LOCAL_HARNESS_SOURCE
             if (song.id.isBlank() || (song.id.startsWith("netease:") && (!song.isCloudSong() || song.id.length == "netease:".length))) return null
-            return ChatSelectedTrack(session, song.id, song.title.selectionText(), song.artist.selectionText(), song.album.selectionText(), source)
+            val cloudTrack =
+                if (song.isCloudSong()) {
+                    val id = song.id.removePrefix("netease:")
+                    CloudTrack(id, song.neteaseId ?: id, song.title, song.artist, song.album, song.duration, song.cover, true, song.primaryArtistId, song.primaryArtistName, song.albumId, song.releaseYear)
+                } else {
+                    null
+                }
+            return ChatSelectedTrack(session, song.id, song.title.selectionText(), song.artist.selectionText(), song.album.selectionText(), source, cloudTrack)
         }
     }
 }

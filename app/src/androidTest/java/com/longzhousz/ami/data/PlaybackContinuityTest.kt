@@ -84,6 +84,25 @@ class PlaybackContinuityTest {
         }
     }
 
+    @Test fun lyricSelectionSubmitsTrackAndRelativePositionTogether() =
+        scenario { model, songs, _ ->
+            fun open(
+                song: Song,
+                positionMs: Long,
+            ) {
+                instrumentation.runOnMainSync { model.playStoredLyric(song, positionMs) }
+                await("The chosen recording should play from the requested line") {
+                    var current = -1L
+                    instrumentation.runOnMainSync { current = model.player.currentPosition(song.id) }
+                    model.player.state.value.id == song.id && current in positionMs until positionMs + 900
+                }
+            }
+            val clipped = songs[1].copy(start = 1000, end = 5000, duration = 4000)
+            open(clipped, 1_700)
+            open(clipped, 550)
+            open(songs[0], 2_300)
+        }
+
     @Test fun repeatedTranslationConnectionChecksShareOneRequestAndFailureCanBeRetried() =
         scenario { model, _, api ->
             val entered = CountDownLatch(1)

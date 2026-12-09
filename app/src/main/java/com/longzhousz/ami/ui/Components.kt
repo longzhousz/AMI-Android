@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -254,6 +255,7 @@ internal val LocalTrackSlots = staticCompositionLocalOf { defaultSurfaceComponen
     enabled: Boolean = true,
     onMenuVisibilityChange: ((Boolean) -> Unit)? = null,
     albumTrack: Boolean = false,
+    searchDetails: String? = null,
 ) {
     val slots = LocalTrackSlots.current
     if (slots.isEmpty()) return
@@ -262,7 +264,7 @@ internal val LocalTrackSlots = staticCompositionLocalOf { defaultSurfaceComponen
         tween(LocalAmiMotion.current.millis(220, 150)),
         label = "track-highlight",
     )
-    val addToChat = if (albumTrack) LocalAddSongToChat.current else null
+    val addToChat = if (albumTrack || searchDetails != null) LocalAddSongToChat.current else null
     val rowActions = albumTrack && slots.any { it.type == "row_actions" }
     val albumMenu = if (enabled && (rowActions || addToChat != null)) remember(song.id) { mutableStateOf(false) } else null
     val gesture =
@@ -287,7 +289,7 @@ internal val LocalTrackSlots = staticCompositionLocalOf { defaultSurfaceComponen
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SongRowSlots(song, slots, playing, number, albumTrack) {
+            SongRowSlots(song, slots, playing, number, albumTrack, searchDetails) {
                 if (!albumTrack) SongRowActions(song, enabled, showFavorite, favoriteEnabled, onFavorite, onRemove, onMenuVisibilityChange)
             }
         }
@@ -316,8 +318,10 @@ private fun RowScope.SongRowSlots(
     playing: Boolean,
     number: Int?,
     albumTrack: Boolean,
+    searchDetails: String?,
     actions: @Composable () -> Unit,
 ) {
+    val durationUnderTitle = searchDetails != null && LocalDensity.current.fontScale >= 1.3f && slots.any { it.type == "row_heading" } && slots.any { it.type == "row_duration" }
     slots.forEach { slot ->
         key(slot.id) {
             when (slot.type) {
@@ -326,28 +330,17 @@ private fun RowScope.SongRowSlots(
                 }
 
                 "row_heading" -> {
-                    Column(Modifier.weight(1f)) {
-                        SongRowTitle(song, playing, albumTrack)
-                        if (slot.properties["artist"] != "hidden") {
-                            Text(
-                                song.artist,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+                    TrackHeading(song, playing, albumTrack, slot.properties["artist"] != "hidden", searchDetails, durationUnderTitle, Modifier.weight(1f))
                 }
 
                 "row_duration" -> {
                     val color = if (albumTrack) MaterialTheme.colorScheme.artworkSupportingText else MaterialTheme.colorScheme.onSurfaceVariant
-                    Text(durationLabel(song.duration), style = MaterialTheme.typography.labelSmall, color = color)
+                    if (!durationUnderTitle && (searchDetails == null || song.duration > 0)) Text(durationLabel(song.duration), style = MaterialTheme.typography.labelSmall, color = color)
                 }
 
                 "row_actions" -> {
                     // An older layout can contain only this slot. Give its long-press target a visible name.
-                    if (albumTrack && slots.size == 1) SongRowTitle(song, playing, albumTrack) else actions()
+                    if (albumTrack && slots.size == 1) SongRowTitle(song, playing, albumTrack, wrap = searchDetails != null) else actions()
                 }
 
                 else -> {
@@ -359,15 +352,47 @@ private fun RowScope.SongRowSlots(
 }
 
 @Composable
+private fun TrackHeading(
+    song: Song,
+    playing: Boolean,
+    albumTrack: Boolean,
+    artistVisible: Boolean,
+    searchDetails: String?,
+    stackDuration: Boolean,
+    modifier: Modifier,
+) {
+    Column(modifier) {
+        SongRowTitle(song, playing, albumTrack, wrap = searchDetails != null)
+        val supporting =
+            when {
+                artistVisible -> searchDetails ?: song.artist
+                searchDetails != null -> song.searchSubtitle(includeArtist = false)
+                else -> ""
+            }
+        if (supporting.isNotBlank()) {
+            Text(
+                supporting,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = if (searchDetails == null) 1 else Int.MAX_VALUE,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (stackDuration && song.duration > 0) Text(durationLabel(song.duration), style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
 private fun SongRowTitle(
     song: Song,
     playing: Boolean,
     albumTrack: Boolean,
+    wrap: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     Text(
         song.title,
-        maxLines = 1,
+        maxLines = if (wrap) Int.MAX_VALUE else 1,
         overflow = TextOverflow.Ellipsis,
         fontWeight = FontWeight.Medium,
         color =

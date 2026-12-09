@@ -62,6 +62,7 @@ fun Song.mediaItem(): MediaItem {
                 .setTitle(title)
                 .setArtist(artist)
                 .setAlbumTitle(album)
+                .setReleaseYear(releaseYear)
                 .setAlbumArtist(albumArtist)
                 .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
                 .setIsPlayable(true)

@@ -133,6 +133,14 @@ class PlayerConnection(
         index: Int = 0,
     ) = playQueue(songs, index, null)
 
+    internal fun playFromLyric(
+        song: Song,
+        positionMs: Long,
+    ) {
+        // Media3 positions for clipped CUE items are relative to the track, as are their lyrics.
+        playQueue(listOf(song), 0, null, initialPositionMs = positionMs)
+    }
+
     internal fun play(selection: OnlineQueueSelection) = playQueue(selection.queue.songs, selection.index, null, selection.queue.origin)
 
     internal fun canStartPlayback(): Boolean =
@@ -159,6 +167,7 @@ class PlayerConnection(
         index: Int,
         requestedMode: PlayMode?,
         preparedOrigin: OnlineQueueOrigin? = null,
+        initialPositionMs: Long = 0L,
     ) {
         val c = controller ?: error("播放服务正在连接，请稍后再试")
         check(canStartPlayback())
@@ -174,9 +183,9 @@ class PlayerConnection(
                 items.indices.all { c.getMediaItemAt(it).matchesQueueItem(items[it]) }
         if (sameQueue) {
             // Preserve the native queue and its prepared media when choosing another track after auto-advance.
-            c.seekTo(index, 0)
+            c.seekTo(index, initialPositionMs)
         } else {
-            c.setMediaItems(items, index, 0)
+            c.setMediaItems(items, index, initialPositionMs)
             c.prepare()
         }
         if (requestedMode != null) mode(requestedMode)

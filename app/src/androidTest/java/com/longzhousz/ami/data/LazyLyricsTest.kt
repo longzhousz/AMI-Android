@@ -29,6 +29,41 @@ class LazyLyricsTest {
             }
         }
 
+    @Test fun searchPaginatesDistinctLineHitsAndRespectsTheDisplayedDocument() =
+        scenario { db ->
+            val store = LyricStore(db)
+            val first = Song("first", "file:///first", folder = "qa", title = "CUE", start = 90_000, duration = 70_000)
+            db.upsert(first.copy(lyrics = "[00:10]侧边歌词", neteaseId = "123"))
+            db.cacheLyrics("123", LocalLyrics("[00:05]云歌词"), "123", "qa")
+            db.toggleFavorite(first.id)
+            val raw = (0 until 28).joinToString("\n") { "[00:${it.toString().padStart(2, '0')}]山风 $it" }
+            db.setLyrics(first.id, LocalLyrics(raw, "翻译不参与检索"), "manual")
+            db.upsert(Song("second", "file:///second", folder = "qa", title = "另一首", lyrics = "只听见山风"))
+            val page = store.searchStored("山风", false)
+            val rest = store.searchStored("山风", false, requireNotNull(page.next))
+            val all = page.hits + rest.hits
+            assertNull(rest.next)
+            assertEquals(29, all.distinct().size)
+            assertEquals((0 until 28).map { it * 1000L } + listOf(null), all.map { it.timeMs })
+            assertEquals(listOf("second"), all.filter { it.timeMs == null }.map { it.songId })
+            val favoriteRest = store.searchStored("山风", true, page.next)
+            assertTrue(favoriteRest.hits.all { it.songId == first.id })
+            assertTrue(store.searchStored("歌词", false).hits.isEmpty())
+            assertTrue(store.searchStored("翻译", false).hits.isEmpty())
+            val savedHit = all.first()
+            assertTrue(savedHit.matches(db.songLyrics(first.id)))
+            db.clearLyrics(first.id)
+            assertFalse(savedHit.matches(db.songLyrics(first.id)))
+            assertEquals(
+                10_000L,
+                store
+                    .searchStored("侧边", false)
+                    .hits
+                    .single()
+                    .timeMs,
+            )
+        }
+
     @Test fun hugeLyricsStayOutOfTheCollectionAndBypassCursorWindowLimitsOnDemand() =
         scenario { db ->
             val raw = "[00:00.00]" + "很长的歌词".repeat(180_000)

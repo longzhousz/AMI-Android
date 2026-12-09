@@ -210,10 +210,18 @@ fun AmiApp(
         val showingStockOnlineLibrary = page == 0 && neteaseVisible && !localSelected && customLibrary == null && cloudConfigured
         val onlineDetail = onlineAlbum?.album?.key ?: stockOnlineDetail?.takeIf { albumDetailAvailable && showingStockOnlineLibrary }
         val searchVisit = remember { SearchResultVisit() }
+        var searchPage by key(onlineLikes.session) { rememberSaveable { mutableIntStateOf(-1) } }
+        val searchAvailable = page in 0..1 && model.cloud.direct && (localVisible || neteaseVisible) && layout.hasControl(librarySearchControl(page == 1))
+        val unifiedSearchOpen = searchPage == page && searchAvailable
+        val unifiedAlbumVisit = remember(unifiedSearchOpen, onlineLikes.session) { SearchResultVisit() }
+        val searchAlbumRoute = unifiedAlbumVisit.activeRoute.takeIf { unifiedSearchOpen }
+        LaunchedEffect(page, searchAvailable) {
+            if (page in 0..1 && !searchAvailable && searchPage == page) searchPage = -1
+        }
         val experiencePage =
             when {
                 queue -> ExperiencePage.QUEUE
-                else -> assistantPage(fullPlayer && current != null, selectedAlbum != null || (page == 0 && onlineDetail != null), page, searchVisit.activeRoute != null)
+                else -> assistantPage(fullPlayer && current != null, searchAlbumRoute != null || selectedAlbum != null || (page == 0 && onlineDetail != null), page, searchVisit.activeRoute != null)
             }
         val experienceRoute =
             when (experiencePage) {
@@ -222,7 +230,7 @@ fun AmiApp(
                 }
 
                 ExperiencePage.ALBUM -> {
-                    selectedAlbum?.key?.let { "local:$it" } ?: "netease:$onlineDetail"
+                    searchAlbumRoute ?: selectedAlbum?.key?.let { "local:$it" } ?: "netease:$onlineDetail"
                 }
 
                 ExperiencePage.LIBRARY -> {
@@ -438,6 +446,7 @@ fun AmiApp(
         val openAccounts = { openSettingsVisit(SettingsSection.ACCOUNTS) }
 
         val refreshTab: (Int) -> Unit = { index ->
+            searchPage = -1
             navigate(index)
             when (index) {
                 0 -> if (localSelected) localLibraryRefresh++ else onlineLibraryRefresh++
@@ -489,11 +498,14 @@ fun AmiApp(
         CompositionLocalProvider(
             LocalGlassBackdrop provides contentBackdrop,
             LocalAddSongToChat provides rememberAlbumChatAction(model, assistantEnabled, onlineLikes.session),
+            LocalSendSearchGroup provides rememberSearchGroupAction(model, assistantEnabled, onlineLikes.session, openAssistant),
             LocalAssistantClearance provides clearance,
             LocalAssistantReturnFocus provides assistantFocus,
             LocalExperienceGroupReport provides libraryGroupReport,
             LocalTrackSlots provides trackSlots,
             LocalSearchResultVisit provides searchVisit,
+            LocalSearchAlbumVisit provides unifiedAlbumVisit.takeIf { unifiedSearchOpen },
+            LocalOpenLibrarySearch provides if (searchAvailable) ({ searchPage = page }) else null,
             LocalNativeLibraryHeader provides nativeLibraryHeader,
         ) {
             Box(Modifier.fillMaxSize()) {
@@ -539,6 +551,24 @@ fun AmiApp(
                                         when {
                                             !experience.ready -> {
                                                 Unit
+                                            }
+
+                                            unifiedSearchOpen && destination.page == page -> {
+                                                pageState.SaveableStateProvider("unified-$page-${onlineLikes.session}") {
+                                                    UnifiedLibrarySearch(
+                                                        model,
+                                                        layout,
+                                                        library,
+                                                        page == 1,
+                                                        floatingInset,
+                                                        onClose = {
+                                                            searchPage = -1
+                                                            pageState.removeState("unified-$page-${onlineLikes.session}")
+                                                        },
+                                                        onLogin = openAccounts,
+                                                        onRemove = { removeRequest = it },
+                                                    )
+                                                }
                                             }
 
                                             destination.albumKey != null && album == null -> {

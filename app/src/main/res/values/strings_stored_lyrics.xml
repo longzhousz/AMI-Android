@@ -1,0 +1,5 @@
+<resources>
+    <string name="stored_lyric_changed">歌词或曲库已经变化，请重新搜索。</string>
+    <string name="stored_lyric_audio_unavailable">暂时无法打开这首歌，请检查本地文件和读取权限。</string>
+    <string name="stored_lyric_close">关闭</string>
+</resources>

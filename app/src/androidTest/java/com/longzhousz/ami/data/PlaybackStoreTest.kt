@@ -191,7 +191,7 @@ class PlaybackStoreTest {
             assertEquals(expected, loaded.snapshot)
             assertNull(loaded.onlinePayload)
             assertTrue(prefs.contains("queue"))
-            assertEquals(8, db.readableDatabase.version)
+            assertEquals(9, db.readableDatabase.version)
         }
 
     @Test fun coldReadAcceptsPayloadAtTheByteLimitAndBoundsMalformedStorage() =
@@ -236,7 +236,7 @@ class PlaybackStoreTest {
             assertEquals("[\"保留译文\"]", db.translation("translation"))
             assertTrue(db.scanRecords().isEmpty())
             assertNull(db.playbackSnapshot())
-            assertEquals(8, db.readableDatabase.version)
+            assertEquals(9, db.readableDatabase.version)
             assertEquals(path, db.readableDatabase.path)
         }
 }

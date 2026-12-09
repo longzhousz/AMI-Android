@@ -29,6 +29,40 @@ import java.io.IOException
 private val experienceTools by lazy { layoutExperienceTools + musicSearchTool() + musicPlayTool() }
 
 class ExperienceChatHolderTest {
+    @Test fun selectedSearchGroupPlaysTheRequestedRecordingWithoutRemoteLookup() =
+        runBlocking {
+            val submitted = mutableListOf<String>()
+            val host =
+                object : TestHost() {
+                    override fun isAccountCurrent(session: Long) = session == origin.accountSession
+
+                    override suspend fun prepareSelectedTrack(
+                        track: ChatSelectedTrack,
+                        origin: ExperienceChatContext,
+                    ): suspend () -> ExperienceChatReceipt =
+                        {
+                            submitted += track.songId
+                            ExperienceChatReceipt("online_play_submitted")
+                        }
+                }
+            val client = ScriptedClient()
+            val holder = ExperienceChatHolder(this, host, { ChatModelConnection(client, { error("Selected on device") }, false) }, { 0L })
+            val studio = Song("studio-id", "file:///studio", folder = "qa", title = "雨天", album = "原声")
+            val live = studio.copy(id = "netease:713", uri = "ami-cloud://song/713", album = "现场")
+            assertTrue(holder.selectSearchTracks(81, listOf(studio, live)))
+            assertFalse(holder.selectSearchTracks(80, listOf(studio)))
+            assertFalse(holder.selectSearchTracks(81, listOf(live, live)))
+            holder.send("播放刚才第二首")
+            holder.awaitIdle()
+            assertEquals(listOf("netease:713"), submitted)
+            assertTrue(client.requests.isEmpty())
+            assertTrue(holder.selectSearchTracks(81, listOf(studio)))
+            holder.send("播放已选第二首")
+            holder.awaitIdle()
+            assertEquals("online_invalid_number", holder.receiptCodes().last())
+            assertEquals(1, submitted.size)
+        }
+
     @Test fun writingAKeyRejectsLateToolsAndPreservesEarlierConversationAfterFailure() =
         runBlocking {
             var request: Long? = 0L

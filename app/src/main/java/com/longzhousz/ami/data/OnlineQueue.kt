@@ -52,7 +52,8 @@ internal class OnlineQueue(
                     .put("available", track.available)
                     .put("primaryArtistId", track.primaryArtistId)
                     .put("primaryArtistName", track.primaryArtistName)
-                    .put("albumId", track.albumId),
+                    .put("albumId", track.albumId)
+                    .put("releaseYear", track.releaseYear),
             )
         }
         val saved =

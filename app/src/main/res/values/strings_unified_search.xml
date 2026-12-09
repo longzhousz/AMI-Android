@@ -1,0 +1,25 @@
+<resources>
+    <string name="unified_hint_favorites">搜索我喜欢的音乐</string>
+    <string name="unified_hint_library">搜索曲库、专辑或歌词</string>
+    <string name="unified_action_lyrics">搜已存歌词</string>
+    <string name="unified_action_global_tracks">全站搜歌曲</string>
+    <string name="unified_action_global_albums">全站搜专辑</string>
+    <string name="unified_unavailable">这首歌暂不可播放</string>
+    <string name="unified_local_favorites">本地收藏</string>
+    <string name="unified_local_library">本地曲库</string>
+    <string name="unified_cloud_favorites">网易云红心</string>
+    <string name="unified_cloud_library">网易云收藏</string>
+    <string name="unified_more_local">更多本地结果</string>
+    <string name="unified_more_cloud">更多网易云结果</string>
+    <string name="unified_empty_local">未找到本地匹配</string>
+    <string name="unified_empty_cloud">未找到网易云匹配</string>
+    <string name="unified_partial_cloud">部分收藏未能载入</string>
+    <string name="unified_lyrics">已存歌词</string>
+    <string name="unified_retry_lyrics">重试歌词搜索</string>
+    <string name="unified_more_lyrics">更多歌词匹配</string>
+    <string name="unified_empty_lyrics">已存歌词里没有找到这句话</string>
+    <string name="unified_replace_title">替换对话中的选曲？</string>
+    <string name="unified_replace_body">将按搜索结果的顺序带入这 %1$d 首歌。</string>
+    <string name="unified_replace_confirm">替换并打开助手</string>
+    <string name="unified_group_to_chat">将前 %1$d 首可播歌曲交给助手</string>
+</resources>

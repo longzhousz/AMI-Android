@@ -178,7 +178,7 @@ class ListeningStatsStoreTest {
             }
             db = LibraryDatabase(context, name)
             store = ListeningStatsStore(db, CoroutineScope(job + Dispatchers.IO))
-            assertEquals(8, db.readableDatabase.version)
+            assertEquals(9, db.readableDatabase.version)
             assertTrue(db.songs().single().favorite)
             assertEquals("[00:00]原文", db.songs().single().lyrics)
             assertEquals("[\"保留译文\"]", db.translation("saved-translation"))

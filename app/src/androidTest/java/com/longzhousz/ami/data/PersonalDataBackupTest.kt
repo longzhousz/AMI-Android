@@ -189,7 +189,7 @@ class PersonalDataBackupTest {
                 old.execSQL("INSERT INTO listening_hour VALUES(?,12,1234)", arrayOf(day.toEpochDay()))
             }
             val old = LibraryDatabase(context, name).also { databases += it }
-            assertEquals(8, old.readableDatabase.version)
+            assertEquals(9, old.readableDatabase.version)
             assertEquals(1234L, total(old))
             val another = database()
             restore(another, export(old))

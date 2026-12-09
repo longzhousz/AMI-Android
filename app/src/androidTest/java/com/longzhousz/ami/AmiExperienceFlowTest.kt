@@ -1478,8 +1478,9 @@ class AmiExperienceFlowTest {
                 compose.onNodeWithContentDescription("搜索本地音乐").performClick()
                 val field = compose.onNodeWithTag("library-search")
                 field.assertIsFocused().performTextInput(songs[1].title)
-                compose.waitUntil(10_000) { compose.onAllNodesWithText(songs.first().title).fetchSemanticsNodes().isEmpty() }
-                compose.onNode(hasText(songs[1].title) and hasAnyAncestor(hasTestTag("library-song-list"))).assertIsDisplayed()
+                val result = hasText(songs[1].title) and hasAnyAncestor(hasTestTag("unified-search-results"))
+                compose.waitUntil(10_000) { compose.onAllNodes(result).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(result).assertIsDisplayed()
                 field.performImeAction()
                 compose.onNodeWithContentDescription("收起搜索").performClick()
                 compose.onNodeWithTag("library-source-cloud").performClick()

@@ -980,7 +980,13 @@ class OnlineLibraryTest {
                 val before = anchorTop()
                 compose.onNodeWithContentDescription("搜索本地音乐").performClick()
                 val local = compose.onNodeWithTag("library-search")
-                local.performTextInput("独立发行")
+                val beforeCatalog = requests.count { it.first == "cloudsearch/pc" }
+                local.performTextInput("专辑曲目 01")
+                compose.waitUntil(10_000) { visible("专辑曲目 01") }
+                compose.onNodeWithText("网易云收藏").assertExists()
+                compose.onNodeWithText("本地曲库").assertExists()
+                assertEquals(beforeCatalog, requests.count { it.first == "cloudsearch/pc" })
+                local.performTextReplacement("独立发行")
                 local.performImeAction()
                 val network = compose.onNodeWithTag("local-search-online")
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("local-search-online").fetchSemanticsNodes().isNotEmpty() }
@@ -1864,6 +1870,17 @@ class OnlineLibraryTest {
                     player.release()
                 }
             }
+        }
+
+    @Test fun searchReleaseYearSurvivesMedia3AdoptionAndColdQueueRestore() =
+        runBlocking {
+            val dated = CloudTrack("401", "401", "同名录音", "艺人", "现场版", 60_000, null, true, releaseYear = 2009)
+            val undated = dated.copy(id = "402", originalId = "402", releaseYear = null)
+            val prepared = cloud.prepareQueue(listOf(dated, undated))
+            val adopted = checkNotNull(prepared.fixtureMediaItems().adoptOnlineQueue(cloud))
+            assertEquals(listOf(dated, undated), adopted.tracks)
+            val recovered = checkNotNull(cloud.recoverQueue(adopted.songs.map { it.id }, adopted.encode()))
+            assertEquals(adopted.tracks, recovered.tracks)
         }
 
     private fun OnlineQueue.fixtureMediaItems() = songs.map { it.onlineMediaItem(origin).withQueueOrigin(origin) }

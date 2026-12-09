@@ -223,6 +223,14 @@ class AmiViewModel internal constructor(
         playback.act("player.play") { player.play(songs, index) }
     }
 
+    internal fun playStoredLyric(
+        song: Song,
+        timeMs: Long,
+    ) {
+        prepareLocalPlayback()
+        playback.act("player.play") { player.playFromLyric(song, timeMs) }
+    }
+
     private fun submitLocalHarness(
         songs: List<Song>,
         index: Int,

@@ -197,7 +197,7 @@ private fun localLibrarySourceSelector(
 private fun ExperienceLayout.showsLocalControl(control: String): Boolean = showsSource("local") && hasControl(control)
 
 @Composable
-private fun rememberLocalSearchResults(
+internal fun rememberLocalSearchResults(
     library: LibrarySnapshot,
     query: String,
     favorites: Boolean,
@@ -579,6 +579,7 @@ private fun localLibrarySearchAction(
     open: () -> Unit,
     close: () -> Unit,
 ): (@Composable () -> Unit)? {
+    val openUnified = LocalOpenLibrarySearch.current
     var requestFocus by remember { mutableStateOf(false) }
     LaunchedEffect(active, expanded, requestFocus) {
         if (active && expanded && requestFocus) focus.requestFocus()
@@ -593,8 +594,12 @@ private fun localLibrarySearchAction(
                 if (expanded) {
                     close()
                 } else {
-                    open()
-                    requestFocus = true
+                    if (openUnified != null) {
+                        openUnified()
+                    } else {
+                        open()
+                        requestFocus = true
+                    }
                 }
             },
         )

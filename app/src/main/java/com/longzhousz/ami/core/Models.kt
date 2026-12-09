@@ -33,6 +33,7 @@ data class Song(
     val primaryArtistId: String? = null,
     val primaryArtistName: String? = null,
     val albumId: String? = null,
+    val releaseYear: Int? = null,
 ) {
     val hasLyrics: Boolean get() = lyricsAvailable ?: lyrics.isNotBlank()
 }

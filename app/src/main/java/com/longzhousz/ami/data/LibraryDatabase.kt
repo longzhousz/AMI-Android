@@ -36,7 +36,7 @@ data class InheritedSongData(
 class LibraryDatabase(
     context: Context,
     name: String = "ami.sqlite3",
-) : SQLiteOpenHelper(context, name, null, 8) {
+) : SQLiteOpenHelper(context, name, null, 9) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
@@ -53,7 +53,7 @@ class LibraryDatabase(
             track INTEGER NOT NULL, disc INTEGER NOT NULL, duration INTEGER NOT NULL, format TEXT NOT NULL,
             cover TEXT, lyrics TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER, user_order INTEGER,
             favorite INTEGER NOT NULL DEFAULT 0, imported_at INTEGER NOT NULL, netease_id TEXT,
-            lyric_translated TEXT NOT NULL DEFAULT '')""",
+            lyric_translated TEXT NOT NULL DEFAULT '', release_year INTEGER)""",
         )
         db.execSQL("CREATE TABLE translations (cache_key TEXT PRIMARY KEY, body TEXT NOT NULL)")
         db.execSQL("CREATE TABLE actions (id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, name TEXT NOT NULL, source TEXT NOT NULL, status TEXT NOT NULL)")
@@ -83,6 +83,7 @@ class LibraryDatabase(
         if (oldVersion < 6) createBackupLinks(db)
         if (oldVersion < 7) createLocalPlaylistTables(db)
         if (oldVersion < 8) createPlaybackOnlineQueueTable(db)
+        if (oldVersion < 9) db.execSQL("ALTER TABLE songs ADD COLUMN release_year INTEGER")
     }
 
     private fun createPlaybackOnlineQueueTable(db: SQLiteDatabase) {
@@ -139,7 +140,7 @@ class LibraryDatabase(
         val payload = if (full) "CASE WHEN o.has_original=1 THEN o.original WHEN s.has_lyrics=1 THEN l.original ELSE n.original END AS resolved_lyrics, CASE WHEN o.has_original=1 THEN o.translated WHEN s.has_lyrics=1 THEN l.translated ELSE n.translated END AS resolved_translation" else "'' AS resolved_lyrics, '' AS resolved_translation"
         return readableDatabase
             .rawQuery(
-                """SELECT s.id,s.uri,s.source,s.folder,s.title,s.artist,s.album,s.album_artist,
+                """SELECT s.id,s.uri,s.source,s.folder,s.title,s.artist,s.album,s.album_artist,s.release_year,
             s.track,s.disc,s.duration,s.format,s.cover,s.start,s.end,s.user_order,s.favorite,s.imported_at,s.netease_id,
             $payload,
             CASE WHEN o.has_original=1 OR s.has_lyrics=1 OR n.has_original=1 THEN 1 ELSE 0 END AS available,
@@ -176,6 +177,7 @@ class LibraryDatabase(
                                 disc = l("disc").toInt(),
                                 duration = l("duration"),
                                 format = s("format"),
+                                releaseYear = nullableLong("release_year")?.toInt(),
                                 cover = s("cover").ifBlank { null },
                                 lyrics = s("resolved_lyrics"),
                                 lyricTranslation = s("resolved_translation"),
@@ -196,7 +198,10 @@ class LibraryDatabase(
             }
     }
 
-    @Synchronized fun songLyrics(id: String): SongLyrics {
+    @Synchronized fun songLyrics(
+        id: String,
+        includeTranslation: Boolean = true,
+    ): SongLyrics {
         val selection =
             readableDatabase
                 .rawQuery(
@@ -223,7 +228,7 @@ class LibraryDatabase(
                 it.bindString(1, value)
                 it.simpleQueryForString().orEmpty()
             }
-        return SongLyrics(text("original"), text("translated"), selection.second)
+        return SongLyrics(text("original"), if (includeTranslation) text("translated") else "", selection.second)
     }
 
     /** Follow mode needs one lyric document, never a full library snapshot. */
@@ -454,6 +459,7 @@ class LibraryDatabase(
                     put("disc", song.disc)
                     put("duration", song.duration)
                     put("format", song.format)
+                    put("release_year", song.releaseYear)
                     put("cover", song.cover)
                     put("lyrics", "")
                     put("has_lyrics", if (song.lyrics.isNotBlank()) 1 else 0)

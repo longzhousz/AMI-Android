@@ -61,6 +61,11 @@ internal enum class ExperienceChatMessageKind { USER, ASSISTANT, ASSISTANT_DETAI
 internal interface ExperienceChatHost {
     fun context(): ExperienceChatContext
 
+    suspend fun prepareSelectedTrack(
+        track: ChatSelectedTrack,
+        origin: ExperienceChatContext,
+    ): suspend () -> ExperienceChatReceipt = { ExperienceChatReceipt("music_source_unavailable") }
+
     fun hasUnsavedChanges(): Boolean = false
 
     val accountSessions: Flow<Long> get() = emptyFlow()
@@ -211,6 +216,18 @@ internal class ExperienceChatHolder(
         if (selected.size >= CHAT_SELECTION_LIMIT) return ChatTrackAddResult.LIMIT_REACHED
         _state.update { it.copy(selectedTracks = selected + track) }
         return ChatTrackAddResult.ADDED
+    }
+
+    @MainThread
+    fun selectSearchTracks(
+        accountSession: Long,
+        songs: List<Song>,
+    ): Boolean {
+        if (!host.isAccountCurrent(accountSession) || songs.size !in 1..CHAT_SELECTION_LIMIT) return false
+        val tracks = songs.map { ChatSelectedTrack.from(accountSession, it) ?: return false }
+        if (tracks.distinctBy { it.songId }.size != tracks.size) return false
+        _state.update { it.copy(selectedTracks = tracks) }
+        return true
     }
 
     @MainThread
@@ -437,6 +454,7 @@ internal class ExperienceChatHolder(
             val named = turn.namedTrack
             when {
                 turn.createSelectedPlaylist -> createSelectedPlaylists(turn)
+                turn.attachmentNumber != null -> playAttachment(turn, turn.attachmentNumber)
                 named != null -> playNamedTrack(turn, named)
                 else -> runtime.run(exchange(turn, loadKey(turn)))
             }
@@ -481,6 +499,25 @@ internal class ExperienceChatHolder(
                 }
             }
         }
+    }
+
+    private suspend fun playAttachment(
+        turn: Turn,
+        number: Int,
+    ) {
+        val track =
+            turn.origin.trackSelection
+                ?.tracks
+                ?.getOrNull(number - 1)
+        val receipt =
+            if (track == null) {
+                ExperienceChatReceipt("online_invalid_number")
+            } else {
+                val commit = host.prepareSelectedTrack(track, turn.origin)
+                checkTurn(turn)
+                commit()
+            }
+        publishReceipt(turn, ONLINE_PLAY, receipt)
     }
 
     private suspend fun playNamedTrack(
@@ -890,6 +927,12 @@ internal class ExperienceChatHolder(
         var finishAfterTools = false
         private var attemptedOnlinePlay = false
         val createSelectedPlaylist = origin.trackSelection != null && input.requestsSelectedPlaylist()
+        val attachmentNumber =
+            if (origin.trackSelection != null && !input.trimStart().startsWith("第")) {
+                explicitOnlineTrackNumber(input.replace("已选的", "").replace("已选", "").replace("选中的", ""))
+            } else {
+                null
+            }
         val namedTrack = explicitNamedTrackRequest(input)
         private val requestedTrack = explicitOnlineTrackNumber(input)
         private val readOnlyPreview = requestsReadOnlyPreview(input)

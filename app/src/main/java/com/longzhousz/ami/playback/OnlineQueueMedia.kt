@@ -66,5 +66,6 @@ private fun MediaItem.cloudQueueTrack(): CloudTrack? {
         primaryArtistId = metadata.extras?.getString("ami.stats.artistId"),
         primaryArtistName = metadata.extras?.getString("ami.stats.artistName"),
         albumId = metadata.extras?.getString("ami.stats.albumId"),
+        releaseYear = metadata.releaseYear,
     )
 }
