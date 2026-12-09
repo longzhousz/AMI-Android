@@ -21,7 +21,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.AnchoredDraggableDefaults
 import androidx.compose.foundation.gestures.AnchoredDraggableState
-import androidx.compose.foundation.gestures.DraggableAnchors
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollScope
@@ -45,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -126,14 +126,15 @@ internal class AmiMotion(
     }
 }
 
-private enum class SheetAnchor { Expanded, Collapsed }
-
 /** One window, one gesture owner, and interruptible springs for entry, release and dismissal. */
 @Composable
 internal fun PlayerSheet(
     collapsedBounds: Rect?,
     onDismiss: () -> Unit,
     collapsedContent: @Composable () -> Unit = {},
+    lift: MiniPlayerLift? = null,
+    miniCover: Rect? = null,
+    sharedCover: @Composable (Modifier) -> Unit = {},
     onSystemBars: (statusCovered: Boolean, navigationCovered: Boolean) -> Unit = { _, _ -> },
     content: @Composable (close: () -> Unit, dragHandle: Modifier) -> Unit,
 ) {
@@ -156,19 +157,8 @@ internal fun PlayerSheet(
         val heightPx = with(density) { maxHeight.toPx() }
         val origin = collapsedBounds?.takeIf { it.top > 0f && it.top < heightPx }
         val travel = (origin?.top ?: heightPx).coerceAtLeast(1f)
-        val anchors =
-            remember(travel) {
-                DraggableAnchors {
-                    SheetAnchor.Expanded at 0f
-                    SheetAnchor.Collapsed at travel
-                }
-            }
-        val state =
-            remember {
-                AnchoredDraggableState(SheetAnchor.Collapsed).apply {
-                    updateAnchors(anchors)
-                }
-            }
+        val anchors = remember(travel) { playerSheetAnchors(travel) }
+        val state = remember(lift) { lift?.state ?: AnchoredDraggableState(SheetAnchor.Collapsed, anchors) }
         // Insets/keyboard and window size changes must not recreate an open or held sheet.
         SideEffect { state.updateAnchors(anchors, newTarget = state.targetValue) }
         val currentTravel by rememberUpdatedState(travel)
@@ -218,7 +208,7 @@ internal fun PlayerSheet(
             remember(state, fling) {
                 Modifier.anchoredDraggable(state, Orientation.Vertical, flingBehavior = fling)
             }
-        LaunchedEffect(state) { state.animateTo(SheetAnchor.Expanded, sheetSpec) }
+        SettlePlayerEntry(state, lift, finishDismiss)
         PredictiveBackHandler { events ->
             try {
                 state.anchoredDrag(dragPriority = MutatePriority.UserInput) {
@@ -240,6 +230,7 @@ internal fun PlayerSheet(
                 .clickable(onClick = close)
                 .clearAndSetSemantics {},
         )
+        val flight = rememberPlayerCoverFlight(progress, origin, miniCover)
         Box(
             Modifier
                 .fillMaxSize()
@@ -247,6 +238,9 @@ internal fun PlayerSheet(
                     translationY = state.requireOffset()
                     clip = true
                     shape = PlayerSheetShape(progress.value, origin, heightPx)
+                }.onGloballyPositioned {
+                    flight?.host = it
+                    flight?.measure()
                 }.testTag("player-sheet")
                 .semantics {
                     paneTitle = "正在播放"
@@ -256,21 +250,38 @@ internal fun PlayerSheet(
                     }
                 },
         ) {
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = ((progress.value - .18f) / .42f).coerceIn(0f, 1f) }) {
-                content(close, dragHandle)
+            CompositionLocalProvider(LocalPlayerCoverFlight provides flight) {
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = ((progress.value - .18f) / .42f).coerceIn(0f, 1f) }) {
+                    content(close, dragHandle)
+                }
+                // Retain the exact mini-player face while its surface expands into the full player.
+                if (origin != null && showMini) {
+                    Box(
+                        Modifier
+                            .offset(x = with(density) { origin.left.toDp() })
+                            .size(with(density) { origin.width.toDp() }, with(density) { origin.height.toDp() })
+                            .graphicsLayer { alpha = ((.4f - progress.value) / .2f).coerceIn(0f, 1f) }
+                            .then(dragHandle)
+                            .clearAndSetSemantics { this[SemanticsProperties.TestTag] = "player-mini-face" },
+                    ) { collapsedContent() }
+                }
             }
-            // Retain the exact mini-player face while its surface expands into the full player.
-            if (origin != null && showMini) {
-                Box(
-                    Modifier
-                        .offset(x = with(density) { origin.left.toDp() })
-                        .size(with(density) { origin.width.toDp() }, with(density) { origin.height.toDp() })
-                        .graphicsLayer { alpha = ((.4f - progress.value) / .2f).coerceIn(0f, 1f) }
-                        .then(dragHandle)
-                        .clearAndSetSemantics { this[SemanticsProperties.TestTag] = "player-mini-face" },
-                ) { collapsedContent() }
-            }
+            flight?.Draw(sharedCover)
         }
+    }
+}
+
+@Composable
+private fun SettlePlayerEntry(
+    state: AnchoredDraggableState<SheetAnchor>,
+    lift: MiniPlayerLift?,
+    onDismiss: () -> Unit,
+) {
+    val spec = LocalAmiMotion.current.sheet
+    LaunchedEffect(state, lift?.release) {
+        val target = if (lift == null) SheetAnchor.Expanded else lift.release ?: return@LaunchedEffect
+        state.animateTo(target, spec)
+        if (target == SheetAnchor.Collapsed) onDismiss()
     }
 }
 

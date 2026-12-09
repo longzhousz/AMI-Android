@@ -329,7 +329,7 @@ internal val PlayerColors =
             stage = { modifier ->
                 BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
                     if (coverVisible) {
-                        Cover(song.cover, song.album, Modifier.size(playerArtworkSide()).testTag("player-cover"), animateChanges = true)
+                        Cover(song.cover, song.album, Modifier.size(playerArtworkSide()).testTag("player-cover").playerCoverTarget(), animateChanges = true)
                     } else {
                         lyrics()
                     }

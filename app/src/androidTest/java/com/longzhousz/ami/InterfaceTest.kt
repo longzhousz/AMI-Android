@@ -1029,8 +1029,39 @@ class InterfaceTest {
             val mini = compose.onNodeWithTag("mini-player").fetchSemanticsNode().boundsInRoot
             val perf = File(compose.activity.filesDir, "qa/performance").apply { mkdirs() }
             shell("dumpsys gfxinfo ${compose.activity.packageName} reset")
+            val start = Offset(mini.left + mini.width * .25f, mini.center.y)
+            val delta = Offset(0f, -mini.top * .4f)
             compose.mainClock.autoAdvance = false
-            compose.onNodeWithTag("mini-player").performClick()
+            val touch = compose.onRoot()
+            touch.performTouchInput {
+                down(start)
+                moveBy(delta, delayMillis = 300)
+            }
+            compose.mainClock.advanceTimeBy(64)
+            val held =
+                compose
+                    .onNodeWithTag("player-sheet")
+                    .fetchSemanticsNode()
+                    .boundsInRoot.top
+            assertTrue("Open by dragging from the actual mini bar", held in (mini.top * .45f)..(mini.top * .8f))
+            compose.mainClock.advanceTimeBy(500)
+            assertEquals(
+                held,
+                compose
+                    .onNodeWithTag("player-sheet")
+                    .fetchSemanticsNode()
+                    .boundsInRoot.top,
+                1f,
+            )
+            compose.onNodeWithTag("player-moving-cover", useUnmergedTree = true).assertIsDisplayed()
+            touch.performTouchInput {
+                moveBy(-delta, delayMillis = 250)
+                advanceEventTime(200)
+                up()
+            }
+            compose.mainClock.advanceTimeBy(1000)
+            compose.onNodeWithTag("full-player").assertDoesNotExist()
+            touch.performTouchInput { swipe(start, start + delta * 1.5f, durationMillis = 180) }
             compose.mainClock.advanceTimeBy(1500)
             compose.runOnIdle { assertFalse(compose.activity.window.isNavigationBarContrastEnforced) }
             val distance = mini.top * .85f

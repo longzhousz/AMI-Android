@@ -57,7 +57,6 @@ import com.longzhousz.ami.core.experience.surfaceSlots
 import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.core.showLocalFavorites
 import com.longzhousz.ami.playback.PlaybackState
-import com.longzhousz.ami.playback.PlayerConnection
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 
@@ -140,6 +139,9 @@ fun AmiApp(
         var queueRequested by rememberSaveable { mutableStateOf(false) }
         var removeRequest by remember { mutableStateOf<Song?>(null) }
         var miniBounds by remember { mutableStateOf<Rect?>(null) }
+        var miniCoverBounds by remember { mutableStateOf<Rect?>(null) }
+        var playerLift by remember { mutableStateOf<MiniPlayerLift?>(null) }
+        LaunchedEffect(fullPlayer) { if (!fullPlayer) playerLift = null }
         val pageState = rememberSaveableStateHolder()
         val onlineDetailStateKey = "experience-online-detail"
 
@@ -806,20 +808,27 @@ fun AmiApp(
                             GlassButton({ originalLibrary = false }) { Text(stringResource(R.string.experience_back_to_layout)) }
                         }
                         if (showMiniPlayer) {
+                            val miniClock = rememberPlaybackClock(model.player, playback, !fullPlayer && layout.hasControl("mini_progress"))
+                            val openPlayer = {
+                                focus.clearFocus()
+                                playerOverStatusBar = false
+                                playerOverNavigationBar = false
+                                fullPlayer = true
+                            }
                             MiniPlayer(
                                 current,
                                 playback,
-                                model.player,
-                                clockEnabled = !fullPlayer,
+                                position = { miniClock.value },
                                 layout = layout,
                                 modifier = Modifier.padding(horizontal = 12.dp).graphicsLayer { alpha = if (fullPlayer) 0f else 1f },
                                 onBounds = { miniBounds = it },
-                                onOpen = {
-                                    focus.clearFocus()
-                                    playerOverStatusBar = false
-                                    playerOverNavigationBar = false
-                                    fullPlayer = true
-                                },
+                                onCoverBounds = { miniCoverBounds = it },
+                                liftHandle =
+                                    Modifier.liftMiniPlayer(miniBounds?.top ?: 0f) {
+                                        playerLift = it
+                                        openPlayer()
+                                    },
+                                onOpen = openPlayer,
                                 onToggle = { model.act("player.toggle") { model.player.toggle() } },
                                 onNext = { model.act("player.next") { model.player.next() } },
                             )
@@ -837,25 +846,32 @@ fun AmiApp(
                     }
                 }
                 if (current != null && playerBackdrop != null) {
-                    PlayerSheet(miniBounds.takeIf { showMiniPlayer }, { fullPlayer = false }, onSystemBars = { status, navigation ->
-                        playerOverStatusBar = status
-                        playerOverNavigationBar = navigation
-                    }, collapsedContent = {
-                        if (showMiniPlayer) {
-                            MaterialTheme(colorScheme = floatingColors) {
-                                MiniPlayer(
-                                    current,
-                                    playback,
-                                    model.player,
-                                    clockEnabled = false,
-                                    layout = layout,
-                                    onOpen = {},
-                                    onToggle = {},
-                                    onNext = {},
-                                )
+                    PlayerSheet(
+                        miniBounds.takeIf { showMiniPlayer },
+                        { fullPlayer = false },
+                        lift = playerLift,
+                        miniCover = miniCoverBounds,
+                        sharedCover = { Cover(current.cover, current.album, it) },
+                        onSystemBars = { status, navigation ->
+                            playerOverStatusBar = status
+                            playerOverNavigationBar = navigation
+                        },
+                        collapsedContent = {
+                            if (showMiniPlayer) {
+                                MaterialTheme(colorScheme = floatingColors) {
+                                    MiniPlayer(
+                                        current,
+                                        playback,
+                                        position = { playback.position },
+                                        layout = layout,
+                                        onOpen = {},
+                                        onToggle = {},
+                                        onNext = {},
+                                    )
+                                }
                             }
-                        }
-                    }) { close, dragHandle ->
+                        },
+                    ) { close, dragHandle ->
                         Box(Modifier.fillMaxSize()) {
                             Box(playerBackdrop.capture(Modifier.matchParentSize())) {
                                 CompositionLocalProvider(
@@ -998,21 +1014,21 @@ private fun assistantPage(
         else -> ExperiencePage.OTHER
     }
 
-@Composable private fun MiniPlayer(
+@Composable internal fun MiniPlayer(
     song: Song,
     playback: PlaybackState,
-    player: PlayerConnection,
+    position: () -> Long,
     onOpen: () -> Unit,
     onToggle: () -> Unit,
     onNext: () -> Unit,
-    clockEnabled: Boolean = true,
     layout: ExperienceLayout,
     onBounds: (Rect) -> Unit = {},
+    onCoverBounds: (Rect) -> Unit = {},
+    liftHandle: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
     val motion = LocalAmiMotion.current
     val showProgress = layout.hasControl("mini_progress")
-    val clock = rememberPlaybackClock(player, playback, clockEnabled && showProgress)
     val duration = playback.duration.takeIf { it > 0 } ?: song.duration
     GlassSurface(
         modifier
@@ -1025,27 +1041,38 @@ private fun assistantPage(
         role = ExperienceSurfaceRole.Group,
     ) {
         Row(Modifier.padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Cover(song.cover, song.album, Modifier.size(46.dp).clip(RoundedCornerShape(9.dp)))
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                AnimatedContent(song.title to song.artist, transitionSpec = { motion.page(true) }, label = "mini-track") { track ->
-                    Column {
-                        Text(track.first, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(track.second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.weight(1f).then(liftHandle), verticalAlignment = Alignment.CenterVertically) {
+                val flight = LocalPlayerCoverFlight.current
+                Cover(
+                    song.cover,
+                    song.album,
+                    Modifier
+                        .size(46.dp)
+                        .onGloballyPositioned { onCoverBounds(it.boundsInRoot()) }
+                        .graphicsLayer { alpha = if (flight?.moving == true) 0f else 1f }
+                        .clip(RoundedCornerShape(9.dp)),
+                )
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    AnimatedContent(song.title to song.artist, transitionSpec = { motion.page(true) }, label = "mini-track") { track ->
+                        Column {
+                            Text(track.first, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(track.second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
-                }
-                if (showProgress) {
-                    LinearProgressIndicator(
-                        progress = { if (duration > 0) (clock.value.toFloat() / duration).coerceIn(0f, 1f) else 0f },
-                        modifier =
-                            Modifier
-                                .padding(top = 3.dp)
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(50)),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = .14f),
-                        drawStopIndicator = {},
-                    )
+                    if (showProgress) {
+                        LinearProgressIndicator(
+                            progress = { if (duration > 0) (position().toFloat() / duration).coerceIn(0f, 1f) else 0f },
+                            modifier =
+                                Modifier
+                                    .padding(top = 3.dp)
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(50)),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = .14f),
+                            drawStopIndicator = {},
+                        )
+                    }
                 }
             }
             if (playback.buffering) CircularProgressIndicator(Modifier.size(24.dp).padding(4.dp), strokeWidth = 2.dp)

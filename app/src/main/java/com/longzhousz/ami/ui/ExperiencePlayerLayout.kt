@@ -213,7 +213,7 @@ private fun PlayerCoverNode(
         }.coerceAtMost(limit)
     val label = stringResource(R.string.experience_player_cover)
     val artwork = if (selectable) modifier.clearAndSetSemantics { contentDescription = label } else Modifier
-    Cover(song.cover, song.album, artwork.size(size), animateChanges = true)
+    Cover(song.cover, song.album, artwork.size(size).playerCoverTarget(), animateChanges = true)
 }
 
 @Composable

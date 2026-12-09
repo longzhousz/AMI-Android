@@ -18,7 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -79,10 +79,10 @@ internal fun BoxWithConstraintsScope.playerArtworkSide(): Dp {
     val scope = rememberCoroutineScope()
     val latestSavedLyrics by rememberUpdatedState(savedLyrics)
     val lyricState = key(song.id) { rememberSaveableStateHolder() }
-    var rootBounds by remember { mutableStateOf(Rect.Zero) }
+    var stageCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var thumbnailBounds by remember { mutableStateOf(Rect.Zero) }
     var artworkBounds by remember { mutableStateOf(Rect.Zero) }
-    BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().onGloballyPositioned { rootBounds = it.boundsInRoot() }) {
+    BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().onGloballyPositioned { stageCoordinates = it }) {
         val landscape = maxWidth >= 560.dp && maxWidth > maxHeight
         val distance = with(density) { minOf(maxHeight * .45f, 280.dp).toPx().coerceAtLeast(1f) }
         val anchors =
@@ -119,7 +119,7 @@ internal fun BoxWithConstraintsScope.playerArtworkSide(): Dp {
             Modifier
                 .size(48.dp)
                 .testTag("artwork-thumbnail-anchor")
-                .onGloballyPositioned { thumbnailBounds = it.boundsInRoot() }
+                .onGloballyPositioned { stageCoordinates?.takeIf { root -> root.isAttached }?.let { root -> thumbnailBounds = root.localBoundingBoxOf(it, clipBounds = false) } }
         val stage: @Composable (Modifier) -> Unit = { modifier ->
             BoxWithConstraints(modifier) {
                 val side = playerArtworkSide()
@@ -128,7 +128,7 @@ internal fun BoxWithConstraintsScope.playerArtworkSide(): Dp {
                         .size(side)
                         .align(Alignment.Center)
                         .testTag("artwork-expanded-anchor")
-                        .onGloballyPositioned { artworkBounds = it.boundsInRoot() },
+                        .onGloballyPositioned { stageCoordinates?.takeIf { root -> root.isAttached }?.let { root -> artworkBounds = root.localBoundingBoxOf(it, clipBounds = false) } },
                 )
                 if (renderLyrics) {
                     Box(
@@ -156,8 +156,8 @@ internal fun BoxWithConstraintsScope.playerArtworkSide(): Dp {
                             val smallScale = thumbnailBounds.width / side
                             val growth = (1f - p) * (1f - p)
                             val scale = smallScale + (1f - smallScale) * growth
-                            translationX = artworkBounds.left + (thumbnailBounds.left - artworkBounds.left) * p - rootBounds.left
-                            translationY = artworkBounds.top + (thumbnailBounds.top - artworkBounds.top) * p - rootBounds.top
+                            translationX = artworkBounds.left + (thumbnailBounds.left - artworkBounds.left) * p
+                            translationY = artworkBounds.top + (thumbnailBounds.top - artworkBounds.top) * p
                             scaleX = scale
                             scaleY = scale
                             transformOrigin = TransformOrigin(0f, 0f)
@@ -168,7 +168,7 @@ internal fun BoxWithConstraintsScope.playerArtworkSide(): Dp {
                         .semantics { contentDescription = if (lyricsMode) "展开专辑封面" else "收起封面，查看歌词" }
                         .testTag("player-cover"),
                 ) {
-                    Cover(song.cover, song.album, Modifier.fillMaxSize(), animateChanges = true)
+                    Cover(song.cover, song.album, Modifier.fillMaxSize().playerCoverTarget(), animateChanges = true)
                 }
             }
         }
