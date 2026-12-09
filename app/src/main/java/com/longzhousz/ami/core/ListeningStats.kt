@@ -74,6 +74,11 @@ private val musicNumber = Regex("[1-9][0-9]{0,19}")
 
 private fun normalizedCredit(value: String) = value.trim().replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
 
+private fun artistNameKey(name: String) = "artist:${digest(normalizedCredit(name))}"
+
+internal val unknownListeningArtistKey = artistNameKey("未知艺人")
+internal const val UNKNOWN_LISTENING_ALBUM_KEY = "album:unknown"
+
 fun Song.listeningTrack(): ListeningTrack {
     val mainArtist = (primaryArtistName?.trim()?.takeIf { it.isNotEmpty() } ?: artist.trim().ifBlank { "未知艺人" }).take(200)
     val albumName = album.trim().ifBlank { "未知专辑" }.take(200)
@@ -83,10 +88,10 @@ fun Song.listeningTrack(): ListeningTrack {
         (neteaseId?.takeIf { musicNumber.matches(it) } ?: id.removePrefix("netease:").takeIf { id.startsWith("netease:") && musicNumber.matches(it) })
             ?.let { "netease:$it" } ?: "local:${digest(id)}",
         title.trim().ifBlank { "未知歌曲" }.take(200),
-        artistId?.let { "netease-artist:$it" } ?: "artist:${digest(normalizedCredit(mainArtist))}",
+        artistId?.let { "netease-artist:$it" } ?: artistNameKey(mainArtist),
         mainArtist.take(200),
         recordId?.let { "netease-album:$it" } ?: if (albumName == "未知专辑") {
-            "album:unknown"
+            UNKNOWN_LISTENING_ALBUM_KEY
         } else {
             "album:${digest(normalizedCredit(albumName) + "\n" + normalizedCredit(albumArtist.ifBlank { mainArtist }.take(200)))}"
         },
@@ -163,6 +168,11 @@ data class ListeningRank(
     val cover: String? = null,
 )
 
+data class ListeningRevisit(
+    val track: ListeningRank,
+    val days: Int,
+)
+
 data class ListeningReport(
     val period: ListeningPeriod,
     val firstDay: LocalDate?,
@@ -176,8 +186,28 @@ data class ListeningReport(
     val newMillis: Long,
     val previousMillis: Long?,
     val incomplete: Boolean = false,
+    val artistCount: Int = 0,
+    val albumCount: Int = 0,
+    val newSongs: Int = 0,
+    val revisitedTrack: ListeningRevisit? = null,
 ) {
-    val activeDays get() = days.count { it.millis > 0 }
+    val activeDays = days.count { it.recorded && it.millis > 0 }
+    val activeDayAverageMillis: Long = if (activeDays > 0) totalMillis / activeDays else 0L
+    val peakDay: ListeningDay? =
+        days
+            .asSequence()
+            .filter { it.recorded && it.millis > 0 }
+            .minWithOrNull(compareByDescending<ListeningDay> { it.millis }.thenBy { it.date })
+    val peakHourMillis: Long
+    val peakHour: Int?
+
+    init {
+        val totals = LongArray(24)
+        hours.forEachIndexed { index, millis -> totals[index % 24] += millis }
+        peakHourMillis = totals.max()
+        peakHour = if (peakHourMillis > 0) totals.indexOf(peakHourMillis) else null
+    }
+
     val longestStreak: Int get() {
         var longest = 0
         var current = 0

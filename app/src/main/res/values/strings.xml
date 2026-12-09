@@ -1,5 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="listening_overview_week">这一周的音乐时光</string>
+    <string name="listening_overview_month">这个月的音乐时光</string>
+    <string name="listening_overview_year">这一年的音乐时光</string>
+    <string name="listening_compare_zero">上期同天数还未听歌</string>
+    <string name="listening_compare_delta">较上期同天数 %1$+d%%</string>
+    <string name="listening_story_revisit">有 %1$d 天，你都听了《%2$s》。</string>
+    <string name="listening_story_revisit_partial">在已记录的聆听中，有 %1$d 天你听了《%2$s》。</string>
+    <string name="listening_story_longest">《%1$s》是本期听得最久的歌，累计 %2$s。</string>
+    <string name="listening_story_longest_partial">在已记录的聆听中，《%1$s》累计 %2$s，是本期听得最久的歌。</string>
+    <string name="listening_metric_songs">听过的歌</string>
+    <string name="listening_metric_artists">听过的艺人</string>
+    <string name="listening_metric_albums">听过的专辑</string>
+    <string name="listening_metric_active_days">听歌天数</string>
+    <string name="listening_metric_streak">最长连续</string>
+    <string name="listening_metric_average">听歌日均</string>
+    <string name="listening_song_count">%1$d 首</string>
+    <string name="listening_artist_count">%1$d 位</string>
+    <string name="listening_album_count">%1$d 张</string>
+    <string name="listening_days_value">%1$d 天</string>
     <string name="backup_title" formatted="false">备份与恢复</string>
     <string name="backup_summary" formatted="false">保存个人数据，换机后继续聆听</string>
     <string name="backup_description" formatted="false">导出一个 JSON 文件，保存聆听统计、本地收藏、设置、歌词关联与已有译文。\n\n恢复时合并现有数据，重复导入不会重复累计时长。网易云红心仍在登录后由账号同步。\n\n不包含登录凭据、API Key、音频、封面文件或文件夹授权。换机后请重新登录，并为本地音乐重新授权文件夹。备份含听歌习惯，请自行妥善保存。</string>

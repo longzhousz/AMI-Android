@@ -65,6 +65,9 @@ class ListeningStatsStoreTest {
             assertEquals(2, report.longestStreak)
             assertEquals(listOf(a.key, b.key), report.topSongs.map { it.key })
             assertEquals(180_000L, report.newMillis)
+            assertEquals(1, report.newSongs)
+            assertEquals(2, report.artistCount)
+            assertEquals(1, report.albumCount)
             assertEquals(report.totalMillis, report.artists.sumOf { it.millis })
             assertEquals(report.totalMillis, report.hours.sum())
             assertEquals(31, report.days.size)
@@ -83,6 +86,63 @@ class ListeningStatsStoreTest {
                     .first()
                     .title,
             )
+        }
+
+    @Test fun revisitsRankByDistinctDatesAcrossOriginsThenDurationAndStableIdentity() =
+        runBlocking {
+            val period = ListeningPeriod(ListeningScale.MONTH, day)
+            store.write(
+                listOf(
+                    ListeningSlice(b, day, 9, 1000),
+                    ListeningSlice(b, day.plusDays(1), 9, 7000),
+                    ListeningSlice(a, day.minusDays(1), 9, 5000),
+                    ListeningSlice(a, day, 9, 5000),
+                    ListeningSlice(a, day.plusDays(2), 9, 1000),
+                ),
+            )
+            db.transaction {
+                val sql = db.writableDatabase
+                sql.execSQL("INSERT INTO listening_origins(id,source) VALUES(2,'second-device')")
+                sql.execSQL(
+                    "INSERT INTO listening_song_day(day,track,origin,millis) SELECT ?,id,2,5000 FROM listening_tracks WHERE music_key=?",
+                    arrayOf<Any>(day.toEpochDay(), a.key),
+                )
+                sql.execSQL("INSERT INTO listening_hour(day,hour,origin,millis) VALUES(?,9,2,5000)", arrayOf(day.toEpochDay()))
+            }
+            assertNull(store.report(period, day).revisitedTrack)
+            val secondDay = store.report(period, day.plusDays(1))
+            assertEquals(1, secondDay.newSongs)
+            assertEquals(b.key, secondDay.revisitedTrack?.track?.key)
+            assertEquals(2, secondDay.revisitedTrack?.days)
+
+            val thirdDay = store.report(period, day.plusDays(2))
+            assertEquals(a.key, thirdDay.revisitedTrack?.track?.key)
+            assertEquals(2, thirdDay.revisitedTrack?.days)
+            assertEquals(11_000L, thirdDay.revisitedTrack?.track?.millis)
+            val oneDayHits = (1..10).map { ListeningSlice(a.copy(key = "hit-$it"), day, 12, 25_000) }
+            store.write(oneDayHits + ListeningSlice(b, day.plusDays(1), 9, 3000))
+            val tied = store.report(period, day.plusDays(2))
+            assertFalse(tied.topSongs.any { it.key == a.key || it.key == b.key })
+            assertEquals(a.key, tied.revisitedTrack?.track?.key)
+        }
+
+    @Test fun uniqueCreditsIgnorePlaceholdersAndCountReliableIdsWithMissingNames() =
+        runBlocking {
+            val unknown = Song("unknown", "file:///unknown", folder = "qa", title = "缺少署名")
+            val artistOnly = unknown.copy(id = "artist-only", artist = "可识别艺人")
+            val albumOnly = unknown.copy(id = "album-only", album = "可识别专辑")
+            val withIds = unknown.copy(id = "known-ids", primaryArtistId = "202", albumId = "302")
+            val future = unknown.copy(id = "future", primaryArtistId = "203", albumId = "303")
+            store.write(
+                listOf(unknown, artistOnly, albumOnly, withIds).map { ListeningSlice(it.listeningTrack(), day, 12, 1000) } +
+                    ListeningSlice(future.listeningTrack(), day.plusDays(1), 12, 1000),
+            )
+            val report = store.report(ListeningPeriod(ListeningScale.MONTH, day), day)
+            assertEquals(2, report.artistCount)
+            assertEquals(2, report.albumCount)
+            assertEquals(4, report.newSongs)
+            assertEquals(4, report.songs)
+            assertNull(report.revisitedTrack)
         }
 
     @Test fun comparisonUsesMatchingCalendarDaysAndUnknownHistoryStaysUnknown() =
@@ -184,6 +244,9 @@ class ListeningStatsStoreTest {
             assertEquals(10, report.topSongs.size)
             assertEquals(6, report.artists.size)
             assertEquals(6, report.albums.size)
+            assertEquals(100, report.artistCount)
+            assertEquals(250, report.albumCount)
+            assertEquals(0, report.newSongs)
             assertEquals(365L * 50 * 180_000, report.totalMillis)
             assertEquals(report.totalMillis, report.hours.sum())
             assertEquals(report.totalMillis, report.artists.sumOf { it.millis })

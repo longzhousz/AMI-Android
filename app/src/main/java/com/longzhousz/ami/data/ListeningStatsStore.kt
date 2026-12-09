@@ -1,6 +1,7 @@
 package com.longzhousz.ami.data
 
 import android.content.ContentValues
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import com.longzhousz.ami.core.*
@@ -259,8 +260,7 @@ class ListeningStatsStore(
                 }
             }
         val lost = scalar("SELECT incomplete FROM listening_status WHERE singleton=1", null) != 0L || synchronized(state) { incomplete }
-        val total = scalar("SELECT SUM(millis) FROM listening_song_day WHERE day>=? AND day<?")
-        val songs = scalar("SELECT COUNT(DISTINCT track) FROM listening_song_day WHERE day>=? AND day<?").toInt()
+        val totals = sql.periodTotals(args)
         val daily =
             sql.rawQuery("SELECT day,SUM(millis) FROM listening_song_day WHERE day>=? AND day<? GROUP BY day", args).use { c ->
                 buildMap { while (c.moveToNext()) put(c.getLong(0), c.getLong(1)) }
@@ -278,7 +278,7 @@ class ListeningStatsStore(
             GROUP BY t.id ORDER BY time DESC,t.music_key LIMIT 10""",
                     args,
                 ).use { c ->
-                    buildList { while (c.moveToNext()) add(ListeningRank(c.getString(0), c.getString(1), c.getLong(2), c.getString(3), c.getString(4))) }
+                    buildList { while (c.moveToNext()) add(c.songRank()) }
                 }
 
         fun groups(
@@ -315,7 +315,7 @@ class ListeningStatsStore(
                 }
         val artists =
             groups("artist", 5).let { rows ->
-                val rest = total - rows.sumOf { it.millis }
+                val rest = totals.millis - rows.sumOf { it.millis }
                 if (rest > 0) rows + ListeningRank("other", "其他", rest) else rows
             }
         val hours = MutableList(7 * 24) { 0L }
@@ -325,12 +325,6 @@ class ListeningStatsStore(
                 hours[weekday * 24 + c.getInt(1)] += c.getLong(2)
             }
         }
-        val newTime =
-            scalar(
-                """SELECT SUM(s.millis) FROM listening_song_day s JOIN listening_tracks t ON t.id=s.track
-            WHERE s.day>=? AND s.day<? AND t.first_day>=?""",
-                arrayOf(start.toString(), queryEnd.toString(), start.toString()),
-            )
         val previous = period.move(-1)
         val elapsedDays = (minOf(today.plusDays(1), period.end).toEpochDay() - start).coerceAtLeast(0)
         val previousEnd = minOf(previous.end.toEpochDay(), previous.start.toEpochDay() + elapsedDays)
@@ -340,7 +334,24 @@ class ListeningStatsStore(
             } else {
                 null
             }
-        return ListeningReport(period, firstDay, total, songs, days, top, artists, groups("album", 6), hours, newTime, previousTime, lost)
+        return ListeningReport(
+            period = period,
+            firstDay = firstDay,
+            totalMillis = totals.millis,
+            songs = totals.songs,
+            days = days,
+            topSongs = top,
+            artists = artists,
+            albums = groups("album", 6),
+            hours = hours,
+            newMillis = totals.newMillis,
+            previousMillis = previousTime,
+            incomplete = lost,
+            artistCount = totals.artists,
+            albumCount = totals.albums,
+            newSongs = totals.newSongs,
+            revisitedTrack = sql.revisitedTrack(args),
+        )
     }
 
     suspend fun clear() =
@@ -367,3 +378,43 @@ class ListeningStatsStore(
             }
         }
 }
+
+private data class PeriodTotals(
+    val millis: Long,
+    val songs: Int,
+    val artists: Int,
+    val albums: Int,
+    val newSongs: Int,
+    val newMillis: Long,
+)
+
+private fun SQLiteDatabase.periodTotals(period: Array<String>): PeriodTotals =
+    rawQuery(
+        """WITH heard AS (
+            SELECT track,SUM(millis) AS elapsed FROM listening_song_day
+            WHERE day>=?1 AND day<?2 GROUP BY track
+        ), tracks AS (
+            SELECT h.elapsed,t.artist_key,t.album_key,(t.first_day>=?1 AND t.first_day<?2) AS discovered
+            FROM heard h JOIN listening_tracks t ON t.id=h.track
+        )
+        SELECT COALESCE(SUM(elapsed),0),COUNT(*),COUNT(DISTINCT NULLIF(artist_key,?3)),
+            COUNT(DISTINCT NULLIF(album_key,?4)),COALESCE(SUM(discovered),0),
+            COALESCE(SUM(CASE WHEN discovered THEN elapsed ELSE 0 END),0)
+        FROM tracks""",
+        period + arrayOf(unknownListeningArtistKey, UNKNOWN_LISTENING_ALBUM_KEY),
+    ).use { row ->
+        check(row.moveToFirst())
+        PeriodTotals(row.getLong(0), row.getInt(1), row.getInt(2), row.getInt(3), row.getInt(4), row.getLong(5))
+    }
+
+private fun SQLiteDatabase.revisitedTrack(period: Array<String>): ListeningRevisit? =
+    rawQuery(
+        """SELECT t.music_key,t.title,SUM(s.millis) AS elapsed,t.artist,t.cover,COUNT(DISTINCT s.day) AS days
+        FROM listening_song_day s JOIN listening_tracks t ON t.id=s.track WHERE s.day>=? AND s.day<?
+        GROUP BY t.id HAVING days>=2 ORDER BY days DESC,elapsed DESC,t.music_key LIMIT 1""",
+        period,
+    ).use { row ->
+        if (row.moveToFirst()) ListeningRevisit(row.songRank(), row.getInt(5)) else null
+    }
+
+private fun Cursor.songRank() = ListeningRank(getString(0), getString(1), getLong(2), getString(3), getString(4))

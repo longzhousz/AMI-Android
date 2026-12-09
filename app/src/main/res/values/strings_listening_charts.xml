@@ -1,0 +1,18 @@
+<resources>
+    <string name="listening_peak_day">%1$d 月 %2$d 日听得最久，累计 %3$s。</string>
+    <string name="listening_trend_caption">本期聆听时长的变化</string>
+    <string name="listening_peak_hour">各天合计，%1$02d:00 至 %2$02d:00 听得最多，共 %3$s。</string>
+    <string name="listening_hours_caption">按星期和小时查看聆听时长</string>
+    <string name="listening_discovery_caption">首次在 AMI 听到的日期落在本期，记为初遇。</string>
+    <string name="listening_first_heard_count">初遇 %1$d 首</string>
+    <string name="listening_returning_count">重听 %1$d 首</string>
+    <string name="listening_time_share">占聆听时长 %1$s</string>
+    <string name="listening_rank_duration_share">%1$s · %2$s</string>
+    <string name="listening_recorded_caption">已记录 · %1$s</string>
+    <string name="listening_insight_title">聆听洞察</string>
+    <string name="listening_insight_artist">%1$s 的音乐时间，留给了%2$s。</string>
+    <string name="listening_insight_night">%1$s 的聆听，发生在夜晚十点至清晨六点。</string>
+    <string name="listening_insight_weekend">周六和周日共听了 %1$s，占本期时长的 %2$s。</string>
+    <string name="listening_insight_weekdays">本期只在周一到周五听歌，合计 %1$s。</string>
+    <string name="listening_choose_weekday">查看%1$s的时段</string>
+</resources>

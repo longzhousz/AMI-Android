@@ -21,16 +21,19 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.longzhousz.ami.R
 import com.longzhousz.ami.core.*
 import java.time.YearMonth
 import kotlin.math.atan2
@@ -45,7 +48,7 @@ internal data class ListeningBar(
     bars: List<ListeningBar>,
     progress: () -> Float,
 ) {
-    var selected by remember(bars) { mutableIntStateOf(bars.indexOfLast { it.millis > 0 }.coerceAtLeast(0)) }
+    var selected by remember(bars) { mutableIntStateOf(bars.indices.maxByOrNull { bars[it].millis } ?: 0) }
     val primary = MaterialTheme.colorScheme.primary
     val track = MaterialTheme.colorScheme.outlineVariant
     val max = bars.maxOfOrNull { it.millis }?.coerceAtLeast(1) ?: 1
@@ -57,7 +60,7 @@ internal data class ListeningBar(
                 contentDescription = "听歌时长趋势"
                 customActions =
                     bars.mapIndexed { i, bar ->
-                        CustomAccessibilityAction("${bar.label}，${listeningTimeLabel(bar.millis)}") {
+                        CustomAccessibilityAction("${bar.label}，${if (bar.recorded) listeningTimeLabel(bar.millis) else "尚未记录"}") {
                             selected = i
                             true
                         }
@@ -262,33 +265,49 @@ private fun MonthDayPicker(
     val neutral = MaterialTheme.colorScheme.surfaceContainerHigh
     val maximum = values.maxOrNull()?.coerceAtLeast(1) ?: 1
     val weekdays = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+    val labelStyle = MaterialTheme.typography.labelSmall
+    val density = LocalDensity.current
+    val axisWidth = with(density) { labelStyle.fontSize.toDp() * 2 + 6.dp }
+    val chartHeight = with(density) { maxOf(18.dp, labelStyle.lineHeight.toDp() + 3.dp) * weekdays.size }
+    val active = remember(values) { values.indices.filter { values[it] > 0L } }
+    val byWeekday = remember(active) { active.groupBy { it / 24 } }
+    val dayActions = weekdays.map { stringResource(R.string.listening_choose_weekday, it) }
     Row(Modifier.fillMaxWidth()) {
-        Column(Modifier.width(29.dp).height(126.dp), verticalArrangement = Arrangement.SpaceAround) {
-            weekdays.forEach {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        Column(Modifier.width(axisWidth).height(chartHeight).clearAndSetSemantics {}, verticalArrangement = Arrangement.SpaceAround) {
+            weekdays.forEach { Text(it, style = labelStyle, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         Canvas(
             Modifier
                 .weight(1f)
-                .height(126.dp)
+                .height(chartHeight)
                 .semantics {
                     contentDescription = "星期几与小时的听歌时长分布"
+                    // Android has 32 action IDs. Dense reports offer weekdays and the selected day's hours.
                     customActions =
-                        values.mapIndexedNotNull { i, ms ->
-                            if (ms >
-                                0
-                            ) {
-                                CustomAccessibilityAction("${weekdays[i / 24]} ${i % 24} 点，${listeningTimeLabel(ms)}") {
-                                    selected = i
-                                    true
+                        buildList {
+                            val choices =
+                                if (active.size <= 31) {
+                                    active
+                                } else {
+                                    byWeekday.forEach { (day, hours) ->
+                                        if (day != selected / 24) {
+                                            add(
+                                                CustomAccessibilityAction(dayActions[day]) {
+                                                    selected = hours.first()
+                                                    true
+                                                },
+                                            )
+                                        }
+                                    }
+                                    byWeekday[selected / 24].orEmpty()
                                 }
-                            } else {
-                                null
+                            choices.forEach { slot ->
+                                add(
+                                    CustomAccessibilityAction("${weekdays[slot / 24]} ${slot % 24} 点，${listeningTimeLabel(values[slot])}") {
+                                        selected = slot
+                                        true
+                                    },
+                                )
                             }
                         }
                 }.pointerInput(values) {
@@ -307,7 +326,7 @@ private fun MonthDayPicker(
             }
         }
     }
-    Row(Modifier.fillMaxWidth().padding(start = 29.dp, top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+    Row(Modifier.fillMaxWidth().padding(start = axisWidth, top = 8.dp).clearAndSetSemantics {}, horizontalArrangement = Arrangement.SpaceBetween) {
         listOf("0 时", "6", "12", "18", "24").forEach {
             Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

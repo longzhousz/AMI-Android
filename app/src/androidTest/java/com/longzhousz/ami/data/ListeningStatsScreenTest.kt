@@ -7,10 +7,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.MaterialEvidence
+import com.longzhousz.ami.R
 import com.longzhousz.ami.core.*
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
@@ -102,35 +104,81 @@ class ListeningStatsScreenTest {
         compose.onNodeWithTag("listening-WEEK").performClick()
         compose.onNodeWithTag("listening-WEEK").assertIsSelected()
         ready()
-        compose.onNodeWithTag("listening-report").performScrollToIndex(2)
+        val report = compose.onNodeWithTag("listening-report")
+        report.performScrollToKey("report-slot:report_calendar")
         compose.onNodeWithTag("listening-calendar").assertIsDisplayed()
+        report.performScrollToKey("report-header")
         compose.onNodeWithTag("listening-YEAR").performClick()
         compose.onNodeWithTag("listening-YEAR").assertIsSelected()
         ready()
         screenshot("listening-year")
-        compose.onNodeWithTag("listening-report").performScrollToIndex(2)
+        report.performScrollToKey("report-slot:report_calendar")
         screenshot("listening-calendar")
-        compose.onNodeWithTag("listening-report").performScrollToIndex(3)
+        report.performScrollToKey("report-slot:report_songs")
         compose.onNodeWithText("反复相伴的歌").assertIsDisplayed()
-        compose.onNodeWithTag("listening-report").performScrollToIndex(4)
+        report.performScrollToKey("report-slot:report_artists")
         screenshot("listening-artists")
-        compose.onNodeWithTag("listening-report").performScrollToIndex(5)
+        report.performScrollToKey("report-slot:report_albums")
         compose.onNodeWithText("常驻的唱片").assertIsDisplayed()
-        compose.onNodeWithTag("listening-report").performScrollToIndex(6)
+        report.performScrollToKey("report-slot:report_hours")
         screenshot("listening-hours")
-        compose.onNodeWithTag("listening-report").performScrollToIndex(7)
+        report.performScrollToKey("report-slot:report_discovery")
         compose.onNodeWithText("初遇，也重逢").assertIsDisplayed()
         compose.runOnIdle { dark = true }
+        report.performScrollToKey("report-header")
         compose.onNodeWithTag("listening-MONTH").performClick()
         ready()
-        compose.onNodeWithTag("listening-report").performScrollToIndex(0)
         screenshot("listening-dark")
+    }
+
+    @Test fun allThreeHeaderRowsScrollAwayAndRestoreWithTheReport() {
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { AmiTheme("light") { Surface { ListeningStatsScreen(store, {}) } } }
+        ready()
+
+        val list = compose.onNodeWithTag("listening-report")
+        val title = compose.onNodeWithText("我的聆听")
+        val period = compose.onNodeWithTag("listening-MONTH")
+        val date = compose.onNodeWithContentDescription("上一月")
+        title.assert(hasAnyAncestor(hasTestTag("listening-report"))).assertIsDisplayed()
+        list.performTouchInput { swipeUp() }
+        title.assertIsNotDisplayed()
+        period.assertIsNotDisplayed()
+        date.assertIsNotDisplayed()
+
+        val songs = compose.onNodeWithTag("listening-songs")
+        list.performScrollToKey("report-slot:report_songs")
+        val initialY = songs.getUnclippedBoundsInRoot().top
+        val topSong =
+            runBlocking {
+                store
+                    .report(ListeningPeriod(ListeningScale.MONTH, today))
+                    .topSongs
+                    .first()
+                    .title
+            }
+        compose.onNode(hasText(topSong) and hasClickAction() and hasAnyAncestor(hasTestTag("listening-songs"))).performClick()
+        compose.onNodeWithText("关闭").performClick()
+        assertEquals(initialY.value, songs.getUnclippedBoundsInRoot().top.value, 1f)
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("listening-songs").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(initialY.value, songs.getUnclippedBoundsInRoot().top.value, 1f)
+        title.assertIsNotDisplayed()
+
+        list.performScrollToKey("report-header")
+        title.assertIsDisplayed()
+        period.assertIsSelected()
+        date.assertIsEnabled().performClick()
+        ready()
+        val previous = ListeningPeriod(ListeningScale.MONTH, today).move(-1)
+        compose.onNodeWithText(previous.label).assertIsDisplayed()
     }
 
     @Test fun yearCalendarLetsUsersChooseAnExactDayFromAFullSizeRow() {
         compose.setContent { AmiTheme("light") { Surface { ListeningStatsScreen(store, {}) } } }
         ready()
         compose.onNodeWithTag("listening-YEAR").performClick()
+        ready()
         compose.onNodeWithTag("listening-report").performScrollToKey("report-slot:report_calendar")
         compose.onNodeWithText("12 月").performScrollTo().performClick()
         val days = compose.onNodeWithTag("listening-month-days")
@@ -154,9 +202,10 @@ class ListeningStatsScreenTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("listening-songs").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("listening-songs").assertIsDisplayed()
         val report = compose.onNodeWithTag("listening-report")
-        report.performScrollToIndex(1)
+        report.performScrollToKey("report-slot:summary")
         compose.onNodeWithTag("listening-overview").assertIsDisplayed()
         compose.onNodeWithTag("listening-trend").assertDoesNotExist()
+        report.performScrollToKey("report-header")
         compose.onNodeWithTag("listening-WEEK").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("listening-songs").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("listening-songs").assertIsDisplayed()
@@ -177,8 +226,52 @@ class ListeningStatsScreenTest {
         store.write(listOf(ListeningSlice(tracks.first(), today, 12, 3_600_000)))
         compose.mainClock.advanceTimeBy(20_000)
         assertEquals(before, number())
-        compose.onNodeWithTag("listening-report").performTouchInput { swipeDown() }
+        val list = compose.onNodeWithTag("listening-report")
+        list.performScrollToKey("report-slot:report_albums")
+        list.performTouchInput { swipe(center, center + Offset(0f, height * .15f), durationMillis = 400) }
+        list.performScrollToKey("report-header")
+        assertEquals(before, number())
+        list.performTouchInput { swipeDown() }
         compose.waitUntil(10000) { number() != before }
+    }
+
+    @Test fun periodSelectorCanRecoverFromAReportReadError() {
+        val sql = db.writableDatabase
+        sql.execSQL("ALTER TABLE listening_hour RENAME TO unavailable_hours")
+        compose.setContent { AmiTheme("light") { Surface { ListeningStatsScreen(store, {}) } } }
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("重试").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("聆听记录暂时无法读取").assertIsDisplayed()
+        sql.execSQL("ALTER TABLE unavailable_hours RENAME TO listening_hour")
+        compose.onNodeWithTag("listening-YEAR").performClick()
+        ready()
+        compose.onNodeWithTag("listening-YEAR").assertIsSelected()
+        compose.onNodeWithText("聆听记录暂时无法读取").assertDoesNotExist()
+    }
+
+    @Test fun chartsShowDailyAndHourlyPeaksAlongsideDistinctSongCountsAndTimeShares() {
+        runBlocking { store.clear() }
+        val day = today.withDayOfMonth(1)
+        store.write(
+            listOf(
+                ListeningSlice(tracks[0], day.minusDays(1), 23, 60_000),
+                ListeningSlice(tracks[0], day, 23, 3_600_000),
+                ListeningSlice(tracks[1], day, 23, 900_000),
+                ListeningSlice(tracks[1], day, 16, 900_000),
+            ),
+        )
+        compose.setContent { AmiTheme("light") { Surface { ListeningStatsScreen(store, {}) } } }
+        ready()
+        val list = compose.onNodeWithTag("listening-report")
+        list.performScrollToKey("report-slot:report_trend")
+        compose.onNodeWithText(context.getString(R.string.listening_peak_day, day.monthValue, 1, "1 小时 30 分")).assertIsDisplayed()
+        list.performScrollToKey("report-slot:report_hours")
+        compose.onNodeWithText(context.getString(R.string.listening_peak_hour, 23, 24, "1 小时 15 分")).assertIsDisplayed()
+        list.performScrollToKey("report-slot:report_discovery")
+        for ((resource, share) in listOf(R.string.listening_first_heard_count to "33.3%", R.string.listening_returning_count to "66.7%")) {
+            val label = hasText(context.getString(resource, 1))
+            val time = hasText(context.getString(R.string.listening_time_share, share))
+            compose.onNode(label and time).assertIsDisplayed()
+        }
     }
 
     @Test fun clearingNeedsConfirmationAndLeavesSourceMusicUntouched() {
@@ -206,6 +299,10 @@ class ListeningStatsScreenTest {
         assertTrue(runBlocking { store.report(ListeningPeriod(ListeningScale.MONTH, today)) }.totalMillis > 0)
         confirmation.performTouchInput { swipe(start = Offset(8f, centerY), end = centerRight) }
         compose.waitUntil(10000) { compose.onAllNodesWithText("从下一首歌，开始积累").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("我的聆听").assertIsDisplayed()
+        compose.onNodeWithTag("listening-WEEK").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("从下一首歌，开始积累").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("listening-WEEK").assertIsSelected()
         assertTrue(db.songs().single().favorite)
         screenshot("listening-empty")
     }

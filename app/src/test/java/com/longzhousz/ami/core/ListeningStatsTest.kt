@@ -115,4 +115,46 @@ class ListeningStatsTest {
         assertEquals(listOf(0, 0), listeningPercentages(listOf(0L, 0L)))
         assertEquals("1 小时 2 分", listeningTimeLabel(3_720_000))
     }
+
+    @Test fun peaksUseRecordedDaysAndHourTotalsAcrossWeekdaysWithEarliestTies() {
+        val monday = LocalDate.of(2026, 11, 2)
+        val empty =
+            ListeningReport(
+                period = ListeningPeriod(ListeningScale.WEEK, monday),
+                firstDay = null,
+                totalMillis = 0,
+                songs = 0,
+                days = List(7) { ListeningDay(monday.plusDays(it.toLong()), 0, false) },
+                topSongs = emptyList(),
+                artists = emptyList(),
+                albums = emptyList(),
+                hours = List(168) { 0L },
+                newMillis = 0,
+                previousMillis = null,
+            )
+        assertNull(empty.peakDay)
+        assertNull(empty.peakHour)
+        assertEquals(0L, empty.peakHourMillis)
+        assertEquals(0L, empty.activeDayAverageMillis)
+
+        val hours = empty.hours.toMutableList()
+        hours[9] = 1000
+        hours[20] = 1000
+        hours[24 + 9] = 2000
+        hours[24 + 20] = 1000
+        hours[48 + 13] = 3000
+        val durations = listOf(2000L, 3000L, 3000L, 0L, 0L, 0L, 0L)
+        val report =
+            empty.copy(
+                firstDay = monday,
+                totalMillis = durations.sum(),
+                songs = 1,
+                days = durations.mapIndexed { index, millis -> ListeningDay(monday.plusDays(index.toLong()), millis, index < 4) },
+                hours = hours,
+            )
+        assertEquals(2666L, report.activeDayAverageMillis)
+        assertEquals(monday.plusDays(1), report.peakDay?.date)
+        assertEquals(9, report.peakHour)
+        assertEquals(3000L, report.peakHourMillis)
+    }
 }
