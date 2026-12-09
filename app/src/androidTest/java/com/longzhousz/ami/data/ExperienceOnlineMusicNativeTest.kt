@@ -29,6 +29,9 @@ import com.longzhousz.ami.core.harness.MusicSearch
 import com.longzhousz.ami.core.harness.MusicSelection
 import com.longzhousz.ami.core.harness.PlaylistSession
 import com.longzhousz.ami.core.harness.PlaylistSummary
+import com.longzhousz.ami.core.scenes.SceneSource
+import com.longzhousz.ami.core.scenes.SceneSourceKind
+import com.longzhousz.ami.core.scenes.SceneTrackRef
 import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.stopPreviousPlaybackSession
 import kotlinx.coroutines.CompletableDeferred
@@ -505,6 +508,53 @@ class ExperienceOnlineMusicNativeTest {
             }
         }
     }
+
+    @Test fun scenePreservesMixedOrderAndRejectsAnInvalidReplacementBeforeSubmission() =
+        runBlocking {
+            withPlaybackFixture { fixture ->
+                fixture.signIn(42)
+                fixture.discoveryData = true
+                val local = fixture.localPlayerSongs()
+                val owner = ViewModelStore()
+                val model =
+                    withContext(Dispatchers.Main) {
+                        AmiViewModel(fixture.app, { repo, models -> TranslationClient(repo, models) }, repository = fixture.repository)
+                            .also { owner.put("scene-play", it) }
+                    }
+                try {
+                    awaitPlayer(model, "scene player connected") { it.connected }
+                    withTimeout(5_000) { model.experiences.state.first { it.ready } }
+                    val gateway = model.sceneMusic
+                    val source = gateway.sources(SceneSource.NETEASE).single { it.kind == SceneSourceKind.PLAYLIST }
+                    val cloudRef = gateway.tracks(source).single().ref
+                    assertEquals(
+                        2021,
+                        fixture.cloud
+                            .sceneTracks(listOf(cloudRef.id), fixture.cloud.likes.value.session)
+                            .single()
+                            .releaseYear,
+                    )
+                    val order = listOf(SceneTrackRef(SceneSource.LOCAL, local[0].id), cloudRef, SceneTrackRef(SceneSource.LOCAL, local[1].id))
+                    assertTrue(gateway.play(order) { true })
+                    val expected = listOf(local[0].id, "netease:${cloudRef.id}", local[1].id)
+                    assertEquals(expected, model.player.state.value.queue)
+                    withContext(Dispatchers.Main) { model.player.pause() }
+                    assertFalse(gateway.play(order + SceneTrackRef(SceneSource.LOCAL, "missing")) { true })
+                    assertFalse(gateway.play(listOf(cloudRef.copy(owner = "different-account"))) { true })
+                    assertEquals(expected, model.player.state.value.queue)
+                    val online = requireNotNull(fixture.cloud.activeQueue)
+                    val recovered = fixture.cloud.recoverQueue(expected, online.encode())!!
+                    val (songs, selection) = PlaybackSnapshot(expected, 1, 800).restore(local, recovered.songs)
+                    assertEquals(expected, songs.map(Song::id))
+                    assertEquals(1 to 800L, selection)
+                } finally {
+                    withContext(Dispatchers.Main) {
+                        model.player.clear()
+                        owner.clear()
+                    }
+                }
+            }
+        }
 
     @Test fun assistantAndSafPauseSeekAndJumpKeepTheirOwnPayloadAndQueueOrdinals() =
         runBlocking {
@@ -1127,7 +1177,7 @@ class ExperienceOnlineMusicNativeTest {
             .put("name", title)
             .put("dt", 180_000)
             .put("ar", JSONArray().put(JSONObject().put("name", "乐团 $id")))
-            .put("al", JSONObject().put("name", "现场 $id"))
+            .put("al", JSONObject().put("name", "现场 $id").put("publishTime", 1_609_459_200_000L))
             .put("privilege", JSONObject().put("st", if (id == 103) -200 else 0))
 
         private fun album(

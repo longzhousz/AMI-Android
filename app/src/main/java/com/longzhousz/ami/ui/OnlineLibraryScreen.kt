@@ -939,6 +939,7 @@ internal fun OnlineLibraryContent(
                                                 active = active,
                                                 onSelect = ::select,
                                                 modifier = (if (currentScene) browseModifier else Modifier).testTag("online-shelf"),
+                                                showScenes = homeScenesAvailable(),
                                                 empty = "收藏的专辑和你创建的歌单，会出现在这里".takeIf { libraryState.loaded && failure == null },
                                             ) { card ->
                                                 if (showAlbumCover && card.key in visibleCards) libraryCoverTransition(card.key, visibility) else Modifier
@@ -1145,9 +1146,11 @@ internal fun OnlineCollectionShelf(
     modifier: Modifier,
     empty: String?,
     searchLayout: List<ExperienceComponent>? = null,
+    showScenes: Boolean = false,
     coverModifier: @Composable (CloudPlaylist) -> Modifier,
 ) {
-    LibraryShelfGrid(grid, cards.firstOrNull()?.key, contentTop, bottomInset, modifier) {
+    LibraryShelfGrid(grid, sceneShelfFirstKey(showScenes, cards.firstOrNull()?.key), contentTop, bottomInset, modifier) {
+        savedSceneItem(showScenes)
         searchResultSlots(searchLayout, cards.size) {
             items(cards, key = { it.key }) { card ->
                 val subtitle =

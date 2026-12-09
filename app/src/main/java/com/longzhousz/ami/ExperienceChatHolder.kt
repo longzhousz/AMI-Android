@@ -672,6 +672,7 @@ internal class ExperienceChatHolder(
             if (tool?.mutation == true) publishReceipt(turn, tool.name, conflict)
             return conflict.payload()
         }
+        if (call.name == EDIT_SCENE) turn.sceneCalls[signature]?.let { return it }
         val result =
             when {
                 tool == null -> ExperienceChatReceipt(ExperienceChatCode.UNKNOWN_TOOL).payload()
@@ -681,6 +682,7 @@ internal class ExperienceChatHolder(
         val receiptCode = turn.receipts.singleOrNull()?.optString("code")
         val terminal = if (orderedAdd) receiptCode in PLAYLIST_ORDER_RECEIPTS else receiptCode == terminalReceipt
         turn.finishAfterTools = finishAfterResult == true && turn.standaloneTool && terminal
+        if (call.name == EDIT_SCENE) turn.sceneCalls[signature] = result
         turn.callsById[call.id] = CallResult(signature, result)
         return result
     }
@@ -918,6 +920,7 @@ internal class ExperienceChatHolder(
         val messages = mutableListOf(message("user", input))
         var historyAttachment: JSONObject? = null
         val callsById = mutableMapOf<String, CallResult>()
+        val sceneCalls = mutableMapOf<CallSignature, String>()
         val receipts = mutableListOf<JSONObject>()
         var nativeAnswer = false
         var requiresOrderedPlaylistAdd = ORDERED_PLAYLIST_REQUEST.containsMatchIn(input)
@@ -951,6 +954,10 @@ internal class ExperienceChatHolder(
 
                 "playback_action" -> {
                     ONLINE_PLAY_INTENT_REQUIRED.takeIf { attemptedOnlinePlay || searchedOnline || readOnlyPreview }
+                }
+
+                EDIT_SCENE -> {
+                    if (arguments?.optString("operation") == "play") ONLINE_PLAY_INTENT_REQUIRED.takeIf { readOnlyPreview } else null
                 }
 
                 "queue_replace" -> {
@@ -1031,6 +1038,9 @@ internal class ExperienceChatHolder(
 
         val CONFIRMED_MUTATION_CODES =
             setOf(
+                "scene_draft_changed",
+                "scene_saved",
+                "scene_play_requested",
                 "layout_updated",
                 "preview_applied",
                 "layout_undone",
@@ -1090,13 +1100,14 @@ internal class ExperienceChatHolder(
             A request to see results first never authorizes playback. If a candidate is stale, unavailable or out of range, do not attempt another action or pick a substitute. Do not retry a play request in the same turn.
             online_play_submitted means AMI accepted the request. Do not claim the track started. AMI renders native search results and online receipts directly.
             Set finishAfterResult=true only when this single music operation fully satisfies the current request and native results suffice. Omit it when the user asks for additional actions or an answer that requires the tool result.
+            For a reusable listening button, use find_scene_sources and edit_listening_scene. Use the native draft ID and revision to revise the same card. For ambiguous albums or alternate recordings use read_listening_scene and present actual candidates with artist and album before replacing. A one-time replacement is distinct from a permanent exclusion. Save the exact order only when requested. Report the actual duration and native result.
             Detailed workflows can be read on demand with load_skill. find-and-play-music covers searches and selecting a displayed track. edit-layout covers layout edits, actions, preview and saving.
             When preview or dirty is true, a confirmation like "let's keep it like this" or "use this layout from now on" is a request to save the current layout.
             Save or switch using manage_experience and the latest revision. For save, use a name supplied by the user, or omit name if activeExperienceName is set.
             If activeExperienceName is null and the user has not supplied a name, ask what to call it and point to the "保存布局" button. Never invent a name.
             Never retry a mutation when its result is uncertain. Inspect native state first.
             Confirm a change only when this turn has a successful native receipt for it. If there is no such receipt, explain what happened or ask for clarification.
-            Only an experience_saved receipt confirms a save. A no_operation summary means no native mutation occurred. Use native state and receipts to verify earlier assistant text.
+            Only experience_saved confirms a layout save and scene_saved confirms a saved listening button. A no_operation summary means no native mutation occurred. Use native state and receipts to verify earlier assistant text.
             line_replayed reports a seek to positionMs that preserves play/pause. When playRequested is false, describe the seek and say the player remains paused.
             Use natural language for the explanation and keep raw page data and tool payloads out of it.
             """.trimIndent()

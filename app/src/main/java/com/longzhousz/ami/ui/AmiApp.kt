@@ -497,6 +497,7 @@ fun AmiApp(
             }
         CompositionLocalProvider(
             LocalGlassBackdrop provides contentBackdrop,
+            LocalHomeSceneController provides model.scenes,
             LocalAddSongToChat provides rememberAlbumChatAction(model, assistantEnabled, onlineLikes.session),
             LocalSendSearchGroup provides rememberSearchGroupAction(model, assistantEnabled, onlineLikes.session, openAssistant),
             LocalAssistantClearance provides clearance,

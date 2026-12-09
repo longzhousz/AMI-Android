@@ -375,18 +375,24 @@ class CloudMusic internal constructor(
 
     suspend fun profile(): String = request("status").optString("nickname", "网易云音乐")
 
-    suspend fun playlists(session: Long? = null): List<CloudPlaylist> =
-        request("playlists", expectedSession = session).getJSONArray("playlists").let { rows ->
-            require(rows.length() <= 1001)
+    suspend fun playlists(
+        session: Long? = null,
+        fullCatalog: Boolean = false,
+    ): List<CloudPlaylist> =
+        request("playlists", JSONObject().put("fullCatalog", true.takeIf { fullCatalog }), expectedSession = session).getJSONArray("playlists").let { rows ->
+            require(fullCatalog || rows.length() <= 1001)
             (0 until rows.length()).map { rows.getJSONObject(it) }.map { row ->
                 CloudPlaylist(id(row.getString("id")), row.getString("title").take(200), picture(row), row.optInt("count"), row.optString("kind"))
             }
         }
 
-    suspend fun albums(session: Long? = null): List<CloudPlaylist> {
+    suspend fun albums(
+        session: Long? = null,
+        fullCatalog: Boolean = false,
+    ): List<CloudPlaylist> {
         check(direct)
-        val rows = request("albums", expectedSession = session).getJSONArray("albums")
-        require(rows.length() <= 1000)
+        val rows = request("albums", JSONObject().put("fullCatalog", true.takeIf { fullCatalog }), expectedSession = session).getJSONArray("albums")
+        require(fullCatalog || rows.length() <= 1000)
         return (0 until rows.length())
             .map { rows.getJSONObject(it) }
             .map(::albumCard)
@@ -552,6 +558,18 @@ class CloudMusic internal constructor(
         query: String,
         offset: Int,
     ) = JSONObject().put("query", query.take(100)).put("offset", offset)
+
+    @Volatile private var sceneAccount: Pair<Long, String>? = null
+
+    internal suspend fun sceneOwner(session: Long): String =
+        readForAgent(session) {
+            sceneAccount?.takeIf { it.first == session }?.second ?: checkNotNull(currentAccountKey()).also { sceneAccount = session to it }
+        }
+
+    internal suspend fun sceneTracks(
+        ids: List<String>,
+        session: Long,
+    ): List<CloudTrack> = readForAgent(session) { account.sceneTracks(ids, session).map(::track) }
 
     /** Prove the selected song has full audio before handing a queue to the player. */
     internal suspend fun verifyAgentTrack(

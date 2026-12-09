@@ -143,6 +143,14 @@ class PlayerConnection(
 
     internal fun play(selection: OnlineQueueSelection) = playQueue(selection.queue.songs, selection.index, null, selection.queue.origin)
 
+    internal fun playScene(
+        songs: List<Song>,
+        origin: OnlineQueueOrigin?,
+    ) {
+        check(canStartShuffle())
+        playQueue(songs, 0, PlayMode.Loop, origin)
+    }
+
     internal fun canStartPlayback(): Boolean =
         controller?.let {
             it.isConnected && it.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) &&

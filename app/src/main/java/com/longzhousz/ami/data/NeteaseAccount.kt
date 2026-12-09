@@ -207,11 +207,11 @@ internal class NeteaseAccount(
                 }
 
                 "playlists" -> {
-                    readPlaylists(auth.getString("uid"), cookie, session)
+                    readPlaylists(auth.getString("uid"), cookie, session, fullCatalog = data.optBoolean("fullCatalog")) { requireSession(session) }
                 }
 
                 "albums" -> {
-                    readAlbums(cookie)
+                    readAlbums(cookie, data.optBoolean("fullCatalog"), session)
                 }
 
                 "tracks", "albumTracks" -> {
@@ -255,19 +255,27 @@ internal class NeteaseAccount(
             }
         }
 
-    private suspend fun readAlbums(cookie: String): JSONObject {
+    private suspend fun readAlbums(
+        cookie: String,
+        fullCatalog: Boolean,
+        session: Long,
+    ): JSONObject {
         val all = JSONArray()
         var offset = 0
+        val seen = mutableSetOf<String>()
         do {
+            requireSession(session)
             val root = web.post("album/sublist", JSONObject().put("limit", 100).put("offset", offset).put("total", true), cookie)
-            val rows = root.optJSONArray("data") ?: JSONArray()
+            val rows = if (fullCatalog) root.getJSONArray("data") else root.optJSONArray("data") ?: JSONArray()
             require(rows.length() <= 100)
+            val previous = seen.size
             for (i in 0 until rows.length()) {
                 val row = rows.getJSONObject(i)
-                all.put(albumCard(row))
+                if (!fullCatalog || seen.add(neteaseId(row.optString("id")))) all.put(albumCard(row))
             }
             offset += rows.length()
-        } while (rows.length() == 100 && root.optBoolean("hasMore") && offset < 1000)
+            if (fullCatalog && root.optBoolean("hasMore")) check(seen.size > previous) { "专辑目录未能继续载入" }
+        } while (root.optBoolean("hasMore") && (fullCatalog || (rows.length() == 100 && offset < 1000)))
         return JSONObject().put("albums", all)
     }
 
@@ -516,12 +524,14 @@ internal class NeteaseAccount(
         uid: String,
         cookie: String,
         session: Long,
+        fullCatalog: Boolean = false,
         authorize: () -> Unit = {},
     ): JSONObject {
         val all = JSONArray()
+        val seen = mutableSetOf<String>()
         var offset = 0
         var more = true
-        while (more && offset < 1000) {
+        while (more && (fullCatalog || offset < 1000)) {
             val root =
                 web.post(
                     "user/playlist",
@@ -539,35 +549,41 @@ internal class NeteaseAccount(
             // does not advance the page offset, so only normal rows count toward 100.
             val page = playlistPageCount(rows)
             require(page <= 100) { "歌单列表异常，请稍后重试" }
+            val previous = seen.size
             for (i in 0 until rows.length()) {
                 val row = rows.getJSONObject(i)
-                val kind =
-                    when {
-                        row.optInt("specialType") == 5 -> "liked"
-                        row.optJSONObject("creator")?.optString("userId") == uid -> "created"
-                        else -> "collected"
-                    }
-                if (kind == "liked") {
-                    synchronized(authLock) {
-                        if (likes.state.value.session == session) likedPlaylist = neteaseId(row.optString("id"))
-                    }
-                }
-                all.put(
-                    JSONObject()
-                        .put("id", neteaseId(row.optString("id")))
-                        .put("title", row.optString("name").take(200))
-                        .put("cover", picture(row.optString("coverImgUrl")))
-                        .put("count", row.optInt("trackCount").coerceAtLeast(0))
-                        .put("kind", kind)
-                        .put("writable", kind == "created" && row.optInt("specialType", -1) == 0 && !row.optBoolean("subscribed")),
-                )
+                if (fullCatalog && !seen.add(neteaseId(row.optString("id")))) continue
+                all.put(playlistCard(row, uid, session))
             }
             offset += page
-            more = root.optBoolean("more", true)
-            if (page != 100) break
+            more = root.optBoolean("more", !fullCatalog || page == 100)
+            if (fullCatalog && more) check(page > 0 && seen.size > previous) { "歌单目录未能继续载入" }
+            if (!fullCatalog && page != 100) break
         }
-        require(all.length() <= 1001) { "歌单数量过多，请稍后分批读取" }
+        require(fullCatalog || all.length() <= 1001) { "歌单数量过多，请稍后分批读取" }
         return JSONObject().put("playlists", all).put("more", more)
+    }
+
+    private fun playlistCard(
+        row: JSONObject,
+        uid: String,
+        session: Long,
+    ): JSONObject {
+        val id = neteaseId(row.optString("id"))
+        val kind =
+            when {
+                row.optInt("specialType") == 5 -> "liked"
+                row.optJSONObject("creator")?.optString("userId") == uid -> "created"
+                else -> "collected"
+            }
+        if (kind == "liked") synchronized(authLock) { if (likes.state.value.session == session) likedPlaylist = id }
+        return JSONObject()
+            .put("id", id)
+            .put("title", row.optString("name").take(200))
+            .put("cover", picture(row.optString("coverImgUrl")))
+            .put("count", row.optInt("trackCount").coerceAtLeast(0))
+            .put("kind", kind)
+            .put("writable", kind == "created" && row.optInt("specialType", -1) == 0 && !row.optBoolean("subscribed"))
     }
 
     internal fun playlistSession(
@@ -582,7 +598,7 @@ internal class NeteaseAccount(
             owner = uid,
             accountKey = accountKey(session),
             request = { path, data -> web.post(path, data, cookie, beforeSend = authorize) },
-            list = { readPlaylists(uid, cookie, session, authorize) },
+            list = { readPlaylists(uid, cookie, session, authorize = authorize) },
             tracks = { ids ->
                 if (ids.isEmpty()) {
                     emptyList()
@@ -606,6 +622,24 @@ internal class NeteaseAccount(
                 listsGeneration++
             }
         }
+    }
+
+    internal suspend fun sceneTracks(
+        ids: List<String>,
+        session: Long,
+    ): List<JSONObject> {
+        val cookie = neteaseCookies(credentialsForSession(session).getString("cookie"))
+        return ids
+            .map(::neteaseId)
+            .chunked(90)
+            .flatMap { batch ->
+                requireSession(session)
+                val rows = readTrackRows(batch, cookie)
+                batch.map { id ->
+                    val track = rows.track(id)
+                    track.put("available", rows.access(id) != null && track.optBoolean("available"))
+                }
+            }.also { requireSession(session) }
     }
 
     internal suspend fun trackAccess(

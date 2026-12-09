@@ -236,11 +236,11 @@ private fun editOperationSchema() =
         "op",
     )
 
-private fun type(name: String) = JSONObject().put("type", name)
+internal fun type(name: String) = JSONObject().put("type", name)
 
-private fun choices(vararg values: String) = type("string").put("enum", JSONArray(values.toList()))
+internal fun choices(vararg values: String) = type("string").put("enum", JSONArray(values.toList()))
 
-private fun objectSchema(
+internal fun objectSchema(
     properties: Map<String, JSONObject> = emptyMap(),
     vararg required: String,
 ) = type("object")

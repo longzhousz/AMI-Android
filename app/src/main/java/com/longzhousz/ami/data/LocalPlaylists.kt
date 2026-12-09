@@ -144,6 +144,10 @@ internal class LocalPlaylistStore(
                 ?.let { HarnessReconciliation.Settled(it) } ?: HarnessReconciliation.NotApplied
         }
 
+    suspend fun summaries(): List<PlaylistSummary> = withContext(Dispatchers.IO) { db.readableDatabase.playlists() }
+
+    suspend fun songs(id: String): List<Song>? = withContext(Dispatchers.IO) { snapshot(id)?.members?.mapNotNull(LocalPlaylistMember::song) }
+
     suspend fun load(): LocalPlaylistLibrary =
         withContext(Dispatchers.IO) {
             val sql = db.readableDatabase

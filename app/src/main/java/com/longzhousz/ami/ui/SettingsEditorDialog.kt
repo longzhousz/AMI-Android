@@ -32,6 +32,7 @@ internal fun SettingsEditorDialog(
     editing: Boolean,
     confirmButton: @Composable () -> Unit,
     dismissButton: @Composable () -> Unit,
+    keepActionsWithKeyboard: Boolean = false,
     text: @Composable (compact: Boolean) -> Unit,
 ) {
     val onDismiss = glassDialogDismiss(dismiss)
@@ -60,8 +61,8 @@ internal fun SettingsEditorDialog(
                             Spacer(Modifier.height(16.dp))
                         }
                         Box(Modifier.weight(1f, fill = false)) { text(compact) }
-                        if (!compact) {
-                            Spacer(Modifier.height(16.dp))
+                        if (!compact || keepActionsWithKeyboard) {
+                            Spacer(Modifier.height(if (compact) 4.dp else 16.dp))
                             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                                 dismissButton()
                                 confirmButton()

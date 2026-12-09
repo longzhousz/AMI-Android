@@ -118,6 +118,8 @@ class OnlineLibraryTest {
 
     @Volatile private var secondAlbumStatus = 200
 
+    @Volatile private var largeSceneCatalog = false
+
     @Volatile private var restrictedTrackId: Int? = null
 
     @Volatile private var favoriteSnapshotIds: List<String>? = null
@@ -1664,6 +1666,19 @@ class OnlineLibraryTest {
             assertEquals("ami-cloud://song/${track.id}", cloud.catalog.value[logical.id]!!.uri)
         }
 
+    @Test fun sceneCatalogContinuesPastTheShelfLimitForBothPlaylistsAndAlbums() =
+        runBlocking(Dispatchers.IO) {
+            largeSceneCatalog = true
+            val session = cloud.likes.value.session
+            val playlists = cloud.playlists(session, fullCatalog = true)
+            val albums = cloud.albums(session, fullCatalog = true)
+            assertEquals(1004, playlists.size)
+            assertEquals(1003, albums.size)
+            assertEquals("1003", playlists.last().id)
+            assertEquals("1003", albums.last().id)
+            assertEquals(1, playlists.count { it.kind == "liked" })
+        }
+
     @Test fun failedCacheCandidatesDoNotBlockAnOlderPlayableTrack() =
         runBlocking(Dispatchers.IO) {
             val account = cache.scope()!!
@@ -2579,6 +2594,22 @@ class OnlineLibraryTest {
                     JSONObject(text)
                 }
             requests += path to body
+            if (largeSceneCatalog && path in setOf("user/playlist", "album/sublist")) {
+                val offset = body.getInt("offset")
+                val end = minOf(offset + body.getInt("limit"), 1003)
+                val playlists = path == "user/playlist"
+                val rows = JSONArray()
+                if (playlists && offset == 0) rows.put(playlist(5000, "红心", 5, 42))
+                for (id in offset + 1..end) {
+                    rows.put(if (playlists) playlist(id, "歌单 $id", 0, 42) else album(id, "专辑 $id"))
+                }
+                return@lazy JSONObject()
+                    .put("code", 200)
+                    .put(if (playlists) "playlist" else "data", rows)
+                    .put(if (playlists) "more" else "hasMore", end < 1003)
+                    .toString()
+                    .toByteArray()
+            }
             val result =
                 when (path) {
                     "w/nuser/account/get" -> {

@@ -1,0 +1,12 @@
+<resources>
+    <string name="scene_tool_draft_changed">已更新听歌草稿</string>
+    <string name="scene_tool_saved">按钮已保存到曲库首页</string>
+    <string name="scene_tool_play_requested">已提交这版曲序的播放请求</string>
+    <string name="scene_tool_update_failed">场景操作未完成</string>
+    <string name="scene_home_play">播放%1$s</string>
+    <string name="scene_home_manage">管理%1$s</string>
+    <string name="scene_home_edit">编辑场景</string>
+    <string name="scene_home_remove">移除按钮</string>
+    <string name="scene_home_confirm_remove">从首页移除“%1$s”？</string>
+    <string name="scene_home_close">关闭</string>
+</resources>

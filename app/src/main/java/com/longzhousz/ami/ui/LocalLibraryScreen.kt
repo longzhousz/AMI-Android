@@ -639,6 +639,7 @@ private fun localLibrarySearchAction(
     favoriteLayout: List<ExperienceComponent>?,
     searchLayout: List<ExperienceComponent>?,
 ) {
+    val showScenes = !favorites && query.isBlank() && searchLayout == null && homeScenesAvailable()
     val hasRowSlots = LocalTrackSlots.current.isNotEmpty()
     val motion = LocalAmiMotion.current
     val albumsTransition = remember(motion) { motion.page(false) }
@@ -655,7 +656,7 @@ private fun localLibrarySearchAction(
                 Box(sceneModifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }
 
-            searchLayout == null && localModeEmpty(layout, results, favoriteLayout) -> {
+            !showScenes && searchLayout == null && localModeEmpty(layout, results, favoriteLayout) -> {
                 Box(sceneModifier.fillMaxSize().padding(top = contentTop, bottom = bottomInset), contentAlignment = Alignment.Center) {
                     Text(if (favorites && query.isBlank()) "暂无本地喜欢" else "没有找到匹配的音乐", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -664,11 +665,12 @@ private fun localLibrarySearchAction(
             layout == 0 -> {
                 LibraryShelfGrid(
                     state = albumGrid,
-                    firstKey = results.albums.firstOrNull()?.key,
+                    firstKey = sceneShelfFirstKey(showScenes, results.albums.firstOrNull()?.key),
                     contentTop = contentTop,
                     bottomInset = bottomInset,
                     modifier = sceneModifier.testTag("local-album-grid"),
                 ) {
+                    savedSceneItem(showScenes)
                     searchResultSlots(searchLayout, results.albums.size) {
                         if (results.albums.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text("没有找到匹配的音乐") }
                         items(results.albums, key = { it.key }) { album ->
@@ -692,6 +694,7 @@ private fun localLibrarySearchAction(
                     modifier = sceneModifier.fillMaxSize().testTag("library-song-list"),
                     contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = contentTop, bottom = bottomInset),
                 ) {
+                    savedSceneItem(showScenes)
                     searchResultSlots(searchLayout, results.songs.size) {
                         localSongRows(results.songs, currentId, active, hasRowSlots, favoriteLayout.takeIf { query.isBlank() }, onPlay, onFavorite, onRemove, onSongMenuVisibilityChange)
                     }

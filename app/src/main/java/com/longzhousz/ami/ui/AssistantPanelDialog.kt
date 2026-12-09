@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,14 +28,16 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -50,27 +53,42 @@ import kotlin.math.roundToInt
 
 /** Shared by the toolbar, panel placement and scrim. The handle can interrupt its entrance and settling motion. */
 private class AssistantPanelMotion(
+    expanded: Boolean,
     animateEntrance: Boolean,
 ) {
-    var height by mutableIntStateOf(0)
+    var peekHeight = 0f
+    var extraHeight = 0f
+    var anchor by mutableFloatStateOf(if (expanded) -1f else 0f)
 
-    var fraction by mutableFloatStateOf(if (animateEntrance) .07f else 0f)
-    var target by mutableStateOf<Float?>(0f)
+    var fraction by mutableFloatStateOf(
+        if (expanded) {
+            -1f
+        } else if (animateEntrance) {
+            .07f
+        } else {
+            0f
+        },
+    )
+    var target by mutableStateOf<Float?>(anchor)
 
     fun drag(delta: Float) {
-        if (height > 0) fraction = (fraction + delta / height).coerceIn(0f, 1f)
+        if (peekHeight <= 0) return
+        val offset = fraction * (if (fraction < 0) extraHeight else peekHeight) + delta
+        fraction = if (offset < 0 && extraHeight > 0) (offset / extraHeight).coerceAtLeast(-1f) else (offset / peekHeight).coerceIn(0f, 1f)
     }
 }
 
-private fun assistantDragCloses(
+internal fun assistantPanelAnchor(
     fraction: Float,
     velocity: Float,
     flingThreshold: Float,
-): Boolean =
+): Float =
     when {
-        fraction <= 0f || velocity <= -flingThreshold -> false
-        velocity >= flingThreshold -> true
-        else -> fraction >= .35f
+        velocity <= -flingThreshold -> if (fraction > .1f) 0f else -1f
+        velocity >= flingThreshold -> if (fraction < -.1f) 0f else 1f
+        fraction <= -.35f -> -1f
+        fraction >= .35f -> 1f
+        else -> 0f
     }
 
 private fun Modifier.dragAssistantPanel(
@@ -86,7 +104,7 @@ private fun Modifier.dragAssistantPanel(
                 var travel = Offset.Zero
                 tracker.addPosition(down.uptimeMillis, travel)
                 var dragging = false
-                var close = false
+                var destination = motion.anchor
                 while (true) {
                     val event = awaitPointerEvent()
                     val change = event.changes.singleOrNull()?.takeIf { it.id == down.id && !it.isConsumed } ?: break
@@ -97,7 +115,7 @@ private fun Modifier.dragAssistantPanel(
                     if (!change.pressed) {
                         if (dragging) {
                             change.consume()
-                            close = assistantDragCloses(motion.fraction, tracker.calculateVelocity().y, flingThreshold)
+                            destination = assistantPanelAnchor(motion.fraction, tracker.calculateVelocity().y, flingThreshold)
                         }
                         break
                     }
@@ -105,7 +123,7 @@ private fun Modifier.dragAssistantPanel(
                         motion.drag(delta.y)
                         change.consume()
                     } else if (travel.getDistance() > viewConfiguration.touchSlop) {
-                        if (abs(travel.x) >= abs(travel.y) || (travel.y < 0f && motion.fraction == 0f)) {
+                        if (abs(travel.x) >= abs(travel.y)) {
                             change.consume()
                             break
                         }
@@ -115,10 +133,10 @@ private fun Modifier.dragAssistantPanel(
                         change.consume()
                     }
                 }
-                motion.target = if (close) 1f else 0f
+                motion.target = destination
             }
         } finally {
-            if (motion.target == null) motion.target = 0f
+            if (motion.target == null) motion.target = motion.anchor
         }
     }
 
@@ -154,31 +172,12 @@ internal fun AssistantPanelDialog(
     onBack: (() -> Unit)?,
     actions: @Composable (Modifier) -> Unit,
     overlays: @Composable () -> Unit,
+    leadingAction: @Composable () -> Unit = {},
     content: @Composable ColumnScope.(availableHeight: Dp) -> Unit,
 ) {
-    val dismissed by rememberUpdatedState(onDismiss)
-    val finish =
-        remember {
-            var done = false
-            {
-                if (!done) {
-                    done = true
-                    dismissed()
-                }
-            }
-        }
-    val enabled = LocalMotionEnabled.current
-    val spec = LocalAmiMotion.current.sheet
-    val motion = remember { AssistantPanelMotion(enabled) }
+    val motion = rememberAssistantPanelMotion(onDismiss)
     val close = { motion.target = 1f }
     val target = motion.target
-    LaunchedEffect(target, spec) {
-        if (target == null) return@LaunchedEffect
-        animate(motion.fraction, target, animationSpec = spec) { value, _ ->
-            if (motion.target == target) motion.fraction = value.coerceIn(0f, 1f)
-        }
-        if (target == 1f && motion.target == target) finish()
-    }
     val backdrop = popupGlassBackdrop()
     val windowContent = rememberDialogGlassLayer()
     Dialog(onDismissRequest = onBack ?: close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -195,27 +194,15 @@ internal fun AssistantPanelDialog(
         }
         val keyboard = LocalSoftwareKeyboardController.current
         LaunchedEffect(target) { if (target == 1f) keyboard?.hide() }
-        val collapse = stringResource(R.string.experience_collapse_assistant)
         val title = stringResource(R.string.settings_assistant_section)
-        val handle =
-            Modifier
-                .testTag("experience-panel-handle")
-                .clickable(onClickLabel = collapse, role = Role.Button, onClick = close)
-                .then(if (dragEnabled) Modifier.dragAssistantPanel(motion) else Modifier)
-                .semantics {
-                    contentDescription = collapse
-                    dismiss(collapse) {
-                        close()
-                        true
-                    }
-                }
+        val handle = assistantPanelHandle(motion, dragEnabled, close)
         var panelBounds by remember { mutableStateOf<Rect?>(null) }
         val outsideTap by rememberUpdatedState(onBack ?: close)
         CompositionLocalProvider(LocalGlassBackdrop provides backdrop, LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             BoxWithConstraints(
                 windowContent
                     .capture(Modifier.fillMaxSize())
-                    .drawBehind { drawRect(Color.Black.copy(alpha = dim * (1f - motion.fraction))) }
+                    .drawBehind { drawRect(Color.Black.copy(alpha = dim * (1f - motion.fraction.coerceAtLeast(0f)))) }
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown()
@@ -224,37 +211,47 @@ internal fun AssistantPanelDialog(
                             if (outside(down.position) && stationaryRelease(down)?.let(::outside) == true) outsideTap()
                         }
                     }.safeDrawingPadding()
-                    .clipToBounds()
-                    .padding(horizontal = 12.dp),
+                    .clipToBounds(),
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 val availableHeight = maxHeight
-                val compact = availableHeight < AssistantCompactHeight
-                val shape = RoundedCornerShape(28.dp)
+                val density = LocalDensity.current
+                val typing = WindowInsets.ime.getBottom(density) > 0
+                val peek = if (typing) availableHeight else (availableHeight * .56f).coerceIn(280.dp.coerceAtMost(availableHeight), availableHeight)
+                val growth = (-motion.fraction).coerceIn(0f, 1f)
+                val height = peek + (availableHeight - peek) * growth
+                val margin = 1f - growth
+                val compact = height < AssistantCompactHeight
+                SideEffect {
+                    motion.peekHeight = with(density) { peek.toPx() }
+                    motion.extraHeight = with(density) { (availableHeight - peek).toPx() }
+                }
+                val shape = RoundedCornerShape((28.dp * margin))
                 Column(
                     Modifier
-                        .widthIn(max = 560.dp)
+                        .widthIn(max = 560.dp + (maxWidth - 560.dp).coerceAtLeast(0.dp) * growth)
                         .fillMaxWidth()
-                        .onSizeChanged { motion.height = it.height }
+                        .height(height)
                         // Placement keeps pointer hits, popup backdrop sampling and toolbar in the same screen coordinates.
-                        .offset { IntOffset(0, (motion.height * motion.fraction).roundToInt()) }
-                        .padding(vertical = if (compact) 0.dp else 8.dp),
+                        .offset { IntOffset(0, (motion.peekHeight * motion.fraction.coerceAtLeast(0f)).roundToInt()) }
+                        .padding(horizontal = 12.dp * margin, vertical = if (compact) 0.dp else 8.dp * margin),
                 ) {
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .height(570.dp)
+                            .fillMaxHeight()
                             .testTag("experience-panel")
                             .semantics { paneTitle = title }
                             .onGloballyPositioned { panelBounds = it.boundsInRoot() },
                     ) {
                         Box(Modifier.fillMaxWidth()) {
+                            Box(Modifier.align(Alignment.CenterStart)) { leadingAction() }
                             AssistantPanelGrip(handle.align(Alignment.Center).size(width = 80.dp, height = 48.dp))
                             CompositionLocalProvider(LocalWindowGlassBackdrop provides windowContent) { actions(Modifier.align(Alignment.CenterEnd)) }
                         }
                         WindowGlassPanel(shape, Modifier.weight(1f).fillMaxWidth()) { surface ->
                             CompositionLocalProvider(LocalWindowGlassBackdrop provides windowContent) {
-                                Column(surface.clip(shape).padding(horizontal = 16.dp)) { content(availableHeight) }
+                                Column(surface.clip(shape).padding(horizontal = 16.dp)) { content(height) }
                             }
                         }
                     }
@@ -263,4 +260,71 @@ internal fun AssistantPanelDialog(
             CompositionLocalProvider(LocalWindowGlassBackdrop provides windowContent) { overlays() }
         }
     }
+}
+
+@Composable
+private fun rememberAssistantPanelMotion(onDismiss: () -> Unit): AssistantPanelMotion {
+    val dismissed by rememberUpdatedState(onDismiss)
+    val finish =
+        remember {
+            var done = false
+            {
+                if (!done) {
+                    done = true
+                    dismissed()
+                }
+            }
+        }
+    val enabled = LocalMotionEnabled.current
+    val spec = LocalAmiMotion.current.sheet
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val motion = remember { AssistantPanelMotion(expanded, enabled) }
+    val target = motion.target
+    LaunchedEffect(target, spec) {
+        if (target == null) return@LaunchedEffect
+        if (target != 1f) {
+            expanded = target < 0
+            motion.anchor = target
+        }
+        animate(motion.fraction, target, animationSpec = spec) { value, _ ->
+            if (motion.target == target) motion.fraction = value.coerceIn(-1f, 1f)
+        }
+        if (target == 1f && motion.target == target) finish()
+    }
+    return motion
+}
+
+@Composable
+private fun assistantPanelHandle(
+    motion: AssistantPanelMotion,
+    dragEnabled: Boolean,
+    close: () -> Unit,
+): Modifier {
+    val closeLabel = stringResource(R.string.experience_collapse_assistant)
+    val expandLabel = stringResource(R.string.assistant_expand_panel)
+    val peekLabel = stringResource(R.string.assistant_peek_panel)
+    return Modifier
+        .testTag("experience-panel-handle")
+        .clickable(onClickLabel = closeLabel, role = Role.Button, onClick = close)
+        .then(if (dragEnabled) Modifier.dragAssistantPanel(motion) else Modifier)
+        .semantics {
+            contentDescription = closeLabel
+            if (dragEnabled) {
+                if (motion.anchor < 0f) {
+                    collapse(peekLabel) {
+                        motion.target = 0f
+                        true
+                    }
+                } else {
+                    expand(expandLabel) {
+                        motion.target = -1f
+                        true
+                    }
+                }
+            }
+            dismiss(closeLabel) {
+                close()
+                true
+            }
+        }
 }

@@ -11,11 +11,13 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
@@ -32,6 +34,25 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AssistantPanelBackdropTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun dragUpExpandsTheSamePanelAndCollapseReturnsToThePeekHeight() {
+        var closed = 0
+        compose.setContent {
+            AmiTheme("light") {
+                AssistantPanelDialog(true, { closed++ }, null, actions = {}, overlays = {}) {}
+            }
+        }
+        val panel = compose.onNodeWithTag("experience-panel")
+        val handle = compose.onNodeWithTag("experience-panel-handle")
+        val peek = panel.fetchSemanticsNode().boundsInRoot
+        handle.performTouchInput { swipe(center, center - Offset(0f, peek.height * .7f), durationMillis = 350) }
+        val expanded = panel.fetchSemanticsNode().boundsInRoot
+        assertTrue(expanded.height > peek.height && expanded.top < peek.top)
+        handle.performSemanticsAction(SemanticsActions.Collapse)
+        assertEquals(peek.height, panel.fetchSemanticsNode().boundsInRoot.height, 1f)
+        compose.runOnIdle { assertEquals(0, closed) }
+    }
 
     @Test
     fun outsideTapClosesOnceWhileAnOutsideSwipeLeavesThePanelOpen() {

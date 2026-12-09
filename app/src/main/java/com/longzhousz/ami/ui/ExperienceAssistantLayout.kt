@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -13,12 +14,15 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.longzhousz.ami.AmiViewModel
+import com.longzhousz.ami.ExperienceChatMessageKind
 import com.longzhousz.ami.ExperienceChatState
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayoutState
 import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.data.ExperienceChatCode
 
 /** Only this optional portion participates in edits. History, composer and recovery keep their owner. */
 @Composable
@@ -83,6 +87,7 @@ internal fun ColumnScope.AssistantConversationLayout(
     chat: ExperienceChatState,
     reading: AssistantReadingState,
     enteredAfter: Long,
+    accountSession: Long,
     selected: ExperienceComponent?,
     notice: String?,
     running: Boolean,
@@ -91,6 +96,15 @@ internal fun ColumnScope.AssistantConversationLayout(
     onName: () -> Unit,
 ) {
     val runtime = model.experienceRuntime
+    val scenes by model.scenes.state.collectAsStateWithLifecycle()
+    val draft by model.experienceChat.draft.collectAsStateWithLifecycle()
+    var savedName by rememberSaveable(accountSession) { mutableStateOf<String?>(null) }
+    val taskStart = rememberSaveable(scenes.draft?.id, accountSession) { chat.messages.lastOrNull()?.id ?: 0L }
+    LaunchedEffect(scenes.draft?.id) { if (scenes.draft != null) savedName = null }
+    val retryInput =
+        remember(chat.messages) {
+            if (chat.messages.lastOrNull()?.code in retryableChatCodes) chat.messages.lastOrNull { it.kind == ExperienceChatMessageKind.USER }?.text else null
+        }
     val components = remember(layout) { runtime.editorPage(ExperiencePage.ASSISTANT, layout).displayedInstances }
     val nativeControl =
         if (selected != null && runtime.presentedPage == ExperiencePage.PLAYER && ExperiencePage.PLAYER !in layout.layout.pages) {
@@ -135,6 +149,19 @@ internal fun ColumnScope.AssistantConversationLayout(
             enteredAfter = enteredAfter,
             header = header.takeIf { components.isNotEmpty() },
             onOpenResult = model::openResultPage,
+            taskStartedAt = taskStart,
+            task =
+                when {
+                    scenes.draft != null -> ({ SceneDraftCard(model.scenes) { savedName = it } })
+                    savedName != null -> ({ Text("已保存到首页 · ${savedName.orEmpty()}", style = androidx.compose.material3.MaterialTheme.typography.labelLarge) })
+                    else -> null
+                },
+            retry =
+                if (!chat.running && retryInput != null && draft?.text.isNullOrEmpty()) {
+                    { model.experienceChat.updateDraft(accountSession, retryInput, retryInput.length, retryInput.length) }
+                } else {
+                    null
+                },
         )
         if (nativeControl != null) {
             TextButton(onEdit, Modifier.heightIn(min = 48.dp).testTag("experience-adjust-selected"), enabled = layout.writable) {
@@ -149,3 +176,5 @@ internal fun ColumnScope.AssistantConversationLayout(
         }
     }
 }
+
+private val retryableChatCodes = setOf(ExperienceChatCode.NETWORK_ERROR, ExperienceChatCode.API_RATE_LIMITED, ExperienceChatCode.API_UNAVAILABLE)

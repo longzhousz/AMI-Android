@@ -30,6 +30,7 @@ import com.longzhousz.ami.data.localHarnessProvider
 import com.longzhousz.ami.data.neteaseHarnessProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -78,6 +79,14 @@ class AmiViewModel internal constructor(
     val library = LibraryStateHolder(app, repository, viewModelScope, playback, online, harness, ::showMessage, ::restoreSettings)
     private val experienceCatalog = ExperienceCatalog(includeTrackDuration = BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "assistantTest")
     internal val experiences = ExperienceStateHolder(viewModelScope, experienceCatalog, experienceStore ?: ExperienceStore(app))
+    internal val sceneMusic = SceneMusicGateway(this)
+    internal val scenes =
+        SceneController(
+            viewModelScope,
+            com.longzhousz.ami.data
+                .SceneStore(app),
+            sceneMusic,
+        )
     internal val experienceRuntime = ExperienceRuntime(this, experienceCatalog, viewModelScope)
     internal val experienceChat =
         ExperienceChatHolder(
@@ -127,6 +136,11 @@ class AmiViewModel internal constructor(
                 .map { it.requestRevision }
                 .distinctUntilChanged()
                 .collect { experienceChat.modelChanged() }
+        }
+        viewModelScope.launch {
+            combine(cloud.likes.map { it.session }, cloud.configured, experiences.state.map { it.ready to it.layout.hiddenSources }) { session, configured, layout -> Triple(session, configured, layout) }
+                .distinctUntilChanged()
+                .collect { scenes.refreshAccess() }
         }
         qqMusicSkills?.let { source -> viewModelScope.launch { source.load() } }
     }

@@ -170,6 +170,7 @@ internal fun ExperienceLibraryContent(
     val grid = rememberLazyGridState()
     LibraryNavigationRefresh(refreshRequest, grid, active = active, onRefresh = onRefresh)
     val modifier = if (active) Modifier.testTag("experience-library-grid") else Modifier.clearAndSetSemantics {}
+    val showScenes = homeScenesAvailable()
     val showDefaultLibrary = layout.opensOrdinaryLibrary(neteaseSupported)
     val importMusic = onImport.takeIf { layout.hasControl("library_import") }
     val login = onLogin.takeIf { layout.hasControl("netease_login") }
@@ -177,12 +178,13 @@ internal fun ExperienceLibraryContent(
     GlassBackdropHost(Modifier.fillMaxSize(), background = { GlassCanvas() }) {
         LibraryShelfGrid(
             grid,
-            if (showDefaultLibrary) "ordinary-library" else visibleComponents.firstOrNull()?.let { "experience-component:${it.id}" },
+            sceneShelfFirstKey(showScenes, if (showDefaultLibrary) "ordinary-library" else visibleComponents.firstOrNull()?.let { "experience-component:${it.id}" }),
             contentTop,
             bottomInset,
             modifier,
             columns = GridCells.Adaptive(120.dp),
         ) {
+            savedSceneItem(showScenes)
             if (showDefaultLibrary) {
                 item(key = "ordinary-library", span = { GridItemSpan(maxLineSpan) }) {
                     Box {

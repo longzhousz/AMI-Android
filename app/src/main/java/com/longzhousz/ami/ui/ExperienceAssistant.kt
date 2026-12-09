@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
@@ -41,6 +43,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -174,10 +177,11 @@ internal fun ExperienceAssistantPanel(
     val back: (() -> Unit)? = page.parent(manageOnly)?.let { parent -> { page = parent } }
     val confirmationLabel = chat.confirmationLabel.takeUnless { manageOnly }
     AssistantPanelDialog(
-        dragEnabled = !manage && namingRevision == null && chat.confirmationLabel == null,
+        dragEnabled = namingRevision == null && chat.confirmationLabel == null,
         onDismiss = onDismiss,
         onBack = if (confirmationLabel == null) back else ({ model.experienceChat.finishConfirmation(false) }),
         actions = { modifier -> AssistantActions(manage, editing, { page = AssistantPanelPage.Manage }, back, modifier) },
+        leadingAction = { if (page == AssistantPanelPage.Chat) AssistantSceneAction(model, accountSession) },
         overlays = {
             GlassDialogHost(namingRevision) { revision ->
                 ExperienceSaveDialog(
@@ -235,6 +239,7 @@ internal fun ExperienceAssistantPanel(
                 chat,
                 reading,
                 enteredAfter,
+                accountSession,
                 selected,
                 panelNotice,
                 management.running,
@@ -403,6 +408,9 @@ internal fun AssistantHistory(
     reading: AssistantReadingState = remember { AssistantReadingState() },
     enteredAfter: Long = rememberSaveable(reading) { chat.messages.lastOrNull()?.id ?: 0L },
     header: (@Composable () -> Unit)? = null,
+    task: (@Composable () -> Unit)? = null,
+    taskStartedAt: Long = 0L,
+    retry: (() -> Unit)? = null,
     onOpenResult: (Long, String, Int) -> Unit = { _, _, _ -> },
 ) {
     val hasHeader = header != null
@@ -410,6 +418,7 @@ internal fun AssistantHistory(
     val messages = chat.messages
     val currentMessages by rememberUpdatedState(messages)
     val latestId = messages.lastOrNull()?.id ?: 0L
+    val taskAnchor = remember(messages, taskStartedAt) { messages.activeTaskMessage(taskStartedAt) }
     val latestUser = remember(messages) { messages.lastOrNull { it.kind == ExperienceChatMessageKind.USER }?.id ?: 0L }
     val showNewMessages by remember(reading, list, latestId) {
         derivedStateOf { latestId > reading.position.latestReadId && list.canScrollForward }
@@ -429,9 +438,9 @@ internal fun AssistantHistory(
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (header != null) item(key = ASSISTANT_HEADER_KEY) { header() }
+            assistantHistoryHeader(header, task, messages.isEmpty())
             items(messages, key = { it.id }, contentType = { it.kind }) { message ->
-                Box(Modifier.fillMaxWidth().testTag("experience-message-${message.id}")) {
+                Column(Modifier.fillMaxWidth().testTag("experience-message-${message.id}")) {
                     AssistantMessage(message, latestUser > enteredAfter && message.id > latestUser, onOpenResult) {
                         val index = currentMessages.indexOfFirst { it.id == message.id }
                         if (index >= 0 && !list.isScrollInProgress) {
@@ -439,6 +448,10 @@ internal fun AssistantHistory(
                             list.requestScrollToItem(index + if (hasHeader) 1 else 0)
                         }
                     }
+                    if (message.id == latestId && retry != null) {
+                        TextButton(retry) { Text(stringResource(R.string.assistant_chat_retry)) }
+                    }
+                    if (message.id == taskAnchor) task?.invoke()
                 }
             }
             // An end marker also reaches the bottom of a reply taller than the viewport.
@@ -568,7 +581,9 @@ private fun AssistantMessage(
 
         ExperienceChatMessageKind.ASSISTANT -> {
             val speaker = stringResource(R.string.experience_assistant)
-            Text(text, Modifier.padding(horizontal = 4.dp).semantics { stateDescription = speaker }, style = MaterialTheme.typography.bodyMedium)
+            Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Text(text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp).semantics { stateDescription = speaker }, style = MaterialTheme.typography.bodyLarge)
+            }
         }
 
         ExperienceChatMessageKind.ASSISTANT_DETAIL -> {
@@ -706,7 +721,15 @@ private fun AssistantComposer(
     val picker: @Composable () -> Unit = {
         if (selectedCount > 0) AssistantTrackSelectionButton(selectedCount, compact, onReview)
     }
-    if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (running) {
+        val processing = stringResource(R.string.assistant_chat_waiting)
+        LinearProgressIndicator(
+            Modifier.fillMaxWidth().semantics {
+                stateDescription = processing
+                liveRegion = LiveRegionMode.Polite
+            },
+        )
+    }
     if (hasKey || selectedCount > 0 || hasSentSelection || running) {
         key(accountSession) {
             val focus = remember { FocusRequester() }
@@ -749,6 +772,18 @@ private fun AssistantInputDock(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val keyboard = LocalSoftwareKeyboardController.current
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    var wasTyping by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (wasTyping) {
+            focus.requestFocus()
+            keyboard?.show()
+        }
+    }
+    LaunchedEffect(focused, imeVisible) {
+        if (focused || imeVisible) wasTyping = focused && imeVisible
+    }
     val colors = MaterialTheme.colorScheme
     val shell = RoundedCornerShape(26.dp)
     val outline by animateColorAsState(if (focused) colors.primary else colors.outlineVariant, tween(LocalAmiMotion.current.millis(180, 125)), label = "composer-focus")
@@ -1172,7 +1207,7 @@ internal fun experienceStatus(code: String): Int =
         ONLINE_PLAY_ALREADY_DECIDED -> R.string.experience_search_play_already_decided
         ONLINE_PLAY_INTENT_REQUIRED -> R.string.experience_search_play_intent_required
         ONLINE_PLAY_NUMBER_MISMATCH -> R.string.experience_search_play_number_mismatch
-        else -> nativeExperienceStatus(code)
+        else -> sceneStatusLabels[code] ?: nativeExperienceStatus(code)
     }
 
 private fun nativeExperienceStatus(code: String): Int =
@@ -1222,3 +1257,43 @@ private fun nativeExperienceStatus(code: String): Int =
         "system_navigation_unavailable" -> R.string.experience_system_navigation_unavailable
         else -> R.string.experience_failed
     }
+
+@Composable
+private fun AssistantSceneAction(
+    model: AmiViewModel,
+    accountSession: Long,
+) {
+    val scenes by model.scenes.state.collectAsStateWithLifecycle()
+    var open by rememberSaveable(accountSession) { mutableStateOf(false) }
+    ActionIcon(
+        Icons.Rounded.Headphones,
+        if (scenes.draft == null) stringResource(R.string.assistant_scene_create) else "调整场景条件",
+        { open = true },
+        enabled = scenes.ready && !scenes.busy,
+        modifier = Modifier.testTag("assistant-scene-conditions"),
+    )
+    if (open) SceneSpecDialog(model.scenes, scenes.draft) { open = false }
+}
+
+private fun List<ExperienceChatMessage>.activeTaskMessage(since: Long): Long? = lastOrNull { it.id >= since && it.code?.startsWith("scene_") == true }?.id ?: firstOrNull { it.id >= since }?.id ?: lastOrNull()?.id
+
+private val sceneStatusLabels =
+    mapOf(
+        "scene_draft_changed" to R.string.scene_tool_draft_changed,
+        "scene_saved" to R.string.scene_tool_saved,
+        "scene_play_requested" to R.string.scene_tool_play_requested,
+        "scene_update_failed" to R.string.scene_tool_update_failed,
+    )
+
+private fun LazyListScope.assistantHistoryHeader(
+    header: (@Composable () -> Unit)?,
+    task: (@Composable () -> Unit)?,
+    empty: Boolean,
+) {
+    if (header != null || (task != null && empty)) {
+        item(key = ASSISTANT_HEADER_KEY) {
+            header?.invoke()
+            if (empty) task?.invoke()
+        }
+    }
+}

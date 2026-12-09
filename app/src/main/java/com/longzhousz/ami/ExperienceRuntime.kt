@@ -67,6 +67,7 @@ internal class ExperienceRuntime(
 ) : ExperienceChatHost {
     private val store get() = model.experiences
     private val music = ExperienceMusic(model)
+    private val sceneToolsHost = ExperienceSceneTools(model.scenes, model.sceneMusic::sources, model.sceneMusic::isAvailable, model.sceneMusic::selectedRef)
     val system = ExperienceSystemTools(model)
     private val harness =
         ExperienceMusicHarness(model.harness, weeklyTracks = {
@@ -189,6 +190,7 @@ internal class ExperienceRuntime(
         val search = harness.currentBatch(origin.accountSession, capabilities)
         val info =
             pageInfo(snapshot, projection, selected)
+                .put("listeningScene", sceneToolsHost.context())
                 .put("musicSearch", search?.toToolJson() ?: JSONObject.NULL)
                 .put("musicSources", capabilities.musicSources())
                 .put("playlists", harness.visiblePlaylists(origin.accountSession))
@@ -227,6 +229,7 @@ internal class ExperienceRuntime(
             val sources = capabilities.filter { it.key == MusicOperations.Search }.map(HarnessCapability::providerId)
             addAll(layoutExperienceTools)
             addAll(motionTempoTools)
+            addAll(sceneTools)
             add(system.tool)
             if (sources.isNotEmpty()) add(musicSearchTool(sources))
             // The selection tool can report a stale or read-only reference even when playback is unavailable.
@@ -253,16 +256,14 @@ internal class ExperienceRuntime(
         arguments: JSONObject,
         origin: ExperienceChatContext,
     ): ExperienceChatReceipt {
-        if (name == READ_RESULT_ALBUM) {
-            return harness.albumTracks(arguments.getString("batchId"), arguments.getInt("number"), origin) { musicContextCurrent(origin) }
-        }
-        if (name == ONLINE_SEARCH) {
-            val result = harness.search(arguments, origin.accountSession, origin.capabilities) { musicContextCurrent(origin) }
-            return if (staleAssistantPage(origin)) ExperienceChatReceipt("stale_page") else result
-        }
+        handleMusicRead(name, arguments, origin)?.let { return it }
         if (name == LOAD_SKILL) return loadSkill(arguments)
         if (!toolOriginCurrent(name, origin)) return ExperienceChatReceipt("stale_page")
         return when (name) {
+            FIND_SCENE_SOURCES, READ_SCENE, EDIT_SCENE -> {
+                sceneToolsHost.execute(name, arguments, origin) { sceneContextCurrent(origin) }
+            }
+
             "get_capabilities" -> {
                 capabilities(arguments, origin)
             }
@@ -300,6 +301,21 @@ internal class ExperienceRuntime(
                 harness.executeNative(name, arguments, origin) { assistantPageCurrent(origin) }
             }
         }
+    }
+
+    private suspend fun handleMusicRead(
+        name: String,
+        arguments: JSONObject,
+        origin: ExperienceChatContext,
+    ): ExperienceChatReceipt? {
+        if (name == READ_RESULT_ALBUM) {
+            return harness.albumTracks(arguments.getString("batchId"), arguments.getInt("number"), origin) { musicContextCurrent(origin) }
+        }
+        if (name == ONLINE_SEARCH) {
+            val result = harness.search(arguments, origin.accountSession, origin.capabilities) { musicContextCurrent(origin) }
+            return if (staleAssistantPage(origin)) ExperienceChatReceipt("stale_page") else result
+        }
+        return null
     }
 
     private fun motionTempo(
@@ -505,6 +521,8 @@ internal class ExperienceRuntime(
     private fun layoutTargetCurrent(selected: String?): Boolean = selected == null || (selected == pageSession.selectedComponent.value?.id && pageSession.playerCurrent(playerAccess(presentedPage)))
 
     private fun current(origin: ExperienceChatContext) = current(origin.pageVisit, origin.accountSession)
+
+    private fun sceneContextCurrent(origin: ExperienceChatContext) = current(origin) && assistantPageCurrent(origin)
 
     private fun musicContextCurrent(origin: ExperienceChatContext): Boolean =
         assistantPageCurrent(origin) &&
