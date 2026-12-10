@@ -1867,10 +1867,18 @@ class AmiExperienceFlowTest {
     }
 
     private fun chooseAfterPlay() {
-        compose.onNodeWithText("移到组件之后").performScrollTo().assertIsDisplayed().performClick()
+        compose
+            .onNodeWithText("移到组件之后")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
         val target = "choose-controls.play"
         compose.waitUntil(5_000) { compose.onAllNodesWithTag(target).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag(target).performScrollTo().assertIsDisplayed().performClick()
+        compose
+            .onNodeWithTag(target)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
     }
 
     private fun assertFixturePlayback(
