@@ -269,8 +269,7 @@ class AmiExperienceFlowTest {
             review.performScrollToKey("selection-19")
             compose.onNodeWithContentDescription("移除第 20 首《同名曲》").performClick()
             assertEquals(19, model.experienceChat.state.value.selectedTracks.size)
-            compose.waitUntil(5_000) { backWindowReady(dialog = true) }
-            pressSystemBack()
+            pressSystemBack(dialog = true)
             compose.waitUntil(5_000) { imeVisible() }
             input
                 .assertIsDisplayed()
@@ -388,7 +387,7 @@ class AmiExperienceFlowTest {
         withModel(SystemNavigationModel("import")) { model, _ ->
             compose.setContent { AmiApp(model, { launched.set(true) }, {}, {}, {}, {}) }
             openAssistant(model, ExperiencePage.LIBRARY)
-            send(model, "打开本地音乐文件夹授权")
+            sendNavigationRequest(model, "打开本地音乐文件夹授权")
             compose.waitUntil(5_000) { launched.get() }
             compose.onNodeWithTag("experience-panel").assertDoesNotExist()
         }
@@ -430,7 +429,7 @@ class AmiExperienceFlowTest {
             compose.onNodeWithText("存储与数据").performClick()
             compose.onNodeWithText("备份与恢复").assertIsDisplayed()
             openAssistant(model, ExperiencePage.SETTINGS)
-            send(model, "检查可安装的应用更新")
+            sendNavigationRequest(model, "检查可安装的应用更新")
             compose.onNodeWithText("当前构建不支持应用内更新").assertIsDisplayed()
             compose.onNodeWithText("备份与恢复").assertDoesNotExist()
         }
@@ -450,7 +449,7 @@ class AmiExperienceFlowTest {
             val tracks = compose.onNodeWithTag("local-album-tracks")
             tracks.assertIsDisplayed()
             openAssistant(model, ExperiencePage.ALBUM)
-            send(model, "打开网易云账号设置")
+            sendNavigationRequest(model, "打开网易云账号设置")
             compose.onNodeWithTag("experience-panel").assertDoesNotExist()
             compose.onNodeWithTag("settings-accounts").assertIsDisplayed()
 
@@ -461,7 +460,7 @@ class AmiExperienceFlowTest {
             tracks.performScrollToNode(hasText(songs.first().title))
             compose.onNodeWithText(songs.first().title).assertIsDisplayed()
             openAssistant(model, ExperiencePage.ALBUM)
-            send(model, "再打开账号设置")
+            sendNavigationRequest(model, "再打开账号设置")
             compose.onNodeWithTag("settings-accounts").assertIsDisplayed()
             val shell = model.experiences.state.value
             val removal = JSONArray(listOf("album_cover", "album_content", "album_metadata", "album_back").map { JSONObject().put("op", "remove").put("id", it) })
@@ -476,9 +475,8 @@ class AmiExperienceFlowTest {
         withModel(SystemNavigationModel("login")) { model, songs ->
             fun openAccountsFromPlayer(message: String) {
                 openAssistant(model, ExperiencePage.PLAYER)
-                sendWithoutKeyboard(model, message)
+                sendNavigationRequest(model, message)
                 compose.onNodeWithTag("settings-accounts").assertIsDisplayed()
-                compose.waitUntil(5_000) { backWindowReady(dialog = false) }
             }
             compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
             compose.waitUntil(10_000) { model.player.state.value.connected }
@@ -489,7 +487,7 @@ class AmiExperienceFlowTest {
             player.assertIsDisplayed()
             openAccountsFromPlayer("打开账号设置")
             player.assertDoesNotExist()
-            pressSystemBack()
+            pressSystemBack(dialog = false)
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("full-player").fetchSemanticsNodes().isNotEmpty() }
             player.assertIsDisplayed()
             assertEquals(songs.first().id, model.player.state.value.id)
@@ -497,7 +495,7 @@ class AmiExperienceFlowTest {
             openAccountsFromPlayer("再次打开账号设置")
             compose.runOnIdle { model.player.clear() }
             compose.waitUntil(10_000) { model.playback.currentSong.value == null }
-            pressSystemBack()
+            pressSystemBack(dialog = false)
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("settings-accounts").fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithTag("settings-accounts").assertDoesNotExist()
             player.assertDoesNotExist()
@@ -513,17 +511,17 @@ class AmiExperienceFlowTest {
             val storage = compose.onNodeWithTag("settings-storage")
             storage.assertIsDisplayed()
             openAssistant(model, ExperiencePage.SETTINGS)
-            send(model, "打开账号设置")
+            sendNavigationRequest(model, "打开账号设置")
             val accounts = compose.onNodeWithTag("settings-accounts")
             accounts.assertIsDisplayed()
             compose.onNodeWithText("网易云账号").performClick()
             compose.onNode(isDialog()).assertIsDisplayed()
 
-            pressSystemBack()
+            pressSystemBack(dialog = true)
             compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
             compose.onNode(isDialog()).assertDoesNotExist()
             accounts.assertIsDisplayed()
-            pressSystemBack()
+            pressSystemBack(dialog = false)
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("settings-storage").fetchSemanticsNodes().isNotEmpty() }
             storage.assertIsDisplayed()
         }
@@ -541,8 +539,7 @@ class AmiExperienceFlowTest {
             val accounts = compose.onNodeWithTag("settings-accounts")
             accounts.assertIsDisplayed()
             compose.runOnIdle { exit.value = { calls += "system" } }
-            compose.waitUntil(5_000) { backWindowReady(dialog = false) }
-            pressSystemBack()
+            pressSystemBack(dialog = false)
             compose.waitUntil(5_000) { calls.isNotEmpty() }
             compose.runOnIdle { assertEquals(listOf("system"), calls) }
 
@@ -552,7 +549,18 @@ class AmiExperienceFlowTest {
             compose.runOnIdle { assertEquals(listOf("system", "toolbar"), calls) }
         }
 
-    private fun pressSystemBack() {
+    private fun sendNavigationRequest(
+        model: AmiViewModel,
+        message: String,
+    ) {
+        sendWithoutKeyboard(model, message)
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("experience-panel").fetchSemanticsNodes().isEmpty() && backWindowReady(dialog = false)
+        }
+    }
+
+    private fun pressSystemBack(dialog: Boolean? = null) {
+        if (dialog != null) compose.waitUntil(5_000) { backWindowReady(dialog) }
         // Dispatch to the focused Android window, including native dialogs and the IME.
         assertTrue(InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
         compose.waitForIdle()
@@ -929,8 +937,7 @@ class AmiExperienceFlowTest {
             openAssistant(model, ExperiencePage.LIBRARY)
             input.assertTextContains(draft).assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(2)))
             evidence?.screen("reopened-with-selection")
-            compose.waitUntil(5_000) { backWindowReady(dialog = true) }
-            pressSystemBack()
+            pressSystemBack(dialog = true)
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("experience-panel").fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithTag("experience-panel").assertDoesNotExist()
         }
@@ -1707,6 +1714,14 @@ class AmiExperienceFlowTest {
             assertEquals(original, model.experiences.state.value)
             assertEquals(0, writes.get())
             selectFavorite()
+            val playbackPass =
+                compose.runOnIdle {
+                    val pass = model.player.mediaRevision
+                    model.player.seek(songs.first().duration - 300L)
+                    pass
+                }
+            compose.waitUntil(10_000) { compose.runOnIdle { model.player.mediaRevision != playbackPass } }
+            assertEquals("controls.favorite", compose.runOnIdle { model.experienceRuntime.context().selectedInstanceId })
             send(model, "把这个放到播放键右侧，先预览")
             val preview = model.experiences.state.value
             assertTrue(preview.previewing)
@@ -1731,8 +1746,7 @@ class AmiExperienceFlowTest {
             val beforeManual = model.experiences.state.value.revision
             selectFavorite()
             compose.onNodeWithTag("experience-adjust-selected").performClick()
-            compose.onNodeWithText("移到组件之后").performScrollTo().performClick()
-            compose.onNodeWithTag("choose-controls.play").performScrollTo().performClick()
+            chooseAfterPlay()
             compose.waitUntil(10_000) { model.experiences.state.value.previewing }
             val manual = model.experiences.state.value
             assertEquals(beforeManual + 1, manual.revision)
@@ -1852,6 +1866,13 @@ class AmiExperienceFlowTest {
         assertTrue(heart.left >= play.right)
     }
 
+    private fun chooseAfterPlay() {
+        compose.onNodeWithText("移到组件之后").performScrollTo().assertIsDisplayed().performClick()
+        val target = "choose-controls.play"
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag(target).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(target).performScrollTo().assertIsDisplayed().performClick()
+    }
+
     private fun assertFixturePlayback(
         model: AmiViewModel,
         songs: List<Song>,
@@ -1935,8 +1956,7 @@ class AmiExperienceFlowTest {
                 compose.onNodeWithTag("expand-controls").performClick()
                 compose.waitUntil(10_000) { model.experiences.state.value.previewing }
                 editNode("controls.favorite")
-                compose.onNodeWithText("移到组件之后").performScrollTo().performClick()
-                compose.onNodeWithTag("choose-controls.play").performScrollTo().performClick()
+                chooseAfterPlay()
                 compose.waitUntil(10_000) { model.experiences.state.value.layout == assistant.layout }
                 compose.closeAssistant()
                 assertFavoriteRightOfPlay()
@@ -2196,7 +2216,7 @@ class AmiExperienceFlowTest {
             val title = compose.onNode(hasText("AMI 助手") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
 
             fun reply(text: String) = compose.onNodeWithText("$text · 合成说明 1", substring = true)
-            send(model, "第一轮")
+            sendWithoutKeyboard(model, "第一轮")
             reply("第一轮").assertIsDisplayed()
             compose.onNodeWithText("收起助手说明").assertDoesNotExist()
             compose.onNodeWithContentDescription("收起助手说明").assertDoesNotExist()
@@ -2228,9 +2248,7 @@ class AmiExperienceFlowTest {
             title.assertIsDisplayed()
             assertEquals(titleTop.value, title.getUnclippedBoundsInRoot().top.value, 1f)
 
-            send(model, "第二轮")
-            // The native IME hides asynchronously after Send and changes the short landscape viewport.
-            compose.waitUntil(5_000) { !imeVisible() }
+            sendWithoutKeyboard(model, "第二轮")
             try {
                 compose.waitUntil(5_000) { reply("第二轮").isDisplayed() }
             } finally {

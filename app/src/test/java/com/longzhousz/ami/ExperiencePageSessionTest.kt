@@ -104,7 +104,7 @@ class ExperiencePageSessionTest {
         show(nativeAccess.copy(songId = "another"))
         assertEquals(unselectedVisit, session.visit)
         show(nativeAccess)
-        for (newAccess in listOf(nativeAccess.copy(songId = "second"), nativeAccess.copy(mediaRevision = 2), nativeAccess.copy(account = 4), nativeAccess.copy(canFavorite = false), nativeAccess.copy(assistantEnabled = false))) {
+        for (newAccess in listOf(nativeAccess.copy(songId = "second"), nativeAccess.copy(mediaSelectionRevision = 2), nativeAccess.copy(account = 4), nativeAccess.copy(canFavorite = false), nativeAccess.copy(assistantEnabled = false))) {
             show(nativeAccess)
             assertTrue(session.selectComponent(player, favorite, initial))
             val originalVisit = session.visit

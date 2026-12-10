@@ -144,7 +144,7 @@ internal class ExperienceRuntime(
         }
         val likes = model.cloud.likes.value
         val favorite = !cloudSong || (model.cloud.direct && likes.ready && song.neteaseId !in likes.pending)
-        return PlayerEditAccess(song.id, model.player.mediaRevision, likes.session, favorite, model.assistantEnabled.value)
+        return PlayerEditAccess(song.id, model.player.mediaSelectionRevision, likes.session, favorite, model.assistantEnabled.value)
     }
 
     @MainThread
@@ -773,7 +773,7 @@ internal class ExperienceRuntime(
 /** Local-only identity and permissions used to invalidate an edit during a track or account change. */
 internal data class PlayerEditAccess(
     val songId: String,
-    val mediaRevision: Long,
+    val mediaSelectionRevision: Long,
     val account: Long,
     val canFavorite: Boolean,
     val assistantEnabled: Boolean,

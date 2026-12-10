@@ -69,9 +69,19 @@ class PlayerConnection(
     private var queueItems: List<MediaItem> = emptyList()
     internal var mediaRevision = 0L
         private set
+    internal var mediaSelectionRevision = 0L
+        private set
     private var queueRevision = 0L
     private val listener =
         object : Player.Listener {
+            override fun onMediaItemTransition(
+                mediaItem: MediaItem?,
+                reason: Int,
+            ) {
+                // Automatic repeat starts a new playback pass, but keeps the selected queue item.
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) mediaSelectionRevision++
+            }
+
             override fun onEvents(
                 player: Player,
                 events: Player.Events,
