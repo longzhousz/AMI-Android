@@ -474,25 +474,27 @@ class AmiExperienceFlowTest {
     @Test
     fun systemBackRestoresThePlayerOnlyWhileACurrentSongIsAvailable() =
         withModel(SystemNavigationModel("login")) { model, songs ->
+            fun openAccountsFromPlayer(message: String) {
+                openAssistant(model, ExperiencePage.PLAYER)
+                sendWithoutKeyboard(model, message)
+                compose.onNodeWithTag("settings-accounts").assertIsDisplayed()
+                compose.waitUntil(5_000) { backWindowReady(dialog = false) }
+            }
             compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
             compose.waitUntil(10_000) { model.player.state.value.connected }
-            compose.runOnIdle { model.play(songs) }
+            compose.runOnIdle { model.play(listOf(songs.first())) }
             compose.waitUntil(10_000) { model.player.state.value.id == songs.first().id }
             compose.onNodeWithTag("mini-player").performClick()
             val player = compose.onNodeWithTag("full-player")
             player.assertIsDisplayed()
-            openAssistant(model, ExperiencePage.PLAYER)
-            send(model, "打开账号设置")
-            compose.onNodeWithTag("settings-accounts").assertIsDisplayed()
+            openAccountsFromPlayer("打开账号设置")
             player.assertDoesNotExist()
             pressSystemBack()
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("full-player").fetchSemanticsNodes().isNotEmpty() }
             player.assertIsDisplayed()
             assertEquals(songs.first().id, model.player.state.value.id)
 
-            openAssistant(model, ExperiencePage.PLAYER)
-            send(model, "再次打开账号设置")
-            compose.onNodeWithTag("settings-accounts").assertIsDisplayed()
+            openAccountsFromPlayer("再次打开账号设置")
             compose.runOnIdle { model.player.clear() }
             compose.waitUntil(10_000) { model.playback.currentSong.value == null }
             pressSystemBack()
@@ -1995,11 +1997,7 @@ class AmiExperienceFlowTest {
             val restoration = StateRestorationTester(compose)
             restoration.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
 
-            // Prepare each chat turn without starting a device IME session. The send and save controls remain live.
-            fun request(message: String) {
-                compose.runOnIdle { model.experienceChat.updateDraft(model.cloud.likes.value.session, message, message.length, message.length) }
-                submitDraft(model, message)
-            }
+            fun request(message: String) = sendWithoutKeyboard(model, message)
             openAssistant(model, ExperiencePage.LIBRARY)
 
             request("先预览唱片架")
@@ -2502,6 +2500,14 @@ class AmiExperienceFlowTest {
         message: String,
     ) {
         compose.onNodeWithTag("experience-input").performTextReplacement(message)
+        submitDraft(model, message)
+    }
+
+    private fun sendWithoutKeyboard(
+        model: AmiViewModel,
+        message: String,
+    ) {
+        compose.runOnIdle { model.experienceChat.updateDraft(model.cloud.likes.value.session, message, message.length, message.length) }
         submitDraft(model, message)
     }
 
