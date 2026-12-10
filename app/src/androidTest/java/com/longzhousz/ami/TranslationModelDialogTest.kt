@@ -175,7 +175,11 @@ class TranslationModelDialogTest {
         compose.runOnIdle { state.value = state.value.copy(models = listOf(TranslationModel("deepseek-flash", "DeepSeek-V5-Flash"))) }
         compose.onNodeWithTag("custom-model-id").assertTextContains("future-translation-model").performImeAction()
         compose.runOnIdle { assertNull(selection) }
-        compose.onNodeWithText("保存").assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        compose
+            .onNodeWithText("保存")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
         compose.runOnIdle { assertEquals("future-translation-model", selection) }
         assertEquals(true, updates)
     }

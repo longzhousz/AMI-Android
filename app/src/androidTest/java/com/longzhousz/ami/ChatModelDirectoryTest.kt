@@ -52,7 +52,11 @@ class ChatModelDirectoryTest {
         compose.runOnIdle { state.value = state.value.copy(models = listOf(TranslationModel(savedModel))) }
         compose.onNode(hasSetTextAction()).assertTextContains("new-deployment").performImeAction()
         compose.runOnIdle { assertNull(saved) }
-        compose.onNodeWithText("保存").assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        compose
+            .onNodeWithText("保存")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
         compose.runOnIdle { assertEquals("new-deployment", saved) }
     }
 

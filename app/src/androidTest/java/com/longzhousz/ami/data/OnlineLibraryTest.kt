@@ -1302,6 +1302,7 @@ class OnlineLibraryTest {
             request = 0
             favorites = false
         }
+
         fun visibleBounds(tag: String): Rect {
             // The shelf can remeasure as covers load. Read the live node on the layout thread.
             val node = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().single()
@@ -1310,11 +1311,27 @@ class OnlineLibraryTest {
             }
         }
 
-        val first = compose.runOnIdle { state.library.collections.first().key }
+        val first =
+            compose.runOnIdle {
+                state.library.collections
+                    .first()
+                    .key
+            }
         val originalTop = visibleBounds("collection-$first").top
         compose.runOnIdle { request++ }
-        compose.waitUntil(5000) { compose.runOnUiThread { state.library.collections.first().key != first } }
-        val refreshed = compose.runOnIdle { state.library.collections.first().key }
+        compose.waitUntil(5000) {
+            compose.runOnUiThread {
+                state.library.collections
+                    .first()
+                    .key != first
+            }
+        }
+        val refreshed =
+            compose.runOnIdle {
+                state.library.collections
+                    .first()
+                    .key
+            }
         assertNotEquals(first, refreshed)
         val firstBounds = visibleBounds("collection-$refreshed")
         val toolbarBounds = visibleBounds("collection-toolbar")

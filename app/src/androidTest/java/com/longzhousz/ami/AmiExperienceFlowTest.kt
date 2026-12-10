@@ -1910,7 +1910,12 @@ class AmiExperienceFlowTest {
                 compose.closeAssistant()
 
                 openEditor(model, player)
-                compose.onNodeWithTag("experience-editor-player").performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
+                compose
+                    .onNodeWithTag("experience-editor-player")
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                    .performClick()
+                    .assertIsSelected()
                 compose.onNodeWithText("预览编辑").performClick()
 
                 fun editNode(id: String) {
