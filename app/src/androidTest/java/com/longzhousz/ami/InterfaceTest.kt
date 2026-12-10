@@ -3,7 +3,9 @@ package com.longzhousz.ami
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
+import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.ui.geometry.Offset
@@ -533,28 +535,53 @@ class InterfaceTest {
             val first = compose.onNodeWithTag("local-album:${firstAlbum.key}")
             assertTrue("The first cover must start below the status bar", first.fetchSemanticsNode().boundsInRoot.top >= status)
 
-            val targetAlbum = model.repository.library.value.albums[10]
-            grid.performScrollToIndex(10)
+            val targetAlbum = model.repository.library.value.albums.first { it.title == songs[10].album }
+            grid.performScrollToKey(targetAlbum.key)
             val card = compose.onNodeWithTag("local-album:${targetAlbum.key}")
             val before = card.fetchSemanticsNode().boundsInRoot
             val distance = before.top - status / 2f + 24f
             grid.performTouchInput { swipe(Offset(width * .5f, height * .5f), Offset(width * .5f, height * .5f - distance), 3000) }
             val after = card.fetchSemanticsNode().boundsInRoot
             assertTrue("The local cover must pass under the status bar: $after", after.top < status && after.bottom > status)
-            val screenshot = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
-            val redUnderStatus =
-                (0 until status step 2).any { y ->
-                    (before.left.toInt() until before.right.toInt() step 2).any { x ->
-                        val pixel = screenshot.getPixel(x, y)
-                        android.graphics.Color.red(pixel) > 220 && android.graphics.Color.green(pixel) < 50 && android.graphics.Color.blue(pixel) in 75..120
-                    }
-                }
-            assertTrue("The scrolling cover must remain visible behind the status bar", redUnderStatus)
-            screenshot("local-library-scrolled-status")
+            assertCoverBehindStatusBar(card.fetchSemanticsNode().boundsInWindow, status)
         } finally {
             songs.forEach { model.repository.db.remove(it.id) }
             model.repository.reload()
             image.delete()
+        }
+    }
+
+    private fun assertCoverBehindStatusBar(
+        card: androidx.compose.ui.geometry.Rect,
+        status: Int,
+    ) {
+        val origin = IntArray(2)
+        compose.runOnIdle { compose.activity.window.decorView.getLocationOnScreen(origin) }
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val deadline = SystemClock.uptimeMillis() + 5_000
+        while (true) {
+            val frame = requireNotNull(automation.takeScreenshot())
+            try {
+                fun hasCover(top: Int, bottom: Int): Boolean =
+                    (top until bottom step 2).any { y ->
+                        (card.left.toInt() until card.right.toInt() step 4).any { x ->
+                            val pixel = frame.getPixel(origin[0] + x, origin[1] + y)
+                            android.graphics.Color.red(pixel) > 220 && android.graphics.Color.green(pixel) < 50 && android.graphics.Color.blue(pixel) in 75..120
+                        }
+                    }
+
+                // Compose placement, Coil's draw and SurfaceFlinger's displayed frame can finish separately.
+                val behind = hasCover(card.top.toInt().coerceAtLeast(0), status)
+                val below = hasCover(status, minOf(card.bottom.toInt(), status + card.width.toInt() / 2))
+                if ((behind && below) || SystemClock.uptimeMillis() >= deadline) {
+                    saveScreenshot("local-library-scrolled-status", frame)
+                    assertTrue("Fixture cover at $card must span the $status px status bar (behind=$behind, below=$below)", behind && below)
+                    return
+                }
+            } finally {
+                frame.recycle()
+            }
+            compose.waitForIdle()
         }
     }
 
@@ -1212,7 +1239,13 @@ class InterfaceTest {
 
     private fun screenshot(name: String) {
         compose.waitForIdle()
-        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        saveScreenshot(name, compose.onRoot().captureToImage().asAndroidBitmap())
+    }
+
+    private fun saveScreenshot(
+        name: String,
+        bitmap: Bitmap,
+    ) {
         val directory = File(compose.activity.filesDir, "qa").apply { mkdirs() }
         File(directory, "$name.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
