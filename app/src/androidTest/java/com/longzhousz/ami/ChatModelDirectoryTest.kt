@@ -1,6 +1,7 @@
 package com.longzhousz.ami
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -12,6 +13,7 @@ import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.ChatModelChoiceDialog
 import com.longzhousz.ami.ui.TranslationModelDialog
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,9 +50,10 @@ class ChatModelDirectoryTest {
 
         compose.onNode(hasSetTextAction()).assertTextContains(savedModel).performTextReplacement("new-deployment")
         compose.runOnIdle { state.value = state.value.copy(models = listOf(TranslationModel(savedModel))) }
-        compose.onNode(hasSetTextAction()).assertTextContains("new-deployment")
-        compose.onNodeWithText("保存").performClick()
-        assertEquals("new-deployment", saved)
+        compose.onNode(hasSetTextAction()).assertTextContains("new-deployment").performImeAction()
+        compose.runOnIdle { assertNull(saved) }
+        compose.onNodeWithText("保存").assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle { assertEquals("new-deployment", saved) }
     }
 
     @Test fun toolChoiceFollowsTheExactModelAndOnlyCommitsOnSave() {
