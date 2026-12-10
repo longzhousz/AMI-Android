@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -33,7 +34,6 @@ import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.GlassBackdropHost
 import com.longzhousz.ami.ui.LibrarySearchField
 import com.longzhousz.ami.ui.PersonalLibrarySearchLayout
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -66,6 +66,9 @@ class LibrarySearchFieldTest {
 
     @Test fun enteredQueryKeepsItsSearchScopeAndIndependentClearAction() {
         val scope = "搜索红心歌曲、专辑或艺人"
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        val appPackage = instrumentation.targetContext.packageName
         compose.setContent {
             val query = remember { mutableStateOf("Maple") }
             AmiTheme("light") {
@@ -74,10 +77,8 @@ class LibrarySearchFieldTest {
         }
         val field = compose.onNodeWithTag("search")
         field.assertContentDescriptionEquals(scope).assertTextEquals("Maple")
-        field.performClick().assertIsFocused()
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
-        val appPackage = instrumentation.targetContext.packageName
+        // A focus action leaves the caret alone. A touch also schedules cursor placement.
+        field.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
 
         fun focusedEditor() =
             automation.rootInActiveWindow?.takeIf { it.packageName == appPackage }?.findNode {
@@ -91,10 +92,8 @@ class LibrarySearchFieldTest {
                 putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, 4)
             }
         assertTrue(editor.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection))
+        compose.waitUntil(5_000) { editor.refresh() && editor.textSelectionStart == 1 && editor.textSelectionEnd == 4 }
         field.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(1, 4)))
-        assertTrue(editor.refresh())
-        assertEquals(1, editor.textSelectionStart)
-        assertEquals(4, editor.textSelectionEnd)
         val scopeNode = requireNotNull(editor.findNode { it.contentDescription?.toString() == scope })
         assertTrue(scopeNode.isVisibleToUser)
         assertFalse(scopeNode.isScreenReaderFocusable || scopeNode.isFocusable || scopeNode.isClickable)

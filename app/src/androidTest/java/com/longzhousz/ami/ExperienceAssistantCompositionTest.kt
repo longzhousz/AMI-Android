@@ -1,12 +1,13 @@
 package com.longzhousz.ami
 
+import android.accessibilityservice.AccessibilityService
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.ViewModelStore
-import androidx.test.espresso.Espresso.pressBack
+import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.core.experience.ExperienceDocument
@@ -86,6 +87,7 @@ class ExperienceAssistantCompositionTest {
             assertTrue(projection.editableInstances.none { it.id in fixedIds })
             val grip = compose.onNodeWithTag("experience-panel-handle")
             grip.assertIsDisplayed().assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss))
+            closeSoftKeyboard()
             compose.onNodeWithTag("experience-history").performScrollToIndex(0)
             val shortcut = compose.onNodeWithTag("assistant-edit-page").assertIsDisplayed().assertHasClickAction()
             val title = compose.onNode(hasText("AMI 助手") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
@@ -101,9 +103,9 @@ class ExperienceAssistantCompositionTest {
             compose.onNodeWithTag("experience-editor-list").assertIsDisplayed()
             compose.onNodeWithTag("experience-editor-library").assertIsSelected()
             grip.assertIsDisplayed().assertHasClickAction()
-            pressBack()
-            compose.onNodeWithTag("experience-edit-layout").assertIsDisplayed()
-            pressBack()
+            backTo("experience-default-choice")
+            compose.onNodeWithTag("experience-edit-layout").performScrollTo().assertIsDisplayed()
+            backTo("experience-input")
             compose.onNodeWithTag("experience-input").assertIsDisplayed()
             grip.assertIsDisplayed()
             compose.onNodeWithTag("experience-cancel-preview").performClick()
@@ -113,9 +115,10 @@ class ExperienceAssistantCompositionTest {
             assertEquals(history, model.experienceChat.state.value.messages)
 
             compose.onNodeWithTag("experience-manage").performClick()
-            compose.onNodeWithTag("experience-edit-layout").performClick()
-            compose.onNodeWithTag("experience-editor-assistant").performScrollTo().performClick()
+            compose.onNodeWithTag("experience-edit-layout").performScrollTo().performClick()
+            compose.onNodeWithTag("experience-editor-assistant").performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
             compose.onNodeWithText("预览编辑").performClick()
+            compose.onNodeWithTag("experience-editor-list").performScrollToNode(hasText("添加组件"))
             compose.onNodeWithText("添加组件").performClick()
             compose.onNodeWithTag("choose-assistant_edit").performClick()
             compose.waitUntil(10_000) { model.experiences.state.value.previewing && !model.experienceRuntime.management.value.running }
@@ -135,7 +138,7 @@ class ExperienceAssistantCompositionTest {
             compose.onNodeWithTag("experience-cancel-preview").performClick()
             compose.waitUntil(10_000) { !model.experiences.state.value.previewing }
             assertEquals(original, model.experiences.state.value.layout)
-            pressBack()
+            backTo("experience-open")
             compose.onNodeWithTag("experience-panel").assertDoesNotExist()
             compose.onNodeWithTag("experience-open").assertIsDisplayed()
         }
@@ -164,6 +167,11 @@ class ExperienceAssistantCompositionTest {
             compose.onNodeWithContentDescription("曲库").assertIsDisplayed()
             compose.onNodeWithContentDescription("设置").assertIsDisplayed()
         }
+    }
+
+    private fun backTo(targetTag: String) {
+        assertTrue(InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag(targetTag).fetchSemanticsNodes().isNotEmpty() }
     }
 
     private fun fixture(

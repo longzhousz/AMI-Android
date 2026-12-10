@@ -1269,7 +1269,7 @@ class AmiExperienceFlowTest {
 
     @Test
     fun sameConversationFromFourDestinationsDiscoversAndMovesNativeComponent() =
-        withModel(ScriptedModel()) { model, songs ->
+        withModel(ScriptedModel(), audioSeconds = 60) { model, songs ->
             compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
             val libraryAnchor = assistantBounds()
             openAssistant(model, ExperiencePage.LIBRARY)
@@ -1294,7 +1294,11 @@ class AmiExperienceFlowTest {
             send(model, "给我放个复听的按钮，再把一首歌有多长搁在封面底下")
             send(model, "把刚才那个按钮挪到上面")
             compose.closeAssistant()
-            compose.onNodeWithText("再听这句").performTouchInput { longClick() }
+            // The list retains its cover anchor when the new button moves above it.
+            compose.waitUntil(5_000) { backWindowReady(dialog = false) }
+            compose.onNodeWithTag("experience-player-layout").performScrollToKey("again")
+            compose.onNodeWithText("再听这句").assertIsDisplayed().performTouchInput { longClick() }
+            compose.onNodeWithTag("experience-panel").assertIsDisplayed()
             compose.onNodeWithText("正在调整：再听这句").assertDoesNotExist()
             assertEquals("again", compose.runOnIdle { model.experienceRuntime.context().selectedInstanceId })
             send(model, "把这个挪到时长下面")
@@ -1827,7 +1831,9 @@ class AmiExperienceFlowTest {
     }
 
     private fun assertFavoriteRightOfPlay() {
-        compose.onNodeWithTag("experience-player-layout").performScrollToNode(hasContentDescription("加入喜欢"))
+        // Scrolling to the 48 dp favorite alone can leave the larger play button clipped.
+        compose.onNodeWithTag("experience-player-layout").performScrollToNode(hasTestTag("experience-player-controls.transport"))
+        compose.onNodeWithTag("experience-player-controls.transport").performScrollTo()
         val heart =
             compose
                 .onNodeWithContentDescription("加入喜欢")
@@ -1931,13 +1937,7 @@ class AmiExperienceFlowTest {
                 compose.onNodeWithTag("choose-controls.play").performScrollTo().performClick()
                 compose.waitUntil(10_000) { model.experiences.state.value.layout == assistant.layout }
                 compose.closeAssistant()
-                val page = compose.onNodeWithTag("experience-player-layout")
-                page.performScrollToNode(hasContentDescription("加入喜欢"))
-                val heart = compose.onNodeWithContentDescription("加入喜欢")
-                val playBounds = compose.onNodeWithContentDescription("暂停").fetchSemanticsNode().boundsInRoot
-                val favoriteBounds = heart.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-                assertEquals(playBounds.center.y, favoriteBounds.center.y, 1f)
-                assertTrue(favoriteBounds.left >= playBounds.right)
+                assertFavoriteRightOfPlay()
                 assertEquals(songs.map { it.id }, model.player.state.value.queue)
                 assertEquals(songs.first().id, model.player.state.value.id)
                 assertFalse(
@@ -1945,7 +1945,7 @@ class AmiExperienceFlowTest {
                         .getValue(songs.first().id)
                         .favorite,
                 )
-                heart.performClick()
+                compose.onNodeWithContentDescription("加入喜欢").performClick()
                 compose.waitUntil(10_000) {
                     model.repository.library.value.songsById
                         .getValue(songs.first().id)
@@ -1994,31 +1994,38 @@ class AmiExperienceFlowTest {
         }) { model, _ ->
             val restoration = StateRestorationTester(compose)
             restoration.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+
+            // Prepare each chat turn without starting a device IME session. The send and save controls remain live.
+            fun request(message: String) {
+                compose.runOnIdle { model.experienceChat.updateDraft(model.cloud.likes.value.session, message, message.length, message.length) }
+                submitDraft(model, message)
+            }
             openAssistant(model, ExperiencePage.LIBRARY)
 
-            send(model, "先预览唱片架")
+            request("先预览唱片架")
             compose.closeAssistant()
             compose.onNodeWithText("打开普通曲库").performClick()
             openAssistant(model, ExperiencePage.LIBRARY)
             compose.onNodeWithTag("experience-cancel-preview").performClick()
             compose.waitUntil(10_000) { !model.experiences.state.value.hasUnsavedChanges }
-            send(model, "再预览唱片架")
+            request("再预览唱片架")
             compose.closeAssistant()
             compose.onNodeWithText("打开普通曲库").assertIsDisplayed()
             openAssistant(model, ExperiencePage.LIBRARY)
             compose.onNodeWithText("正在预览").assertIsDisplayed()
             val preview = model.experiences.state.value
             assertTrue(preview.previewing)
-            send(model, "就这样吧")
+            request("就这样吧")
             assertEquals(preview, model.experiences.state.value)
-            compose.waitUntil(5_000) { !imeVisible() }
-            compose.onNodeWithTag("experience-history").performScrollToNode(hasText(unsupportedClaim))
+            compose.onNodeWithTag("experience-panel-handle").performSemanticsAction(SemanticsActions.Expand)
+            val reply = model.experienceChat.state.value.messages.single { it.text == unsupportedClaim }
+            compose.onNodeWithTag("experience-history").performScrollToKey(reply.id)
             compose.onNodeWithText(unsupportedClaim).assertIsDisplayed()
             compose.onNodeWithText("收起助手说明").assertDoesNotExist()
             assertTrue(model.experiences.state.value.hasUnsavedChanges)
             compose.onNodeWithTag("experience-quick-save").assertIsDisplayed().assertIsEnabled()
 
-            send(model, "以后都用这个布局")
+            request("以后都用这个布局")
             assertEquals(
                 ExperienceChatCode.NETWORK_ERROR,
                 model.experienceChat.state.value.messages
@@ -2039,9 +2046,9 @@ class AmiExperienceFlowTest {
             assertEquals(preview, model.experiences.state.value)
 
             try {
-                compose.onNodeWithTag("experience-save-confirm").performClick()
+                compose.onNodeWithTag("experience-save-confirm").assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
                 compose.waitUntil(10_000) { writeStarted.count == 0L }
-                compose.onNodeWithText("取消").performClick()
+                compose.onNodeWithText("取消").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
                 compose.closeAssistant()
                 openAssistant(model, ExperiencePage.LIBRARY)
                 compose.onNodeWithTag("experience-quick-save").assertIsNotEnabled()
@@ -2489,6 +2496,13 @@ class AmiExperienceFlowTest {
         message: String,
     ) {
         compose.onNodeWithTag("experience-input").performTextReplacement(message)
+        submitDraft(model, message)
+    }
+
+    private fun submitDraft(
+        model: AmiViewModel,
+        message: String,
+    ) {
         compose.onNodeWithContentDescription("发送").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick) { click ->
             assertTrue(click())
             assertEquals(
