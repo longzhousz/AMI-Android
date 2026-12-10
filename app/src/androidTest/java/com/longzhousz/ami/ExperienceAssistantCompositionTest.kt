@@ -116,7 +116,12 @@ class ExperienceAssistantCompositionTest {
 
             compose.onNodeWithTag("experience-manage").performClick()
             compose.onNodeWithTag("experience-edit-layout").performScrollTo().performClick()
-            compose.onNodeWithTag("experience-editor-assistant").performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
+            compose
+                .onNodeWithTag("experience-editor-assistant")
+                .performScrollTo()
+                .assertIsDisplayed()
+                .performClick()
+                .assertIsSelected()
             compose.onNodeWithText("预览编辑").performClick()
             compose.onNodeWithTag("experience-editor-list").performScrollToNode(hasText("添加组件"))
             compose.onNodeWithText("添加组件").performClick()

@@ -2018,7 +2018,9 @@ class AmiExperienceFlowTest {
             request("就这样吧")
             assertEquals(preview, model.experiences.state.value)
             compose.onNodeWithTag("experience-panel-handle").performSemanticsAction(SemanticsActions.Expand)
-            val reply = model.experienceChat.state.value.messages.single { it.text == unsupportedClaim }
+            val reply =
+                model.experienceChat.state.value.messages
+                    .single { it.text == unsupportedClaim }
             compose.onNodeWithTag("experience-history").performScrollToKey(reply.id)
             compose.onNodeWithText(unsupportedClaim).assertIsDisplayed()
             compose.onNodeWithText("收起助手说明").assertDoesNotExist()
@@ -2046,7 +2048,11 @@ class AmiExperienceFlowTest {
             assertEquals(preview, model.experiences.state.value)
 
             try {
-                compose.onNodeWithTag("experience-save-confirm").assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+                compose
+                    .onNodeWithTag("experience-save-confirm")
+                    .assertIsDisplayed()
+                    .assertIsEnabled()
+                    .performSemanticsAction(SemanticsActions.OnClick)
                 compose.waitUntil(10_000) { writeStarted.count == 0L }
                 compose.onNodeWithText("取消").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
                 compose.closeAssistant()
