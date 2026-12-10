@@ -269,6 +269,7 @@ class AmiExperienceFlowTest {
             review.performScrollToKey("selection-19")
             compose.onNodeWithContentDescription("移除第 20 首《同名曲》").performClick()
             assertEquals(19, model.experienceChat.state.value.selectedTracks.size)
+            compose.waitUntil(5_000) { backWindowReady(dialog = true) }
             pressSystemBack()
             compose.waitUntil(5_000) { imeVisible() }
             input
@@ -1107,8 +1108,9 @@ class AmiExperienceFlowTest {
             val switchRole = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)
             compose.onAllNodes(switchRole and (tag or hasAnyAncestor(tag)), useUnmergedTree = true).assertCountEquals(1)
             row.assert(switchRole).assertTextEquals(model.experienceRuntime.sourceNames.getValue("local")).assertIsOn()
-            val bounds = row.getUnclippedBoundsInRoot()
-            assertTrue(bounds.bottom - bounds.top >= 48.dp)
+            val height = row.fetchSemanticsNode().size.height
+            val minimumHeight = with(compose.density) { 48.dp.roundToPx() }
+            assertTrue("Source switch height was ${height}px, expected at least ${minimumHeight}px", height >= minimumHeight)
             val initialRevision = model.experiences.state.value.revision
             row.performTouchInput { click(Offset(12.dp.toPx(), centerY)) }
             compose.waitUntil(10_000) { model.experiences.state.value.revision > initialRevision && !model.experienceRuntime.management.value.running }
@@ -1312,6 +1314,7 @@ class AmiExperienceFlowTest {
                     .single()
                     .name,
             )
+            compose.onNodeWithTag("experience-player-layout").performScrollToKey("again")
             compose.onNodeWithText("再听这句").assertIsDisplayed()
             assertEquals(songs.first().id, model.player.state.value.id)
             assertTrue(model.player.state.value.playing)
@@ -1320,6 +1323,7 @@ class AmiExperienceFlowTest {
             compose.onNodeWithContentDescription("设置").performClick()
             assertEquals(libraryAnchor, assistantBounds())
             openAssistant(model, ExperiencePage.SETTINGS)
+            compose.onNodeWithTag("experience-history").performScrollToNode(hasText("把这份布局保存为练歌"))
             compose.onNodeWithText("把这份布局保存为练歌").assertIsDisplayed()
             val stale =
                 runBlocking {
@@ -1758,7 +1762,7 @@ class AmiExperienceFlowTest {
     fun offlineStockSelectionOpensTheManualMenuAndAnOldTurnCannotEditTheNextSong() {
         val writes = AtomicInteger()
         val client = ExperienceChatClient { _, _, _ -> error("Offline selection called the model") }
-        withModel(client, beforeExperienceWrite = { writes.incrementAndGet() }, keyAvailable = false) { model, songs ->
+        withModel(client, beforeExperienceWrite = { writes.incrementAndGet() }, keyAvailable = false, audioSeconds = 60) { model, songs ->
             showStockPlayer(model, songs, index = 1)
             compose.runOnIdle { model.player.pause() }
             compose.waitUntil(10_000) { !model.player.state.value.playing }
@@ -1906,7 +1910,7 @@ class AmiExperienceFlowTest {
                 compose.closeAssistant()
 
                 openEditor(model, player)
-                compose.onNodeWithTag("experience-editor-player").performClick()
+                compose.onNodeWithTag("experience-editor-player").performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
                 compose.onNodeWithText("预览编辑").performClick()
 
                 fun editNode(id: String) {
@@ -2002,6 +2006,8 @@ class AmiExperienceFlowTest {
             assertTrue(preview.previewing)
             send(model, "就这样吧")
             assertEquals(preview, model.experiences.state.value)
+            compose.waitUntil(5_000) { !imeVisible() }
+            compose.onNodeWithTag("experience-history").performScrollToNode(hasText(unsupportedClaim))
             compose.onNodeWithText(unsupportedClaim).assertIsDisplayed()
             compose.onNodeWithText("收起助手说明").assertDoesNotExist()
             assertTrue(model.experiences.state.value.hasUnsavedChanges)
@@ -2467,7 +2473,11 @@ class AmiExperienceFlowTest {
         compose.waitUntil(10_000) { model.experiences.state.value.revision > previous && !model.experienceRuntime.management.value.running }
     }
 
-    private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.closeAssistant() = onNodeWithTag("experience-panel-handle").performClick()
+    private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.closeAssistant() {
+        onNodeWithTag("experience-panel-handle").performClick()
+        // The visit stays active until dismissal settles so a reverse drag can keep it open.
+        waitUntil(5_000) { onAllNodesWithTag("experience-panel").fetchSemanticsNodes().isEmpty() }
+    }
 
     private fun send(
         model: AmiViewModel,
@@ -2749,8 +2759,12 @@ class AmiExperienceFlowTest {
                     }
 
                     else -> {
-                        assertTrue(messages.any { it.optString("role") == "system" && it.optString("content").contains("Native receipts") && it.optString("content").contains("again") })
-                        JSONArray("""[{"op":"move","id":"again","index":0}]""")
+                        val history = messages.last { it.optString("role") == "user" && it.optString("content").startsWith("""{"nativeReceipts":""") }
+                        val receipt = JSONObject(history.getString("content")).getJSONArray("nativeReceipts").getJSONObject(0)
+                        assertEquals("layout_updated", receipt.getString("code"))
+                        val added = receipt.getJSONArray("addedInstanceIds")
+                        val button = (0 until added.length()).map(added::getString).single { it == "again" }
+                        JSONArray().put(JSONObject().put("op", "move").put("id", button).put("index", 0))
                     }
                 }
             assertEquals("player", page.getString("page"))

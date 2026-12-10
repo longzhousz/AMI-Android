@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -736,6 +737,8 @@ private fun AssistantComposer(
             LaunchedEffect(resumeTyping) {
                 if (resumeTyping) {
                     focus.requestFocus()
+                    // Give the returning field a frame to attach its text input session.
+                    withFrameNanos { }
                     keyboard?.show()
                     onTypingRestored()
                 }
@@ -841,10 +844,12 @@ private fun AssistantSendAction(
         return
     }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
     ActionIcon(
         Icons.AutoMirrored.Rounded.Send,
         stringResource(R.string.experience_send),
         {
+            focus.clearFocus()
             keyboard?.hide()
             val beforeSend =
                 chat.state.value.messages

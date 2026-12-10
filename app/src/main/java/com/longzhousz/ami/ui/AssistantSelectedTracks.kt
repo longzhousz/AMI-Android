@@ -1,14 +1,13 @@
 package com.longzhousz.ami.ui
 
+import android.view.WindowInsets
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,9 +29,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -75,12 +74,11 @@ internal fun AssistantTrackSelectionButton(
     onReview: (resumeTyping: Boolean) -> Unit,
 ) {
     val label = stringResource(R.string.chat_tracks_count, count)
-    val ime = WindowInsets.ime
-    val density = LocalDensity.current
+    val view = LocalView.current
     val keyboard = LocalSoftwareKeyboardController.current
     TextButton(
         {
-            val typing = ime.getBottom(density) > 0
+            val typing = view.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
             keyboard?.hide()
             onReview(typing)
         },

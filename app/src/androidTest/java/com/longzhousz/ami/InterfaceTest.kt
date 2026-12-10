@@ -108,11 +108,11 @@ class InterfaceTest {
         File(compose.activity.filesDir, "qa/backup-restore-settings.png").apply { parentFile!!.mkdirs() }.outputStream().use {
             bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
         }
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        compose.waitUntil(5000) { compose.activity.hasWindowFocus() }
+        pressSystemBack()
+        compose.waitUntil(5000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithTag("settings-storage").assertIsDisplayed()
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        pressSystemBack()
         compose.waitUntil(5000) { compose.onAllNodesWithTag("settings-home").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("settings-home").assertIsDisplayed()
         compose.onNodeWithText("AMI 助手").performScrollTo().performClick()
