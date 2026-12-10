@@ -117,8 +117,8 @@ path = wait('listening-date-picker', '选择日期')
 tap(path, '取消')
 wait('listening-return', '从下一首歌，开始积累')
 subprocess.run(['adb', 'shell', 'input', 'keyevent', '4'], check=True)
-wait('settings', '我的聆听')
-tap('preview-smoke-results/settings.xml', '歌词与翻译')
+path = wait('settings-after-listening', '歌词与翻译')
+tap(path, '歌词与翻译')
 wait('settings-lyrics', '网易云歌词')
 PY
 python3 - <<'PY'
