@@ -535,7 +535,9 @@ class InterfaceTest {
             val first = compose.onNodeWithTag("local-album:${firstAlbum.key}")
             assertTrue("The first cover must start below the status bar", first.fetchSemanticsNode().boundsInRoot.top >= status)
 
-            val targetAlbum = model.repository.library.value.albums.first { it.title == songs[10].album }
+            val targetAlbum =
+                model.repository.library.value.albums
+                    .first { it.title == songs[10].album }
             grid.performScrollToKey(targetAlbum.key)
             val card = compose.onNodeWithTag("local-album:${targetAlbum.key}")
             val before = card.fetchSemanticsNode().boundsInRoot
@@ -556,13 +558,19 @@ class InterfaceTest {
         status: Int,
     ) {
         val origin = IntArray(2)
-        compose.runOnIdle { compose.activity.window.decorView.getLocationOnScreen(origin) }
+        compose.runOnIdle {
+            compose.activity.window.decorView
+                .getLocationOnScreen(origin)
+        }
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         val deadline = SystemClock.uptimeMillis() + 5_000
         while (true) {
             val frame = requireNotNull(automation.takeScreenshot())
             try {
-                fun hasCover(top: Int, bottom: Int): Boolean =
+                fun hasCover(
+                    top: Int,
+                    bottom: Int,
+                ): Boolean =
                     (top until bottom step 2).any { y ->
                         (card.left.toInt() until card.right.toInt() step 4).any { x ->
                             val pixel = frame.getPixel(origin[0] + x, origin[1] + y)
