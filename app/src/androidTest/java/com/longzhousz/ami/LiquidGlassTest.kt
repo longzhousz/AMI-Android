@@ -256,18 +256,18 @@ class LiquidGlassTest {
                                 Modifier.width(160.dp).onGloballyPositioned { menuOrigin = it.localToScreen(Offset.Zero) },
                                 trigger = { Spacer(Modifier.size(48.dp)) },
                             ) {
-                                DropdownMenuItem(
-                                    { Text("默认") },
-                                    {},
-                                    leadingIcon = {
-                                        // This foreground marker identifies the composited theme independently of the blur.
-                                        Spacer(
-                                            Modifier.size(8.dp).background(markers.getValue(theme)).onGloballyPositioned {
-                                                markerLayout = it
-                                            },
-                                        )
-                                    },
-                                )
+                                Box {
+                                    DropdownMenuItem({ Text("默认") }, {})
+                                    // Draw above the row's focus indication so the marker keeps its own color.
+                                    Spacer(
+                                        Modifier
+                                            .align(Alignment.CenterEnd)
+                                            .offset(x = (-16).dp)
+                                            .size(8.dp)
+                                            .background(markers.getValue(theme))
+                                            .onGloballyPositioned { markerLayout = it },
+                                    )
+                                }
                                 DropdownMenuItem({ Text("随机") }, {})
                             }
                         }
