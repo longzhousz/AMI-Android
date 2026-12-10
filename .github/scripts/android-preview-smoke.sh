@@ -105,17 +105,17 @@ wait('accounts', '网易云账号')
 subprocess.run(['adb', 'shell', 'input', 'keyevent', 'KEYCODE_BACK'], check=True)
 path = wait('settings-after-account', '我的聆听')
 tap(path, '我的聆听')
-path = wait('listening-month', '这一月的音乐时光')
+path = wait('listening-month', '这个月的音乐时光')
 texts = {n.get('text') for n in ET.parse(path).iter('node')}
-assert {'周', '月', '年', '听过的歌', '听歌天数', '最长连续'} <= texts, 'Listening summary did not render'
-for label, title in [('年', '这一年的音乐时光'), ('周', '这一周的音乐时光'), ('月', '这一月的音乐时光')]:
+assert {'周', '月', '年', '0 分钟', '从下一首歌，开始积累'} <= texts, 'Listening summary did not render'
+for label, title in [('年', '这一年的音乐时光'), ('周', '这一周的音乐时光'), ('月', '这个月的音乐时光')]:
     tap(path, label)
     path = wait(f'listening-{label}', title)
 date_label = next(n.get('text') for n in ET.parse(path).iter('node') if re.fullmatch(r'\d{4} 年 \d{1,2} 月', n.get('text', '')))
 tap(path, date_label)
 path = wait('listening-date-picker', '选择日期')
 tap(path, '取消')
-wait('listening-return', '听过的歌')
+wait('listening-return', '从下一首歌，开始积累')
 subprocess.run(['adb', 'shell', 'input', 'keyevent', '4'], check=True)
 wait('settings', '我的聆听')
 tap('preview-smoke-results/settings.xml', '歌词与翻译')
