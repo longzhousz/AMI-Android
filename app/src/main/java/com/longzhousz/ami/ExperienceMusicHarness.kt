@@ -18,6 +18,7 @@ import com.longzhousz.ami.core.harness.MusicSearchPage
 import com.longzhousz.ami.core.harness.MusicSelection
 import com.longzhousz.ami.core.harness.PlaylistSession
 import com.longzhousz.ami.core.harness.WeeklyPlaylistWorkflow
+import com.longzhousz.ami.core.jsonInt
 import com.longzhousz.ami.data.ExperienceChatCode
 import com.longzhousz.ami.data.NETEASE_HARNESS_SOURCE
 import com.longzhousz.ami.data.QqMusicSongPage
@@ -142,7 +143,7 @@ internal class ExperienceMusicHarness(
     private fun JSONObject.musicSearch(named: MusicTitleQuery?): MusicSearch? {
         if (!hasOnlyExperienceFields("query", "limit", "source", "scope", "kind")) return null
         val query = (opt("query") as? String)?.trim()?.takeIf { it.length in 1..100 } ?: return null
-        val limit = if (has("limit")) wholeNumber("limit", 1..10) ?: return null else 3
+        val limit = if (has("limit")) jsonInt(opt("limit"), 1..10) ?: return null else 3
         val kind = optString("kind", MusicOperations.TRACK_TYPE)
         if (kind !in setOf(MusicOperations.TRACK_TYPE, MusicOperations.ALBUM_TYPE)) return null
         return MusicSearch(query, limit, kind = kind, named = named)
@@ -253,7 +254,7 @@ internal class ExperienceMusicHarness(
         val context = caller(session, current)
         if (!context.isCurrent()) return receipt(ONLINE_STALE_ACCOUNT)
         if (visibleBatchId != batchId) return receipt(ONLINE_STALE_RESULTS)
-        val number = arguments.wholeNumber("number", 1..Int.MAX_VALUE) ?: return receipt("online_invalid_number")
+        val number = jsonInt(arguments.opt("number"), 1..Int.MAX_VALUE) ?: return receipt("online_invalid_number")
         val selection =
             when (val resolved = references.resolve(context, batchId, number)) {
                 is HarnessResult.Complete -> resolved.value
@@ -629,20 +630,6 @@ internal class ExperienceMusicHarness(
             HarnessFailure.UNKNOWN_CAPABILITY, HarnessFailure.UNAVAILABLE, HarnessFailure.FORBIDDEN -> unavailable
             else -> code
         }
-
-    private fun JSONObject.wholeNumber(
-        key: String,
-        bounds: IntRange,
-    ): Int? {
-        val value = opt(key)
-        val integer =
-            when (value) {
-                is Int -> value.toLong()
-                is Long -> value
-                else -> return null
-            }
-        return integer.takeIf { it in bounds.first.toLong()..bounds.last.toLong() }?.toInt()
-    }
 
     private fun receipt(code: String): suspend () -> ExperienceChatReceipt = { ExperienceChatReceipt(code) }
 }

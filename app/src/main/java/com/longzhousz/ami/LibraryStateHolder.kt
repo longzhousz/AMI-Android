@@ -287,8 +287,6 @@ class LibraryStateHolder internal constructor(
         session: Long,
     ) = online.submitCloud(selection, session)
 
-    internal fun cancelBridgeTranslation() = playback.cancelTranslation()
-
     internal fun bridgeRequests() = bridge.requestInfo()
 
     internal suspend fun clearBridgePending(): AgentBridge.ActionResult {

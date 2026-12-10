@@ -516,13 +516,6 @@ class PlaybackStateHolder internal constructor(
 
     internal suspend fun translateForAssistant(song: Song) = kotlinx.coroutines.coroutineScope { (startTranslation(song, force = false, owner = this) ?: error("当前歌曲已经切换")).await() }
 
-    internal fun cancelTranslation() {
-        translationEpoch++
-        translationJob?.cancel()
-        stateKey = null
-        publish(CurrentLyrics(player.state.value.id))
-    }
-
     fun reloadPersonalSettings() {
         translationEpoch++
         translationJob?.cancel()

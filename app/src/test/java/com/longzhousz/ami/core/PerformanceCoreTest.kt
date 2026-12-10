@@ -7,7 +7,7 @@ class PerformanceCoreTest {
     @Test fun digestOptimizationPreservesExistingSongAndCacheIdentifiers() {
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", digest("abc"))
         assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", digest(byteArrayOf()))
-        assertEquals(digest("音乐\n"), digest("音乐\n".toByteArray(Charsets.UTF_8)))
+        assertEquals("0b7556c3d2a65903a14c9d1facb21aeb94eac77cbb85277d9904f387906b66da", digest("音乐\n"))
     }
 
     @Test fun fingerprintsCoverContentMetadataAndProviderLocation() {

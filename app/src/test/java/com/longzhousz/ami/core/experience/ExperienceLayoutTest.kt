@@ -200,6 +200,8 @@ class ExperienceLayoutTest {
                 """[{"op":"configure","id":"shelf","properties":{"songId":"1000"}}]""" to "invalid_properties",
                 """[{"op":"remove","id":"missing"}]""" to "unknown_instance",
                 """[{"op":"move","id":"shelf","index":0.5}]""" to "invalid_index",
+                """[{"op":"move","id":"shelf","index":"0"}]""" to "invalid_index",
+                """[{"op":"move","id":"shelf","index":4294967296}]""" to "invalid_index",
                 """[{"op":"add","id":"other","type":"cover"}]""" to "invalid_placement",
                 """[{"op":"add","id":"other","type":"qq_playlist"}]""" to "unknown_component",
                 """[{"op":"bind","id":"shelf","binding":"replay_current_line"}]""" to "invalid_binding",

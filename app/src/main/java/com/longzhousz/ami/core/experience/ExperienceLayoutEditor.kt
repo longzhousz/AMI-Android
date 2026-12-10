@@ -1,5 +1,6 @@
 package com.longzhousz.ami.core.experience
 
+import com.longzhousz.ami.core.jsonInt
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -188,7 +189,7 @@ private class ExperiencePageEditor(
         val index =
             when {
                 operation.has("beforeId") || operation.has("afterId") -> operation.anchorIndex(siblings) ?: return "invalid_anchor"
-                operation.has("index") -> operation.readIndex(siblings.size) ?: return "invalid_index"
+                operation.has("index") -> jsonInt(operation.opt("index"), 0..siblings.size) ?: return "invalid_index"
                 from != null && !operation.has("parentId") -> return "invalid_index"
                 else -> siblings.size
             }
@@ -329,13 +330,6 @@ private class ExperiencePageEditor(
         components[index] = component
         return null
     }
-
-    private fun JSONObject.readIndex(max: Int): Int? =
-        when (val value = opt("index")) {
-            is Int -> value.takeIf { it in 0..max }
-            is Long -> value.takeIf { it in 0L..max.toLong() }?.toInt()
-            else -> null
-        }
 
     private fun JSONObject.newComponent(id: String): ExperienceComponent? {
         val type = opt("type") as? String ?: return null

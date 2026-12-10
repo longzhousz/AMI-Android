@@ -22,6 +22,8 @@ import com.longzhousz.ami.core.harness.HarnessWritePolicy
 import com.longzhousz.ami.core.harness.MusicCandidate
 import com.longzhousz.ami.core.harness.MusicOperations
 import com.longzhousz.ami.core.harness.MusicSelection
+import com.longzhousz.ami.core.jsonInt
+import com.longzhousz.ami.core.jsonLong
 import com.longzhousz.ami.playback.PlayMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -518,7 +520,7 @@ private fun displayText(text: String): String =
 private fun playbackCall(args: JSONObject): PlaybackCall? {
     val action = args.opt("action") as? String ?: return null
     return when (action) {
-        "seek" -> args.optWhole("positionMs")?.takeIf { it >= 0 && args.hasOnlyExperienceFields("action", "positionMs") }?.let { PlaybackCall(action, it, null) }
+        "seek" -> jsonLong(args.opt("positionMs"))?.takeIf { it >= 0 && args.hasOnlyExperienceFields("action", "positionMs") }?.let { PlaybackCall(action, it, null) }
         "mode" -> (args.opt("mode") as? String)?.takeIf { appPlayMode(it) && args.hasOnlyExperienceFields("action", "mode") }?.let { PlaybackCall(action, null, it) }
         "pause", "resume", "toggle", "next", "previous", "stop" -> PlaybackCall(action, null, null).takeIf { args.hasOnlyExperienceFields("action") }
         else -> null
@@ -567,7 +569,7 @@ private fun replaceCall(args: JSONObject): ReplaceCall? {
     if (!args.hasOnlyExperienceFields("batchId", "numbers")) return null
     val batch = args.batch() ?: return null
     val values = args.optJSONArray("numbers")?.takeIf { it.length() in 1..PAGE_SIZE } ?: return null
-    val numbers = List(values.length()) { index -> whole(values.opt(index))?.takeIf { it in 1L..QUEUE_LIMIT.toLong() }?.toInt() ?: return null }
+    val numbers = List(values.length()) { index -> jsonInt(values.opt(index), 1..QUEUE_LIMIT) ?: return null }
     if (numbers.distinct().size != numbers.size) return null
     return ReplaceCall(numbers.map { Position(batch, it) })
 }
@@ -605,18 +607,9 @@ private fun position(args: JSONObject): Position? {
 
 private fun JSONObject.batch(key: String = "batchId") = (opt(key) as? String)?.takeIf { it.length in 1..80 }
 
-private fun JSONObject.number(field: String = "number") = optWhole(field)?.takeIf { it in 1L..QUEUE_LIMIT.toLong() }?.toInt()
+private fun JSONObject.number(field: String = "number") = jsonInt(opt(field), 1..QUEUE_LIMIT)
 
-private fun JSONObject.offset(maximum: Int): Int? = if (has("offset")) optWhole("offset")?.takeIf { it in 0L..maximum.toLong() }?.toInt() else 0
-
-private fun JSONObject.optWhole(key: String): Long? = whole(opt(key))
-
-private fun whole(value: Any?): Long? =
-    when (value) {
-        is Int -> value.toLong()
-        is Long -> value
-        else -> null
-    }
+private fun JSONObject.offset(maximum: Int): Int? = if (has("offset")) jsonInt(opt("offset"), 0..maximum) else 0
 
 private fun <P : Any> key(
     name: String,

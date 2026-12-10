@@ -30,6 +30,7 @@ import com.longzhousz.ami.core.harness.HarnessFailure
 import com.longzhousz.ami.core.harness.MusicOperations
 import com.longzhousz.ami.core.harness.PlaylistOperations
 import com.longzhousz.ami.core.isCloudSong
+import com.longzhousz.ami.core.jsonLong
 import com.longzhousz.ami.data.ExperienceChatFailure
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -600,7 +601,7 @@ internal class ExperienceRuntime(
     ): ExperienceChatReceipt {
         if (!arguments.hasOnlyExperienceFields("area", "offset")) return invalidArguments()
         val area = if (arguments.has("area")) arguments.editArea() ?: return invalidArguments() else null
-        val offset = if (arguments.has("offset")) arguments.integer("offset") ?: return invalidArguments() else 0L
+        val offset = if (arguments.has("offset")) jsonLong(arguments.opt("offset")) ?: return invalidArguments() else 0L
         if (offset !in 0L..Int.MAX_VALUE.toLong() || (area == null && arguments.has("offset"))) return invalidArguments()
         val described = catalog.describe(area).catalogWindow(area, offset.toInt()) ?: return invalidArguments()
         val local = model.repository
@@ -633,8 +634,8 @@ internal class ExperienceRuntime(
         val page = arguments.editArea() ?: return invalidArguments()
         val snapshot = store.state.value
         val projection = editorPage(page, snapshot)
-        val revision = arguments.integer("revision") ?: return invalidArguments()
-        val visit = arguments.integer("visit") ?: return invalidArguments()
+        val revision = jsonLong(arguments.opt("revision")) ?: return invalidArguments()
+        val visit = jsonLong(arguments.opt("visit")) ?: return invalidArguments()
         val operations = arguments.optJSONArray("operations") ?: return invalidArguments()
         val preview = arguments.opt("preview") as? Boolean ?: return invalidArguments()
         if (visit != origin.pageVisit) return ExperienceOutcome("stale_page", false).receipt(origin, area = page)
@@ -667,7 +668,7 @@ internal class ExperienceRuntime(
         origin: ExperienceChatContext,
     ): ExperienceChatReceipt {
         val operation = arguments.opt("operation") as? String ?: return invalidArguments()
-        val revision = arguments.integer("revision") ?: return invalidArguments()
+        val revision = jsonLong(arguments.opt("revision")) ?: return invalidArguments()
         val target =
             when (operation) {
                 "save" -> {
@@ -949,13 +950,6 @@ private fun List<HarnessCapability>.musicSources(): JSONArray =
                 .put("canPlay", any { it.providerId == source.providerId && it.key == MusicOperations.PreparePlay })
         },
     )
-
-private fun JSONObject.integer(name: String): Long? =
-    when (val value = opt(name)) {
-        is Long -> value
-        is Int -> value.toLong()
-        else -> null
-    }
 
 private fun JSONArray.asSequence() = (0 until length()).asSequence().mapNotNull(::optJSONObject)
 

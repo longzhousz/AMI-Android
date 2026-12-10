@@ -9,6 +9,7 @@ import com.longzhousz.ami.core.CloudTracks
 import com.longzhousz.ami.core.ListeningPeriod
 import com.longzhousz.ami.core.ListeningScale
 import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.digest
 import com.longzhousz.ami.core.harness.HarnessCaller
 import com.longzhousz.ami.core.harness.HarnessContext
 import com.longzhousz.ami.core.harness.HarnessFailure
@@ -29,7 +30,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
-import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
 
@@ -803,8 +803,6 @@ internal class AgentActions(
     }
 
     private fun JSONArray.strings(): List<String> = (0 until length()).map { getString(it) }
-
-    private fun digest(value: String): String = MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
 
     private fun JSONObject.offset(): Int? =
         if (!has("offset")) {

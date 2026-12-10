@@ -12,6 +12,7 @@ import coil.fetch.Fetcher
 import coil.fetch.SourceResult
 import coil.memory.MemoryCache
 import coil.request.Options
+import com.longzhousz.ami.core.digest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,7 +25,6 @@ import okio.buffer
 import okio.source
 import java.io.File
 import java.io.IOException
-import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicLong
 
 /** Only requested artwork is fetched. Original bytes are shared by covers and backdrop sampling. */
@@ -78,8 +78,6 @@ internal class OnlineArtworkCache(
         }
     }
 
-    private fun key(url: String) = MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
-
     private fun lock(key: String) = locks[(key.hashCode() and Int.MAX_VALUE) % locks.size]
 
     fun factory() =
@@ -99,7 +97,7 @@ internal class OnlineArtworkCache(
     internal suspend fun load(raw: String): SourceResult =
         withContext(Dispatchers.IO) {
             val url = requireNotNull(ArtworkDownloader.sharedUrl(raw))
-            val hash = key(url)
+            val hash = digest(url)
             val file = File(dir, "$hash.img")
             cached(file, url, hash)?.let { return@withContext it }
             lock(hash).withLock {
@@ -186,7 +184,7 @@ internal class OnlineArtworkCache(
     suspend fun touch(raw: String) =
         withContext(Dispatchers.IO) {
             val url = ArtworkDownloader.sharedUrl(raw) ?: return@withContext
-            val hash = key(url)
+            val hash = digest(url)
             lock(hash).withLock {
                 val file = File(dir, "$hash.img")
                 if (clock() - file.lastModified() > HOUR) file.setLastModified(clock())

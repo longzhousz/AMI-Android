@@ -509,16 +509,11 @@ class LibraryDatabase(
         return !before
     }
 
-    @Synchronized fun reorder(ids: List<String>) {
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
+    fun reorder(ids: List<String>) =
+        transaction {
+            val db = writableDatabase
             ids.forEachIndexed { index, id -> db.update("songs", ContentValues().apply { put("user_order", index) }, "id=?", arrayOf(id)) }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
-    }
 
     @Synchronized fun remove(id: String) {
         writableDatabase.delete("songs", "id=?", arrayOf(id))
