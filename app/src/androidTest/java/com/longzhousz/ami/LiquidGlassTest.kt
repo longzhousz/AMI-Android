@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
@@ -60,12 +61,18 @@ class LiquidGlassTest {
         val deadline = SystemClock.uptimeMillis() + 5_000
         val x = marker.x.roundToInt()
         val y = marker.y.roundToInt()
+        val expected = color.toArgb()
         while (true) {
             val frame = requireNotNull(automation.takeScreenshot())
-            val menuVisible = frame.getPixel(x, y) == color.toArgb()
+            val pixel = frame.getPixel(x, y)
+            // The emulator compositor can round channels during display color conversion.
+            val menuVisible =
+                abs(android.graphics.Color.red(pixel) - android.graphics.Color.red(expected)) <= 8 &&
+                    abs(android.graphics.Color.green(pixel) - android.graphics.Color.green(expected)) <= 8 &&
+                    abs(android.graphics.Color.blue(pixel) - android.graphics.Color.blue(expected)) <= 8
             if (menuVisible || SystemClock.uptimeMillis() >= deadline) {
                 capture("glass-menu-$mode", frame)
-                assertTrue("$mode: The system screenshot must contain the popup marker at ($x, $y)", menuVisible)
+                assertTrue("$mode: Expected popup marker at ($x, $y), found ${Integer.toHexString(pixel)}", menuVisible)
                 return frame
             }
             frame.recycle()
@@ -227,7 +234,7 @@ class LiquidGlassTest {
         var theme by mutableStateOf("light")
         var backdropOrigin = Offset.Unspecified
         var menuOrigin = Offset.Unspecified
-        var markerCenter = Offset.Unspecified
+        lateinit var markerLayout: LayoutCoordinates
         compose.setContent {
             AmiTheme(theme) {
                 val page = rememberGlassLayer()
@@ -241,7 +248,7 @@ class LiquidGlassTest {
                 }
                 GlassBackdropHost(page.capture(Modifier.fillMaxSize()), background = { if (samplePage) GlassCanvas() else stripes() }) {
                     if (samplePage) stripes()
-                    CompositionLocalProvider(LocalWindowGlassBackdrop provides page.takeIf { samplePage }) {
+                    CompositionLocalProvider(LocalWindowGlassBackdrop provides page.takeIf { samplePage }, LocalMotionEnabled provides false) {
                         Box(Modifier.offset(54.dp, 96.dp)) {
                             GlassDropdownMenu(
                                 true,
@@ -256,7 +263,7 @@ class LiquidGlassTest {
                                         // This foreground marker identifies the composited theme independently of the blur.
                                         Spacer(
                                             Modifier.size(8.dp).background(markers.getValue(theme)).onGloballyPositioned {
-                                                markerCenter = it.localToScreen(Offset(it.size.width / 2f, it.size.height / 2f))
+                                                markerLayout = it
                                             },
                                         )
                                     },
@@ -271,10 +278,13 @@ class LiquidGlassTest {
         val density = context.resources.displayMetrics.density
         for ((mode, color) in markers) {
             compose.runOnIdle { theme = mode }
-            compose.mainClock.advanceTimeBy(500)
             compose.onNodeWithText("默认").assertIsDisplayed()
             compose.onNodeWithText("随机").assertIsDisplayed()
-            val (source, menu, marker) = compose.runOnIdle { Triple(backdropOrigin, menuOrigin, markerCenter) }
+            val (source, menu, marker) =
+                compose.runOnIdle {
+                    val markerCenter = markerLayout.localToScreen(Offset(markerLayout.size.width / 2f, markerLayout.size.height / 2f))
+                    Triple(backdropOrigin, menuOrigin, markerCenter)
+                }
             val bitmap = captureMenu(mode, marker, color)
             val x = (menu.x + 125 * density).roundToInt()
             val split = source.y + colorBoundary.value * density

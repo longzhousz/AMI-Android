@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -1301,34 +1302,22 @@ class OnlineLibraryTest {
             request = 0
             favorites = false
         }
-        val first = state.library.collections.first()
-        val originalTop =
-            compose
-                .onNodeWithTag("collection-${first.key}")
-                .assertIsDisplayed()
-                .fetchSemanticsNode()
-                .boundsInRoot.top
+        fun visibleBounds(tag: String): Rect {
+            // The shelf can remeasure as covers load. Read the live node on the layout thread.
+            val node = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().single()
+            return compose.runOnUiThread {
+                node.boundsInRoot.also { assertFalse("$tag must have visible bounds", it.isEmpty) }
+            }
+        }
+
+        val first = compose.runOnIdle { state.library.collections.first().key }
+        val originalTop = visibleBounds("collection-$first").top
         compose.runOnIdle { request++ }
-        compose.waitUntil(5000) {
-            state.library.collections
-                .first()
-                .key != first.key
-        }
-        compose.runOnIdle {
-            assertNotEquals(
-                first.key,
-                state.library.collections
-                    .first()
-                    .key,
-            )
-        }
-        val firstBounds =
-            compose
-                .onNodeWithTag("collection-${state.library.collections.first().key}")
-                .assertIsDisplayed()
-                .fetchSemanticsNode()
-                .boundsInRoot
-        val toolbarBounds = compose.onNodeWithTag("collection-toolbar").fetchSemanticsNode().boundsInRoot
+        compose.waitUntil(5000) { compose.runOnUiThread { state.library.collections.first().key != first } }
+        val refreshed = compose.runOnIdle { state.library.collections.first().key }
+        assertNotEquals(first, refreshed)
+        val firstBounds = visibleBounds("collection-$refreshed")
+        val toolbarBounds = visibleBounds("collection-toolbar")
         assertEquals("Refresh must return the first row to its initial position", originalTop, firstBounds.top, 1f)
         assertTrue("The first row must be below the floating controls", firstBounds.top >= toolbarBounds.bottom - 1f)
     }
