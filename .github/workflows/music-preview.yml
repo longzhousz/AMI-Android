@@ -41,9 +41,13 @@ jobs:
           trap 'rm -f -- "$keystore"' EXIT
           printf '%s' "$KEYSTORE_B64" | base64 --decode > "$keystore"
           test -s "$keystore"
+          bash .github/scripts/android-verify-music-preview-signature.sh --keystore "$keystore"
           install -D -m 600 "$keystore" "$HOME/.android/debug.keystore"
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew assembleMusicPreview
+      - name: Build MusicPreview with the restored key
+        run: |
+          env -u ANDROID_PREFS_ROOT -u ANDROID_SDK_HOME \
+            ANDROID_USER_HOME="$HOME/.android" ./gradlew assembleMusicPreview
       - name: Verify the APK signing certificate
         run: bash .github/scripts/android-verify-music-preview-signature.sh app/build/outputs/apk/musicPreview/app-musicPreview.apk
       - uses: actions/upload-artifact@v4
