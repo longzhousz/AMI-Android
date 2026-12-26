@@ -1623,7 +1623,7 @@ class OnlineLibraryTest {
                 clientAudioCode = code
                 requests.clear()
                 assertEquals("https://m7.music.126.net/qa-audio.flac", cloud.resolve(track.song().uri))
-                assertEquals("Hi-Res", cloud.audioQuality.value[track.song().id]?.label)
+                assertEquals("Hi-Res · FLAC · 1800 kbps", cloud.audioQuality.value[track.song().id]?.label)
                 assertEquals(listOf("client-audio", "desktop-audio", "song/enhance/player/url/v1"), requests.map { it.first })
                 assertEquals("jyeffect", requests.last().second.getString("level"))
             }
@@ -1656,7 +1656,7 @@ class OnlineLibraryTest {
             val local = cloud.resolve(logical.uri)
             assertTrue(local.startsWith("file:"))
             assertTrue(requests.isEmpty())
-            assertEquals("Hi-Res", cloud.audioQuality.value[logical.id]?.label)
+            assertEquals("Hi-Res · FLAC · 2400 kbps", cloud.audioQuality.value[logical.id]?.label)
             assertEquals(logical, cloud.catalog.value[logical.id])
             // An already-open online source must stay online when this cache appears during playback.
             assertEquals("https://m7.music.126.net/qa-audio.flac", cloud.resolve(logical.uri, allowCache = false))
@@ -2532,7 +2532,7 @@ class OnlineLibraryTest {
             repeat(2) { assertEquals("https://m7.music.126.net/qa-audio.flac", cloud.resolve(song.song().uri, allowCache = false)) }
             assertEquals(1, homeReads.get())
             assertEquals(listOf("client-audio", "desktop-audio", "client-audio", "desktop-audio"), requests.map { it.first }.filter { it.contains("audio") })
-            assertEquals("高清臻音", cloud.audioQuality.value[song.song().id]?.label)
+            assertEquals("高清臻音 · FLAC · 1800 kbps", cloud.audioQuality.value[song.song().id]?.label)
             requests.filter { it.first.endsWith("audio") }.forEach { (_, body) ->
                 assertEquals("MUSIC_U=qa-only-not-a-real-session".substringAfter('='), body.getJSONObject("header").getString("MUSIC_U"))
                 assertEquals("qa-csrf", body.getJSONObject("header").getString("__csrf"))

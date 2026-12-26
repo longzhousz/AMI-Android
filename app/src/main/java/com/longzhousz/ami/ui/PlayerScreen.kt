@@ -29,6 +29,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -37,6 +38,7 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.R
+import com.longzhousz.ami.core.AudioQuality
 import com.longzhousz.ami.core.LyricLine
 import com.longzhousz.ami.core.Lyrics
 import com.longzhousz.ami.core.Song
@@ -143,7 +145,7 @@ private val timelineComponents = setOf("play_controls", PlayerLeaf.Timeline.type
         dragHandle = dragHandle,
         preparedLines = document?.lines,
         lyricsReady = document != null,
-        audioQuality = if (song.isCloudSong()) qualities[song.id]?.label ?: stringResource(R.string.player_quality_unknown) else song.format.ifBlank { stringResource(R.string.player_quality_unknown) },
+        audioQuality = qualities[song.id],
         lyricsPage = lyricsPage,
         customPlayer = customPlayer,
         onExperienceAction = onExperienceAction,
@@ -174,7 +176,7 @@ internal val PlayerColors =
     dragHandle: Modifier = Modifier,
     preparedLines: List<LyricLine>? = null,
     lyricsReady: Boolean = true,
-    audioQuality: String = stringResource(R.string.player_quality_unavailable),
+    audioQuality: AudioQuality? = null,
     lyricsPage: MutableState<Boolean> = rememberSaveable(song.id) { mutableStateOf(false) },
     customPlayer: ExperiencePlayerProjection? = null,
     onExperienceAction: (ExperienceComponent) -> Unit = {},
@@ -208,7 +210,9 @@ internal val PlayerColors =
             background = { if (layout.hasControl("player_glow")) PlayerBackdrop(song.cover, dark = true) else GlassCanvas() },
         ) {
             val header: @Composable () -> Unit = {
-                PlayerHeader(song, actions, audioQuality, translationVisible && !translation.isNullOrEmpty(), translating, dragHandle, layout)
+                PlayerHeader(song, actions, translationVisible && !translation.isNullOrEmpty(), translating, dragHandle, layout) {
+                    PlayerQualityInfo(song, actions.external, audioQuality, playback)
+                }
             }
             val lyrics: @Composable () -> Unit = {
                 PlayerLyrics(
@@ -343,14 +347,15 @@ internal val PlayerColors =
 @Composable private fun PlayerHeader(
     song: Song,
     actions: PlayerActions,
-    audioQuality: String,
     translated: Boolean,
     translating: Boolean,
     dragHandle: Modifier,
     layout: ExperienceLayout,
+    qualityInfo: @Composable () -> Unit,
 ) {
-    val showQuality = layout.hasControl("player_quality")
-    val showMore = actions.hasMoreMenu(song, showQuality, translated)
+    val menuHeader = qualityInfo.takeIf { layout.hasControl("player_quality") }
+    val hasActions = actions.diagnose != null || translated || (!actions.external && (!song.isCloudSong() || song.manualLyrics))
+    val showMore = menuHeader != null || hasActions
     val moreAvailable = showMore || actions.settings != null
     val types =
         layout.shell.map(ExperienceComponent::type).filter { it == "player_close" || (it == "player_more" && moreAvailable) }
@@ -373,7 +378,7 @@ internal val PlayerColors =
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 actions.settings?.let { ActionIcon(Icons.Rounded.Tune, stringResource(R.string.common_settings), it, tint = Color.White.copy(alpha = .7f)) }
-                if (showMore) PlayerMoreMenu(song, actions, audioQuality, translated, translating, showQuality)
+                if (showMore) PlayerMoreMenu(song, actions, translated, translating, hasActions, menuHeader)
             }
         }
     }
@@ -400,19 +405,44 @@ private fun PlayerHeaderRow(
     }
 }
 
-private fun PlayerActions.hasMoreMenu(
+@Composable private fun PlayerQualityInfo(
     song: Song,
-    showQuality: Boolean,
-    translated: Boolean,
-): Boolean = showQuality || diagnose != null || translated || (!external && (!song.isCloudSong() || song.manualLyrics))
+    external: Boolean,
+    quality: AudioQuality?,
+    playback: PlaybackState,
+) {
+    val cloud = !external && song.isCloudSong()
+    val value =
+        when {
+            external -> stringResource(R.string.player_quality_unavailable)
+            !cloud && song.format.isBlank() -> stringResource(R.string.player_quality_local)
+            !cloud -> stringResource(R.string.player_quality_local_format, song.format)
+            quality != null -> quality.label
+            playback.buffering && playback.error == null -> stringResource(R.string.player_quality_loading)
+            else -> stringResource(R.string.player_quality_unavailable)
+        }
+    val colors = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
+    Column(
+        Modifier.padding(horizontal = 16.dp, vertical = 12.dp).semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(stringResource(R.string.player_quality), style = typography.labelMedium, color = colors.onSurfaceVariant.copy(alpha = .78f))
+        Text(value, style = typography.titleMedium, color = colors.onSurface)
+        if (cloud && quality != null) {
+            val source = if (quality.cached) R.string.player_quality_cached else R.string.player_quality_auto
+            Text(stringResource(source), style = typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+    }
+}
 
 @Composable private fun PlayerMoreMenu(
     song: Song,
     actions: PlayerActions,
-    audioQuality: String,
     translated: Boolean,
     translating: Boolean,
-    showQuality: Boolean,
+    hasActions: Boolean,
+    header: (@Composable () -> Unit)?,
 ) {
     var lyricMenu by remember(song.id) { mutableStateOf(false) }
     Box {
@@ -425,18 +455,9 @@ private fun PlayerActions.hasMoreMenu(
                 ActionIcon(Icons.Rounded.MoreHoriz, stringResource(R.string.player_lyrics_options), { lyricMenu = true }, tint = Color.White.copy(alpha = .7f))
             },
         ) {
-            if (showQuality) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.player_quality, audioQuality)) },
-                    onClick = {},
-                    enabled = false,
-                    leadingIcon = { Icon(Icons.Rounded.HighQuality, null) },
-                    colors =
-                        MenuDefaults.itemColors(
-                            disabledTextColor = MaterialTheme.colorScheme.onSurface,
-                            disabledLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ),
-                )
+            if (header != null) {
+                header()
+                if (hasActions) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .16f))
             }
             actions.diagnose?.let { copy ->
                 DropdownMenuItem(

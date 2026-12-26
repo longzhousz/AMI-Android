@@ -145,9 +145,11 @@ data class AudioQuality(
                 "exhigh" -> "极高"
                 "higher" -> "较高"
                 "standard" -> "标准"
-                else -> if (codec == "unknown") "待确认" else codec.uppercase(Locale.ROOT)
+                else -> null
             }
-        return if (codec in setOf("mp3", "aac", "m4a") && bitrate != null && bitrate > 0) "$tier · ${bitrate / 1000} kbps" else tier
+        val format = codec.takeUnless { it.isBlank() || it == "unknown" }?.uppercase(Locale.ROOT)
+        val rate = bitrate?.takeIf { it >= 1000 }?.let { "${it / 1000} kbps" }
+        return listOfNotNull(tier, format, rate).joinToString(" · ").ifEmpty { "待确认" }
     }
 }
 

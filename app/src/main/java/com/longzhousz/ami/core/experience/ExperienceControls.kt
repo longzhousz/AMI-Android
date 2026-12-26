@@ -42,7 +42,7 @@ internal val experienceControlNames =
         "mini_next" to "迷你播放器下一首",
         "player_close" to "播放页收起按钮",
         "player_more" to "播放页更多按钮",
-        "player_quality" to "播放页音质按钮",
+        "player_quality" to "播放页音质信息",
         "player_content" to "播放页内容",
         "player_title" to "播放页曲目信息",
         "player_cover" to "播放页封面",

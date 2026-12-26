@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.longzhousz.ami.core.AudioQuality
 import com.longzhousz.ami.core.Lyrics
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.SongLyrics
@@ -307,6 +308,7 @@ class LyricsPresentationTest {
     }
 
     @Test fun cloudPlayerUsesIconsAndShowsTheCurrentSourceQualityInItsMenu() {
+        val quality = mutableStateOf<AudioQuality?>(null)
         compose.setContent {
             AmiTheme("dark") {
                 PlayerContent(
@@ -314,11 +316,11 @@ class LyricsPresentationTest {
                         id = "netease:123",
                         uri = "ami-cloud://song/123",
                     ),
-                    PlaybackState(),
+                    PlaybackState(buffering = quality.value == null),
                     null,
                     false,
                     PlayerActions(),
-                    audioQuality = "无损",
+                    audioQuality = quality.value,
                     lyricsPage =
                         remember {
                             mutableStateOf(true)
@@ -333,7 +335,30 @@ class LyricsPresentationTest {
         compose.onNodeWithContentDescription("翻译歌词").assertIsDisplayed()
         compose.onNodeWithContentDescription("播放队列").assertIsDisplayed()
         compose.onNodeWithContentDescription("歌词选项").performClick()
-        compose.onNodeWithText("当前音质：无损").assertIsDisplayed()
+        compose.onNodeWithText("正在获取音质信息…").assertIsDisplayed().assertHasNoClickAction()
+        val resolved = AudioQuality("netease:123", "lossless", "flac", 986000)
+        compose.runOnIdle { quality.value = resolved }
+        compose.onNodeWithText("当前音质").assertIsDisplayed().assertHasNoClickAction()
+        compose.onNodeWithText("无损 · FLAC · 986 kbps").assertIsDisplayed()
+        compose.onNodeWithText("已自动选择最高可用音质").assertIsDisplayed()
+        compose.onNodeWithText("正在获取音质信息…").assertDoesNotExist()
+        compose.runOnIdle { quality.value = resolved.copy(cached = true) }
+        compose.onNodeWithText("来自常听歌曲缓存").assertIsDisplayed()
+        compose.onNodeWithText("已自动选择最高可用音质").assertDoesNotExist()
+    }
+
+    @Test fun localQualityIsReadOnlyAndLeavesTheLyricsActionAvailable() {
+        var importRequested = false
+        compose.setContent {
+            AmiTheme("dark") {
+                PlayerContent(song, PlaybackState(), null, false, PlayerActions(lyricFile = { importRequested = true }))
+            }
+        }
+        compose.onNodeWithContentDescription("歌词选项").performClick()
+        compose.onNodeWithText("FLAC · 本地文件").assertIsDisplayed().assertHasNoClickAction()
+        compose.onNodeWithText("已自动选择最高可用音质").assertDoesNotExist()
+        compose.onNodeWithText("为这首歌导入歌词").assertIsDisplayed().performClick()
+        assertTrue(importRequested)
     }
 
     private fun assertAnchored(index: Int) {

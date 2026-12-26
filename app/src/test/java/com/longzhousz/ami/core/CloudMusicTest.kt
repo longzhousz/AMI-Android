@@ -42,8 +42,11 @@ class CloudMusicTest {
     }
 
     @Test fun qualityLabelsDescribeTheDeliveredSourceRatherThanTheRequestedTier() {
-        assertEquals("极高 · 320 kbps", AudioQuality("a", "exhigh", "mp3", 320000).label)
-        assertEquals("无损", AudioQuality("a", "lossless", "flac", 1200000, cached = true).label)
+        assertEquals("极高 · MP3 · 320 kbps", AudioQuality("a", "exhigh", "mp3", 320000).label)
+        assertEquals("无损 · FLAC · 1200 kbps", AudioQuality("a", "lossless", "flac", 1200000, cached = true).label)
+        assertEquals("AAC", AudioQuality("a", null, "aac", 0).label)
+        assertEquals("Hi-Res", AudioQuality("a", "hires", "unknown").label)
+        assertEquals("256 kbps", AudioQuality("a", null, "", 256000).label)
         assertEquals("待确认", AudioQuality("a", null, "unknown").label)
     }
 
