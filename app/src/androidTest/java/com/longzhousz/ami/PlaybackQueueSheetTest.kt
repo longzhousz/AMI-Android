@@ -26,8 +26,10 @@ class PlaybackQueueSheetTest {
     private val songs = (0 until 1000).map { Song("queue-$it", "file:///unused-$it", folder = "qa", title = "队列歌曲 $it", artist = "AMI QA", duration = 180000) }
     private val ids = songs.map { it.id }
 
-    private fun screenshot(name: String) {
-        val bitmap = compose.onNodeWithTag("queue-surface").captureToImage().asAndroidBitmap()
+    private fun screenshot(
+        name: String,
+        bitmap: Bitmap = compose.onNodeWithTag("queue-surface").captureToImage().asAndroidBitmap(),
+    ) {
         File(context.filesDir, "qa/$name.png").apply { parentFile!!.mkdirs() }.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
@@ -105,16 +107,28 @@ class PlaybackQueueSheetTest {
             }
             compose.onNodeWithText("播放队列 · 7").assertIsDisplayed()
             compose.waitUntil(15000) {
-                val bitmap = compose.onNodeWithTag("queue-surface").captureToImage().asAndroidBitmap()
-                val pixel = bitmap.getPixel(bitmap.width / 10, bitmap.height / 20)
-                android.graphics.Color.green(pixel) > android.graphics.Color.blue(pixel) + 8 &&
-                    android.graphics.Color.red(pixel) + android.graphics.Color.green(pixel) + android.graphics.Color.blue(pixel) < 380
+                val bitmap =
+                    try {
+                        compose.onNodeWithTag("queue-surface").captureToImage().asAndroidBitmap()
+                    } catch (_: ComposeTimeoutException) {
+                        // A redraw can time out while the sheet opens. Keep the original palette deadline.
+                        return@waitUntil false
+                    }
+                try {
+                    val pixel = bitmap.getPixel(bitmap.width / 10, bitmap.height / 20)
+                    val matches =
+                        android.graphics.Color.green(pixel) > android.graphics.Color.blue(pixel) + 8 &&
+                            android.graphics.Color.red(pixel) + android.graphics.Color.green(pixel) + android.graphics.Color.blue(pixel) < 380
+                    if (matches) screenshot("queue-dark-cover", bitmap)
+                    matches
+                } finally {
+                    bitmap.recycle()
+                }
             }
             val sheet = compose.onNodeWithTag("queue-surface").fetchSemanticsNode().boundsInRoot
             val close = compose.onNodeWithContentDescription("关闭播放队列").fetchSemanticsNode().boundsInRoot
             assertTrue("The native sheet must finish opening, not clip its lower half", close.top < sheet.top + sheet.height * .25f)
             compose.onNodeWithTag("queue-track-6").assertIsDisplayed()
-            screenshot("queue-dark-cover")
         } finally {
             cover.delete()
         }

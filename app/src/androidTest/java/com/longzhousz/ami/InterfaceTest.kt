@@ -114,6 +114,8 @@ class InterfaceTest {
         compose.waitUntil(5000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithTag("settings-storage").assertIsDisplayed()
+        // The dialog can leave the semantics tree before Android returns input focus.
+        compose.waitUntil(5_000) { compose.activity.hasWindowFocus() }
         pressSystemBack()
         compose.waitUntil(5000) { compose.onAllNodesWithTag("settings-home").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("settings-home").assertIsDisplayed()
@@ -1129,9 +1131,14 @@ class InterfaceTest {
             compose.onNodeWithContentDescription("切换到歌词").assertIsDisplayed().performClick()
             compose.waitUntil(10000) { compose.onAllNodesWithTag("lyrics-stage").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("lyrics-stage").assertIsDisplayed()
-            val bitmap = compose.onNodeWithTag("full-player").captureToImage().asAndroidBitmap()
-            val directory = File(compose.activity.filesDir, "qa").apply { mkdirs() }
-            File(directory, "lyrics-player-window.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            compose.onNodeWithTag("full-player").assertIsDisplayed()
+            // Record the displayed window without forcing an extra PixelCopy redraw of the animated player.
+            val frame = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+            try {
+                saveScreenshot("lyrics-player-window", frame)
+            } finally {
+                frame.recycle()
+            }
             compose.onNodeWithContentDescription("播放队列").performClick()
             compose.onNodeWithText("播放队列 · ${songs.size}").assertIsDisplayed()
             compose.waitUntil(10000) { !compose.activity.hasWindowFocus() }

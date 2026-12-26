@@ -63,19 +63,19 @@ class AssistantSceneDraftTest {
             compose.onNodeWithTag("scene-spec-fields").performScrollToNode(hasText("夏日音乐会"))
             compose.onNodeWithText("夏日音乐会").performClick()
             compose.onNodeWithText("生成曲序").performClick()
-            compose.waitUntil { controller.state.value.draft != null }
+            compose.waitUntil(5_000) { controller.state.value.draft != null }
             val before = checkNotNull(controller.state.value.draft)
             compose.onNodeWithText("返程").assertIsDisplayed()
             compose.onNodeWithContentDescription("调整第 1 首 终曲").performScrollTo().performClick()
             compose.onNodeWithText("下移").performClick()
-            compose.waitUntil {
+            compose.waitUntil(5_000) {
                 controller.state.value.draft
-                    ?.revision != before.revision
+                    ?.let { it.revision != before.revision } == true
             }
             val ordered = checkNotNull(controller.state.value.draft)
             assertEquals(before.tracks.first(), ordered.tracks[1])
             compose.onNodeWithText("保存到首页").performScrollTo().performClick()
-            compose.waitUntil {
+            compose.waitUntil(5_000) {
                 controller.state.value.saved
                     .isNotEmpty()
             }

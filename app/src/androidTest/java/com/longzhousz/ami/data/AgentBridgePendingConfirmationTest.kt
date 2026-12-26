@@ -78,8 +78,12 @@ class AgentBridgePendingConfirmationTest {
                 val scanWindowMillis = 3_200L
 
                 fixture.request("foreground", action = "stats.clear")
-                compose.mainClock.advanceTimeBy(scanWindowMillis)
-                compose.waitUntil(7_000) { compose.onAllNodesWithText(pendingLabel).fetchSemanticsNodes().isNotEmpty() }
+                // The first SAF scan may still be in flight when the request arrives.
+                // Let each completed scan schedule its next delay on the test clock.
+                compose.waitUntil(7_000) {
+                    compose.mainClock.advanceTimeBy(scanWindowMillis)
+                    compose.onAllNodesWithText(pendingLabel).fetchSemanticsNodes().isNotEmpty()
+                }
                 compose
                     .onNodeWithContentDescription("拒绝清除聆听统计")
                     .performScrollTo()
