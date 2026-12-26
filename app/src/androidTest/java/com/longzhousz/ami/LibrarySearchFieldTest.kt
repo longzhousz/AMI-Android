@@ -85,6 +85,8 @@ class LibrarySearchFieldTest {
                 it.packageName == appPackage && it.className == "android.widget.EditText" && it.isEditable && it.isFocused && it.text.toString() == "Maple"
             }
         compose.waitUntil(5_000) { focusedEditor() != null }
+        // Let focus and window events settle before selecting text through accessibility.
+        automation.waitForIdle(600, 5_000)
         val editor = requireNotNull(focusedEditor())
         val selection =
             Bundle().apply {

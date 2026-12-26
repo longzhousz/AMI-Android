@@ -676,7 +676,8 @@ class AmiExperienceFlowTest {
 
     @Test
     fun assistantPlaybackCommandsAndFavoritesReachNativeState() =
-        withModel(PlaybackModel()) { model, songs ->
+        // Opening the assistant and its keyboard can outlast the six-second track on a cold emulator.
+        withModel(PlaybackModel(), audioSeconds = 60) { model, songs ->
             compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
             compose.waitUntil(10_000) { model.player.state.value.connected }
             compose.runOnIdle {
@@ -687,6 +688,7 @@ class AmiExperienceFlowTest {
 
             send(model, "暂停一下")
             compose.waitUntil(10_000) { !model.player.state.value.playing }
+            assertEquals(0, model.player.state.value.currentIndex)
 
             send(model, "下一首")
             compose.waitUntil(10_000) { model.player.state.value.id == songs[1].id }
