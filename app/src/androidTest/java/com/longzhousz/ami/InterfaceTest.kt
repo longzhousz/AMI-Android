@@ -563,27 +563,26 @@ class InterfaceTest {
                 .getLocationOnScreen(origin)
         }
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val behindY = (card.top.toInt().coerceAtLeast(0) + status) / 2
+        val belowY = minOf(status + card.width.toInt() / 4, card.bottom.toInt() - 1)
         val deadline = SystemClock.uptimeMillis() + 5_000
         while (true) {
             val frame = requireNotNull(automation.takeScreenshot())
             try {
-                fun hasCover(
-                    top: Int,
-                    bottom: Int,
-                ): Boolean =
-                    (top until bottom step 2).any { y ->
-                        (card.left.toInt() until card.right.toInt() step 4).any { x ->
-                            val pixel = frame.getPixel(origin[0] + x, origin[1] + y)
-                            android.graphics.Color.red(pixel) > 220 && android.graphics.Color.green(pixel) < 50 && android.graphics.Color.blue(pixel) in 75..120
-                        }
+                // Focus can tint the whole card. Match the rendered pink at the same x on both sides of the inset.
+                val spansBar =
+                    (card.left.toInt() until card.right.toInt() step 4).any { x ->
+                        val cover = frame.getPixel(origin[0] + x, origin[1] + belowY)
+                        android.graphics.Color.red(cover) in 200..245 &&
+                            android.graphics.Color.green(cover) < 50 &&
+                            android.graphics.Color.blue(cover) in 75..120 &&
+                            frame.getPixel(origin[0] + x, origin[1] + behindY) == cover
                     }
 
                 // Compose placement, Coil's draw and SurfaceFlinger's displayed frame can finish separately.
-                val behind = hasCover(card.top.toInt().coerceAtLeast(0), status)
-                val below = hasCover(status, minOf(card.bottom.toInt(), status + card.width.toInt() / 2))
-                if ((behind && below) || SystemClock.uptimeMillis() >= deadline) {
+                if (spansBar || SystemClock.uptimeMillis() >= deadline) {
                     saveScreenshot("local-library-scrolled-status", frame)
-                    assertTrue("Fixture cover at $card must span the $status px status bar (behind=$behind, below=$below)", behind && below)
+                    assertTrue("Fixture cover at $card must match at y=$behindY and y=$belowY across the $status px status bar", spansBar)
                     return
                 }
             } finally {

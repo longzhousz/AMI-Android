@@ -94,7 +94,7 @@ class OnlineAudioCacheTest {
         cache.download(owner, OnlineAudioCache.Candidate("1", 6000), audio(md5), now) { true }
         val hit = cache.get(owner, "1", now)!!
         assertArrayEquals(tone, hit.file.readBytes())
-        assertEquals("Hi-Res", hit.quality.label)
+        assertEquals("Hi-Res · FLAC · 2400 kbps", hit.quality.label)
         assertTrue(hit.quality.cached)
         assertTrue(cache.candidates(owner, now).isEmpty())
     }
