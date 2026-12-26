@@ -270,7 +270,8 @@ class AmiExperienceFlowTest {
             compose.onNodeWithContentDescription("移除第 20 首《同名曲》").performClick()
             assertEquals(19, model.experienceChat.state.value.selectedTracks.size)
             pressSystemBack(dialog = true)
-            compose.waitUntil(5_000) { imeVisible() }
+            // Android can report the IME before the restored input has been laid out.
+            compose.waitUntil(5_000) { imeVisible() && input.isDisplayed() }
             input
                 .assertIsDisplayed()
                 .assertIsFocused()

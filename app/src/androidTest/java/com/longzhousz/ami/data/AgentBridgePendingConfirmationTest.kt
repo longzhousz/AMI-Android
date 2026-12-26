@@ -38,6 +38,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -54,7 +55,8 @@ import java.util.concurrent.atomic.AtomicLong
 
 @RunWith(AndroidJUnit4::class)
 class AgentBridgePendingConfirmationTest {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    // Queue recomposition on the Compose test clock when SAF publishes from an IO thread.
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>(effectContext = StandardTestDispatcher())
 
     @Test fun openAgentDialogShowsNewRequestsAndResumesForegroundDiscovery() =
         withBridge(timeoutMillis = 30_000) { fixture ->
@@ -73,15 +75,16 @@ class AgentBridgePendingConfirmationTest {
                 compose.onNodeWithText("AMI 助手").performScrollTo().performClick()
                 val agentSettings = app.getString(R.string.settings_agent)
                 compose.onNodeWithText(agentSettings).performScrollTo().performClick()
+                compose.onNodeWithText(app.getString(R.string.settings_agent_summary)).assertIsDisplayed()
                 val pendingLabel = "待确认 · 清除聆听统计"
+                val confirmations = model.bridge.pendingConfirmations
                 // The foreground scan delays on the Compose clock. SAF writes still run on real IO.
                 val scanWindowMillis = 3_200L
 
                 fixture.request("foreground", action = "stats.clear")
-                // The first SAF scan may still be in flight when the request arrives.
-                // Let each completed scan schedule its next delay on the test clock.
+                // Advance polling only until discovery. Let the open dialog render the published state normally.
                 compose.waitUntil(7_000) {
-                    compose.mainClock.advanceTimeBy(scanWindowMillis)
+                    if (confirmations.value.isEmpty()) compose.mainClock.advanceTimeBy(scanWindowMillis)
                     compose.onAllNodesWithText(pendingLabel).fetchSemanticsNodes().isNotEmpty()
                 }
                 compose
@@ -89,8 +92,8 @@ class AgentBridgePendingConfirmationTest {
                     .performScrollTo()
                     .assertIsDisplayed()
                     .performClick()
-                assertEquals(AgentProtocol.STATUS_CANCELLED, fixture.status("foreground"))
                 compose.waitUntil(5_000) { compose.onAllNodesWithText(pendingLabel).fetchSemanticsNodes().isEmpty() }
+                assertEquals(AgentProtocol.STATUS_CANCELLED, fixture.status("foreground"))
 
                 compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
                 fixture.request("after-resume", action = "stats.clear")
@@ -104,8 +107,8 @@ class AgentBridgePendingConfirmationTest {
                     .performScrollTo()
                     .assertIsDisplayed()
                     .performClick()
-                assertEquals(AgentProtocol.STATUS_SUCCESS, fixture.status("after-resume"))
                 compose.waitUntil(5_000) { compose.onAllNodesWithText(pendingLabel).fetchSemanticsNodes().isEmpty() }
+                assertEquals(AgentProtocol.STATUS_SUCCESS, fixture.status("after-resume"))
             } finally {
                 withContext(Dispatchers.Main) { owner.clear() }
             }
