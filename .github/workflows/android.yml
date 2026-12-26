@@ -34,6 +34,8 @@ on:
         default: ''
 permissions:
   contents: read
+env:
+  DEVICE_TEST_SHARDS: 7
 concurrency:
   group: android-${{ github.head_ref || github.ref_name }}-${{ github.event_name }}
   cancel-in-progress: true
@@ -86,16 +88,14 @@ jobs:
             app/build/reports/tests/
             app/build/reports/lint-results-debug.html
   device-tests:
+    name: Device tests (API ${{ matrix.api }}, shard ${{ matrix.shard }})
     if: ${{ github.event.inputs.smoke_run_id == '' && github.event.inputs.smoke_release_tag == '' && github.event.inputs.upload_apk_commit == '' }}
     runs-on: ${{ matrix.api == '33' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - api: '33'
-            target: google_apis
-          - api: '37.0'
-            target: default
+        api: ['33', '37.0']
+        shard: [0, 1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -124,7 +124,7 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
-          target: ${{ matrix.target }}
+          target: ${{ matrix.api == '33' && 'google_apis' || 'default' }}
           arch: x86_64
           profile: pixel_2
           disk-size: ${{ matrix.api == '37.0' && '8192M' || '4096M' }}
@@ -132,15 +132,46 @@ jobs:
           # Gesture reversals and spring settling are part of the UI contract.
           disable-animations: false
           emulator-options: -no-window -gpu ${{ matrix.api == '33' && 'swangle' || 'swiftshader_indirect' }} ${{ matrix.api == '33' && '-feature -Vulkan' || '' }} -noaudio -no-boot-anim -no-snapshot -camera-back none
-          script: bash .github/scripts/android-device-test.sh
+          script: bash .github/scripts/android-device-test.sh ${{ matrix.shard }} ${{ env.DEVICE_TEST_SHARDS }}
+      - name: Upload test cases for coverage verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: device-cases-${{ matrix.api }}-${{ matrix.shard }}
+          path: app/build/outputs/androidTest-results/connected/debug/TEST-*.xml
+          if-no-files-found: error
+          overwrite: true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: device-test-results-${{ matrix.api }}
+          name: device-test-results-${{ matrix.api }}-${{ matrix.shard }}
+          overwrite: true
           path: |
             device-screenshots/
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/
+  device-coverage:
+    name: Device coverage (API ${{ matrix.api }})
+    needs: device-tests
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ['33', '37.0']
+    steps:
+      - uses: actions/checkout@v5
+      # Fetch only the JUnit XML, including successful shards from earlier attempts.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: device-cases-${{ matrix.api }}-*
+          path: device-cases
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+      - name: Verify every device test ran exactly once
+        shell: bash
+        run: python3 .github/scripts/android-check-test-results.py device-cases --shards "$DEVICE_TEST_SHARDS" | tee -a "$GITHUB_STEP_SUMMARY"
   upload-preview:
     if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.upload_apk_commit != '' }}
     permissions:

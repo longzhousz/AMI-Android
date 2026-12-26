@@ -209,4 +209,14 @@ JVM 单元测试和 Lint 无需手机；`AgentProtocol` 的规则变化用 `./gr
 ./gradlew connectedDebugAndroidTest
 ```
 
+GitHub Actions 的 `Android` 工作流在 Android 13（API 33）和 Android 17（API 37.0）上各跑一遍整套设备测试。每个版本由 AndroidJUnitRunner 分成 7 组（`shard 0` 至 `shard 6`），各组独立运行、保存报告。一组失败不会取消其他组。每个版本的第 0 组还会运行一次系统媒体键与进程回收检查。
+
+在 Actions 中打开失败的 `Device tests` 任务，按 API 和组号查找 `device-test-results-<API>-<组号>`。需要复现某组时，可在专用模拟器上运行以下命令，将 `3` 换成对应组号。
+
+```sh
+./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.numShards=7 -Pandroid.testInstrumentationRunnerArguments.shardIndex=3
+```
+
+同一提交遇到临时故障时，可选 **Re-run failed jobs**（或 `gh run rerun <运行编号> --failed`）。成功组的报告会保留。两项 `Device coverage` 分别核对各版本的 JUnit 报告与源码中的测试方法，缺组、漏测、重复、失败或跳过都不能通过。调整组数时，同步更新 `android.yml` 中的 `DEVICE_TEST_SHARDS` 和 `matrix.shard`。
+
 Windows 使用 `gradlew.bat`。CI 另有需要 AOSP userdebug / root 的进程回收夹具，不要直接在零售版 X300 上运行整套 CI 主机脚本。当前自动化结果见 [播放流程](PLAYBACK_FLOW.md)，厂商能力边界见 [OriginOS 兼容性](ORIGINOS_COMPATIBILITY.md)。历史夹具原理见 [旧设备验证记录](archive/ANDROID_DEVICE_QA.md)。

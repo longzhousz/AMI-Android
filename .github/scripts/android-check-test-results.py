@@ -1,20 +1,79 @@
-"""Reject empty, incomplete or failed device reports, including UTP false greens."""
-from pathlib import Path
+"""Verify a full device run, one shard, or all shards from one Android version."""
+import argparse
 import re
 import sys
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
-report_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else root / "app/build/outputs/androidTest-results/connected/debug"
-expected = sum(len(re.findall(r"@Test\b", p.read_text())) for p in (root / "app/src/androidTest").rglob("*.kt"))
-reports = list(report_dir.glob("TEST-*.xml"))
-if not reports:
-    sys.exit("No device test reports were produced")
-for report in reports:
-    result = ET.parse(report).getroot()
-    tests = int(result.get("tests", 0))
-    failed = sum(int(result.get(k, 0)) for k in ("failures", "errors", "skipped"))
-    cases = len(list(result.iter("testcase")))
-    if tests < max(expected, 1) or cases != tests or failed:
-        sys.exit(f"Incomplete device validation: {report.name}: {tests} tests, {cases} cases, {failed} failed/skipped; expected at least {expected}")
-    print(f"Verified {report.name}: {tests} tests, no failures/errors/skips")
+default_dir = root / "app/build/outputs/androidTest-results/connected/debug"
+
+
+def expected_cases():
+    # The suite uses one Kotlin test class per matching file and named @Test methods.
+    expected = set()
+    for path in (root / "app/src/androidTest").rglob("*.kt"):
+        source = path.read_text()
+        count = len(re.findall(r"@Test\b", source))
+        if not count:
+            continue
+        package = re.search(r"^package ([\w.]+)", source, re.MULTILINE)
+        methods = re.findall(r"@Test\b\s*(?:@\w+\s+)*fun\s+(\w+)\s*\(", source)
+        if not package or len(set(methods)) != count:
+            sys.exit(f"Cannot identify all {count} @Test methods in {path.name}")
+        expected.update(f"{package[1]}.{path.stem}#{method}" for method in methods)
+    return expected
+
+
+def read_cases(report):
+    suite = ET.parse(report).getroot()
+    tests = int(suite.get("tests", 0))
+    failed = sum(int(suite.get(key, 0)) for key in ("failures", "errors", "skipped"))
+    cases = list(suite.iter("testcase"))
+    bad_cases = [c for c in cases if any(child.tag in ("failure", "error", "skipped") for child in c)]
+    if tests < 1 or tests != len(cases) or failed or bad_cases:
+        for case in bad_cases:
+            print(f"{case.get('classname')}#{case.get('name')}", file=sys.stderr)
+        sys.exit(f"Incomplete device validation: {report}: {tests} tests, {len(cases)} cases, {max(failed, len(bad_cases))} failed/skipped")
+    names = {f"{case.attrib['classname']}#{case.attrib['name']}" for case in cases}
+    if len(names) != tests:
+        sys.exit(f"Duplicate device tests in {report}")
+    print(f"Verified {report.parent.name}/{report.name}: {tests} tests, no failures/errors/skips")
+    return names
+
+
+def check_coverage(cases):
+    expected = expected_cases()
+    if expected != cases:
+        sys.exit(f"Device coverage mismatch: missing {sorted(expected - cases)}, unexpected {sorted(cases - expected)}")
+    print(f"All {len(cases)} device tests ran exactly once.")
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("report_dir", nargs="?", type=Path, default=default_dir)
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--partial", action="store_true", help="Validate one shard before upload")
+mode.add_argument("--shards", type=int, help="Combine this many separate artifact directories")
+args = parser.parse_args()
+
+if args.shards is not None:
+    reports = sorted(args.report_dir.glob("*/TEST-*.xml"))
+    if args.shards < 1 or len(reports) != args.shards or len({r.parent for r in reports}) != args.shards:
+        sys.exit(f"Expected one XML report per shard ({args.shards}), found {len(reports)} reports")
+    seen = set()
+    for report in reports:
+        names = read_cases(report)
+        if seen & names:
+            sys.exit(f"Duplicate tests across shards: {sorted(seen & names)}")
+        seen.update(names)
+    check_coverage(seen)
+else:
+    reports = list(args.report_dir.glob("TEST-*.xml"))
+    if not reports:
+        sys.exit("No device test reports were produced")
+    if args.partial and len(reports) != 1:
+        sys.exit(f"Expected one XML report for this shard, found {len(reports)}")
+    for report in reports:
+        names = read_cases(report)
+        if not args.partial:
+            check_coverage(names)
