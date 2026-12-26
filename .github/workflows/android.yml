@@ -2,13 +2,17 @@ name: Android
 on:
   push:
     branches: [main]
+    tags: ['android-v*']
     paths: ['app/**', 'tools/netease-bridge/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', '.editorconfig', 'config/**', 'gradlew*', '.github/**']
   pull_request:
     paths: ['app/**', 'tools/netease-bridge/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', '.editorconfig', 'config/**', 'gradlew*', '.github/**']
+  schedule:
+    # Sunday 04:17 in China. Only run regression tests after a relevant main push.
+    - cron: '17 20 * * 6'
   workflow_dispatch:
     inputs:
       device_tests_only:
-        description: 'Run device validation without rebuilding optimized distribution APKs'
+        description: 'Only run the full device suite (leave all inputs blank for full pre-release checks)'
         type: boolean
         required: false
         default: false
@@ -21,7 +25,7 @@ on:
         required: false
         default: ''
       upload_apk_commit:
-        description: 'Optional immutable commit containing the locally signed APK in .distribution/'
+        description: 'Commit containing the signed APK in .distribution/ (full checks before draft upload)'
         required: false
         default: ''
       upload_apk_sha256:
@@ -37,10 +41,56 @@ permissions:
 env:
   DEVICE_TEST_SHARDS: 7
 concurrency:
-  group: android-${{ github.head_ref || github.ref_name }}-${{ github.event_name }}
-  cancel-in-progress: true
+  group: android-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+    steps:
+      - name: Select Android checks
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEVICES_ONLY: ${{ inputs.device_tests_only }}
+          SMOKE_RUN: ${{ inputs.smoke_run_id }}
+          RELEASE_TAG: ${{ inputs.smoke_release_tag }}
+          APK_COMMIT: ${{ inputs.upload_apk_commit }}
+          APK_SHA256: ${{ inputs.upload_apk_sha256 }}
+        run: |
+          mode=full
+          if [[ $GITHUB_EVENT_NAME == pull_request || ($GITHUB_EVENT_NAME == push && $GITHUB_REF_TYPE == branch) ]]; then
+            mode=core
+          elif [[ $GITHUB_EVENT_NAME == schedule ]]; then
+            # The push trigger already filters paths. Compare workflow run numbers, not commit dates.
+            runs="repos/$GITHUB_REPOSITORY/actions/workflows/android.yml/runs?branch=$GITHUB_REF_NAME"
+            push=$(gh api "$runs&event=push&per_page=1" --jq '.workflow_runs[0].run_number // 0')
+            previous=$(gh api "$runs&event=schedule&per_page=2" --jq "[.workflow_runs[] | select(.run_number < $GITHUB_RUN_NUMBER) | .run_number] | max // 0")
+            if (( push <= previous )); then
+              mode=skip
+              echo 'No new Android changes since the last weekly check.' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          elif [[ -n $APK_COMMIT || -n $APK_SHA256 ]]; then
+            # Upload requests always require the complete suite on the release source.
+            [[ $GITHUB_EVENT_NAME == workflow_dispatch && $GITHUB_REF == refs/heads/main ]]
+            [[ $DEVICES_ONLY != true && -z $SMOKE_RUN ]]
+            [[ $APK_COMMIT =~ ^[a-f0-9]{40}$ && $APK_SHA256 =~ ^[a-f0-9]{64}$ ]]
+            [[ $RELEASE_TAG =~ ^android-v[0-9]+\.[0-9]+(\.[0-9]+)?(-preview)?$ ]]
+          elif [[ -n $SMOKE_RUN || -n $RELEASE_TAG ]]; then
+            [[ -z $SMOKE_RUN || -z $RELEASE_TAG ]]
+            mode=smoke
+          elif [[ $DEVICES_ONLY == true ]]; then
+            mode=device
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Android checks — $mode" >> "$GITHUB_STEP_SUMMARY"
   windows-bridge:
+    needs: plan
+    if: ${{ needs.plan.outputs.mode == 'core' || needs.plan.outputs.mode == 'full' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -49,7 +99,8 @@ jobs:
           node-version: '22'
       - run: node --test tools/netease-bridge/bridge.test.mjs tools/netease-bridge/adapter.test.mjs
   build:
-    if: ${{ github.event.inputs.device_tests_only != 'true' && github.event.inputs.smoke_run_id == '' && github.event.inputs.smoke_release_tag == '' && github.event.inputs.upload_apk_commit == '' }}
+    needs: plan
+    if: ${{ needs.plan.outputs.mode == 'core' || needs.plan.outputs.mode == 'full' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -61,21 +112,27 @@ jobs:
       # Avoid setup-android v3's removed legacy "tools" package.
       - name: Add hosted Android SDK tools to PATH
         run: |
-          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          printf '%s\n' "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
       - run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v4
       - name: Check personal NetEase bridge
         run: node --test tools/netease-bridge/bridge.test.mjs tools/netease-bridge/adapter.test.mjs
-      - run: ./gradlew spotlessCheck detekt testDebugUnitTest lintDebug assemblePreview assembleMusicPreview assembleRelease
+      - name: Debug build, static checks and unit tests
+        if: ${{ needs.plan.outputs.mode == 'core' }}
+        run: ./gradlew spotlessCheck detekt testDebugUnitTest lintDebug assembleDebug
+      - name: Full checks and optimized builds
+        if: ${{ needs.plan.outputs.mode == 'full' }}
+        run: ./gradlew spotlessCheck detekt testDebugUnitTest lintDebug assemblePreview assembleMusicPreview assembleRelease
       - name: Build and exercise the ADK assistant runtime
+        if: ${{ needs.plan.outputs.mode == 'full' }}
         run: ./gradlew -PamiAssistantAdk=true assembleAssistantTest testAssistantTestUnitTest --tests com.longzhousz.ami.BuiltInExperienceTurnRuntimeTest
       - uses: actions/upload-artifact@v4
+        if: ${{ needs.plan.outputs.mode == 'full' }}
         with:
           name: AMI-Android-preview
           path: app/build/outputs/apk/preview/*.apk
       - uses: actions/upload-artifact@v4
+        if: ${{ needs.plan.outputs.mode == 'full' }}
         with:
           name: AMI-Android-music-preview
           path: app/build/outputs/apk/musicPreview/*.apk
@@ -88,14 +145,15 @@ jobs:
             app/build/reports/tests/
             app/build/reports/lint-results-debug.html
   device-tests:
-    name: Device tests (API ${{ matrix.api }}, shard ${{ matrix.shard }})
-    if: ${{ github.event.inputs.smoke_run_id == '' && github.event.inputs.smoke_release_tag == '' && github.event.inputs.upload_apk_commit == '' }}
+    needs: plan
+    name: Device tests (API ${{ matrix.api }}, ${{ matrix.shard == 'core' && 'core' || format('shard {0}', matrix.shard) }})
+    if: ${{ needs.plan.outputs.mode == 'core' || needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'device' }}
     runs-on: ${{ matrix.api == '33' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
         api: ['33', '37.0']
-        shard: [0, 1, 2, 3, 4, 5, 6]
+        shard: ${{ fromJSON(needs.plan.outputs.mode == 'core' && '["core"]' || '[0,1,2,3,4,5,6]') }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -134,6 +192,7 @@ jobs:
           emulator-options: -no-window -gpu ${{ matrix.api == '33' && 'swangle' || 'swiftshader_indirect' }} ${{ matrix.api == '33' && '-feature -Vulkan' || '' }} -noaudio -no-boot-anim -no-snapshot -camera-back none
           script: bash .github/scripts/android-device-test.sh ${{ matrix.shard }} ${{ env.DEVICE_TEST_SHARDS }}
       - name: Upload test cases for coverage verification
+        if: ${{ matrix.shard != 'core' }}
         uses: actions/upload-artifact@v4
         with:
           name: device-cases-${{ matrix.api }}-${{ matrix.shard }}
@@ -151,7 +210,8 @@ jobs:
             app/build/outputs/androidTest-results/
   device-coverage:
     name: Device coverage (API ${{ matrix.api }})
-    needs: device-tests
+    needs: [plan, device-tests]
+    if: ${{ needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'device' }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -172,21 +232,11 @@ jobs:
       - name: Verify every device test ran exactly once
         shell: bash
         run: python3 .github/scripts/android-check-test-results.py device-cases --shards "$DEVICE_TEST_SHARDS" | tee -a "$GITHUB_STEP_SUMMARY"
-  upload-preview:
+  prepare-distribution:
+    needs: plan
     if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.upload_apk_commit != '' }}
-    permissions:
-      contents: write
     runs-on: ubuntu-latest
     steps:
-      - name: Validate distribution inputs
-        env:
-          APK_COMMIT: ${{ github.event.inputs.upload_apk_commit }}
-          APK_SHA256: ${{ github.event.inputs.upload_apk_sha256 }}
-          RELEASE_TAG: ${{ github.event.inputs.smoke_release_tag }}
-        run: |
-          [[ "$APK_COMMIT" =~ ^[a-f0-9]{40}$ ]]
-          [[ "$APK_SHA256" =~ ^[a-f0-9]{64}$ ]]
-          [[ "$RELEASE_TAG" =~ ^android-v[0-9]+\.[0-9]+(\.[0-9]+)?(-preview)?$ ]]
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -198,31 +248,37 @@ jobs:
           persist-credentials: false
       - name: Install APK verification tools
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"'
-      - name: Verify and upload locally signed distribution
+      - name: Verify the candidate before testing it
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           APK_SHA256: ${{ github.event.inputs.upload_apk_sha256 }}
-          RELEASE_TAG: ${{ github.event.inputs.smoke_release_tag }}
+          RELEASE_TAG: ${{ inputs.smoke_release_tag }}
         run: |
           mapfile -t apks < <(find release-distribution/.distribution -maxdepth 1 -type f -name '*.apk')
           test "${#apks[@]}" -eq 1
           printf '%s  %s\n' "$APK_SHA256" "${apks[0]}" | sha256sum --check
           bash .github/scripts/android-verify-music-preview-signature.sh "${apks[0]}"
-          gh release upload "$RELEASE_TAG" release-distribution/.distribution/* --clobber
-          # This write-scoped job can read draft releases; the smoke jobs remain read-only.
-          gh release download "$RELEASE_TAG" --pattern '*.apk' --dir verified-release
-          mapfile -t downloaded < <(find verified-release -maxdepth 1 -type f -name '*.apk')
-          test "${#downloaded[@]}" -eq 1
-          printf '%s  %s\n' "$APK_SHA256" "${downloaded[0]}" | sha256sum --check
+          analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          version=${RELEASE_TAG#android-v}
+          version=${version%-preview}
+          test "$("$analyzer" manifest application-id "${apks[0]}")" = com.longzhousz.ami.music
+          test "$("$analyzer" manifest version-name "${apks[0]}")" = "$version"
+          filename="AMI-Android-$version.apk"
+          if [[ $RELEASE_TAG == *-preview ]]; then filename="AMI-Android-$version-online-preview.apk"; fi
+          mkdir verified-release
+          cp "${apks[0]}" "verified-release/$filename"
       - uses: actions/upload-artifact@v4
         with:
           name: AMI-Android-signed-distribution
           path: verified-release/*.apk
+          if-no-files-found: error
           retention-days: 7
   preview-smoke:
-    needs: [build, upload-preview]
-    if: ${{ always() && !cancelled() && (needs.build.result == 'success' || github.event.inputs.smoke_run_id != '' || (github.event.inputs.smoke_release_tag != '' && (needs.upload-preview.result == 'success' || needs.upload-preview.result == 'skipped'))) }}
+    needs: [plan, build, prepare-distribution]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+          (needs.plan.outputs.mode == 'smoke' ||
+           (needs.plan.outputs.mode == 'full' && needs.build.result == 'success' &&
+            (inputs.upload_apk_commit == '' || needs.prepare-distribution.result == 'success'))) }}
     permissions:
       actions: read
       contents: read
@@ -289,3 +345,38 @@ jobs:
         with:
           name: preview-smoke-${{ matrix.api }}
           path: preview-smoke-results/
+  upload-preview:
+    needs: [plan, windows-bridge, build, device-coverage, prepare-distribution, preview-smoke]
+    if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.mode == 'full' && inputs.upload_apk_commit != '' }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AMI-Android-signed-distribution
+          path: verified-release
+      - name: Upload the tested APK to the release draft and verify the download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APK_SHA256: ${{ inputs.upload_apk_sha256 }}
+          RELEASE_TAG: ${{ inputs.smoke_release_tag }}
+        run: |
+          apks=(verified-release/*.apk)
+          test "${#apks[@]}" -eq 1
+          printf '%s  %s\n' "$APK_SHA256" "${apks[0]}" | sha256sum --check
+          draft=$(gh release view "$RELEASE_TAG" --json isDraft,targetCommitish)
+          jq -e '.isDraft' <<< "$draft"
+          target=$(jq -r '.targetCommitish' <<< "$draft")
+          # A pre-existing tag takes precedence over a draft's target branch.
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$RELEASE_TAG" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$RELEASE_TAG" <<< "$refs"; then target="refs/tags/$RELEASE_TAG"; fi
+          test "$(gh api "repos/$GH_REPO/commits/$target" --jq .sha)" = "$GITHUB_SHA"
+          version=${RELEASE_TAG#android-v}
+          (cd verified-release && sha256sum -- *.apk > "AMI-${version%-preview}-SHA256SUMS.txt")
+          gh release upload "$RELEASE_TAG" verified-release/* --clobber
+          gh release download "$RELEASE_TAG" --pattern '*.apk' --dir downloaded
+          downloaded=(downloaded/*.apk)
+          test "${#downloaded[@]}" -eq 1
+          printf '%s  %s\n' "$APK_SHA256" "${downloaded[0]}" | sha256sum --check

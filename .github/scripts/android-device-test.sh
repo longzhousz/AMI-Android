@@ -2,9 +2,11 @@
 set -euo pipefail
 shard=${1:-0}
 shards=${2:-1}
-if [[ ! $shard =~ ^(0|[1-9][0-9]*)$ || ! $shards =~ ^[1-9][0-9]*$ ]] || (( shard >= shards )); then
-  echo 'Expected a zero-based shard index and a positive shard count.' >&2
-  exit 2
+if [[ $shard != core ]]; then
+  if [[ ! $shard =~ ^(0|[1-9][0-9]*)$ || ! $shards =~ ^[1-9][0-9]*$ ]] || (( shard >= shards )); then
+    echo 'Expected core or a zero-based shard index and a positive shard count.' >&2
+    exit 2
+  fi
 fi
 
 # Read private files as the debug app, avoiding external-storage mount restrictions.
@@ -53,7 +55,12 @@ if [ "$ready" != true ]; then
 fi
 gradle_args=(-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true)
 check_args=()
-if (( shards > 1 )); then
+if [[ $shard == core ]]; then
+  tests=$(paste -sd, .github/scripts/android-core-tests.txt)
+  test -n "$tests"
+  gradle_args+=("-Pandroid.testInstrumentationRunnerArguments.class=$tests")
+  check_args+=(--core)
+elif (( shards > 1 )); then
   gradle_args+=("-Pandroid.testInstrumentationRunnerArguments.numShards=$shards"
                 "-Pandroid.testInstrumentationRunnerArguments.shardIndex=$shard")
   check_args+=(--partial)
@@ -62,7 +69,7 @@ result=0
 ./gradlew connectedDebugAndroidTest "${gradle_args[@]}" || result=$?
 python3 .github/scripts/android-check-test-results.py "${check_args[@]}" || result=$?
 # This host-driven recovery fixture runs once per Android version, outside JUnit.
-if (( shard == 0 )); then
+if [[ $shard == 0 ]]; then
   python3 .github/scripts/android-background-recovery.py || result=$?
 fi
 exit "$result"

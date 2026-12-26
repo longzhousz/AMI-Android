@@ -42,16 +42,23 @@ def read_cases(report):
     return names
 
 
-def check_coverage(cases):
-    expected = expected_cases()
+def check_coverage(cases, core=False):
+    if core:
+        core_cases = Path(__file__).with_name("android-core-tests.txt").read_text().splitlines()
+        expected = set(core_cases)
+        if not expected or "" in expected or len(expected) != len(core_cases):
+            sys.exit("The core test list must be nonempty and unique")
+    else:
+        expected = expected_cases()
     if expected != cases:
         sys.exit(f"Device coverage mismatch: missing {sorted(expected - cases)}, unexpected {sorted(cases - expected)}")
-    print(f"All {len(cases)} device tests ran exactly once.")
+    print(f"All {len(cases)} {'core ' if core else ''}device tests ran exactly once.")
 
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("report_dir", nargs="?", type=Path, default=default_dir)
 mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--core", action="store_true", help="Verify the exact core test list")
 mode.add_argument("--partial", action="store_true", help="Validate one shard before upload")
 mode.add_argument("--shards", type=int, help="Combine this many separate artifact directories")
 args = parser.parse_args()
@@ -71,9 +78,9 @@ else:
     reports = list(args.report_dir.glob("TEST-*.xml"))
     if not reports:
         sys.exit("No device test reports were produced")
-    if args.partial and len(reports) != 1:
-        sys.exit(f"Expected one XML report for this shard, found {len(reports)}")
+    if (args.partial or args.core) and len(reports) != 1:
+        sys.exit(f"Expected one XML report for this job, found {len(reports)}")
     for report in reports:
         names = read_cases(report)
         if not args.partial:
-            check_coverage(names)
+            check_coverage(names, core=args.core)

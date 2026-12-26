@@ -106,6 +106,10 @@ Release 签名仍使用 `AMI_KEYSTORE_PATH`、`AMI_KEYSTORE_PASSWORD`、`AMI_KEY
 
 应用代码或构建配置推送到 `main` 时，GitHub Actions 自动运行 **Signed MusicPreview**，也可从 `main` 手动运行。在 `music-preview-signing` 环境将原 keystore 的 Base64 内容保存为加密 Secret `AMI_MUSIC_PREVIEW_KEYSTORE_B64`，并将该环境的部署分支限制为 `main`。工作流在 Gradle 启动前恢复密钥，验签成功后将 APK 保存为 Actions 构建产物。GitHub Release 上传流程也会核验签名。
 
+**正式发布前**，在版本号和源码确定后，针对同一提交运行完整的 `Android` 工作流。可在 Actions 选择 `main` 并保留所有输入默认值，或运行 `gh workflow run android.yml --ref main`。核对运行对应的提交、两项 `Device coverage`、优化包启动检查和原签名验签都通过后，再公开 Release。日常核心检查或只测设备的结果不能替代这次验证。
+
+使用工作流上传 APK 时，先创建指向待发布提交的 Release 草稿。在 `main` 上手动运行 `Android`，填写草稿标签 `smoke_release_tag`、含 `.distribution/` 的提交 `upload_apk_commit`、APK 文件摘要 `upload_apk_sha256`。需要覆盖安装验证时加上上一版标签 `upgrade_from_tag`。此入口本身会跑全量，不必再单独触发一次。它先核对文件摘要和原签名，使用候选 APK 做双版本启动检查，等完整检查通过后上传到草稿并下载复核。工作流不会自动公开草稿。绕过工作流直接在 GitHub 网页发布时，GitHub 不会代为等待检查。
+
 ## 连接 vivo X300 / OriginOS 7
 
 1. 手机开启开发者选项与 USB 调试，通过可传数据的 USB 线连接电脑。
@@ -209,7 +213,17 @@ JVM 单元测试和 Lint 无需手机；`AgentProtocol` 的规则变化用 `./gr
 ./gradlew connectedDebugAndroidTest
 ```
 
-GitHub Actions 的 `Android` 工作流在 Android 13（API 33）和 Android 17（API 37.0）上各跑一遍整套设备测试。每个版本由 AndroidJUnitRunner 分成 7 组（`shard 0` 至 `shard 6`），各组独立运行、保存报告。一组失败不会取消其他组。每个版本的第 0 组还会运行一次系统媒体键与进程回收检查。
+### GitHub Actions 测试范围
+
+| 触发方式 | `Android` 工作流执行内容 |
+| --- | --- |
+| 涉及应用、构建、桥接或 CI 的 `main` 推送和 PR | Debug 构建、静态检查、JVM 单元测试、桥接测试，以及 Android 13 和 17 各一次[核心设备测试](../.github/scripts/android-core-tests.txt) |
+| 每周日北京时间 04:17 | 检查上次周检后是否有触发过 `Android` 的 `main` 推送。有则跑全量，没有就结束，不编译也不启动模拟器 |
+| 手动运行且输入留空、推送 `android-v*` 标签、向 Release 草稿上传候选包 | 完整构建与检查、ADK 助手测试、双版本全部设备测试和启动检查 |
+| 手动选择 `device_tests_only` | 仅双版本完整设备测试及覆盖核对 |
+| 手动仅指定 `smoke_run_id` 或已发布的 `smoke_release_tag` | 仅验证已有安装包的启动和可选升级路径 |
+
+核心清单覆盖真实启动、播放控制、扫描、收藏、队列、数据库迁移和备份恢复。每行使用 `完整类名#方法名`，同一份清单用于选择和核对用例。全量模式在 Android 13（API 33）和 Android 17（API 37.0）上各跑一遍整套设备测试。每个版本由 AndroidJUnitRunner 分成 7 组（`shard 0` 至 `shard 6`），各组独立运行、保存报告。一组失败不会取消其他组。每个版本的第 0 组还会运行一次系统媒体键与进程回收检查。
 
 在 Actions 中打开失败的 `Device tests` 任务，按 API 和组号查找 `device-test-results-<API>-<组号>`。需要复现某组时，可在专用模拟器上运行以下命令，将 `3` 换成对应组号。
 
