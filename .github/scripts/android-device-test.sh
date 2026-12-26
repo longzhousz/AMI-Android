@@ -56,9 +56,13 @@ fi
 gradle_args=(-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true)
 check_args=()
 if [[ $shard == core ]]; then
-  tests=$(paste -sd, .github/scripts/android-core-tests.txt)
-  test -n "$tests"
-  gradle_args+=("-Pandroid.testInstrumentationRunnerArguments.class=$tests")
+  # UTP forwards only the first method in a comma-separated class argument.
+  # AndroidJUnitRunner accepts the same one-method-per-line list as our verifier.
+  test -s .github/scripts/android-core-tests.txt
+  test_file=/data/local/tmp/ami-core-tests.txt
+  adb push .github/scripts/android-core-tests.txt "$test_file"
+  adb shell chmod 644 "$test_file"
+  gradle_args+=("-Pandroid.testInstrumentationRunnerArguments.testFile=$test_file")
   check_args+=(--core)
 elif (( shards > 1 )); then
   gradle_args+=("-Pandroid.testInstrumentationRunnerArguments.numShards=$shards"
