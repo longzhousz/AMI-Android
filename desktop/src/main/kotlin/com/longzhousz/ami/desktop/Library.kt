@@ -415,10 +415,9 @@ class Library(
         if (millis > 0) db.transaction { db.record(song, millis) }
     }
 
-    fun lyrics(song: Song): List<LyricLine> {
-        val manual = db.strings("SELECT original FROM backup_song_links JOIN bindings USING(reference) WHERE song_id=?", song.id).singleOrNull()
-        return loadLyrics(song, manual)
-    }
+    internal fun manualLyrics(id: String): String? = db.strings("SELECT original FROM backup_song_links JOIN bindings USING(reference) WHERE song_id=?", id).singleOrNull()
+
+    fun lyrics(song: Song): List<LyricLine> = loadLyrics(song, manualLyrics(song.id))
 
     fun cover(song: Song) = loadCover(song)
 

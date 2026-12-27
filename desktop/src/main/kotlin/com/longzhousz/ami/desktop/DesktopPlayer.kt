@@ -277,7 +277,7 @@ internal class DesktopPlayer(
         ms: Long,
         target: PlaybackState,
     ) = command {
-        if (index < 0 || target.queueRevision != current.queueRevision || target.currentIndex != index || current.buffering) return@command
+        if (index < 0 || target.id != current.id || target.queueRevision != current.queueRevision || target.currentIndex != index || current.buffering) return@command
         val position = clamp(ms, current.duration)
         if (loaded) {
             engine?.let {

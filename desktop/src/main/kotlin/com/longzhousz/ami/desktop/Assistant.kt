@@ -11,7 +11,7 @@ import com.longzhousz.ami.playback.playNextDestination
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 
-private const val HELP = "试试「播放队列」「把队列第三首排到下一首」「歌词找 晚风」「从我喜欢安排 30 分钟」「音量 60%」「输出设备」或「打开我的聆听」。只有「问 AI …」会把问题发给模型。"
+private const val HELP = "试试「播放队列」「把队列第三首排到下一首」「歌词找 晚风」「从我喜欢安排 30 分钟」「打开播放页」「音量 60%」「输出设备」或「打开我的聆听」。只有「问 AI …」会把问题发给模型。"
 private const val NO_TRACK = "请先选择一首歌。"
 private const val STALE = "播放内容已经变化，请重新下达指令。"
 private const val PAGE_SIZE = 8
@@ -113,6 +113,20 @@ internal class Assistant(
             if (!model.hasKey) return "请先在设置中配置模型密钥。"
             return model.ask(question)
         }
+        val request = input.removePrefix("请").trim()
+        when (request) {
+            "打开播放页", "展开播放页", "沉浸播放" -> {
+                if (model.active == null) return NO_TRACK
+                model.showPlayer(true)
+                return desktopText("player.opened")
+            }
+
+            "收起播放页", "关闭播放页" -> {
+                model.showPlayer(false)
+                return desktopText("player.closed")
+            }
+        }
+        tableCommand(request)?.let { return it }
         val shortcut = parsePlaybackShortcut(input, previous)
         return when (shortcut) {
             PlaybackShortcut.Help -> HELP
@@ -128,6 +142,22 @@ internal class Assistant(
             is PlaybackShortcut.Page -> turnPage(previous, shortcut)
             null -> local(input)
         }
+    }
+
+    private fun tableCommand(request: String): String? {
+        if (request == "定位当前歌曲" || request == "定位当前曲目") {
+            if (state.id == null) return NO_TRACK
+            model.locateSong()
+            return ""
+        }
+        if (request == "恢复音乐库顺序") {
+            model.navigate(Page.Library)
+            return desktopText("table.sorted")
+        }
+        val field = TrackField.entries.firstOrNull { request == "音乐库按" + desktopText(it.label) + "排序" } ?: return null
+        model.navigate(Page.Library)
+        model.sortTracks(TrackOrder(field))
+        return desktopText("table.sorted")
     }
 
     private fun currentSong(): Song? = state.currentIndex?.let { player.queue.value.getOrNull(it) }?.takeIf { it.id == state.id }

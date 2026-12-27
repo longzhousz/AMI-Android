@@ -79,7 +79,16 @@ internal fun loadLyrics(
     if (!manual.isNullOrBlank() || song.sourceUri == song.uri) return lines
     return lines.mapNotNull { line ->
         val time = line.time ?: return@mapNotNull line
-        if (time < song.start || time >= (song.end ?: Long.MAX_VALUE)) null else line.copy(time = time - song.start)
+        val end = song.end ?: Long.MAX_VALUE
+        if (time !in song.start until end) return@mapNotNull null
+        line.copy(
+            time = time - song.start,
+            words =
+                line.words.mapNotNull clip@{ word ->
+                    if (word.start >= end || word.end <= song.start) return@clip null
+                    word.copy(start = maxOf(word.start, song.start) - song.start, end = minOf(word.end, end) - song.start)
+                },
+        )
     }
 }
 

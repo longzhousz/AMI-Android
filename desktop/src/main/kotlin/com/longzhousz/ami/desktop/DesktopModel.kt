@@ -68,8 +68,16 @@ internal class DesktopModel(
         private set
     var panel by mutableStateOf<Panel?>(null)
         private set
+    var searchRequested by mutableStateOf(false)
+        private set
+    var order by mutableStateOf<TrackOrder?>(null)
+        private set
+    var locateId by mutableStateOf<String?>(null)
+        private set
     var query by mutableStateOf("")
     var playlist by mutableStateOf<String?>(null)
+    var immersive by mutableStateOf(false)
+        private set
     var active by mutableStateOf<Song?>(null)
         private set
     var lyrics by mutableStateOf<List<LyricLine>>(emptyList())
@@ -102,6 +110,7 @@ internal class DesktopModel(
     private var statsJob: Job? = null
     private var cloudFavorites by mutableStateOf(emptySet<String>())
     private var cloudJob: Job? = null
+    private var lyricsJob: Job? = null
     private var translateJob: Job? = null
     private var account = 0L
     private var closing = false
@@ -143,43 +152,12 @@ internal class DesktopModel(
                 .combine(player.queue) { (index, id), queue ->
                     index?.let(queue::getOrNull)?.takeIf { it.id == id }
                 }.distinctUntilChanged()
-                .collectLatest { song ->
-                    translateJob?.cancel()
-                    translating = false
-                    translation = null
-                    lyrics = emptyList()
-                    active = song
-                    if (song != null) {
-                        // A missing lyric must never stop the next track from being observed.
-                        try {
-                            if (song.neteaseId == null) {
-                                val model = aiModel
-                                val loaded =
-                                    withContext(writer) {
-                                        val original = store.value.lyrics(song)
-                                        original to store.value.cachedTranslation(song, original, model)
-                                    }
-                                lyrics = loaded.first
-                                translation = loaded.second
-                            } else {
-                                val document = withContext(Dispatchers.IO) { cloud.lyrics(song) }
-                                lyrics = document.lines
-                                translation = document.embeddedTranslation
-                            }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: java.io.IOException) {
-                            notice = "歌词暂时不可用"
-                        } catch (_: IllegalStateException) {
-                            notice = "歌词暂时不可用"
-                        }
-                    }
-                }
+                .collect(::selectSong)
         }
         scope.launch {
             val (configured, model) = withContext(writer) { ai.hasKey() to ai.model }
             hasKey = configured
-            aiModel = model
+            selectModel(model)
         }
         scope.launch {
             player.state
@@ -187,6 +165,44 @@ internal class DesktopModel(
                 .distinctUntilChanged()
                 .collect { if (it != null) notice = it }
         }
+    }
+
+    private fun selectSong(song: Song?) {
+        active = song
+        lyricsJob?.cancel()
+        translateJob?.cancel()
+        translating = false
+        translation = null
+        lyrics = emptyList()
+        if (song == null) {
+            if (player.state.value.id == null) immersive = false
+            return
+        }
+        val model = aiModel
+        // A slow or corrupt previous document must never delay the new track title or
+        // terminate the player observer. Cancellable IO cannot publish after a new selection.
+        lyricsJob =
+            scope.launch {
+                val (original, translated) =
+                    if (song.neteaseId == null) {
+                        val manual = runInterruptible(writer) { store.value.manualLyrics(song.id) }
+                        val lines = runInterruptible(Dispatchers.IO) { loadLyrics(song, manual) }
+                        val cached = runInterruptible(writer) { store.value.cachedTranslation(song, lines, model) }
+                        lines to cached
+                    } else {
+                        val document = withContext(Dispatchers.IO) { cloud.lyrics(song) }
+                        document.lines to document.embeddedTranslation
+                    }
+                ensureActive()
+                lyrics = original
+                translation = translated
+            }
+    }
+
+    private fun selectModel(model: String) {
+        if (model == aiModel) return
+        aiModel = model
+        active?.takeIf { it.neteaseId == null }?.let(::selectSong)
     }
 
     private fun checkpoint(
@@ -246,7 +262,53 @@ internal class DesktopModel(
             }
     }
 
+    fun sortTracks(next: TrackOrder?) {
+        order = next
+        locateId = null
+    }
+
+    fun locateSong() {
+        val id = player.state.value.id
+        if (id == null) {
+            notice = desktopText("player.choose")
+        } else if (id !in data.positions) {
+            show(Panel.Queue)
+        } else {
+            navigate(Page.Library)
+            show(null)
+            locateId = id
+        }
+    }
+
+    fun located(id: String) {
+        if (locateId == id) locateId = null
+    }
+
+    fun focusSearch() {
+        show(null)
+        immersive = false
+        if (page == Page.Settings || page == Page.Stats || (page == Page.Online && cloudUser == null)) navigate(Page.Library)
+        searchRequested = true
+    }
+
+    fun searchFocused() {
+        searchRequested = false
+    }
+
+    fun showPlayer(open: Boolean) {
+        if (open && active == null) {
+            notice = desktopText("player.choose")
+            return
+        }
+        if (open && panel == Panel.Lyrics) show(null)
+        searchRequested = false
+        immersive = open
+    }
+
     fun navigate(target: Page) {
+        sortTracks(null)
+        searchRequested = false
+        immersive = false
         if (page == Page.Online && target != Page.Online) cancelCloud()
         page = target
         playlist = null
@@ -261,6 +323,7 @@ internal class DesktopModel(
     }
 
     fun show(target: Panel?) {
+        if (target == Panel.Lyrics) immersive = false
         if (panel == Panel.Assistant && target != panel) assistant.close()
         panel = target
     }
@@ -472,7 +535,7 @@ internal class DesktopModel(
                     ai.model = model
                     ai.hasKey()
                 }
-            aiModel = model
+            selectModel(model)
             notice = "模型设置已保存"
         }
     }
@@ -487,12 +550,12 @@ internal class DesktopModel(
                 translating = true
                 try {
                     val result = withContext(Dispatchers.IO) { ai.translate(input.map { it.text }) }
-                    if (lyrics === input && model == aiModel) {
+                    if (active == song && lyrics === input && model == aiModel) {
                         translation = result
                         if (song.neteaseId == null) withContext(writer) { store.value.saveTranslation(song, input, model, result) }
                     }
                 } finally {
-                    translating = false
+                    if (translateJob === coroutineContext.job) translating = false
                 }
             }
     }

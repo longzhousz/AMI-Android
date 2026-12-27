@@ -132,7 +132,7 @@ private fun ApplicationScope.AmiWindow(
             }
         }
         CompositionLocalProvider(LocalFrame provides window, LocalCover provides coverFor(model.active)) {
-            DesktopTheme {
+            DesktopTheme(vivid = model.immersive && !mini) {
                 if (mini) MiniPlayer(model, resize) else Workspace(model, resize)
             }
         }
@@ -161,6 +161,10 @@ private fun DesktopModel.handleKey(event: KeyEvent): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
     when {
         event.key == Key.Escape && panel != null -> show(null)
+        event.key == Key.Escape && immersive -> showPlayer(false)
+        event.isCtrlPressed && event.key == Key.P -> showPlayer(!immersive)
+        event.isCtrlPressed && event.key == Key.F -> focusSearch()
+        event.isCtrlPressed && event.key == Key.K -> locateSong()
         event.isCtrlPressed && event.key == Key.DirectionRight -> player.next()
         event.isCtrlPressed && event.key == Key.DirectionLeft -> player.previous()
         event.isCtrlPressed && event.key == Key.Spacebar -> player.toggle()
