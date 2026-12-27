@@ -26,12 +26,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -61,6 +62,7 @@ import kotlin.math.abs
     seekSerial: Int = 0,
 ) {
     val motion = LocalAmiMotion.current
+    val lyricOrigin = TransformOrigin(if (LocalLayoutDirection.current == LayoutDirection.Ltr) 0f else 1f, .5f)
     val list = rememberLazyListState()
     val clock by rememberUpdatedState(position)
     val active by remember(lines) { derivedStateOf { Lyrics.active(lines, clock()) } }
@@ -130,12 +132,13 @@ import kotlin.math.abs
                     .graphicsLayer {
                         alpha = relocation.value
                         compositingStrategy = CompositingStrategy.Offscreen
-                    }.drawWithContent {
-                        drawContent()
-                        drawRect(
-                            Brush.verticalGradient(0f to Color.Transparent, .10f to Color.Black, .86f to Color.Black, 1f to Color.Transparent),
-                            blendMode = BlendMode.DstIn,
-                        )
+                    }.drawWithCache {
+                        val edge = (20.dp.toPx() / size.height.coerceAtLeast(1f)).coerceAtMost(.10f)
+                        val fade = Brush.verticalGradient(0f to Color.Transparent, edge to Color.Black, 1f - edge to Color.Black, 1f to Color.Transparent)
+                        onDrawWithContent {
+                            drawContent()
+                            drawRect(fade, blendMode = BlendMode.DstIn)
+                        }
                     },
             contentPadding = PaddingValues(top = anchor, bottom = maxHeight * .75f, start = 16.dp, end = 26.dp),
         ) {
@@ -148,9 +151,9 @@ import kotlin.math.abs
                         } else if (current) {
                             1f
                         } else if (index < active) {
-                            .30f
+                            .63f
                         } else {
-                            .66f
+                            .76f
                         },
                         tween(motion.millis(300, 210)),
                         label = "lyric-opacity",
@@ -186,7 +189,7 @@ import kotlin.math.abs
                             alpha = opacity.value
                             scaleX = scale.value
                             scaleY = scale.value
-                            transformOrigin = TransformOrigin(0f, .5f)
+                            transformOrigin = lyricOrigin
                         },
                 ) {
                     WordLyricText(
@@ -207,7 +210,7 @@ import kotlin.math.abs
                         Text(
                             it,
                             Modifier.padding(top = 9.dp),
-                            color = Color.White.copy(alpha = .72f),
+                            color = Color.White.copy(alpha = .91f),
                             style =
                                 TextStyle(
                                     fontSize = 17.sp,

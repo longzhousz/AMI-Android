@@ -12,15 +12,17 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -190,38 +192,50 @@ internal val ColorScheme.artworkSupportingText: Color get() = lerp(onSurfaceVari
         } else {
             remember(active) { mutableFloatStateOf(startPhase) }
         }
-    Canvas(Modifier.fillMaxSize()) {
-        val t = phase.value
-        // Not snapshot state: retain the last rendered angle without scheduling a recomposition.
-        lastFrame[0] = t % (Math.PI * 2).toFloat()
-        drawRect(
-            Brush.verticalGradient(
-                if (dark) {
-                    listOf(top.value, bottom.value)
-                } else {
-                    listOf(lerp(Color.White, glow.value, .10f), lerp(Color(0xFFF7F7F7), accent.value, .07f))
-                },
-            ),
-        )
+    Spacer(
+        Modifier.fillMaxSize().drawWithCache {
+            // Only a new palette or viewport changes the shaders. A clock tick moves the canvas.
+            val base =
+                Brush.verticalGradient(
+                    if (dark) {
+                        listOf(top.value, bottom.value)
+                    } else {
+                        listOf(lerp(Color.White, glow.value, .10f), lerp(Color(0xFFF7F7F7), accent.value, .07f))
+                    },
+                )
+            val shade = if (dark) Brush.verticalGradient(listOf(Color.Black.copy(alpha = .05f), Color.Black.copy(alpha = .28f))) else null
 
-        fun halo(
-            color: Color,
-            x: Float,
-            y: Float,
-            radius: Float,
-            alpha: Float,
-        ) {
-            drawRect(
-                Brush.radialGradient(
-                    listOf(color.copy(alpha = alpha), color.copy(alpha = alpha * .35f), Color.Transparent),
-                    center = Offset(size.width * x, size.height * y),
-                    radius = size.maxDimension * radius,
-                ),
+            fun halo(
+                color: Color,
+                radius: Float,
+                alpha: Float,
+            ) = Brush.radialGradient(
+                listOf(color.copy(alpha = alpha), color.copy(alpha = alpha * .35f), Color.Transparent),
+                center = Offset.Zero,
+                radius = (size.maxDimension * radius).coerceAtLeast(1f),
             )
-        }
-        halo(glow.value, .38f + .36f * sin(t), .32f + .24f * cos(t), .64f, if (dark) .62f else .24f)
-        halo(accent.value, .68f + .30f * cos(t), .65f + .22f * sin(t), .57f, if (dark) .55f else .20f)
-        halo(glow.value, .5f + .40f * cos(t * 2), .85f + .16f * sin(t * 2), .44f, if (dark) .23f else .12f)
-        if (dark) drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .05f), Color.Black.copy(alpha = .28f))))
-    }
+
+            val upper = halo(glow.value, .64f, if (dark) .62f else .24f)
+            val lower = halo(accent.value, .57f, if (dark) .55f else .20f)
+            val foot = halo(glow.value, .44f, if (dark) .23f else .12f)
+            onDrawBehind {
+                val t = phase.value
+                lastFrame[0] = t % (Math.PI * 2).toFloat()
+                drawRect(base)
+
+                fun drawHalo(
+                    brush: Brush,
+                    x: Float,
+                    y: Float,
+                ) {
+                    val center = Offset(size.width * x, size.height * y)
+                    translate(center.x, center.y) { drawRect(brush, topLeft = -center, size = size) }
+                }
+                drawHalo(upper, .38f + .36f * sin(t), .32f + .24f * cos(t))
+                drawHalo(lower, .68f + .30f * cos(t), .65f + .22f * sin(t))
+                drawHalo(foot, .5f + .40f * cos(t * 2), .85f + .16f * sin(t * 2))
+                if (shade != null) drawRect(shade)
+            }
+        },
+    )
 }
