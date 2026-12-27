@@ -193,59 +193,62 @@ fun openPhoneMusic(context: Context): Boolean =
     AmiTheme(preference, immersive = permitted && state.song != null, motionTempo = model.motionTempo.collectAsStateWithLifecycle().value) {
         val page = rememberGlassLayer()
         Box(Modifier.fillMaxSize()) {
-            GlassBackdropHost(page.capture(Modifier.fillMaxSize())) {
-                Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    val song = state.song
-                    if (!permitted || song == null) {
-                        PhoneGate(permitted, onAllow, onMusic, onSettings)
-                    } else {
-                        val doc = lyrics.document.takeIf { lyrics.songId == song.id }
-                        val current =
-                            song.copy(
-                                cover = cover?.takeIf { it.first == song.id }?.second,
-                                lyrics = doc?.original.orEmpty(),
-                                lyricTranslation = doc?.translated.orEmpty(),
-                            )
-
-                        fun act(action: () -> Unit) {
-                            runCatching(action).onFailure { model.message.value = "播放控制暂不可用，请在网易云中重试" }
+            Box(page.capture(Modifier.fillMaxSize())) {
+                val song = state.song
+                if (!permitted || song == null) {
+                    GlassBackdropHost(Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                            PhoneGate(permitted, onAllow, onMusic, onSettings)
                         }
-                        val canToggle =
-                            state.supports(if (state.playback.playing) AndroidPlaybackState.ACTION_PAUSE else AndroidPlaybackState.ACTION_PLAY) ||
-                                state.supports(AndroidPlaybackState.ACTION_PLAY_PAUSE)
-                        PlayerContent(
-                            current,
-                            state.playback,
-                            lyrics.translation.takeIf { lyrics.songId == song.id },
-                            lyrics.translating,
-                            PlayerActions(
-                                close = onClose,
-                                queue = onMusic,
-                                settings = onSettings,
-                                external = true,
-                                seek = { target ->
-                                    if (model.session.state.value.song
-                                            ?.id == song.id
-                                    ) {
-                                        act { model.session.seek(target) }
-                                    }
-                                },
-                                toggle = { act(model.session::toggle) },
-                                next = { act(model.session::next) },
-                                previous = { act(model.session::previous) },
-                                translate = { model.translate() },
-                                neteaseTranslation = model::showNeteaseTranslation,
-                                retranslate = { model.translate(true) },
-                                canToggle = canToggle,
-                                canSeek = state.supports(AndroidPlaybackState.ACTION_SEEK_TO),
-                                canNext = state.supports(AndroidPlaybackState.ACTION_SKIP_TO_NEXT),
-                                canPrevious = state.supports(AndroidPlaybackState.ACTION_SKIP_TO_PREVIOUS),
-                            ),
-                            lyricPosition = { clock.longValue },
-                            preparedLines = doc?.lines,
-                            lyricsReady = doc != null,
-                        )
                     }
+                } else {
+                    // PlayerContent paints to the screen edges and insets its controls itself.
+                    val doc = lyrics.document.takeIf { lyrics.songId == song.id }
+                    val current =
+                        song.copy(
+                            cover = cover?.takeIf { it.first == song.id }?.second,
+                            lyrics = doc?.original.orEmpty(),
+                            lyricTranslation = doc?.translated.orEmpty(),
+                        )
+
+                    fun act(action: () -> Unit) {
+                        runCatching(action).onFailure { model.message.value = "播放控制暂不可用，请在网易云中重试" }
+                    }
+                    val canToggle =
+                        state.supports(if (state.playback.playing) AndroidPlaybackState.ACTION_PAUSE else AndroidPlaybackState.ACTION_PLAY) ||
+                            state.supports(AndroidPlaybackState.ACTION_PLAY_PAUSE)
+                    PlayerContent(
+                        current,
+                        state.playback,
+                        lyrics.translation.takeIf { lyrics.songId == song.id },
+                        lyrics.translating,
+                        PlayerActions(
+                            close = onClose,
+                            queue = onMusic,
+                            settings = onSettings,
+                            external = true,
+                            seek = { target ->
+                                if (model.session.state.value.song
+                                        ?.id == song.id
+                                ) {
+                                    act { model.session.seek(target) }
+                                }
+                            },
+                            toggle = { act(model.session::toggle) },
+                            next = { act(model.session::next) },
+                            previous = { act(model.session::previous) },
+                            translate = { model.translate() },
+                            neteaseTranslation = model::showNeteaseTranslation,
+                            retranslate = { model.translate(true) },
+                            canToggle = canToggle,
+                            canSeek = state.supports(AndroidPlaybackState.ACTION_SEEK_TO),
+                            canNext = state.supports(AndroidPlaybackState.ACTION_SKIP_TO_NEXT),
+                            canPrevious = state.supports(AndroidPlaybackState.ACTION_SKIP_TO_PREVIOUS),
+                        ),
+                        lyricPosition = { clock.longValue },
+                        preparedLines = doc?.lines,
+                        lyricsReady = doc != null,
+                    )
                 }
             }
             CompositionLocalProvider(LocalGlassBackdrop provides page) {

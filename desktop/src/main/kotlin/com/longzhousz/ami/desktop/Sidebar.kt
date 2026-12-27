@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
@@ -92,6 +93,7 @@ private fun Navigation(
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
+        val focus = LocalFocusManager.current
         val stops = remember(constraints.maxHeight, density) { NavStops(constraints.maxHeight, density.density) }
         val height = with(density) { stops.item.toDp() }
         val selected = stops.offsets[model.page.ordinal]
@@ -107,7 +109,11 @@ private fun Navigation(
         Box(
             Modifier.fillMaxSize().selectableGroup().pointerInput(stops) {
                 detectVerticalDragGestures(
-                    onDragStart = { drag = stops.clamp(it.y - stops.item / 2) },
+                    onDragStart = {
+                        // Leave a single visible destination while the pointer carries the lens.
+                        focus.clearFocus()
+                        drag = stops.clamp(it.y - stops.item / 2)
+                    },
                     onVerticalDrag = { change, _ ->
                         change.consume()
                         drag = stops.clamp(change.position.y - stops.item / 2)
@@ -126,7 +132,7 @@ private fun Navigation(
                     .height(height)
                     .offset { IntOffset(0, (drag ?: motion.value).roundToInt()) }
                     .graphicsLayer { scaleY = stretch.value }
-                    .lens(15.dp, highlight = true),
+                    .liveLens(15.dp, GlassFinish.Selection),
             )
             Page.entries.forEach { page ->
                 val y = stops.offsets[page.ordinal]
@@ -154,7 +160,6 @@ private fun NavRow(
     modifier: Modifier,
 ) {
     val color by animateColorAsState(if (emphasized) accent else subtle, tween(150))
-    val size = animateFloatAsState(if (emphasized) 1.08f else 1f, spring(.68f, 680f))
     val source = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(14.dp)
     Row(
@@ -174,10 +179,7 @@ private fun NavRow(
         Icon(
             page.symbol,
             page.title,
-            Modifier.size(22.dp).graphicsLayer {
-                scaleX = size.value
-                scaleY = size.value
-            },
+            Modifier.size(22.dp),
             color,
         )
         if (!compact) Label(page.title, Modifier.padding(start = 14.dp), if (emphasized) Color.White else subtle, emphasized)

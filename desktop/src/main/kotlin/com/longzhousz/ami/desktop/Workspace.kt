@@ -350,7 +350,7 @@ internal fun Search(
     Row(
         modifier
             .height(42.dp)
-            .glass(CircleShape)
+            .liveLens(21.dp, GlassFinish.Search)
             .focusRing(source)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
