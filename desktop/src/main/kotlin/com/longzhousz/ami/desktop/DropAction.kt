@@ -33,7 +33,7 @@ import com.longzhousz.ami.motion.ActionState
 import com.longzhousz.ami.motion.DropOutline
 import com.longzhousz.ami.motion.DropPath
 
-private class ActionOutline : DropPath {
+internal class ActionOutline : DropPath {
     val path = Path()
 
     override fun moveTo(
