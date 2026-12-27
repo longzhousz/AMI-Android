@@ -101,7 +101,12 @@ jobs:
   build:
     needs: plan
     if: ${{ needs.plan.outputs.mode == 'core' || needs.plan.outputs.mode == 'full' }}
+    name: ${{ matrix.check }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ${{ fromJSON(needs.plan.outputs.mode == 'core' && '["build","lint","device-apks"]' || '["build"]') }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -116,10 +121,31 @@ jobs:
       - run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v4
       - name: Check personal NetEase bridge
+        if: ${{ matrix.check == 'build' }}
         run: node --test tools/netease-bridge/bridge.test.mjs tools/netease-bridge/adapter.test.mjs
-      - name: Debug build, static checks and unit tests
-        if: ${{ needs.plan.outputs.mode == 'core' }}
-        run: ./gradlew spotlessCheck detekt :shared:testAndroidHostTest testDebugUnitTest lintDebug assembleDebug
+      - name: Check the core device report verifier
+        if: ${{ matrix.check == 'build' }}
+        run: python3 .github/scripts/android-check-core-log-test.py
+      - name: Formatting, static checks and unit tests
+        if: ${{ needs.plan.outputs.mode == 'core' && matrix.check == 'build' }}
+        run: ./gradlew spotlessCheck detekt :shared:testAndroidHostTest testDebugUnitTest
+      - name: Android lint
+        if: ${{ matrix.check == 'lint' }}
+        run: ./gradlew --build-cache lintDebug
+      - name: Compile both APKs once for the two core test devices
+        if: ${{ matrix.check == 'device-apks' }}
+        run: ./gradlew --build-cache assembleDebug assembleDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        if: ${{ matrix.check == 'device-apks' }}
+        with:
+          name: core-device-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
       - name: Full checks and optimized builds
         if: ${{ needs.plan.outputs.mode == 'full' }}
         run: ./gradlew spotlessCheck detekt :shared:testAndroidHostTest testDebugUnitTest lintDebug assemblePreview assembleMusicPreview assembleRelease
@@ -137,15 +163,19 @@ jobs:
           name: AMI-Android-music-preview
           path: app/build/outputs/apk/musicPreview/*.apk
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && matrix.check != 'device-apks' }}
         with:
-          name: Android-check-reports
+          name: ${{ matrix.check == 'lint' && 'Android-lint-reports' || 'Android-check-reports' }}
+          overwrite: true
           path: |
             build/reports/detekt/
             app/build/reports/tests/
             app/build/reports/lint-results-debug.html
   device-tests:
     needs: plan
+    permissions:
+      actions: read
+      contents: read
     name: Device tests (API ${{ matrix.api }}, ${{ matrix.shard == 'core' && 'core' || format('shard {0}', matrix.shard) }})
     if: ${{ needs.plan.outputs.mode == 'core' || needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'device' }}
     runs-on: ${{ matrix.api == '33' && 'ubuntu-24.04' || 'ubuntu-latest' }}
@@ -161,6 +191,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
+        if: ${{ matrix.shard != 'core' }}
       # API 37's baked userdata image cannot shrink below roughly 7 GB.
       # Remove unrelated, preinstalled toolchains on this disposable runner.
       - name: Reserve disk space for the Android 17 image
@@ -172,6 +203,7 @@ jobs:
       # API 37's guest competes heavily with javac/jlink and D8 on small runners.
       # Prepare both APKs first; the emulator then only installs and runs tests.
       - name: Compile test APKs before booting the emulator
+        if: ${{ matrix.shard != 'core' }}
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;36.0.0'
           ./gradlew assembleDebug assembleDebugAndroidTest
@@ -180,6 +212,8 @@ jobs:
       - name: Enable emulator acceleration
         run: sudo chmod 666 /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          GH_TOKEN: ${{ matrix.shard == 'core' && github.token || '' }}
         with:
           api-level: ${{ matrix.api }}
           target: ${{ matrix.api == '33' && 'google_apis' || 'default' }}
