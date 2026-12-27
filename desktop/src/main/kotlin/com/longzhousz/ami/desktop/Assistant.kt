@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.longzhousz.ami.*
 import com.longzhousz.ami.core.*
+import com.longzhousz.ami.core.scenes.SceneDraft
 import com.longzhousz.ami.playback.PlayMode
 import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.playback.playNextDestination
@@ -49,6 +50,8 @@ internal class Assistant(
     private val player get() = model.player
     private val state get() = player.state.value
     private val buttonCommands = ButtonCommands(model, this)
+    private var previewId: String? = null
+    private var proposedRevision: Long? = null
     private var pending: (suspend () -> String)? = null
     private var job: Job? = null
 
@@ -178,6 +181,8 @@ internal class Assistant(
         job = null
         busy = false
         pending = null
+        previewId = null
+        proposedRevision = null
         confirmation = null
         results = null
     }
@@ -204,11 +209,29 @@ internal class Assistant(
         execute(action)
     }
 
+    fun preview(draft: SceneDraft): String {
+        previewId = draft.id
+        return replyFor(draft)
+    }
+
+    fun replyFor(draft: SceneDraft?): String {
+        if (draftPromptExpired(draft)) return desktopText("buttons.noChange")
+        val id = previewId ?: return reply
+        if (draft == null || draft.id != id) return desktopText("buttons.noChange")
+        if (model.buttons.form != null) return desktopText("buttons.editReady")
+        if (draft.tracks.isEmpty()) return draft.emptyHint(model.data)
+        return desktopText("buttons.ready").format(draft.spec.name, draft.tracks.size, durationLabel(draft.totalDurationMs))
+    }
+
+    fun draftPromptExpired(draft: SceneDraft?): Boolean = proposedRevision?.let { draft?.revision != it || model.buttons.form != null } ?: false
+
     fun propose(
         title: String,
         expected: PlaybackState,
+        draftRevision: Long? = null,
         action: suspend () -> String,
     ): String {
+        proposedRevision = draftRevision
         confirmation = title
         pending = {
             if (!sameTrack(expected)) STALE else action()
@@ -679,6 +702,7 @@ internal class Assistant(
         if (pin.isNotEmpty() && pinned.size != 1) return "请指定来源中唯一的必选曲。"
         if (skip.isNotEmpty() && excluded.isEmpty()) return "没有找到要排除的歌曲。"
         if (pinned.any { it in excluded }) return "必选曲和排除曲不能相同。"
+        if (songs.isEmpty()) return library.noSceneTracks(source == "我喜欢" || source == "收藏")
         val tracks = arrange(songs, minutes, pinned, excluded)
         if (tracks.isEmpty()) return "没有找到符合条件且有时长的歌曲。"
         return replace(tracks, library)

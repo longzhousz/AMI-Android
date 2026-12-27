@@ -60,6 +60,22 @@ class AssistantTest {
     }
 
     @Test
+    fun firstLaunchGivesALibraryEntryInsteadOfAnEmptyPlaybackProposal() =
+        withModel {
+            val initial = player.state.value
+            val message = desktopText("buttons.noMusic")
+            assertEquals(message, assistant.command("从我喜欢安排半小时，叫「夜读」"))
+            assertEquals(message, assistant.command("播放这版"))
+            assertNull(assistant.confirmation)
+            assistant.command("放弃听歌草稿")
+            assertNotNull(assistant.confirmation)
+            assistant.confirm()
+            while (assistant.busy) delay(5)
+            assertNull(buttons.state.value.draft)
+            assertEquals(initial, player.state.value)
+        }
+
+    @Test
     fun spokenMovesAndVolumeRecognizeOnlyCompleteCommands() =
         withModel {
             val initial = player.state.value

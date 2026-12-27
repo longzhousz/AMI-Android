@@ -73,6 +73,82 @@ class ButtonCommandsTest {
         }
 
     @Test
+    fun emptyFavoritesCanRecoverAfterLikingASongWithoutLosingTheDraft() =
+        withCatalog {
+            favorite(data.songs.single { it.title == "River" }, false)
+            while (!sourcesReady) delay(5)
+            val hint = desktopText("buttons.noLikes")
+            assertEquals(hint, assistant.ask("从我喜欢安排半小时"))
+            assertEquals(hint, assistant.ask("从我喜欢安排半小时，叫「夜读」"))
+            val original = assertNotNull(buttons.state.value.draft)
+            assertTrue(original.tracks.isEmpty())
+            for (input in listOf("播放这版", "保存听歌按钮", "固定保存听歌按钮", "每次重选保存听歌按钮")) {
+                assertEquals(hint, assistant.ask(input))
+                assertNull(assistant.confirmation)
+            }
+            assistant.ask("修改选歌条件")
+            assertEquals(original.spec, buttons.form?.spec())
+            buttons.closeForm()
+            assistant.ask("打开音乐库")
+            assertEquals(Page.Library, page)
+            favorite(data.songs.single { it.title == "Side" }, true)
+            while (!sourcesReady) delay(5)
+            assistant.ask("重新选曲")
+            assertEquals(Page.Buttons, page)
+            val restored = assertNotNull(buttons.state.value.draft)
+            assertEquals(original.id, restored.id)
+            assertEquals(original.spec, restored.spec)
+            assertEquals("Side", restored.tracks.single().title)
+            assistant.ask("保存听歌按钮")
+            assertNotNull(assistant.confirmation)
+            assistant.cancel()
+            assertTrue(
+                buttons.state.value.saved
+                    .isEmpty(),
+            )
+            assertTrue(player.queue.value.isEmpty())
+        }
+
+    @Test
+    fun manualEditsUpdateTheLastPreviewAndRetireItsOldPrompt() =
+        withCatalog {
+            fun current() = assertNotNull(buttons.state.value.draft)
+            assistant.ask("从我喜欢安排半小时，叫「夜读」")
+            val first = current()
+            val ref = first.tracks.single().ref
+            assertTrue(buttons.controller.exclude(first.revision, ref))
+            assertEquals(desktopText("buttons.filteredOut"), assistant.replyFor(current()))
+            assertTrue(buttons.controller.include(current().revision, ref))
+            assertTrue(buttons.controller.reroll(current().revision))
+            assertContains(assistant.replyFor(current()), "1 首")
+            assistant.ask("保存听歌按钮")
+            assertNotNull(assistant.confirmation)
+            assertFalse(assistant.draftPromptExpired(current()))
+            assertTrue(buttons.controller.exclude(current().revision, ref))
+            assertTrue(assistant.draftPromptExpired(current()))
+            assertEquals(desktopText("buttons.noChange"), assistant.replyFor(current()))
+            assertEquals(desktopText("buttons.noChange"), assistant.accept())
+            assertTrue(
+                buttons.state.value.saved
+                    .isEmpty(),
+            )
+            val answer = assistant.ask("当前音量")
+            assertEquals(answer, assistant.replyFor(current()))
+        }
+
+    @Test
+    fun noMatchesOfferExclusionRecoveryInsteadOfAnImpossibleConfirmation() =
+        withCatalog {
+            assistant.ask("从我喜欢安排半小时，叫「夜读」")
+            assertEquals(desktopText("buttons.filteredOut"), assistant.ask("排除「River」"))
+            assertEquals(desktopText("buttons.filteredOut"), assistant.ask("播放这版"))
+            assertNull(assistant.confirmation)
+            assertEquals(desktopText("buttons.empty"), assistant.ask("取消排除「River」"))
+            assistant.ask("重新选曲")
+            assertEquals("River", assertNotNull(buttons.state.value.draft).tracks.single().title)
+        }
+
+    @Test
     fun spokenDurationsAndOrdinalsUpdateOnlyThePreview() =
         withCatalog {
             val initial = player.state.value
