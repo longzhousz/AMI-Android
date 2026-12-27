@@ -76,6 +76,14 @@ internal class DesktopModel(
         private set
     var query by mutableStateOf("")
     var playlist by mutableStateOf<String?>(null)
+    var windowRevision by mutableIntStateOf(0)
+        private set
+    var mini by mutableStateOf(false)
+        private set
+    var desktopLyrics by mutableStateOf(false)
+        private set
+    var lyricsLocked by mutableStateOf(false)
+        private set
     var immersive by mutableStateOf(false)
         private set
     var active by mutableStateOf<Song?>(null)
@@ -262,6 +270,40 @@ internal class DesktopModel(
             }
     }
 
+    fun resetWindows() {
+        lyricsLocked = false
+        updateOptions(options.copy(miniAnchor = null, lyricsAnchor = null))
+        windowRevision++
+    }
+
+    fun showMini(open: Boolean) {
+        if (open) show(null)
+        mini = open
+    }
+
+    fun showDesktopLyrics(open: Boolean) {
+        if (!open) lyricsLocked = false
+        desktopLyrics = open
+    }
+
+    fun lockLyrics(lock: Boolean) {
+        if (lock && (!desktopLyrics || !canLockLyrics())) {
+            notice = desktopText("floating.noLock")
+            return
+        }
+        lyricsLocked = lock
+    }
+
+    fun pinMini(pin: Boolean) = updateOptions(options.copy(pinned = pin))
+
+    fun lyricSize(delta: Int) = updateOptions(options.copy(captionSize = (options.captionSize + delta).coerceIn(18, 40)))
+
+    fun secondLine(show: Boolean) = updateOptions(options.copy(secondLine = show))
+
+    fun rememberMini(point: WindowAnchor) = updateOptions(options.copy(miniAnchor = point))
+
+    fun rememberCaptions(point: WindowAnchor) = updateOptions(options.copy(lyricsAnchor = point))
+
     fun sortTracks(next: TrackOrder?) {
         order = next
         locateId = null
@@ -285,6 +327,7 @@ internal class DesktopModel(
     }
 
     fun focusSearch() {
+        mini = false
         show(null)
         immersive = false
         if (page == Page.Settings || page == Page.Stats || (page == Page.Online && cloudUser == null)) navigate(Page.Library)
@@ -296,6 +339,7 @@ internal class DesktopModel(
     }
 
     fun showPlayer(open: Boolean) {
+        mini = false
         if (open && active == null) {
             notice = desktopText("player.choose")
             return
@@ -306,6 +350,7 @@ internal class DesktopModel(
     }
 
     fun navigate(target: Page) {
+        mini = false
         sortTracks(null)
         searchRequested = false
         immersive = false
@@ -323,6 +368,7 @@ internal class DesktopModel(
     }
 
     fun show(target: Panel?) {
+        if (target != null) mini = false
         if (target == Panel.Lyrics) immersive = false
         if (panel == Panel.Assistant && target != panel) assistant.close()
         panel = target

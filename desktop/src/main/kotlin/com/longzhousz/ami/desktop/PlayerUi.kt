@@ -73,8 +73,9 @@ internal fun PlayerStrip(
             } else {
                 Symbol(Icons.Rounded.Lyrics, desktopText("player.panel"), model.panel == Panel.Lyrics) { model.show(Panel.Lyrics.takeUnless { model.panel == it }) }
             }
-            Symbol(Icons.Rounded.QueueMusic, "播放队列", model.panel == Panel.Queue) { model.show(Panel.Queue.takeUnless { model.panel == it }) }
-            Symbol(Icons.Rounded.PictureInPictureAlt, "迷你播放器", action = resize)
+            if (!narrow || model.desktopLyrics) CaptionsButton(model)
+            Symbol(Icons.Rounded.QueueMusic, desktopText("player.queue"), model.panel == Panel.Queue) { model.show(Panel.Queue.takeUnless { model.panel == it }) }
+            Symbol(Icons.Rounded.PictureInPictureAlt, desktopText("floating.mini"), action = resize)
         }
     }
 }
@@ -86,23 +87,7 @@ internal fun MuteButton(model: DesktopModel) {
 }
 
 @Composable
-internal fun MiniPlayer(
-    model: DesktopModel,
-    resize: () -> Unit,
-) {
-    Row(Modifier.fillMaxSize().padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Artwork(model.active, Modifier.size(56.dp))
-        Column(Modifier.weight(1f)) {
-            TrackTitle(model.active, Modifier.fillMaxWidth())
-            Progress(model)
-        }
-        Transport(model, mini = true)
-        Symbol(Icons.Rounded.OpenInFull, "展开窗口", action = resize)
-    }
-}
-
-@Composable
-private fun TrackTitle(
+internal fun TrackTitle(
     song: Song?,
     modifier: Modifier,
 ) {
@@ -113,7 +98,7 @@ private fun TrackTitle(
 }
 
 @Composable
-private fun Transport(
+internal fun Transport(
     model: DesktopModel,
     mini: Boolean = false,
 ) {

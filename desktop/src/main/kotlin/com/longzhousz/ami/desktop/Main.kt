@@ -4,7 +4,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import com.sun.jna.Platform
@@ -95,32 +94,22 @@ private fun ApplicationScope.AmiWindow(
         }
     }
     val state = rememberWindowState(width = 1216.dp, height = 800.dp)
-    var mini by remember { mutableStateOf(false) }
-    var lastSize by remember { mutableStateOf<Dimension?>(null) }
-    var lastPlacement by remember { mutableStateOf(state.placement) }
+    val cover = coverFor(model.active)
+    var activate by remember { mutableIntStateOf(0) }
     Window(
         onCloseRequest = finish,
         title = "AMI",
         state = state,
         icon = icon,
-        alwaysOnTop = mini,
-        onKeyEvent = { event -> model.handleKey(event) },
+        visible = !model.mini,
+        onKeyEvent = model::handleKey,
     ) {
-        val resize = {
-            if (!mini) {
-                lastPlacement = state.placement
-                lastSize = window.size
-                // AWT clamps setSize immediately against the old minimum, even before recomposition.
-                window.minimumSize = Dimension(420, 145)
-                state.placement = WindowPlacement.Floating
-                state.size = DpSize(480.dp, 160.dp)
-            } else {
-                // Restore the real frame first so raising its minimum cannot send an intermediate resize.
-                lastSize?.let { window.size = it }
-                window.minimumSize = Dimension(800, 540)
-                state.placement = lastPlacement
+        LaunchedEffect(activate, model.mini) {
+            if (!model.mini && activate != 0) {
+                state.isMinimized = false
+                window.toFront()
+                window.requestFocus()
             }
-            mini = !mini
         }
         DisposableEffect(window) {
             window.minimumSize = Dimension(800, 540)
@@ -131,49 +120,89 @@ private fun ApplicationScope.AmiWindow(
                 drop.isActive = false
             }
         }
-        CompositionLocalProvider(LocalFrame provides window, LocalCover provides coverFor(model.active)) {
-            DesktopTheme(vivid = model.immersive && !mini) {
-                if (mini) MiniPlayer(model, resize) else Workspace(model, resize)
+        CompositionLocalProvider(LocalFrame provides window, LocalCover provides cover) {
+            DesktopTheme(vivid = model.immersive) {
+                Workspace(model) { model.showMini(true) }
             }
         }
-        if (checkRuntime) {
-            LaunchedEffect(Unit) {
-                withFrameNanos { }
-                withFrameNanos { }
+    }
+    LaunchedEffect(model.mini) {
+        if (model.mini) state.isMinimized = false
+    }
+    if (checkRuntime) {
+        LaunchedEffect(Unit) {
+            try {
+                windowSelfTest(model)
                 rendered()
+            } finally {
                 finish()
             }
         }
     }
+    key(model.windowRevision) {
+        if (model.mini) MiniWindow(model, cover, icon)
+        if (model.desktopLyrics) CaptionWindow(model, icon)
+    }
     if (!checkRuntime && isTraySupported) {
-        Tray(icon, tooltip = "AMI", menu = {
-            Item("显示窗口") { state.isMinimized = false }
-            Item("播放 / 暂停", onClick = model.player::toggle)
-            Item("下一首", onClick = model.player::next)
-            Item("退出", onClick = finish)
+        val open = {
+            model.showMini(false)
+            state.isMinimized = false
+            activate++
+            Unit
+        }
+        Tray(icon, tooltip = "AMI", onAction = open, menu = {
+            Item(desktopText("floating.main"), onClick = open)
+            Item(desktopText("floating.mini")) { model.showMini(true) }
+            Item(desktopText("floating.playback"), onClick = model.player::toggle)
+            Item(desktopText("player.upcoming"), onClick = model.player::next)
+            Separator()
+            Item(desktopText(if (model.desktopLyrics) "floating.close" else "floating.open")) { model.showDesktopLyrics(!model.desktopLyrics) }
+            if (model.desktopLyrics && canLockLyrics()) {
+                Item(desktopText(if (model.lyricsLocked) "floating.unlock" else "floating.lock")) { model.lockLyrics(!model.lyricsLocked) }
+            }
+            Item(desktopText("floating.reset"), onClick = model::resetWindows)
+            Separator()
+            Item(desktopText("floating.quit"), onClick = finish)
         })
     }
 }
 
 internal val LocalFrame = staticCompositionLocalOf<Frame> { error("缺少窗口") }
 
-private fun DesktopModel.handleKey(event: KeyEvent): Boolean {
+internal fun DesktopModel.handleKey(event: KeyEvent): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
-    when {
-        event.key == Key.Escape && panel != null -> show(null)
-        event.key == Key.Escape && immersive -> showPlayer(false)
-        event.isCtrlPressed && event.key == Key.P -> showPlayer(!immersive)
-        event.isCtrlPressed && event.key == Key.F -> focusSearch()
-        event.isCtrlPressed && event.key == Key.K -> locateSong()
-        event.isCtrlPressed && event.key == Key.DirectionRight -> player.next()
-        event.isCtrlPressed && event.key == Key.DirectionLeft -> player.previous()
-        event.isCtrlPressed && event.key == Key.Spacebar -> player.toggle()
-        event.isCtrlPressed && event.key == Key.M -> toggleMute()
-        event.isCtrlPressed && event.key == Key.DirectionUp -> adjustVolume(volume + .05f)
-        event.isCtrlPressed && event.key == Key.DirectionDown -> adjustVolume(volume - .05f)
-        event.isCtrlPressed && event.key == Key.L -> show(Panel.Lyrics)
-        event.isCtrlPressed && event.key == Key.J -> show(Panel.Assistant)
-        event.isCtrlPressed && event.key == Key.Q -> show(Panel.Queue)
+    if (event.key == Key.Escape) {
+        when {
+            mini -> showMini(false)
+            panel != null -> show(null)
+            immersive -> showPlayer(false)
+            else -> return false
+        }
+        return true
+    }
+    if (!event.isCtrlPressed) return false
+    when (event.key) {
+        Key.I -> showMini(!mini)
+        Key.D -> if (event.isShiftPressed) lockLyrics(!lyricsLocked) else showDesktopLyrics(!desktopLyrics)
+        Key.P -> showPlayer(!immersive)
+        Key.F -> focusSearch()
+        Key.K -> locateSong()
+        Key.L -> show(Panel.Lyrics)
+        Key.J -> show(Panel.Assistant)
+        Key.Q -> show(Panel.Queue)
+        else -> return transportKey(event.key)
+    }
+    return true
+}
+
+private fun DesktopModel.transportKey(key: Key): Boolean {
+    when (key) {
+        Key.DirectionRight -> player.next()
+        Key.DirectionLeft -> player.previous()
+        Key.Spacebar -> player.toggle()
+        Key.M -> toggleMute()
+        Key.DirectionUp -> adjustVolume(volume + .05f)
+        Key.DirectionDown -> adjustVolume(volume - .05f)
         else -> return false
     }
     return true

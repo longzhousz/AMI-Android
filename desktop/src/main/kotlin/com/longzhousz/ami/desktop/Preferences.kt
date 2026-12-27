@@ -91,6 +91,7 @@ internal fun Settings(model: DesktopModel) {
             }
         }
         item { AudioPreferences(model) }
+        item { WindowPreferences(model) }
         item { ModelPreferences(model) }
         item {
             Section("键盘快捷键", Icons.Rounded.Keyboard) {
@@ -102,11 +103,14 @@ internal fun Settings(model: DesktopModel) {
                         Shortcut(desktopText("player.closeKey"), "Esc")
                         Shortcut(desktopText("player.title"), "Ctrl + P")
                         Shortcut(desktopText("table.locate"), "Ctrl + K")
+                        Shortcut(desktopText("floating.keys"), "Ctrl + I")
                         Shortcut(desktopText("audio.mute"), "Ctrl + M")
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Shortcut(desktopText("player.find"), "Ctrl + F")
                         Shortcut("歌词", "Ctrl + L")
+                        Shortcut(desktopText("floating.lyrics"), "Ctrl + D")
+                        if (canLockLyrics()) Shortcut(desktopText("floating.lockKey"), "Ctrl + Shift + D")
                         Shortcut("播放队列", "Ctrl + Q")
                         Shortcut("AMI 助手", "Ctrl + J")
                         Shortcut(desktopText("audio.keys"), "Ctrl + ↑ / ↓")
@@ -160,6 +164,42 @@ private fun AudioPreferences(model: DesktopModel) {
             VolumeSlider(model, Modifier.weight(1f))
             Label("${(model.volume * 100).roundToInt()}%", Modifier.width(52.dp))
         }
+    }
+}
+
+@Composable
+private fun WindowPreferences(model: DesktopModel) {
+    val options = model.options
+    Section(desktopText("floating.style"), Icons.Rounded.PictureInPictureAlt) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Action(desktopText("floating.mini"), Icons.Rounded.PictureInPictureAlt) { model.showMini(true) }
+            Label(desktopText("floating.pin"))
+            Switch(options.pinned, model::pinMini)
+            Spacer(Modifier.weight(1f))
+            Action(desktopText("floating.reset"), Icons.Rounded.Restore, onClick = model::resetWindows)
+        }
+        Hint(desktopText("floating.drag"))
+        Divider(color = edge)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Action(desktopText(if (model.desktopLyrics) "floating.close" else "floating.open"), Icons.Rounded.Subtitles, model.desktopLyrics) {
+                model.showDesktopLyrics(!model.desktopLyrics)
+            }
+            if (model.desktopLyrics && canLockLyrics()) {
+                Symbol(
+                    if (model.lyricsLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                    desktopText(if (model.lyricsLocked) "floating.unlock" else "floating.lock"),
+                    model.lyricsLocked,
+                ) { model.lockLyrics(!model.lyricsLocked) }
+            }
+            Spacer(Modifier.weight(1f))
+            Symbol(Icons.Rounded.TextDecrease, desktopText("floating.smaller")) { model.lyricSize(-2) }
+            Label(options.captionSize.toString())
+            Symbol(Icons.Rounded.TextIncrease, desktopText("floating.larger")) { model.lyricSize(2) }
+            Label(desktopText("floating.double"))
+            Switch(options.secondLine, model::secondLine)
+        }
+        Hint(desktopText("floating.lines"))
+        if (canLockLyrics()) Hint(desktopText("floating.help"))
     }
 }
 
