@@ -85,21 +85,15 @@ internal fun Symbol(
     action: () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    val hover by source.collectIsHoveredAsState()
-    val scale =
-        animateFloatAsState(
-            when {
-                pressed -> .85f
-                hover -> 1.10f
-                else -> 1f
-            },
-            tween(145),
-        )
     Tip(label) {
         IconButton(
             onClick = action,
-            modifier = Modifier.size(38.dp).pointerHoverIcon(PointerIcon.Hand).focusRing(source),
+            modifier =
+                Modifier
+                    .size(38.dp)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .buttonFeedback(source, symbol = true)
+                    .focusRing(source),
             interactionSource = source,
         ) {
             Icon(
@@ -110,11 +104,7 @@ internal fun Symbol(
                     Modifier
                         .size(31.dp)
                         .background(if (selected) accent else Color.Transparent, CircleShape)
-                        .padding(5.dp)
-                        .graphicsLayer {
-                            scaleX = scale.value
-                            scaleY = scale.value
-                        },
+                        .padding(5.dp),
             )
         }
     }
@@ -146,17 +136,12 @@ internal fun Action(
     onClick: () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    val scale = animateFloatAsState(if (pressed) .95f else 1f, tween(110))
     Button(
         onClick = onClick,
         interactionSource = source,
-        modifier =
-            Modifier.pointerHoverIcon(PointerIcon.Hand).focusRing(source, inverse = primary).graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
-            },
+        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand).buttonFeedback(source).focusRing(source, inverse = primary),
         shape = CircleShape,
+        border = if (primary) null else actionRim,
         elevation = null,
         colors = ButtonDefaults.buttonColors(backgroundColor = if (primary) accent else tile, contentColor = if (primary) ink else Color.White),
     ) {

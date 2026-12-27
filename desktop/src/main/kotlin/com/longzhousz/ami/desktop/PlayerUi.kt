@@ -18,6 +18,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -109,15 +111,24 @@ internal fun Transport(
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (mini) 0.dp else 5.dp)) {
         if (!mini) Symbol(Icons.Rounded.Shuffle, "随机播放", state.shuffle) { player.mode(if (state.shuffle) PlayMode.Loop else PlayMode.Shuffle) }
         Symbol(Icons.Rounded.SkipPrevious, "上一首", action = player::previous)
-        IconButton(onClick = {
-            if (state.id == null && model.data.songs.isNotEmpty()) {
-                player.play(model.data.songs)
-            } else if (state.id == null) {
-                model.notice = "请先从音乐库选择歌曲"
-            } else {
-                player.toggle()
-            }
-        }, Modifier.size(44.dp).background(accent, CircleShape).focusRing(source, inverse = true), interactionSource = source) {
+        IconButton(
+            onClick = {
+                if (state.id == null && model.data.songs.isNotEmpty()) {
+                    player.play(model.data.songs)
+                } else if (state.id == null) {
+                    model.notice = "请先从音乐库选择歌曲"
+                } else {
+                    player.toggle()
+                }
+            },
+            Modifier
+                .size(44.dp)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .buttonFeedback(source)
+                .background(accent, CircleShape)
+                .focusRing(source, inverse = true),
+            interactionSource = source,
+        ) {
             when {
                 state.buffering -> CircularProgressIndicator(Modifier.size(22.dp), ink, 2.dp)
                 state.playing -> Icon(Icons.Rounded.Pause, "暂停", tint = ink)

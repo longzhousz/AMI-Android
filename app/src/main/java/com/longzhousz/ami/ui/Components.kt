@@ -216,7 +216,7 @@ private val CoverPalette = listOf(Color(0xFF444444), Color(0xFF707070), Color(0x
     val interaction = remember { MutableInteractionSource() }
     val motion = LocalAmiMotion.current
     val color by animateColorAsState(if (enabled) tint else tint.copy(alpha = .38f), tween(motion.millis(180, 125)), label = "icon-tint")
-    val iconModifier = modifier.size(48.dp).buttonGlass(interaction, if (glass) ExperienceSurfaceRole.Floating else null)
+    val iconModifier = modifier.size(48.dp).buttonGlass(interaction, if (glass) ExperienceSurfaceRole.Floating else null, enabled)
     val content: @Composable () -> Unit = {
         AnimatedContent(icon to label, transitionSpec = { motion.iconSwap(.8f) }, label = "action-icon") { target -> Icon(target.first, target.second, tint = color) }
     }
