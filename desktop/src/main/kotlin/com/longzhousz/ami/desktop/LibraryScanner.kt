@@ -144,6 +144,7 @@ private class MediaFiles(
         val sheet = Cue.parse(cue.readSidecar())
         val audioByName = mutableMapOf<String, Song>()
         return sheet.tracks.mapIndexed { index, track ->
+            require(track.number in 1..100_000 && track.start in 0L..604_800_000L)
             val base =
                 audioByName.getOrPut(track.file) {
                     val path =
@@ -161,7 +162,8 @@ private class MediaFiles(
                     ?.takeIf { it.file == track.file }
                     ?.start
             val end = next ?: base.duration.takeIf { it > track.start }
-            require(track.start >= 0 && (base.duration == 0L || track.start < base.duration))
+            require(base.duration == 0L || track.start < base.duration)
+            require(end == null || end in track.start..604_800_000L)
             base.copy(
                 id = digest(cue.path + "#" + track.number),
                 title = track.title.take(2048),

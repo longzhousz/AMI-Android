@@ -4,6 +4,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
 import javax.sound.sampled.LineUnavailableException
@@ -36,12 +37,12 @@ internal interface AudioEngine : AutoCloseable {
 
 /** Blocking controls for a single caller. The decoder and device are confined to one COM apartment. */
 internal class WindowsAudio(
-    private val createOutput: (AudioFormat) -> WindowsAudioOutput,
+    private val openSource: (String) -> WindowsAudioSource = { WindowsAudioDecoder.open(it) },
+    private val nanoTime: () -> Long = System::nanoTime,
+    private val createOutput: (AudioFormat) -> WindowsAudioOutput = ::Speaker,
 ) : AudioEngine {
-    constructor() : this(::Speaker)
-
-    private val worker = Executors.newSingleThreadExecutor { Thread(it, "AMI Windows audio").apply { isDaemon = true } }
-    private var decoder: WindowsAudioDecoder? = null
+    private val worker = Executors.newSingleThreadScheduledExecutor { Thread(it, "AMI Windows audio").apply { isDaemon = true } }
+    private var decoder: WindowsAudioSource? = null
     private var output: WindowsAudioOutput? = null
     private var pending: Future<*>? = null
     private var data = byteArrayOf()
@@ -52,6 +53,7 @@ internal class WindowsAudio(
     private var firstFrame = 0L
     private var written = 0L
     private var finished = false
+    private var waitingSince: Long? = null
 
     /** endMs and seek/position use the underlying file's timeline, including for CUE tracks. */
     override fun open(
@@ -59,7 +61,7 @@ internal class WindowsAudio(
         endMs: Long?,
     ) = call(checkPlayback = false) {
         release()
-        decoder = WindowsAudioDecoder.open(path)
+        decoder = openSource(path)
         this.endMs = endMs?.takeIf { it > 0 }
     }
 
@@ -128,11 +130,13 @@ internal class WindowsAudio(
         offset = 0
         written = 0L
         finished = false
+        waitingSince = null
     }
 
     private fun stopWriting() {
         pending?.cancel(false)
         pending = null
+        waitingSince = null
         output?.stop()
     }
 
@@ -153,36 +157,47 @@ internal class WindowsAudio(
         }
     }
 
-    // Queue a single short write at a time. Commands can interleave at 20 ms boundaries, and
-    // SourceDataLine supplies backpressure without a timer or a polling loop when paused.
-    private fun enqueue() {
-        pending =
-            worker.submit {
-                val source = checkNotNull(decoder)
-                val sink = checkNotNull(output)
-                val format = source.format
-                val rate = format.frameRate.toLong()
-                val remaining = endMs?.let { (it - startMs) * rate / 1000 - written } ?: Long.MAX_VALUE
-                if (remaining <= 0 || !haveSample(source)) {
-                    sink.drain()
-                    sink.stop()
-                    pending = null
-                    finished = true
-                    return@submit
-                }
-                val frames = minOf(remaining, (rate / 50).coerceAtLeast(1), (data.size - offset).toLong() / format.frameSize)
-                val bytes = frames.toInt() * format.frameSize
-                if (bytes > 0) {
-                    scalePcm16(data, offset, bytes, volume)
-                    sink.write(data, offset, bytes)
-                    offset += bytes
-                    written += frames
-                }
-                enqueue()
-            }
+    private fun enqueue(delayMs: Long = 0) {
+        pending = worker.schedule(Runnable(::writeNext), delayMs, TimeUnit.MILLISECONDS)
     }
 
-    private fun haveSample(source: WindowsAudioDecoder): Boolean {
+    // Never block the command thread waiting for a full or disconnected device. SourceDataLine
+    // guarantees non-blocking writes up to available(), and the device clock replaces drain().
+    private fun writeNext() {
+        val source = checkNotNull(decoder)
+        val sink = checkNotNull(output)
+        val format = source.format
+        val rate = format.frameRate.toLong()
+        val remaining = endMs?.let { (it - startMs) * rate / 1000 - written } ?: Long.MAX_VALUE
+        if (remaining <= 0 || !haveSample(source)) {
+            if (sink.frames - firstFrame < written) return waitForProgress()
+            sink.stop()
+            pending = null
+            finished = true
+            return
+        }
+
+        val capacity = minOf(sink.availableBytes, data.size - offset) / format.frameSize
+        if (capacity <= 0) return waitForProgress()
+        val frames = minOf(remaining, (rate / 50).coerceAtLeast(1), capacity.toLong())
+        val bytes = frames.toInt() * format.frameSize
+        scalePcm16(data, offset, bytes, volume)
+        sink.write(data, offset, bytes)
+        offset += bytes
+        written += frames
+        waitingSince = null
+        enqueue()
+    }
+
+    private fun waitForProgress() {
+        val now = nanoTime()
+        val start = waitingSince ?: now
+        check(now - start < TimeUnit.SECONDS.toNanos(5)) { "音频输出设备长时间无响应" }
+        waitingSince = start
+        enqueue(delayMs = 10)
+    }
+
+    private fun haveSample(source: WindowsAudioSource): Boolean {
         if (offset == data.size) {
             data = source.read() ?: return false
             offset = 0
@@ -235,16 +250,24 @@ internal fun scalePcm16(
     }
 }
 
+internal interface WindowsAudioSource : AutoCloseable {
+    val format: AudioFormat
+    val durationMs: Long
+
+    fun seek(positionMs: Long)
+
+    fun read(): ByteArray?
+}
+
 internal interface WindowsAudioOutput : AutoCloseable {
     val frames: Long
+    val availableBytes: Int
 
     fun start()
 
     fun stop()
 
     fun flush()
-
-    fun drain()
 
     fun write(
         data: ByteArray,
@@ -268,14 +291,13 @@ private class Speaker(
         }
 
     override val frames: Long get() = line.longFramePosition
+    override val availableBytes: Int get() = line.available()
 
     override fun start() = line.start()
 
     override fun stop() = line.stop()
 
     override fun flush() = line.flush()
-
-    override fun drain() = line.drain()
 
     override fun write(
         data: ByteArray,

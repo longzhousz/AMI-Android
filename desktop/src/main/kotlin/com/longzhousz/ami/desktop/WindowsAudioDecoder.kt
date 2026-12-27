@@ -139,13 +139,13 @@ private fun ComRef.copyPcm(): ByteArray {
 internal class WindowsAudioDecoder private constructor(
     private val mf: MfPlatform,
     private val source: ComRef,
-    val format: AudioFormat,
-    val durationMs: Long,
-) : AutoCloseable {
+    override val format: AudioFormat,
+    override val durationMs: Long,
+) : WindowsAudioSource {
     private var seekTicks = 0L
     private var eof = false
 
-    fun seek(positionMs: Long) {
+    override fun seek(positionMs: Long) {
         val ticks = Math.multiplyExact(positionMs, TICKS_PER_MS)
         Memory(24).use {
             it.clear()
@@ -157,7 +157,7 @@ internal class WindowsAudioDecoder private constructor(
         eof = false
     }
 
-    fun read(): ByteArray? {
+    override fun read(): ByteArray? {
         if (eof) return null
         val sample = PointerByReference()
         val flags = IntByReference()

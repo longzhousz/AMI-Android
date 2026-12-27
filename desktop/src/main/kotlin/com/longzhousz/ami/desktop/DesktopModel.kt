@@ -290,8 +290,6 @@ internal class DesktopModel(
             }
     }
 
-    suspend fun cover(song: Song): ByteArray? = if (song.neteaseId == null) withContext(writer) { store.value.cover(song) } else null
-
     fun scene(
         songs: List<Song>,
         minutes: Int,

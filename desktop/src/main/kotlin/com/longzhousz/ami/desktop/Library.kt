@@ -56,7 +56,7 @@ internal fun Connection.strings(
 ) = rows(sql, *args) { it.getString(1) }
 
 @Suppress("TooGenericExceptionCaught") // Roll back on cancellation and every SQL or decoding failure, then rethrow.
-private inline fun <T> Connection.transaction(body: () -> T): T {
+internal inline fun <T> Connection.transaction(body: () -> T): T {
     autoCommit = false
     try {
         val result = body()
@@ -403,7 +403,7 @@ class Library(
     }
 
     fun exportBackup(file: File) {
-        db.transaction { db.exportPersonal(file) }
+        db.exportPersonal(file)
     }
 
     fun importBackup(file: File) {

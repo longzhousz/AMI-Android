@@ -34,10 +34,17 @@ internal val glassShape = RoundedCornerShape(22.dp)
 
 @Composable
 internal fun DesktopTheme(content: @Composable () -> Unit) {
+    val tint = LocalCover.current?.tint
+    val glow by animateColorAsState(
+        tint?.copy(alpha = .28f) ?: Color(0x44395195),
+        animationSpec =
+            androidx.compose.animation.core
+                .tween(550),
+    )
     MaterialTheme(colors = darkColors(primary = accent, secondary = accent, surface = Color(0xFF212A3D), background = ink)) {
         Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF19263F), ink, Color(0xFF292238))))) {
             Canvas(Modifier.matchParentSize()) {
-                drawRect(Brush.radialGradient(listOf(Color(0x44395195), Color.Transparent), Offset(size.width * .14f, 0f), size.width * .63f))
+                drawRect(Brush.radialGradient(listOf(glow, Color.Transparent), Offset(size.width * .14f, 0f), size.width * .63f))
                 drawRect(Brush.radialGradient(listOf(Color(0x32D4746A), Color.Transparent), Offset(size.width, size.height), size.height * .95f))
             }
             CompositionLocalProvider(LocalContentColor provides Color.White, LocalContentAlpha provides 1f, content = content)
@@ -49,7 +56,7 @@ internal fun Modifier.glass(shape: Shape = glassShape) =
     this
         .clip(shape)
         .background(Brush.linearGradient(listOf(Color.White.copy(.095f), Color.White.copy(.032f))))
-        .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(.20f), Color.White.copy(.055f))), shape)
+        .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(.25f), Color.White.copy(.065f), Color.White.copy(.035f), Color.White.copy(.115f))), shape)
 
 @Composable
 internal fun Symbol(

@@ -9,12 +9,13 @@ import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.TranslationModels
 import com.longzhousz.ami.core.digest
 import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.io.InputStreamReader
+import java.io.StringWriter
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.sql.Connection
 
@@ -51,16 +52,21 @@ internal fun Connection.createPortableTables(staging: Boolean) {
 }
 
 internal fun Song.fingerprint(): String {
-    val metadata = JSONArray()
-    for (value in listOf(title, artist, album)) metadata.put(value.trim().lowercase())
-    metadata
-        .put(duration)
-        .put(start)
-        .put(end ?: JSONObject.NULL)
-        .put(track)
-        .put(disc)
-    // Android JSONStringer escapes every slash. The desktop org.json build only escapes </.
-    return digest(metadata.toString().replace("<\\/", "</").replace("/", "\\/"))
+    // Android JSONStringer escapes slashes but keeps typographic punctuation such as ’ and —.
+    // Desktop org.json would instead emit Unicode escape sequences for these characters.
+    val metadata = StringWriter()
+    JsonWriter(metadata).use { json ->
+        json.beginArray()
+        for (value in listOf(title, artist, album)) json.value(value.trim().lowercase())
+        json
+            .value(duration)
+            .value(start)
+            .value(end)
+            .value(track.toLong())
+            .value(disc.toLong())
+        json.endArray()
+    }
+    return digest(metadata.toString().replace("/", "\\/"))
 }
 
 internal fun Connection.captureLink(id: String): String {
@@ -73,6 +79,19 @@ internal fun Connection.captureLink(id: String): String {
 
 private const val CAPTURE =
     "INSERT INTO backup_song_links SELECT id,fingerprint,title,artist,album,duration,start,end,track,disc,0,NULL,'','','',json_array(id) FROM songs"
+
+// A rescan can keep the same file ID after a tag edit. Keep references, aliases, overrides and missing tracks intact.
+private fun Connection.captureLinks() {
+    val fields = listOf("fingerprint", "title", "artist", "album", "duration", "start", "end", "track", "disc")
+    val current = fields.joinToString { "s.$it" }
+    val previous = fields.joinToString { "l.$it" }
+    update(
+        "UPDATE backup_song_links AS l SET (" + fields.joinToString() + ") = ($current) " +
+            "FROM bindings b JOIN songs s ON s.id=b.song_id WHERE l.reference=b.reference AND ($previous) IS NOT ($current)",
+    )
+    update("$CAPTURE WHERE NOT EXISTS(SELECT 1 FROM bindings WHERE song_id=songs.id)")
+    update("INSERT OR IGNORE INTO bindings SELECT id,id FROM songs")
+}
 
 internal fun Connection.applyLinks() {
     update("DELETE FROM bindings WHERE NOT EXISTS(SELECT 1 FROM songs WHERE id=bindings.song_id)")
@@ -101,60 +120,69 @@ internal fun Connection.exportPersonal(file: File) {
     val path = file.toPath().toAbsolutePath()
     val temp = Files.createTempFile(path.parent, ".ami-", ".tmp")
     try {
-        update("$CAPTURE WHERE NOT EXISTS(SELECT 1 FROM bindings WHERE song_id=songs.id)")
-        update("INSERT OR IGNORE INTO bindings SELECT id,id FROM songs")
-        JsonWriter(temp.toFile().bufferedWriter()).use { writer ->
-            val settings = rows("SELECT name,value FROM android_preferences") { it.getString(1) to it.getString(2) }
-            val version = maxOf(2L, settings.maxOfOrNull { validateSetting(it.first, it.second) } ?: 1L)
-            writer
-                .beginObject()
-                .name("format")
-                .value("ami.personal")
-                .name("version")
-                .value(version)
-            writer.name("settings").beginObject()
-            for ((name, value) in settings) writer.name(name).value(value)
-            writer.endObject().name("tables").beginObject()
-            for (table in tables.values) {
-                writer.name(table.name).beginArray()
-                var count = 0
-                createStatement().use { statement ->
-                    statement.executeQuery("SELECT " + table.columns.joinToString() + " FROM " + table.name).use { rows ->
-                        while (rows.next()) {
-                            checkActive()
-                            require(++count <= table.limit)
-                            writer.beginArray()
-                            for (i in table.fields.indices) {
-                                when {
-                                    rows.getObject(i + 1) == null -> {
-                                        writer.nullValue()
-                                    }
-
-                                    table.fields[i].contains("INTEGER") -> {
-                                        writer.value(rows.getLong(i + 1))
-                                    }
-
-                                    else -> {
-                                        val text = rows.getString(i + 1)
-                                        validateText(table.columns[i], text)
-                                        writer.value(text)
-                                    }
-                                }
-                            }
-                            writer.endArray()
-                            if (count % 128 == 0) require(Files.size(temp) <= MAX_BYTES)
-                        }
-                    }
-                }
-                writer.endArray()
-            }
-            writer.endObject().endObject()
+        transaction {
+            captureLinks()
+            validateTables(staging = false)
+            writeDocument(temp)
+            require(Files.size(temp) <= MAX_BYTES)
         }
+        // A cancelled or failed transaction must never replace the user's previous backup.
         checkActive()
-        require(Files.size(temp) <= MAX_BYTES)
         Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     } finally {
         Files.deleteIfExists(temp)
+    }
+}
+
+private fun Connection.writeDocument(temp: Path) {
+    JsonWriter(temp.toFile().bufferedWriter()).use { writer ->
+        val settings = rows("SELECT name,value FROM android_preferences") { it.getString(1) to it.getString(2) }
+        val version = maxOf(2L, settings.maxOfOrNull { validateSetting(it.first, it.second) } ?: 1L)
+        writer
+            .beginObject()
+            .name("format")
+            .value("ami.personal")
+            .name("version")
+            .value(version)
+        writer.name("settings").beginObject()
+        for ((name, value) in settings) writer.name(name).value(value)
+        writer.endObject().name("tables").beginObject()
+        for (table in tables.values) {
+            writer.name(table.name).beginArray()
+            var count = 0
+            createStatement().use { statement ->
+                statement.executeQuery("SELECT " + table.columns.joinToString() + " FROM " + table.name).use { rows ->
+                    while (rows.next()) {
+                        checkActive()
+                        require(++count <= table.limit)
+                        writer.beginArray()
+                        for (i in table.fields.indices) {
+                            when {
+                                rows.getObject(i + 1) == null -> {
+                                    writer.nullValue()
+                                }
+
+                                table.fields[i].contains("INTEGER") -> {
+                                    val number = rows.getLong(i + 1)
+                                    require(number in 0..999_999_999_999_999_999L)
+                                    writer.value(number)
+                                }
+
+                                else -> {
+                                    val text = rows.getString(i + 1)
+                                    validateText(table.columns[i], text)
+                                    writer.value(text)
+                                }
+                            }
+                        }
+                        writer.endArray()
+                        if (count % 128 == 0) require(Files.size(temp) <= MAX_BYTES)
+                    }
+                }
+            }
+            writer.endArray()
+        }
+        writer.endObject().endObject()
     }
 }
 
@@ -219,7 +247,7 @@ internal fun Connection.importPersonal(file: File) {
         val expected = if (version == 1L) tables.keys - setOf("local_playlists", "local_playlist_items") else tables.keys
         require(imported == expected)
     }
-    validateStage()
+    validateTables(staging = true)
     mergeStage()
     for (table in tables.keys) update("DROP TABLE incoming_$table")
     applyLinks()
@@ -327,31 +355,33 @@ private fun validateText(
     }
 }
 
-private fun Connection.validateStage() {
+private fun Connection.validateTables(staging: Boolean) {
+    val prefix = if (staging) "incoming_" else ""
+
     fun empty(sql: String) = require(strings("$sql LIMIT 1").isEmpty())
-    empty("SELECT 1 FROM incoming_listening_origins WHERE id<1")
-    empty("SELECT 1 FROM incoming_listening_tracks WHERE id<1 OR first_day NOT BETWEEN 0 AND 85000")
-    empty("SELECT 1 FROM incoming_listening_status WHERE singleton<>1 OR incomplete NOT IN (0,1)")
+    empty("SELECT 1 FROM ${prefix}listening_origins WHERE id<1")
+    empty("SELECT 1 FROM ${prefix}listening_tracks WHERE id<1 OR first_day NOT BETWEEN 0 AND 85000")
+    empty("SELECT 1 FROM ${prefix}listening_status WHERE singleton<>1 OR incomplete NOT IN (0,1)")
     empty(
-        "SELECT 1 FROM incoming_listening_song_day s LEFT JOIN incoming_listening_tracks t ON t.id=s.track LEFT JOIN incoming_listening_origins o ON o.id=s.origin " +
+        "SELECT 1 FROM ${prefix}listening_song_day s LEFT JOIN ${prefix}listening_tracks t ON t.id=s.track LEFT JOIN ${prefix}listening_origins o ON o.id=s.origin " +
             "WHERE t.id IS NULL OR o.id IS NULL OR s.day NOT BETWEEN 0 AND 85000 OR s.millis NOT BETWEEN 1 AND 100000000",
     )
     empty(
-        "SELECT 1 FROM incoming_listening_hour h LEFT JOIN incoming_listening_origins o ON o.id=h.origin " +
+        "SELECT 1 FROM ${prefix}listening_hour h LEFT JOIN ${prefix}listening_origins o ON o.id=h.origin " +
             "WHERE o.id IS NULL OR h.day NOT BETWEEN 0 AND 85000 OR h.hour NOT BETWEEN 0 AND 23 OR h.millis NOT BETWEEN 1 AND 100000000",
     )
     empty(
-        "SELECT 1 FROM incoming_backup_song_links WHERE duration NOT BETWEEN 0 AND 604800000 OR start NOT BETWEEN 0 AND 604800000 " +
+        "SELECT 1 FROM ${prefix}backup_song_links WHERE duration NOT BETWEEN 0 AND 604800000 OR start NOT BETWEEN 0 AND 604800000 " +
             "OR end<start OR end>604800000 OR track NOT BETWEEN 0 AND 100000 OR disc NOT BETWEEN 0 AND 100000 OR favorite NOT IN (0,1) OR user_order<0",
     )
-    empty("SELECT 1 FROM incoming_local_playlists WHERE deleted NOT IN (0,1) OR (length(playlist_name)=0)<>(deleted=1)")
+    empty("SELECT 1 FROM ${prefix}local_playlists WHERE deleted NOT IN (0,1) OR (length(playlist_name)=0)<>(deleted=1)")
     empty(
-        "SELECT 1 FROM incoming_local_playlist_items i LEFT JOIN incoming_local_playlists p USING(playlist_id) LEFT JOIN incoming_backup_song_links l USING(reference) " +
+        "SELECT 1 FROM ${prefix}local_playlist_items i LEFT JOIN ${prefix}local_playlists p USING(playlist_id) LEFT JOIN ${prefix}backup_song_links l USING(reference) " +
             "WHERE p.playlist_id IS NULL OR p.deleted=1 OR l.reference IS NULL OR i.position NOT BETWEEN 0 AND 2147483647",
     )
-    empty("SELECT 1 FROM incoming_local_playlist_items GROUP BY playlist_id HAVING COUNT(*)>1000")
-    val daily = "SELECT day,origin,SUM(millis) FROM incoming_listening_song_day GROUP BY day,origin"
-    val hourly = "SELECT day,origin,SUM(millis) FROM incoming_listening_hour GROUP BY day,origin"
+    empty("SELECT 1 FROM ${prefix}local_playlist_items GROUP BY playlist_id HAVING COUNT(*)>1000")
+    val daily = "SELECT day,origin,SUM(millis) FROM ${prefix}listening_song_day GROUP BY day,origin"
+    val hourly = "SELECT day,origin,SUM(millis) FROM ${prefix}listening_hour GROUP BY day,origin"
     empty("$daily EXCEPT $hourly")
     empty("$hourly EXCEPT $daily")
 }

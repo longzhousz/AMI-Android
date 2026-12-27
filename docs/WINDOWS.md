@@ -41,6 +41,6 @@ Windows 10/11 x64 客户端与 Android 客户端独立运行。无需连接手�
 ./gradlew :desktop:run
 ```
 
-Linux 可做桌面 UI 和数据验证。直接播放 Windows 音频仍需 Windows。Windows Runner 使用自带 JVM 的应用镜像和 WiX 3 构建 MSI。命令为 `gradlew.bat :desktop:createDistributable :desktop:packageMsi`。通过 `AMI.exe --self-test` 使用临时库启动窗口并验证系统解码，测试使用合成静音，不能代替真实设备听感。发布前另测系统媒体键、125% 和 200% DPI、蓝牙切换、长时间播放和真实账号。保留 MSI 的 upgradeUuid，升级时递增三段式版本号。
+Linux 可做桌面 UI 和数据验证。直接播放 Windows 音频仍需 Windows。Windows Runner 使用自带 JVM 的应用镜像和 WiX 3 构建 MSI，先安装同一份代码构建的低版本测试包，再检查覆盖升级、启动及卸载后保留用户数据。命令为 `gradlew.bat :desktop:createDistributable :desktop:packageMsi`。通过 `AMI.exe --self-test` 使用临时库启动窗口，验证 Windows DPAPI 凭证读写和系统解码。WAV、MP3 与 FLAC 测试使用合成静音，不能代替真实设备听感。发布前另测系统媒体键、125% 和 200% DPI、蓝牙切换、长时间播放和真实账号。保留 MSI 的 upgradeUuid，升级时递增三段式版本号。
 
 初期仅上传 Actions 工件。后续独立发布采用 `windows-v*` 标签并设置 `make_latest: false`，保证 Android 更新器仍能读取最新 Android 正式版。

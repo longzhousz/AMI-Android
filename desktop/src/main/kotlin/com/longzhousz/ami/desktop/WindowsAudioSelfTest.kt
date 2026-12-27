@@ -55,12 +55,11 @@ private fun WindowsAudio.awaitEnd() {
 
 private class SilentOutput : WindowsAudioOutput {
     override var frames: Long = 0L
+    override val availableBytes = Int.MAX_VALUE
 
     override fun start() = Unit
 
     override fun stop() = Unit
-
-    override fun drain() = Unit
 
     override fun flush() {
         frames = 0

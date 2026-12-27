@@ -215,23 +215,7 @@ internal fun Artwork(
     modifier: Modifier,
     radius: Dp = 10.dp,
 ) {
-    val image by produceState<ImageBitmap?>(null, song?.id, song?.cover) {
-        value = null
-        if (song != null && song.neteaseId == null) {
-            value =
-                withContext(Dispatchers.IO) {
-                    loadCover(song)?.let {
-                        runCatching {
-                            org.jetbrains.skia.Image.makeFromEncoded(it).use { raw ->
-                                require(raw.width.toLong() * raw.height <= 25_000_000)
-                                raw.toComposeImageBitmap()
-                            }
-                        }.getOrNull()
-                    }
-                }
-        }
-    }
-    val bitmap = image
+    val bitmap = coverFor(song, thumbnail = radius < 12.dp)?.image
     val seed = (song?.album ?: song?.id).hashCode().mod(360).toFloat()
     Box(
         modifier.clip(RoundedCornerShape(radius)).background(Brush.linearGradient(listOf(Color.hsl(seed, .38f, .54f), Color.hsl((seed + 54f) % 360f, .46f, .25f)))),

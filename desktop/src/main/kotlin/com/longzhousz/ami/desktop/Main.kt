@@ -4,6 +4,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import com.sun.jna.Platform
@@ -30,22 +31,45 @@ private fun applicationData(): File =
 
 fun main(args: Array<String>) {
     val checkRuntime = args.contentEquals(arrayOf("--self-test"))
-    val home = if (checkRuntime) Files.createTempDirectory("ami-test").toFile() else applicationData()
-    if (checkRuntime) {
-        System.setProperty("skiko.renderApi", "SOFTWARE")
-        if (Platform.isWindows()) WindowsAudio.selfTest()
-        Library(home).use { check(it.snapshot().songs.isEmpty()) }
+    if (!checkRuntime) {
+        runWindow(applicationData(), false)
+        exitProcess(0)
     }
-    var rendered = false
-    try {
-        application(exitProcessOnExit = false) {
-            AmiWindow(home, checkRuntime) { rendered = true }
+    System.setProperty("skiko.renderApi", "SOFTWARE")
+    val home = Files.createTempDirectory("ami-test").toFile()
+    val report = System.getenv("AMI_SELF_TEST_REPORT")?.let(::File)
+    val result =
+        try {
+            runCatching {
+                if (Platform.isWindows()) {
+                    report?.writeText("Media Foundation")
+                    WindowsAudio.selfTest()
+                    report?.writeText("DPAPI")
+                    val secret = WindowsSecret(home.resolve("probe.dpapi").toPath())
+                    secret.save("runtime-probe")
+                    check(secret.read() == "runtime-probe")
+                }
+                report?.writeText("SQLite")
+                Library(home).use { check(it.snapshot().songs.isEmpty()) }
+                report?.writeText("Compose")
+                runWindow(home, true)
+                report?.writeText("OK")
+            }
+        } finally {
+            home.deleteRecursively()
         }
-        if (checkRuntime) check(rendered)
-    } finally {
-        if (checkRuntime) home.deleteRecursively()
+    exitProcess(if (result.isSuccess) 0 else 1)
+}
+
+private fun runWindow(
+    home: File,
+    checkRuntime: Boolean,
+) {
+    var rendered = false
+    application(exitProcessOnExit = false) {
+        AmiWindow(home, checkRuntime) { rendered = true }
     }
-    exitProcess(0)
+    if (checkRuntime) check(rendered)
 }
 
 @Composable
@@ -72,19 +96,8 @@ private fun ApplicationScope.AmiWindow(
     }
     val state = rememberWindowState(width = 1216.dp, height = 800.dp)
     var mini by remember { mutableStateOf(false) }
-    var lastSize by remember { mutableStateOf(state.size) }
-    val resize = {
-        if (!mini) lastSize = state.size
-        state.placement = WindowPlacement.Floating
-        mini = !mini
-        state.size =
-            if (mini) {
-                androidx.compose.ui.unit
-                    .DpSize(480.dp, 160.dp)
-            } else {
-                lastSize
-            }
-    }
+    var lastSize by remember { mutableStateOf<Dimension?>(null) }
+    var lastPlacement by remember { mutableStateOf(state.placement) }
     Window(
         onCloseRequest = finish,
         title = "AMI",
@@ -93,8 +106,24 @@ private fun ApplicationScope.AmiWindow(
         alwaysOnTop = mini,
         onKeyEvent = { event -> model.handleKey(event) },
     ) {
-        SideEffect { window.minimumSize = if (mini) Dimension(420, 145) else Dimension(800, 540) }
+        val resize = {
+            if (!mini) {
+                lastPlacement = state.placement
+                lastSize = window.size
+                // AWT clamps setSize immediately against the old minimum, even before recomposition.
+                window.minimumSize = Dimension(420, 145)
+                state.placement = WindowPlacement.Floating
+                state.size = DpSize(480.dp, 160.dp)
+            } else {
+                // Restore the real frame first so raising its minimum cannot send an intermediate resize.
+                lastSize?.let { window.size = it }
+                window.minimumSize = Dimension(800, 540)
+                state.placement = lastPlacement
+            }
+            mini = !mini
+        }
         DisposableEffect(window) {
+            window.minimumSize = Dimension(800, 540)
             val keys = if (Platform.isWindows()) WindowsKeys(window, model.player) else null
             val drop = importTarget(window, model)
             onDispose {
@@ -102,7 +131,7 @@ private fun ApplicationScope.AmiWindow(
                 drop.isActive = false
             }
         }
-        CompositionLocalProvider(LocalFrame provides window) {
+        CompositionLocalProvider(LocalFrame provides window, LocalCover provides coverFor(model.active)) {
             DesktopTheme {
                 if (mini) MiniPlayer(model, resize) else Workspace(model, resize)
             }

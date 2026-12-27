@@ -1,6 +1,8 @@
 package com.longzhousz.ami.desktop
 
 import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.digest
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Rule
 import org.junit.Test
@@ -9,6 +11,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
+import java.sql.DriverManager
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
@@ -72,6 +75,108 @@ class LibraryTest {
             assertContentEquals(artwork, library.cover(first))
             assertEquals(2, library.rescan())
             assertEquals(listOf(first.id, second.id), library.snapshot().songs.map { it.id })
+        }
+    }
+
+    @Test
+    fun reexportRefreshesEditedCueTagsAndKeepsImportedPlaylistAndLyricLinks() {
+        val source = temporary.newFolder()
+        val destination = temporary.newFolder()
+        val file = temporary.newFile("personal.json")
+        val cue =
+            """
+            PERFORMER "艺人"
+            TITLE "专辑"
+            FILE "sample.wav" WAVE
+              TRACK 01 AUDIO
+                TITLE "原曲名"
+                INDEX 01 00:00:00
+            """.trimIndent()
+        for (root in listOf(source, destination)) {
+            root.silence()
+            root.resolve("record.cue").writeText(cue)
+        }
+        Library(temporary.newFolder()).use { library ->
+            library.scan(source)
+            val song = library.snapshot().songs.single()
+            library.setFavorite(song.id, true)
+            library.savePlaylist("曲集", listOf(song.id))
+            library.exportBackup(file)
+        }
+        val backup = JSONObject(file.readText())
+        val original = backup.getJSONObject("tables").getJSONArray("backup_song_links").getJSONArray(0)
+        original
+            .put(11, 5)
+            .put(12, "[00:00.10]示例")
+            .put(13, "[00:00.10]译文")
+            .put(14, "manual.lrc")
+        file.writeText(backup.toString())
+        Library(temporary.newFolder()).use { library ->
+            library.scan(destination)
+            library.importBackup(file)
+            val edit = cue.replace("原曲名", "L’été — A/B").replace("00:00:00", "00:01:00")
+            destination.resolve("record.cue").writeText(edit)
+            library.rescan()
+            val song = library.snapshot().songs.single()
+            library.exportBackup(file)
+            val tables = JSONObject(file.readText()).getJSONObject("tables")
+            val link = tables.getJSONArray("backup_song_links").getJSONArray(0)
+            assertEquals(original.getString(0), link.getString(0))
+            assertEquals(link.getString(0), tables.getJSONArray("local_playlist_items").getJSONArray(0).getString(1))
+            assertEquals(digest("""["l’été — a\/b","艺人","专辑",1000,1000,2000,1,1]"""), link.getString(1))
+            assertEquals("L’été — A/B", link.getString(2))
+            assertEquals(1000L, link.getLong(5))
+            assertEquals(1000L, link.getLong(6))
+            for (column in 10..14) assertEquals(original.get(column), link.get(column))
+            assertEquals(listOf(original.getString(0), song.id), JSONArray(link.getString(15)).toList())
+        }
+        Library(temporary.newFolder()).use { library ->
+            library.importBackup(file)
+            library.scan(destination)
+            val state = library.snapshot()
+            val song = state.songs.single()
+            assertTrue(song.favorite)
+            assertEquals(listOf(song.id), state.playlists["曲集"])
+            assertEquals("示例", library.lyrics(song).single().text)
+        }
+    }
+
+    @Test
+    fun invalidCueFallsBackToAudioAndInvalidStoredCountersCannotOverwriteGoodBackup() {
+        val root = temporary.newFolder()
+        root.silence()
+        root.resolve("broken.cue").writeText("FILE \"sample.wav\" WAVE\nTRACK 100001 AUDIO\nINDEX 01 00:00:00")
+        val db = temporary.newFolder()
+        val backup = temporary.newFile("safe.json")
+        Library(db).use { library ->
+            library.scan(root)
+            val song = library.snapshot().songs.single()
+            assertEquals(0, song.track)
+            assertEquals("sample", song.title)
+            library.recordListening(song, 1000)
+            library.exportBackup(backup)
+        }
+        val good = backup.readBytes()
+        // Simulate an older installation containing rows outside Android's accepted ranges.
+        val url = "jdbc:sqlite:" + db.resolve("library.sqlite3").absolutePath
+        DriverManager.getConnection(url).use { it.update("UPDATE songs SET track=100001") }
+        Library(db).use { assertFails { it.exportBackup(backup) } }
+        assertContentEquals(good, backup.readBytes())
+        DriverManager.getConnection(url).use {
+            it.update("UPDATE songs SET track=0")
+            it.update("UPDATE listening_hour SET millis=millis+1")
+        }
+        Library(db).use { assertFails { it.exportBackup(backup) } }
+        assertContentEquals(good, backup.readBytes())
+        Library(temporary.newFolder()).use {
+            it.importBackup(backup)
+            assertEquals(
+                1000L,
+                it
+                    .snapshot()
+                    .stats.values
+                    .sum(),
+            )
         }
     }
 
