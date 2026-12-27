@@ -2,15 +2,6 @@ name: Signed MusicPreview
 on:
   push:
     branches: [main]
-    paths:
-      - 'app/**'
-      - 'shared/**'
-      - 'gradle/**'
-      - '*.gradle.kts'
-      - 'gradle.properties'
-      - 'gradlew*'
-      - '.github/workflows/music-preview.yml'
-      - '.github/scripts/android-verify-music-preview-signature.sh'
   workflow_dispatch:
 permissions:
   contents: read
@@ -49,10 +40,24 @@ jobs:
         run: |
           env -u ANDROID_PREFS_ROOT -u ANDROID_SDK_HOME \
             ANDROID_USER_HOME="$HOME/.android" ./gradlew assembleMusicPreview
-      - name: Verify the APK signing certificate
-        run: bash .github/scripts/android-verify-music-preview-signature.sh app/build/outputs/apk/musicPreview/app-musicPreview.apk
+      - name: Verify the APK identity and record its checksum
+        shell: bash
+        working-directory: app/build/outputs/apk/musicPreview
+        run: |
+          apk=app-musicPreview.apk
+          bash "$GITHUB_WORKSPACE/.github/scripts/android-verify-music-preview-signature.sh" "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" |
+            grep "^package: name='com[.]longzhousz[.]ami[.]music' "
+          sha256sum "$apk" > SHA256SUMS.txt
+          {
+            echo "MusicPreview · $GITHUB_SHA"
+            echo
+            sed 's/^/    /' SHA256SUMS.txt
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: AMI-Android-signed-music-preview
-          path: app/build/outputs/apk/musicPreview/app-musicPreview.apk
+          path: |
+            app/build/outputs/apk/musicPreview/app-musicPreview.apk
+            app/build/outputs/apk/musicPreview/SHA256SUMS.txt
           if-no-files-found: error
