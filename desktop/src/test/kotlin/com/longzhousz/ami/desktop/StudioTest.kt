@@ -41,15 +41,15 @@ class StudioTest {
                             }
                             val nodes = scene.visibleNodes()
 
-                            fun named(label: String) = nodes.filter { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true }
+                            fun control(label: String) = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true }.boundsInRoot
 
                             val title = nodes.single { it.config.getOrNull(SemanticsProperties.Text)?.any { line -> line.text == song.title } == true }
-                            val heart = named("喜欢").single()
+                            val heart = control("喜欢")
                             assertEquals(height == 532, title.boundsInRoot.center.y < 100)
-                            assertTrue(heart.boundsInRoot.bottom < height - 110)
-                            assertTrue(named(desktopText("player.close")).single().boundsInRoot.center.y < 100)
-                            assertEquals(400f, named("播放").single().boundsInRoot.center.x, 2f)
-                            assertTrue(named(desktopText("audio.volume")).single().boundsInRoot.right < 400)
+                            assertTrue(heart.bottom < height - 110)
+                            assertTrue(control(desktopText("player.close")).center.y < 100)
+                            assertEquals(400f, control("播放").center.x, 2f)
+                            assertTrue(control(desktopText("audio.volume")).right < 400)
                         } finally {
                             scene.close()
                         }
