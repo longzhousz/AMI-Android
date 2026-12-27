@@ -57,6 +57,12 @@ internal fun LyricsView(
         Column(modifier) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val list = rememberLazyListState()
+                val layout =
+                    when {
+                        !large -> LyricSize.Panel
+                        maxHeight < 405.dp -> LyricSize.Short
+                        else -> LyricSize.Full
+                    }
                 val timed = lines.first().time != null
                 val padding = if (timed) (maxHeight * .46f - 18.dp).coerceAtLeast(0.dp) else 14.dp
                 val scroll =
@@ -71,7 +77,7 @@ internal fun LyricsView(
                             }
                         }
                     }
-                LaunchedEffect(active, follow, maxHeight, model.translation) {
+                LaunchedEffect(active, follow, maxWidth, maxHeight, model.translation) {
                     if (timed && follow) list.centerLine(active.coerceAtLeast(0))
                 }
                 LazyColumn(
@@ -101,8 +107,8 @@ internal fun LyricsView(
                                         model.player.seekAt(time, playback)
                                         follow = true
                                     }
-                                }.padding(horizontal = 10.dp, vertical = if (large) 15.dp else 11.dp)
-                        LyricRow(line, model.translation?.getOrNull(index), selected, large, state, row)
+                                }.padding(horizontal = 10.dp, vertical = layout.gap.dp)
+                        LyricRow(line, model.translation?.getOrNull(index), selected, layout, state, row)
                     }
                 }
             }
@@ -155,12 +161,23 @@ private fun TranslationButton(model: DesktopModel) {
     }
 }
 
+private enum class LyricSize(
+    val font: Int,
+    val line: Int,
+    val gap: Int,
+    val translation: Int,
+) {
+    Panel(19, 28, 11, 14),
+    Short(22, 30, 8, 15),
+    Full(28, 39, 15, 17),
+}
+
 @Composable
 private fun LyricRow(
     line: LyricLine,
     translation: String?,
     active: Boolean,
-    large: Boolean,
+    size: LyricSize,
     state: State<PlaybackState>,
     modifier: Modifier,
 ) {
@@ -186,8 +203,8 @@ private fun LyricRow(
     ) {
         val style =
             LocalTextStyle.current.copy(
-                fontSize = if (large) 28.sp else 19.sp,
-                lineHeight = if (large) 39.sp else 28.sp,
+                fontSize = size.font.sp,
+                lineHeight = size.line.sp,
                 fontWeight = FontWeight.Bold,
             )
         if (active && line.words.isNotEmpty()) {
@@ -210,7 +227,7 @@ private fun LyricRow(
             Text(line.text, color = Color.White, style = style)
         }
         if (!translation.isNullOrBlank()) {
-            Text(translation, Modifier.padding(top = 5.dp), color = Color.White.copy(.9f), fontSize = if (large) 17.sp else 14.sp)
+            Text(translation, Modifier.padding(top = 5.dp), color = Color.White.copy(.9f), fontSize = size.translation.sp)
         }
     }
 }

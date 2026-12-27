@@ -57,29 +57,52 @@ internal fun PlayerStrip(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val open = desktopText(if (model.immersive) "player.close" else "player.open")
-        Artwork(song, Modifier.size(if (narrow) 48.dp else 62.dp).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = open) { model.showPlayer(!model.immersive) })
-        TrackTitle(song, Modifier.weight(.9f).clickable(onClickLabel = open) { model.showPlayer(!model.immersive) })
-        if (song != null && !narrow) Heart(model, song)
+        // Equal side columns keep Play and the progress track stationary when the player opens.
+        val immersive = model.immersive
+        val side = if (narrow) 1.3f else 1.5f
+        Row(Modifier.weight(side), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (immersive) {
+                MuteButton(model)
+                VolumeSlider(model, Modifier.width(114.dp))
+            } else {
+                SongSummary(model, song, narrow)
+            }
+        }
         Column(Modifier.weight(1.95f), horizontalAlignment = Alignment.CenterHorizontally) {
             Transport(model)
             Progress(model)
         }
-        Row(Modifier.weight(if (narrow) 1.3f else 1.5f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
-            if (!narrow) {
-                MuteButton(model)
-                VolumeSlider(model, Modifier.width(86.dp))
-            }
-            if (model.immersive) {
-                Symbol(Icons.Rounded.KeyboardArrowDown, open) { model.showPlayer(false) }
-            } else {
+        Row(Modifier.weight(side), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+            if (!immersive) {
+                if (!narrow) {
+                    MuteButton(model)
+                    VolumeSlider(model, Modifier.width(86.dp))
+                }
                 Symbol(Icons.Rounded.Lyrics, desktopText("player.panel"), model.panel == Panel.Lyrics) { model.show(Panel.Lyrics.takeUnless { model.panel == it }) }
             }
-            if (!narrow || model.desktopLyrics) CaptionsButton(model)
+            if (immersive || !narrow || model.desktopLyrics) CaptionsButton(model)
             Symbol(Icons.Rounded.QueueMusic, desktopText("player.queue"), model.panel == Panel.Queue) { model.show(Panel.Queue.takeUnless { model.panel == it }) }
             Symbol(Icons.Rounded.PictureInPictureAlt, desktopText("floating.mini"), action = resize)
         }
     }
+}
+
+@Composable
+private fun RowScope.SongSummary(
+    model: DesktopModel,
+    song: Song?,
+    narrow: Boolean,
+) {
+    val open = desktopText("player.open")
+    Row(
+        Modifier.weight(1f).clickable(onClickLabel = open) { model.showPlayer(true) },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Artwork(song, Modifier.size(if (narrow) 48.dp else 62.dp).clip(RoundedCornerShape(10.dp)))
+        TrackTitle(song, Modifier.weight(1f))
+    }
+    if (song != null && !narrow) Heart(model, song)
 }
 
 @Composable
