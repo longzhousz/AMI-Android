@@ -219,6 +219,8 @@ JVM 单元测试和 Lint 无需手机；`AgentProtocol` 的规则变化用 `./gr
 
 ### GitHub Actions 测试范围
 
+同仓库 PR 合并后，`Clean up merged branch` 自动清理来源分支。它保留 `main`、仓库默认分支、受保护分支、合并后有新提交的分支，以及仍被其他开放 PR 使用的分支。关闭未合并的 PR 不会删除分支。此流程独立于仓库设置中的自动删除开关。
+
 | 触发方式 | `Android` 工作流执行内容 |
 | --- | --- |
 | 涉及应用、构建、桥接或 CI 的 PR | Debug 构建、静态检查、JVM 单元测试、桥接测试，以及 Android 13 和 17 各一次[核心设备测试](../.github/scripts/android-core-tests.txt) |
