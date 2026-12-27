@@ -1,9 +1,12 @@
 package com.longzhousz.ami.desktop
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -26,6 +29,7 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -167,13 +171,20 @@ internal fun Workspace(
     model: DesktopModel,
     resize: () -> Unit,
 ) {
-    BoxWithConstraints(Modifier.fillMaxSize().padding(16.dp)) {
+    val currentPanel = model.panel
+    val focus = LocalFocusManager.current
+    val panelFocus = remember(currentPanel) { currentPanel?.let { PanelFocus() } }
+    // The player remains clickable under a narrow panel. Tab from there must return to the panel.
+    BoxWithConstraints(
+        Modifier.fillMaxSize().padding(16.dp).onPreviewKeyEvent { panelFocus?.tab(it, focus) == true },
+    ) {
         val narrow = maxWidth < 990.dp
         val sideBySide = maxWidth >= 1090.dp
-        val currentPanel = model.panel
-        val focus = LocalFocusManager.current
-        LaunchedEffect(model.immersive, model.handoff, model.dialog) { focus.clearFocus() }
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        val covered = !sideBySide && currentPanel != null
+        val content = rememberPanelReturn(model, covered)
+        val overlay = panelFocus.takeIf { covered && model.handoff == null && model.dialog == null }
+        LaunchedEffect(model.immersive, model.handoff, model.dialog) { if (overlay == null) focus.clearFocus() }
+        Column(Modifier.focusRequester(content).focusGroup(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.fillMaxWidth().weight(1f)) {
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     Browser(model, narrow || currentPanel != null)
@@ -192,17 +203,17 @@ internal fun Workspace(
             PlayerStrip(model, resize, narrow)
         }
         if (!sideBySide) {
-            AnimatedVisibility(currentPanel != null, enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(currentPanel != null, enter = fadeIn(tween(155)), exit = fadeOut(tween(130))) {
                 Box(
                     Modifier
                         .fillMaxSize()
                         .padding(bottom = 116.dp)
-                        .background(Color.Black.copy(.38f), glassShape)
-                        .clickable { model.show(null) },
+                        .background(Brush.horizontalGradient(listOf(Color.Black.copy(.24f), Color.Black.copy(.58f))), glassShape)
+                        .pointerInput(model) { detectTapGestures { model.show(null) } },
                 )
             }
             Box(Modifier.align(Alignment.CenterEnd).padding(bottom = 116.dp)) {
-                PanelSlot(model, currentPanel, Modifier)
+                PanelSlot(model, currentPanel, Modifier, floating = true, overlay = overlay)
             }
         }
         if (model.busy || model.cloudBusy) LinearProgressIndicator(Modifier.align(Alignment.TopCenter).fillMaxWidth(.42f).height(2.dp))
@@ -253,16 +264,53 @@ private fun PanelSlot(
     model: DesktopModel,
     current: Panel?,
     modifier: Modifier,
+    floating: Boolean = false,
+    overlay: PanelFocus? = null,
 ) {
     AnimatedContent(
         current,
-        transitionSpec = {
-            (fadeIn(tween(175)) + slideInHorizontally { it / 6 }) togetherWith fadeOut(tween(100)) using SizeTransform { _, _ -> tween(225) }
-        },
+        modifier = Modifier.fillMaxHeight(),
+        transitionSpec = { panelTransition(floating) },
         contentAlignment = Alignment.CenterEnd,
     ) { target ->
-        if (target != null) PanelBody(model, target, modifier.width(324.dp).fillMaxHeight().lens())
+        if (target != null) {
+            val active = current == target
+            // Keep one opaque surface behind the text, including while switching panels.
+            val contentAlpha =
+                transition.animateFloat(transitionSpec = {
+                    if (targetState == EnterExitState.Visible) tween(70, delayMillis = 32) else tween(55)
+                }, label = "panel-ink") { if (it == EnterExitState.Visible) 1f else 0f }
+            val surface =
+                modifier
+                    .width(324.dp)
+                    .fillMaxHeight()
+                    .lens()
+                    .graphicsLayer { alpha = contentAlpha.value }
+                    .pointerInput(model, target) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (model.panel != target) event.changes.forEach { it.consume() }
+                            }
+                        }
+                    }.then(if (active) Modifier else Modifier.clearAndSetSemantics {}.onPreviewKeyEvent { true })
+            PanelBody(model, target, surface, overlay.takeIf { active })
+        }
     }
+}
+
+private fun AnimatedContentTransitionScope<Panel?>.panelTransition(floating: Boolean): ContentTransform {
+    if (!floating) {
+        return (fadeIn(tween(115)) + slideInHorizontally { it / 6 }) togetherWith fadeOut(tween(90, delayMillis = 52)) using SizeTransform { _, _ -> tween(225) }
+    }
+    // A floating panel never displaces the library. Keep the whole rounded contour visible while it rises.
+    if (initialState != null && targetState != null) {
+        return fadeIn(tween(68)) togetherWith fadeOut(tween(70, delayMillis = 60)) using null
+    }
+    val origin = TransformOrigin(.88f, if ((targetState ?: initialState) == Panel.Assistant) .06f else .94f)
+    val enter = scaleIn(spring(.76f, 500f), .91f, origin) + fadeIn(tween(58))
+    val exit = scaleOut(tween(130), .94f, origin) + fadeOut(tween(75, delayMillis = 55))
+    return enter togetherWith exit using null
 }
 
 // Keep the library's scroll, search and drill-down in place without painting it or

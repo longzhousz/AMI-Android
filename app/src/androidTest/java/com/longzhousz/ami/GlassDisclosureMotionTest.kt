@@ -8,13 +8,25 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.ui.GlassAlertDialog
 import com.longzhousz.ami.ui.GlassDialogHost
@@ -110,5 +122,89 @@ class GlassDisclosureMotionTest {
         assertTrue(row.fetchSemanticsNode().boundsInRoot.top > closedTop)
         compose.mainClock.advanceTimeBy(350)
         assertEquals(closedTop, row.fetchSemanticsNode().boundsInRoot.top, .1f)
+    }
+
+    @Test fun closingDisclosureIgnoresNewTapsAndAReleaseFromBeforeClosing() {
+        var open by mutableStateOf(true)
+        var clicks = 0
+        compose.setContent {
+            Column(Modifier.testTag("panel")) {
+                GlassDisclosure(open) {
+                    Column {
+                        TextButton({ clicks++ }) { Text("选项") }
+                        Spacer(Modifier.size(100.dp))
+                    }
+                }
+                Box(Modifier.size(20.dp).testTag("after"))
+            }
+        }
+        val panel = compose.onNodeWithTag("panel")
+        val origin = panel.fetchSemanticsNode().boundsInRoot.topLeft
+        val target =
+            compose
+                .onNodeWithText("选项")
+                .fetchSemanticsNode()
+                .boundsInRoot.center - origin
+        compose.mainClock.autoAdvance = false
+        panel.performTouchInput { down(target) }
+        compose.runOnIdle { open = false }
+        compose.mainClock.advanceTimeBy(64)
+        compose.onNodeWithText("选项").assertDoesNotExist()
+        assertTrue(
+            compose
+                .onNodeWithTag("after")
+                .fetchSemanticsNode()
+                .boundsInRoot.top > origin.y + target.y,
+        )
+        panel.performTouchInput {
+            up()
+            click(target)
+        }
+        compose.runOnIdle {
+            assertEquals(0, clicks)
+            open = true
+        }
+        compose.mainClock.advanceTimeByFrame()
+        panel.performTouchInput { click(target) }
+        compose.runOnIdle { assertEquals(1, clicks) }
+        panel.performTouchInput { down(target) }
+        compose.runOnIdle { open = false }
+        compose.mainClock.advanceTimeByFrame()
+        compose.runOnIdle { open = true }
+        compose.mainClock.advanceTimeByFrame()
+        panel.performTouchInput { up() }
+        compose.runOnIdle { assertEquals(1, clicks) }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun closingDisclosureDropsKeyboardActivationAndTabSkipsItsOption() {
+        var open by mutableStateOf(true)
+        var clicks = 0
+        lateinit var input: InputModeManager
+        compose.setContent {
+            input = LocalInputModeManager.current
+            Column(Modifier.testTag("panel")) {
+                TextButton({}) { Text("上一个") }
+                GlassDisclosure(open) { TextButton({ clicks++ }) { Text("选项") } }
+                TextButton({}) { Text("下一个") }
+            }
+        }
+        compose.runOnIdle { input.requestInputMode(InputMode.Keyboard) }
+        val option = compose.onNodeWithText("选项")
+        option.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        option.performKeyInput { pressKey(Key.Enter) }
+        compose.runOnIdle { assertEquals(1, clicks) }
+        compose.mainClock.autoAdvance = false
+        option.performKeyInput { keyDown(Key.Enter) }
+        compose.runOnIdle { open = false }
+        compose.mainClock.advanceTimeBy(48)
+        compose.onNodeWithTag("panel").performKeyInput {
+            keyUp(Key.Enter)
+            pressKey(Key.Enter)
+        }
+        compose.runOnIdle { assertEquals(1, clicks) }
+        compose.onNodeWithText("上一个").performSemanticsAction(SemanticsActions.RequestFocus).performKeyInput { pressKey(Key.Tab) }
+        compose.onNodeWithText("下一个").assertIsFocused()
     }
 }

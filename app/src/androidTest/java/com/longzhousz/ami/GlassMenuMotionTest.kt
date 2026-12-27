@@ -8,9 +8,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.LayoutDirection
@@ -30,6 +35,92 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class GlassMenuMotionTest {
     @get:Rule val compose = createComposeRule()
+
+    private class Menu {
+        var expanded by mutableStateOf(false)
+        var selected = -1
+        lateinit var input: InputModeManager
+    }
+
+    private fun showMenu(theme: String): Menu {
+        val menu = Menu()
+        compose.setContent {
+            AmiTheme(theme) {
+                Box(Modifier.fillMaxSize().padding(16.dp)) {
+                    GlassDropdownMenu(
+                        menu.expanded,
+                        { menu.expanded = false },
+                        trigger = { TextButton({ menu.expanded = true }) { Text("排序") } },
+                    ) {
+                        menu.input = LocalInputModeManager.current
+                        repeat(4) { index ->
+                            DropdownMenuItem({ Text("顺序 $index") }, {
+                                menu.selected = index
+                                menu.expanded = false
+                            })
+                        }
+                    }
+                }
+            }
+        }
+        return menu
+    }
+
+    @Test fun pressingAnUnrevealedRowDoesNotSelectItOrDismissTheMenu() {
+        val menu = showMenu("light")
+        val trigger = compose.onNodeWithText("排序")
+        val last = compose.onNodeWithText("顺序 3")
+        val panel = compose.onNodeWithTag("glass-menu-panel", useUnmergedTree = true)
+        compose.mainClock.autoAdvance = false
+        try {
+            trigger.performTouchInput { click() }
+            compose.mainClock.advanceTimeBy(80)
+            assertTrue(panel.getUnclippedBoundsInRoot().bottom < last.getUnclippedBoundsInRoot().top)
+            last.performTouchInput { click() }
+            compose.runOnIdle {
+                assertTrue(menu.expanded)
+                assertEquals(-1, menu.selected)
+            }
+            compose.mainClock.advanceTimeBy(600)
+            last.performTouchInput { click() }
+            compose.mainClock.advanceTimeBy(600)
+            compose.runOnIdle { assertEquals(3, menu.selected) }
+            panel.assertDoesNotExist()
+            trigger.performTouchInput { click() }
+            compose.mainClock.advanceTimeBy(80)
+            compose.onNode(isPopup()).performTouchInput { click(bottomRight - Offset(40f, 40f)) }
+            compose.mainClock.advanceTimeBy(600)
+            panel.assertDoesNotExist()
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun switchingToKeyboardDuringRevealShowsTheFocusedDestinationImmediately() {
+        val menu = showMenu("dark")
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithText("排序").performTouchInput { click() }
+            compose.mainClock.advanceTimeBy(64)
+            val first = compose.onNodeWithText("顺序 0")
+            val last = compose.onNodeWithText("顺序 3")
+            val panel = compose.onNodeWithTag("glass-menu-panel", useUnmergedTree = true)
+            assertTrue(panel.getUnclippedBoundsInRoot().bottom < last.getUnclippedBoundsInRoot().bottom)
+            compose.runOnIdle { menu.input.requestInputMode(InputMode.Keyboard) }
+            first.performSemanticsAction(SemanticsActions.RequestFocus)
+            first.performKeyInput { pressKey(Key.MoveEnd) }
+            compose.mainClock.advanceTimeBy(48)
+            last.assertIsFocused()
+            assertTrue(panel.getUnclippedBoundsInRoot().bottom >= last.getUnclippedBoundsInRoot().bottom)
+            last.performKeyInput { pressKey(Key.Enter) }
+            compose.mainClock.advanceTimeBy(600)
+            panel.assertDoesNotExist()
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
 
     @Test fun selectorInsideDialogKeepsItsWindowAndReversesAnInterruptedClose() {
         var expanded by mutableStateOf(false)
