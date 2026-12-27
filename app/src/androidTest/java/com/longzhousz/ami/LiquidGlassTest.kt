@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -23,9 +24,11 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -101,6 +104,60 @@ class LiquidGlassTest {
             }
         }
         return total.toDouble() / count.coerceAtLeast(1)
+    }
+
+    @Test fun searchDropSplitsOnInputAndReturnsFocusAfterAnEdgePress() {
+        var query by mutableStateOf("")
+        var direction by mutableStateOf(LayoutDirection.Ltr)
+        var clears = 0
+        compose.setContent {
+            AmiTheme("light") {
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                    Box(Modifier.width(290.dp).background(Color.Black)) {
+                        LibrarySearchField(
+                            query,
+                            { query = it },
+                            remember { FocusRequester() },
+                            "搜索",
+                            "field",
+                            onClear = {
+                                clears++
+                                query = ""
+                            },
+                        ) {}
+                    }
+                }
+            }
+        }
+        val field = compose.onNodeWithTag("field")
+        val clear = compose.onNodeWithContentDescription("清空搜索")
+
+        fun neck(name: String): Float {
+            val image = capture("glass-search-$name", field.captureToImage().asAndroidBitmap())
+            val inset = (image.height * 52f / 48f).roundToInt()
+            val x = if (direction == LayoutDirection.Rtl) inset else image.width - inset
+            val bright = (0 until image.height).count { android.graphics.Color.red(image.getPixel(x, it)) > 180 }
+            return bright.toFloat() / image.height
+        }
+
+        val original = field.fetchSemanticsNode()
+        for (layout in listOf(LayoutDirection.Ltr, LayoutDirection.Rtl)) {
+            compose.runOnIdle { direction = layout }
+            val side = layout.name.lowercase()
+            assertTrue(neck("$side-empty") > .85f)
+            field.performTextInput("Maple")
+            clear.assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+            assertTrue(neck("$side-split") < .05f)
+            clear.performTouchInput { click(Offset(center.x + 19.dp.toPx(), center.y)) }
+            clear.assertDoesNotExist()
+            field.assertIsFocused()
+            assertTrue(neck("$side-joined") > .85f)
+            assertEquals(original.id, field.fetchSemanticsNode().id)
+            field.performTextInput("Rain")
+            field.assertTextEquals("Rain")
+            field.performTextClearance()
+        }
+        assertEquals(2, clears)
     }
 
     @Test fun actionDropJoinsWithoutShiftingTheTargetAndSeparatesForRetry() {

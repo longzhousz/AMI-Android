@@ -4,7 +4,6 @@ import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -355,8 +354,7 @@ private fun AssistantInput(
                     .weight(1f)
                     .focusRequester(target)
                     .heightIn(min = 44.dp)
-                    .glass(CircleShape)
-                    .focusRing(source),
+                    .searchLens(source, draft.text.isNotEmpty()),
             interactionSource = source,
             textStyle = LocalTextStyle.current.copy(color = Color.White, fontSize = 14.sp),
             lineLimits = TextFieldLineLimits.SingleLine,
@@ -364,23 +362,15 @@ private fun AssistantInput(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             onKeyboardAction = { submit() },
             decorator = { field ->
-                Row(Modifier.padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(start = 11.dp, end = if (draft.text.isEmpty()) 11.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(if (ai) Icons.Rounded.AutoAwesome else Icons.Rounded.Bolt, desktopText("chat.focus"), Modifier.size(18.dp), if (ai) accent else subtle)
                     Box(Modifier.weight(1f).padding(horizontal = 7.dp), contentAlignment = Alignment.CenterStart) {
                         if (draft.text.isEmpty()) Hint(desktopText("chat.input"))
                         field()
                     }
                     if (draft.text.isNotEmpty()) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            desktopText("chat.clear"),
-                            Modifier
-                                .size(23.dp)
-                                .clip(CircleShape)
-                                .clickable { assistant.onTurn(turn) { suggest("") } }
-                                .padding(3.dp),
-                            subtle,
-                        )
+                        Spacer(Modifier.width(10.dp))
+                        ClearDraft(desktopText("chat.clear"), 44.dp) { assistant.onTurn(turn) { suggest("") } }
                     }
                 }
             },

@@ -383,9 +383,8 @@ internal fun Search(
     Row(
         modifier
             .height(42.dp)
-            .liveLens(21.dp, GlassFinish.Search)
-            .focusRing(source)
-            .padding(horizontal = 12.dp),
+            .searchLens(source, value.isNotEmpty())
+            .padding(start = 12.dp, end = if (value.isEmpty()) 12.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Rounded.Search, null, Modifier.size(19.dp), subtle)
@@ -414,6 +413,12 @@ internal fun Search(
                 }
             },
         )
-        if (value.isNotEmpty()) Icon(Icons.Rounded.Close, "清空", Modifier.size(17.dp).clickable { change("") }, subtle)
+        if (value.isNotEmpty()) {
+            Spacer(Modifier.width(8.dp))
+            ClearDraft(desktopText("search.clear")) {
+                target.requestFocus()
+                change("")
+            }
+        }
     }
 }
