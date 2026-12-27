@@ -3,7 +3,8 @@ package com.longzhousz.ami.desktop
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -22,46 +23,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
-import kotlin.math.abs
 import kotlin.math.roundToInt
-
-// Work in pixels, including the pinned Settings row, so hit testing and drawing
-// agree at fractional display scales and with short windows.
-internal class NavStops(
-    height: Int,
-    density: Float,
-) {
-    private val count = Page.entries.size
-    private val tight = height < 432f * density
-    private val dense = height < (count * 30 + 2 * (count - 1) + 12) * density
-    private val gap =
-        when {
-            dense -> 0f
-            tight -> 2f * density
-            else -> 6f * density
-        }
-    private val split =
-        when {
-            dense -> 0f
-            tight -> 6f * density
-            else -> 19f * density
-        }
-    val item = minOf((height - gap * (count - 1) - 2 * split) / count, 46 * density).toInt().coerceAtLeast(1).toFloat()
-    val offsets =
-        Page.entries.map { page ->
-            val groups =
-                when (page) {
-                    Page.Library, Page.Albums, Page.Artists -> 0
-                    Page.Likes, Page.Lists, Page.Buttons -> 1
-                    else -> 2
-                }
-            if (page == Page.Settings) height - item else page.ordinal * (item + gap) + groups * split
-        }
-
-    fun clamp(top: Float) = top.coerceIn(0f, offsets.last().coerceAtLeast(0f))
-
-    fun closest(top: Float): Page = Page.entries.minBy { abs(offsets[it.ordinal] - top) }
-}
 
 @Composable
 internal fun Sidebar(
@@ -92,48 +54,18 @@ private fun Navigation(
     compact: Boolean,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (constraints.maxHeight < Page.entries.size) return@BoxWithConstraints
         val density = LocalDensity.current
         val focus = LocalFocusManager.current
         val stops = remember(constraints.maxHeight, density) { NavStops(constraints.maxHeight, density.density) }
         val height = with(density) { stops.item.toDp() }
-        val selected = stops.offsets[model.page.ordinal]
-        var drag by remember(stops) { mutableStateOf<Float?>(null) }
-        val motion = remember(stops) { Animatable(selected) }
-        val stretch = animateFloatAsState(if (drag == null) 1f else 1.10f, spring(.68f, 490f))
-        val preview = drag?.let(stops::closest) ?: model.page
-        LaunchedEffect(selected, drag, motion) {
-            val position = drag
-            if (position == null) motion.animateTo(selected, spring(.82f, 490f)) else motion.snapTo(position)
-        }
-
+        val motion = remember(stops) { SidebarMotion(stops, model.page) }
         Box(
-            Modifier.fillMaxSize().selectableGroup().pointerInput(stops) {
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        // Leave a single visible destination while the pointer carries the lens.
-                        focus.clearFocus()
-                        drag = stops.clamp(it.y - stops.item / 2)
-                    },
-                    onVerticalDrag = { change, _ ->
-                        change.consume()
-                        drag = stops.clamp(change.position.y - stops.item / 2)
-                    },
-                    onDragCancel = { drag = null },
-                    onDragEnd = {
-                        drag?.let(stops::closest)?.takeUnless { it == model.page }?.let(model::navigate)
-                        drag = null
-                    },
-                )
+            Modifier.fillMaxSize().selectableGroup().dragNavigation(motion, { focus.clearFocus() }) { page ->
+                if (page != model.page) model.navigate(page)
             },
         ) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(height)
-                    .offset { IntOffset(0, (drag ?: motion.value).roundToInt()) }
-                    .graphicsLayer { scaleY = stretch.value }
-                    .liveLens(15.dp, GlassFinish.Selection),
-            )
+            SelectionLens(motion, model.page, height)
             Page.entries.forEach { page ->
                 val y = stops.offsets[page.ordinal]
                 if (page == Page.Likes || page == Page.Online) {
@@ -142,13 +74,73 @@ private fun Navigation(
                 }
                 val position = Modifier.fillMaxWidth().height(height).offset { IntOffset(0, y.roundToInt()) }
                 if (compact) {
-                    Tip(page.title, position) { NavRow(page, model, true, preview == page, Modifier.fillMaxSize()) }
+                    Tip(page.title, position) { NavRow(page, model, true, motion, Modifier.fillMaxSize()) }
                 } else {
-                    NavRow(page, model, false, preview == page, position)
+                    NavRow(page, model, false, motion, position)
                 }
             }
         }
     }
+}
+
+private fun Modifier.dragNavigation(
+    motion: SidebarMotion,
+    onPickup: () -> Unit,
+    onDrop: (Page) -> Unit,
+): Modifier =
+    pointerInput(motion) {
+        awaitEachGesture {
+            val down = awaitFirstDown(pass = PointerEventPass.Initial)
+            if (down.type == PointerType.Mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+            if (!motion.begin(down.position.y)) return@awaitEachGesture
+            val slop = if (down.type == PointerType.Mouse) 3.dp.toPx() else viewConfiguration.touchSlop
+            var commit = false
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.singleOrNull() ?: break
+                    if (change.id != down.id || change.isConsumed) break
+                    // Leave taps to selectable. Once the pointer moves vertically, own the drag until release.
+                    val carrying = motion.carrying
+                    if (motion.move(change.position.y, slop)) {
+                        if (!carrying) onPickup()
+                        change.consume()
+                    }
+                    if (!change.pressed) {
+                        commit = event.type == PointerEventType.Release && change.position.x in 0f..size.width.toFloat()
+                        break
+                    }
+                }
+            } finally {
+                motion.finish(commit)?.let(onDrop)
+            }
+        }
+    }
+
+@Composable
+private fun SelectionLens(
+    motion: SidebarMotion,
+    selected: Page,
+    height: Dp,
+) {
+    val stops = motion.stops
+    val pressed = motion.pressed
+    val target = stops.offsets[(pressed ?: selected).ordinal]
+    val position = motion.spring
+    // Unit-mass springs with natural periods of 400 ms for travel and 250 ms for lift.
+    LaunchedEffect(position, target) { position.animateTo(target, spring(.85f, 247f)) }
+    val lift = animateFloatAsState(if (pressed != null) 1f else 0f, spring(.85f, 632f))
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(height)
+            .graphicsLayer {
+                translationY = motion.top.coerceIn(-stops.endTravel, stops.offsets.last() + stops.endTravel)
+                val amount = lift.value.coerceIn(0f, 1f)
+                scaleX = 1f + amount * stops.liftWidth(size.width) / size.width.coerceAtLeast(1f)
+                scaleY = 1f + amount * stops.liftHeight / stops.item
+            }.liveLens(15.dp, GlassFinish.Selection),
+    )
 }
 
 @Composable
@@ -156,16 +148,19 @@ private fun NavRow(
     page: Page,
     model: DesktopModel,
     compact: Boolean,
-    emphasized: Boolean,
+    motion: SidebarMotion,
     modifier: Modifier,
 ) {
+    val emphasized by remember(motion, page) {
+        derivedStateOf { if (motion.pressed != null) motion.preview == page else model.page == page }
+    }
     val color by animateColorAsState(if (emphasized) accent else subtle, tween(150))
     val source = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(14.dp)
     Row(
         modifier
             .clip(shape)
-            .focusRing(source, shape)
+            .focusRing(source, shape, visible = motion.pressed == null)
             .selectable(
                 selected = model.page == page,
                 interactionSource = source,

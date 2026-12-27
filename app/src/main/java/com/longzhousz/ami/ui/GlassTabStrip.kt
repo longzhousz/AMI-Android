@@ -1,9 +1,6 @@
 package com.longzhousz.ami.ui
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -18,13 +15,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.layout
@@ -34,8 +33,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.longzhousz.ami.core.MotionTempo
 import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -48,18 +48,19 @@ internal fun GlassTabStrip(
     modifier: Modifier = Modifier,
     scrollable: Boolean = false,
     verticalPadding: Dp = 0.dp,
+    navigation: Boolean = false,
     lensTag: String? = null,
     onDragStart: () -> Unit = {},
     content: @Composable RowScope.((Int) -> Modifier) -> Unit,
 ) {
     if (count == 0) return
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    var pressed by remember(count, rtl) { mutableStateOf<Int?>(null) }
-    var drag by remember(count, rtl) { mutableStateOf<Float?>(null) }
+    val motion = LocalMotionEnabled.current
     val select by rememberUpdatedState(onSelect)
-    val currentSelection by rememberUpdatedState(selected)
     val pickup by rememberUpdatedState(onDragStart)
-    val lens = tabLensState(selected, pressed, drag)
+    val currentSelection = rememberUpdatedState(selected)
+    val lens = remember(count, rtl, motion, navigation) { TabLensState(currentSelection, motion, navigation) }
+    TabLensMotion(lens, selected)
     val pageAndLabels = if (lens.visible) rememberGlassLayer() else null
     val requests = remember(count) { List(count) { FocusRequester() } }
     val scroll = if (scrollable) Modifier.clip(CircleShape).horizontalScroll(rememberScrollState()) else Modifier
@@ -74,7 +75,7 @@ internal fun GlassTabStrip(
         if (scrollable || count < 2) {
             Modifier
         } else {
-            Modifier.tabGestures(count, rtl, { pressed = it }, { drag = it }, { pickup() }) { if (it != currentSelection) select(it) }
+            Modifier.tabGestures(count, rtl, lens, { pickup() }) { if (it != currentSelection.value) select(it) }
         }
 
     Box(modifier.then(scroll)) {
@@ -83,51 +84,88 @@ internal fun GlassTabStrip(
                 .then(track)
                 .padding(horizontal = 4.dp, vertical = verticalPadding)
                 .width(IntrinsicSize.Max)
-                .then(if (!lens.visible && lens.position >= 0f) Modifier.tabHighlight(count, lens.position, rtl, selectionColor, 4.dp - verticalPadding) else Modifier)
+                .tabHighlight(count, lens, rtl, selectionColor, 4.dp - verticalPadding)
                 .selectableGroup()
                 .then(fingers),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             content { index -> Modifier.segmentKeyboard(index, rtl, requests, select) }
         }
-        if (pageAndLabels != null) MovingTabLens(pageAndLabels, count, lens, selected, lensTag)
+        if (pageAndLabels != null) MovingTabLens(pageAndLabels, count, lens, lensTag)
     }
 }
 
-private data class TabLensState(
-    val position: Float,
-    val pressure: Float,
-    val visible: Boolean,
-)
+/** Only pointer pickup and release affect composition. During a drag only placement and drawing observe x. */
+@Stable
+private class TabLensState(
+    private val selected: State<Int>,
+    val enabled: Boolean,
+    val navigation: Boolean,
+) {
+    var pressed by mutableStateOf<Int?>(null)
+    var drag by mutableStateOf<Float?>(null)
+    val dragging by derivedStateOf { drag != null }
+    var anchor by mutableStateOf(Animatable(selected.value.toFloat(), visibilityThreshold = .001f))
+        private set
+    val lift = Animatable(0f, visibilityThreshold = .002f)
+
+    val position: Float
+        get() = drag ?: if (enabled) anchor.value else (pressed ?: selected.value).toFloat()
+
+    val strength: Float
+        get() {
+            if (!enabled) return 0f
+            val travel = if (dragging || selected.value < 0) 0f else abs(position - selected.value) * 2f
+            return maxOf(lift.value, travel).coerceIn(0f, 1f)
+        }
+
+    val visible by derivedStateOf { enabled && (dragging || (anchor.value != -1f && strength > .002f)) }
+
+    fun release() {
+        // Copy before clearing. A second touch may arrive before Compose renders the release.
+        if (enabled) drag?.let { anchor = Animatable(it, visibilityThreshold = .001f) }
+        drag = null
+        pressed = null
+    }
+}
 
 @Composable
-private fun tabLensState(
+private fun TabLensMotion(
+    lens: TabLensState,
     selected: Int,
-    pressed: Int?,
-    drag: Float?,
-): TabLensState {
-    val motion = LocalMotionEnabled.current
-    val target = drag ?: (pressed ?: selected).toFloat()
-    if (!motion) return TabLensState(target, 0f, false)
-    val quick = LocalMotionTempo.current == MotionTempo.Quick
-    val springPosition by animateFloatAsState(
-        target,
-        if (drag != null) snap() else spring(dampingRatio = .84f, stiffness = if (quick) 900f else 480f),
-        label = "tab-settle",
-    )
-    val position = drag ?: springPosition
-    val held = pressed != null || drag != null
-    val pressure by animateFloatAsState(if (held) 1f else 0f, tween(if (quick) 75 else 120), label = "tab-pressure")
-    val settling = pressure > .001f || abs(position - selected) > .001f
-    return TabLensState(position, pressure, held || (selected >= 0 && settling))
+) {
+    if (!lens.enabled) return
+    val motion = LocalAmiMotion.current
+    val pressed = lens.pressed
+    val dragging = lens.dragging
+    val anchor = lens.anchor
+    LaunchedEffect(anchor, selected, pressed, dragging, motion) {
+        // A quick segment tap should slide from the current tab, with no intermediate selection.
+        if (!lens.navigation && !dragging && pressed != null && pressed != selected) {
+            delay(motion.millis(100, 65).toLong())
+        }
+        launch {
+            val target = if (pressed != null) 1f else 0f
+            lens.lift.animateTo(target, motion.springSpec(1f, 640f, 1100f))
+        }
+        if (!dragging) {
+            val target = (pressed ?: selected).toFloat()
+            val settle =
+                when {
+                    pressed != null -> motion.springSpec<Float>(.9f, 990f, 1500f)
+                    lens.navigation -> motion.springSpec(.85f, 250f, 540f)
+                    else -> motion.springSpec(.78f, 300f, 620f)
+                }
+            if (target < 0f || anchor.value == -1f) anchor.snapTo(target) else anchor.animateTo(target, settle)
+        }
+    }
 }
 
 @Composable
 private fun BoxScope.MovingTabLens(
     source: GlassLayer,
     count: Int,
-    lensState: TabLensState,
-    selected: Int,
+    state: TabLensState,
     tag: String?,
 ) {
     CompositionLocalProvider(LocalInsideGlass provides false) {
@@ -137,18 +175,19 @@ private fun BoxScope.MovingTabLens(
                 .padding(4.dp)
                 .layout { measurable, constraints ->
                     val slot = constraints.maxWidth.toFloat() / count
-                    val swell = 1f + .045f * lensState.pressure
-                    val width = (slot * swell).roundToInt()
-                    val height = (constraints.maxHeight * swell).roundToInt()
-                    val lens = measurable.measure(Constraints.fixed(width, height))
-                    layout(constraints.maxWidth, constraints.maxHeight) {
-                        val x = slot * lensState.position.coerceIn(0f, count - 1f) - (width - slot) / 2
-                        lens.placeRelative(x.roundToInt(), (constraints.maxHeight - height) / 2)
+                    val height = constraints.maxHeight
+                    val extraWidth = if (state.navigation) minOf(slot * .20f, 16.dp.toPx()) else minOf(slot * .12f, 12.dp.toPx())
+                    val extraHeight = minOf(height * .32f, if (state.navigation) 14.dp.toPx() else 10.dp.toPx())
+                    val lift = state.strength
+                    val w = (slot + extraWidth * lift).roundToInt()
+                    val h = (height + extraHeight * lift).roundToInt()
+                    val lens = measurable.measure(Constraints.fixed(w, h))
+                    layout(constraints.maxWidth, height) {
+                        val x = slot * state.position - (w - slot) / 2
+                        lens.placeRelative(x.roundToInt(), (height - h) / 2)
                     }
-                }.liquidGlass(CircleShape, ExperienceSurfaceRole.Floating, backdrop = source, material = GlassMaterial.TextLens, lensMotion = {
-                    maxOf(lensState.pressure, abs(lensState.position - selected) * 2f).coerceIn(0f, 1f)
-                })
-                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .35f), CircleShape)
+                }.liquidGlass(CircleShape, ExperienceSurfaceRole.Floating, backdrop = source, material = GlassMaterial.TextLens, lensMotion = { state.strength })
+                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .16f), CircleShape)
                 .then(if (tag == null) Modifier else Modifier.testTag(tag)),
         )
     }
@@ -156,51 +195,69 @@ private fun BoxScope.MovingTabLens(
 
 private fun Modifier.tabHighlight(
     count: Int,
-    position: Float,
+    state: TabLensState,
     rtl: Boolean,
     color: Color,
     padding: Dp,
 ): Modifier =
-    drawBehind {
+    drawWithCache {
         val slot = size.width / count
         val inset = padding.toPx()
         val h = (size.height - 2 * inset).coerceAtLeast(0f)
-        val column = if (rtl) count - 1f - position else position
-        drawRoundRect(color, Offset(slot * column, inset), Size(slot, h), CornerRadius(h / 2))
+        val pill = Size(slot, h)
+        val corner = CornerRadius(h / 2)
+        val glint = Brush.verticalGradient(listOf(Color.White.copy(.27f), Color.White.copy(.03f), Color.Black.copy(.08f)))
+        val hairline = Stroke(.8.dp.toPx())
+        onDrawBehind {
+            if (state.position == -1f) return@onDrawBehind
+            val position = state.position.coerceIn(0f, count - 1f)
+            val column = if (rtl) count - 1f - position else position
+            val start = Offset(slot * column, inset)
+            val resting = 1f - state.strength
+            drawRoundRect(color, start, pill, corner, alpha = .4f + .6f * resting)
+            drawRoundRect(glint, start, pill, corner, alpha = resting, style = hairline)
+        }
     }
 
 /** Claim only horizontal drags; child tabs retain clicks, long presses and accessibility actions. */
 private fun Modifier.tabGestures(
     count: Int,
     rtl: Boolean,
-    onPress: (Int?) -> Unit,
-    onDrag: (Float?) -> Unit,
+    lens: TabLensState,
     onPickup: () -> Unit,
     onDrop: (Int) -> Unit,
 ): Modifier =
-    pointerInput(count, rtl) {
+    pointerInput(count, rtl, lens) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
 
-            fun position(x: Float): Float {
-                val fraction = x / size.width.coerceAtLeast(1)
-                return ((if (rtl) 1f - fraction else fraction) * count - .5f).coerceIn(0f, count - 1f)
+            val width = size.width.coerceAtLeast(1).toFloat()
+            val slot = width / count
+
+            fun position(x: Float): Float = ((if (rtl) width - x else x) / slot - .5f).coerceIn(0f, count - 1f)
+
+            // Only the lens follows an outward pull. Keep the rail and its hit targets fixed.
+            fun carry(x: Float): Float {
+                val outside = x - x.coerceIn(0f, width)
+                if (outside == 0f || !lens.enabled || !lens.navigation) return position(x)
+                val limit = minOf(slot * .12f, 7.dp.toPx())
+                val pull = limit * outside / (limit + abs(outside))
+                return position(x) + (if (rtl) -pull else pull) / slot
             }
-            onPress(position(down.position.x).roundToInt())
+            lens.pressed = position(down.position.x).roundToInt()
             try {
                 var change = awaitHorizontalPickup(down) ?: return@awaitEachGesture
                 onPickup()
                 while (change.pressed) {
                     change.consume()
-                    onDrag(position(change.position.x))
+                    lens.drag = carry(change.position.x)
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     change = event.changes.firstOrNull { it.id == down.id && !it.isConsumed } ?: return@awaitEachGesture
                 }
                 change.consume()
                 onDrop(position(change.position.x).roundToInt())
             } finally {
-                onDrag(null)
-                onPress(null)
+                lens.release()
             }
         }
     }

@@ -45,4 +45,5 @@ internal fun Modifier.focusRing(
     source: InteractionSource,
     shape: Shape = CircleShape,
     inverse: Boolean = false,
-): Modifier = if (source.collectIsFocusedAsState().value) border(1.5.dp, if (inverse) ink else accent, shape) else this
+    visible: Boolean = true,
+): Modifier = if (source.collectIsFocusedAsState().value && visible) border(1.5.dp, if (inverse) ink else accent, shape) else this
