@@ -57,6 +57,31 @@ class SystemMediaTest {
     }
 
     @Test
+    fun editingAPausedQueueKeepsTheSessionAndRoutesResumeOnlyToTheNewOccurrence() {
+        val device = Device()
+        val commands = mutableListOf<MediaRequest>()
+        lateinit var events: MediaEvents
+        MediaPublisher({
+            events = it
+            device
+        }, commands::add).use { publisher ->
+            val original = assertNotNull(mediaFrame(playing, tracks))
+            publisher.accept(original)
+            publisher.accept(original.copy(status = 0))
+            val updated = original.track.copy(index = 1, revision = 7)
+            assertEquals(MediaAvailability.Active, publisher.accept(original.copy(track = updated, status = 0)))
+            assertEquals(0, device.closed)
+            events.invoke(MediaCommand.Play.code, 0, 1)
+            events.invoke(MediaCommand.Play.code, 0, 2)
+            assertEquals(listOf(MediaRequest(MediaCommand.Play, 0, updated)), commands)
+            assertEquals(MediaAvailability.Idle, publisher.accept(null))
+            assertEquals(1, device.closed)
+            events.invoke(MediaCommand.Play.code, 0, 2)
+            assertEquals(1, commands.size)
+        }
+    }
+
+    @Test
     fun callbacksAreInvalidAfterARepeatedTrackQueueEditOrDisable() {
         val commands = mutableListOf<MediaRequest>()
         lateinit var events: MediaEvents

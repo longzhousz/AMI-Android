@@ -161,12 +161,9 @@ internal class DesktopModel(
             initial
         }
         scope.launch {
-            player.state
-                .map { it.currentIndex to it.id }
+            player.playback
+                .map { it.song }
                 .distinctUntilChanged()
-                .combine(player.queue) { (index, id), queue ->
-                    index?.let(queue::getOrNull)?.takeIf { it.id == id }
-                }.distinctUntilChanged()
                 .collect(::selectSong)
         }
         scope.launch {
@@ -224,7 +221,7 @@ internal class DesktopModel(
         status: PlaybackState,
         elapsed: Long,
     ) {
-        val listened = player.queue.value.getOrNull(status.currentIndex ?: -1)
+        val listened = player.snapshot.song
         playerWrites.launch {
             val db = store.value
             val id = status.id
