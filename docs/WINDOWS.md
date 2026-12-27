@@ -142,4 +142,6 @@ Windows 的系统媒体接口使用 Windows SDK 提供的 C++/WinRT。安装 Vis
 
 Linux 可做桌面 UI 和数据验证。直接播放 Windows 音频仍需 Windows。Windows Runner 使用自带 JVM 的应用镜像和 WiX 3 构建 MSI，先安装同一份代码构建的低版本测试包，再检查覆盖升级、启动及卸载后保留用户数据。命令为 `gradlew.bat :desktop:createDistributable :desktop:packageMsi`。通过 `AMI.exe --self-test` 使用临时库启动窗口，验证 Windows DPAPI 凭证读写、系统解码、独立歌词窗口和迷你窗口的切换与关闭。系统支持透明窗口时还会检查穿透标志的启用和恢复。WAV、MP3 与 FLAC 测试使用合成静音，不能代替真实设备听感。发布前另测系统媒体键、125% 和 200% DPI、蓝牙切换、长时间播放和真实账号。保留 MSI 的 upgradeUuid，升级时递增三段式版本号。
 
+合并到 `main` 后，[复用条件](LOCAL_DEVELOPMENT.md#github-actions-测试范围)满足时，Windows 复用 PR 的单元测试、运行时与升级自检结果，直接从主分支重建 MSI、便携 ZIP 和 SHA-256 清单。无法确认时执行原有全部步骤。手动运行和标签构建始终执行完整检查。
+
 初期仅上传 Actions 工件。后续独立发布采用 `windows-v*` 标签并设置 `make_latest: false`，保证 Android 更新器仍能读取最新 Android 正式版。

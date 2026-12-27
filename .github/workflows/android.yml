@@ -49,13 +49,25 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
     outputs:
       mode: ${{ steps.select.outputs.mode }}
     steps:
+      - uses: actions/checkout@v5
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        with:
+          persist-credentials: false
+      - name: Verify the merged PR and its tested tree
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/pr_checks.py android
       - name: Select Android checks
         id: select
         env:
           GH_TOKEN: ${{ github.token }}
+          REUSE: ${{ steps.pr.outputs.reuse }}
           DEVICES_ONLY: ${{ inputs.device_tests_only }}
           SMOKE_RUN: ${{ inputs.smoke_run_id }}
           RELEASE_TAG: ${{ inputs.smoke_release_tag }}
@@ -63,7 +75,9 @@ jobs:
           APK_SHA256: ${{ inputs.upload_apk_sha256 }}
         run: |
           mode=full
-          if [[ $GITHUB_EVENT_NAME == pull_request || ($GITHUB_EVENT_NAME == push && $GITHUB_REF_TYPE == branch) ]]; then
+          if [[ $REUSE == true ]]; then
+            mode=reused
+          elif [[ $GITHUB_EVENT_NAME == pull_request || ($GITHUB_EVENT_NAME == push && $GITHUB_REF_TYPE == branch) ]]; then
             mode=core
           elif [[ $GITHUB_EVENT_NAME == schedule ]]; then
             # The push trigger already filters paths. Compare workflow run numbers, not commit dates.
@@ -108,7 +122,10 @@ jobs:
       matrix:
         check: ${{ fromJSON(needs.plan.outputs.mode == 'core' && '["build","lint","device-apks"]' || '["build"]') }}
     steps:
-      - uses: actions/checkout@v5
+      - name: ${{ github.event_name == 'pull_request' && format('Checkout PR {0} into {1} at {2}', github.event.number, github.base_ref, github.sha) || 'Checkout source' }}
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -126,6 +143,9 @@ jobs:
       - name: Check the core device report verifier
         if: ${{ matrix.check == 'build' }}
         run: python3 .github/scripts/android-check-core-log-test.py
+      - name: Test PR check reuse and fallback
+        if: ${{ matrix.check == 'build' }}
+        run: python3 .github/scripts/test_pr_checks.py
       - name: Formatting, static checks and unit tests
         if: ${{ needs.plan.outputs.mode == 'core' && matrix.check == 'build' }}
         run: ./gradlew spotlessCheck detekt :shared:testAndroidHostTest testDebugUnitTest
