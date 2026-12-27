@@ -12,7 +12,7 @@ import com.sun.jna.Platform
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 
-private const val HELP = "试试「播放队列」「把队列第三首排到下一首」「歌词找 晚风」「从我喜欢安排 30 分钟」「打开播放页」「桌面歌词」「迷你播放器」「音量 60%」「输出设备」或「打开我的聆听」。只有「问 AI …」会把问题发给模型。"
+private const val HELP = "试试「播放队列」「把队列第三首排到下一首」「歌词找 晚风」「从我喜欢安排 30 分钟」「打开播放页」「桌面歌词」「迷你播放器」「接力播放」「音量 60%」「输出设备」或「打开我的聆听」。只有「问 AI …」会把问题发给模型。"
 private const val NO_TRACK = "请先选择一首歌。"
 private const val STALE = "播放内容已经变化，请重新下达指令。"
 private const val PAGE_SIZE = 8
@@ -22,6 +22,8 @@ internal class Assistant(
     private val model: DesktopModel,
     private val scope: CoroutineScope,
 ) {
+    var question by mutableStateOf("")
+        private set
     var reply by mutableStateOf(HELP)
         private set
     var busy by mutableStateOf(false)
@@ -41,6 +43,13 @@ internal class Assistant(
         if (input.isEmpty()) return
         val previous = page
         reset()
+        val handoff = Handoff.request(input)
+        question = if (handoff == null) input else desktopText("handoff.title")
+        if (handoff != null) {
+            model.receiveHandoff(handoff)
+            reply = desktopText("handoff.about")
+            return
+        }
         val turn = generation
         busy = true
         job =
@@ -79,6 +88,7 @@ internal class Assistant(
 
     fun close() {
         reset()
+        question = ""
         reply = HELP
     }
 

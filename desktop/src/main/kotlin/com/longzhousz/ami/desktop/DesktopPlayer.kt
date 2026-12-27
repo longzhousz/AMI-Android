@@ -1,5 +1,7 @@
 package com.longzhousz.ami.desktop
 
+import com.longzhousz.ami.core.HandoffAction
+import com.longzhousz.ami.core.HandoffPlan
 import com.longzhousz.ami.core.PlaybackSnapshot
 import com.longzhousz.ami.core.ShuffleTrack
 import com.longzhousz.ami.core.Song
@@ -165,6 +167,24 @@ internal class DesktopPlayer(
         assign(songs.toList(), index, 0, replacing = true)
         select(index, 0L)
     }
+
+    fun acceptHandoff(plan: HandoffPlan) =
+        command {
+            val songs = queue.value
+            val target = if (plan.action == HandoffAction.Select) songs.getOrNull(plan.index) else plan.song
+            // The queue may have changed since the confirmation on the UI thread.
+            if (!plan.current(current, target)) {
+                mutable.value = current.copy(error = desktopText("handoff.stale"))
+                return@command
+            }
+            finishTrack()
+            when (plan.action) {
+                HandoffAction.Start, HandoffAction.Replace -> assign(listOf(plan.song), 0, plan.positionMs, replacing = true)
+                HandoffAction.Append -> assign(songs + plan.song, plan.index, plan.positionMs, replacing = true)
+                HandoffAction.Select -> Unit
+            }
+            select(plan.index, plan.positionMs)
+        }
 
     private fun select(
         at: Int,

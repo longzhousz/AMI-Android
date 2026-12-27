@@ -4,7 +4,13 @@
 >
 > 下文未写目录的 `Xxx.kt:行` 均位于 `app/src/main/java/com/longzhousz/ami/` 对应包内，行号会随代码移动。项目有两份 `CloudMusic.kt`：在线模型与 `isCloudSong()` 在 `core/CloudMusic.kt`，在线队列与账号过滤在 `data/CloudMusic.kt`。
 
-## Storage Map
+## Windows 曲库
+
+- [`Library.kt`](../../../desktop/src/main/kotlin/com/longzhousz/ami/desktop/Library.kt) 维护独立的 `library.sqlite3`。在事务内检查 `PRAGMA user_version`，当前为 2。v1 迁移只增加 `songs.scan_stamp`，旧行第一次重扫时建立标记。不支持的高版本须保留原库。
+- 串行写线程读取目录及标记。遍历目录、解析标签与 CUE 时让出写线程，成功后一次事务提交变化。目录无法访问时保留原快照。处理 Windows 短路径、已断开的磁盘和目录别名时，同时覆盖新增、重扫和移除。
+- 保留个人记录和歌单条目。暂时离线的歌曲可以从播放列表视图中隐藏，恢复文件后仍应可匹配。参考 `desktop/src/test` 的 `LibraryTest`。
+
+## Android Storage Map
 
 应用没有服务端；生产环境只有一个长期曲库数据库，另外两类 SQLite 文件（在线缓存、恢复暂存）都可丢弃或临时使用。
 
@@ -142,7 +148,7 @@
 
 ## Forbidden Patterns
 
-- 不引入 Room、ORM、DI 框架或新数据库依赖；项目保持手写 SQLite 和单模块（`AGENTS.md`）。原因：现有备份、迁移和测试都围绕手写 SQL。
+- 维持两端的手写 SQLite。备份、数据库迁移和事务回归直接覆盖现有 SQL。架构边界见 [AGENTS.md](../../../AGENTS.md)。
 - 新增密钥、Cookie、Agent 令牌等凭据必须经 `SecretStore` 保存；不得写入 SharedPreferences、SQLite、备份、Agent 结果或日志。原因：只有 Keystore 密文能排除备份，且密钥不出设备。
 - 不为曲库、歌词、统计、队列另建持久数据库；只有 `OnlineAudioCache` 的可重建缓存和恢复暂存库是例外。原因：多库会让备份和清理各说各话。
 - 不用复制 `ami.sqlite3` 或凭据文件的方式做换机、备份或修复；使用 `PersonalDataBackup`（`LOCAL_DEVELOPMENT.md:96`）。原因：整库复制会带出凭据和私有路径。

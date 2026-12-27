@@ -202,11 +202,10 @@ private fun Queue(model: DesktopModel) {
 private fun ColumnScope.Chat(model: DesktopModel) {
     val assistant = model.assistant
     var input by remember { mutableStateOf("") }
-    var question by remember { mutableStateOf("") }
+    val question = assistant.question
 
     fun send(value: String) {
         if (value.isBlank()) return
-        question = value
         input = ""
         assistant.send(value)
     }

@@ -125,6 +125,7 @@ fun AmiApp(
         val selection by model.playerSelection.collectAsStateWithLifecycle()
         val importing by model.repository.importState.collectAsStateWithLifecycle()
         val message by model.message.collectAsStateWithLifecycle()
+        val handoff by model.handoffDialog.collectAsStateWithLifecycle()
         val backupNotice by model.library.backupNotice.collectAsStateWithLifecycle()
         val songsById = library.songsById
         val albumsByKey = library.albumsByKey
@@ -934,6 +935,13 @@ fun AmiApp(
                 if (queue) {
                     AppPlaybackQueue(model, playback, current?.cover, library, onlineLikes, layout, snackbar) { queueRequested = false }
                 }
+                GlassDialogHost(handoff) { request ->
+                    key(request) {
+                        CompositionLocalProvider(LocalGlassBackdrop provides (playerBackdrop ?: contentBackdrop)) {
+                            HandoffDialog(model, request)
+                        }
+                    }
+                }
                 GlassDialogHost(remove) { song ->
                     GlassAlertDialog(
                         { removeRequest = null },
@@ -1006,6 +1014,7 @@ private fun AssistantSystemNavigation(
             ExperienceSystemDestination.Login -> onOpenAccounts()
             ExperienceSystemDestination.Import -> onImport()
             ExperienceSystemDestination.BackupRestore -> restore()
+            ExperienceSystemDestination.Handoff -> model.receiveHandoff(launch.handoff)
             ExperienceSystemDestination.Update -> onUpdate()
         }
     }

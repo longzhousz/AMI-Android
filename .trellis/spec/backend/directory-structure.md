@@ -1,11 +1,14 @@
 # Directory Structure
 
-> 快照：`main @ 98f3d5f`（0.4.0 / versionCode 48）。本文只记录源码中可验证的包边界与放置方式；状态边界见 [状态、检查与诊断](../../../docs/ENGINEERING.md)，本地/在线不变量见 [本地导入与在线账号](../../../docs/LOCAL_IMPORT_CLOUD_MAP.md) 第 8 节，构建与设备边界见 [本地开发](../../../docs/LOCAL_DEVELOPMENT.md)。
+> 仓库边界以 [AGENTS.md](../../../AGENTS.md) 和 [Windows 与共享模块](../../../docs/WINDOWS.md) 为准。下文的 Android 包示例最初取自 `98f3d5f`，查找已共享的类型时同时检查 `:shared`。
 
 ## Repository Shape
 
-- 仓库只有一个 Gradle 模块：`settings.gradle.kts:16` 仅 `include(":app")`。保持单模块；拆模块、换构建结构都要有任务明确收益（[AGENTS.md](../../../AGENTS.md)）。
-- 主源码固定在 `app/src/main/java/com/longzhousz/ami/`，包名与 `app/build.gradle.kts:7` 的 `namespace` 一致；Activity、Application 直接放在包根。新业务代码放 `app/src/main`，不要复制到变体源集。
+- `settings.gradle.kts` 包含 `:app`、`:shared` 和 `:desktop`。Android 与 Windows 分别装配播放器、UI、文件访问、凭据及系统回调，共享代码不依赖客户端。
+- 与平台无关的业务规则和契约放在 `shared/src/commonMain`，JDK、JSON 及 JVM 平台实现放在 `shared/src/jvmCommonMain`。规则测试放在 `commonTest`，用 `:shared:testAndroidHostTest` 和 `:shared:desktopTest` 核对两端。
+- Windows 的窗口、快捷键、曲库与系统适配放在 `desktop/src/main`。Windows SDK 媒体会话包装位于 `desktop/src/windows`，仅传递系统事件和指定的播放状态。应用层在 Kotlin 中核对队列修订、当前条目和会话生命周期。
+- 接力只在本机查找已有曲目。接力码使用分轨内的相对进度，不能带入设备路径、账号票据或外部地址。接力码在助手记录和工具参数之外传递，必须由接收端确认曲目和队列影响后才播放。
+- Android 主源码在 `app/src/main/java/com/longzhousz/ami/`，包名与 `app/build.gradle.kts:7` 的 `namespace` 一致；Activity、Application 直接放在包根。新业务代码放 `app/src/main`，不要复制到变体源集。
 - 变体源集目前以清单覆盖为主：`app/src/preview`、`musicPreview`、`phonePreview`、`neteasePreview`、`cloudPreview` 各只有 `AndroidManifest.xml`；`app/src/debug` 另有自己的 `AndroidManifest.xml`（声明测试夹具 `FixtureDocumentsProvider`，并把 `usesCleartextTraffic` 覆盖为 true，仅 debug）和 `java/FixtureDocumentsProvider.kt`。安装权限等变体差异写对应清单，不要扩散到 `main`。
 - 构建必须用仓库自带 Wrapper（JDK 21 / Gradle 9.6.0 / AGP 9.4.1，见根 `build.gradle.kts:2`、`gradle/wrapper/gradle-wrapper.properties` 与 [本地开发](../../../docs/LOCAL_DEVELOPMENT.md)），IDE 打开仓库根目录而不是 `app/`。
 - 非源码目录各有用途：`docs/` 当前说明、`config/` detekt 配置与基线、`design/` 图标源图、`qa/` UI 树助手、`tools/` 外部工具、`artifacts/` 本机证据；`artifacts/` 已被 `.gitignore:9` 忽略，分析产物不要提交。

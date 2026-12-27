@@ -194,6 +194,7 @@ internal fun DesktopModel.handleKey(event: KeyEvent): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
     if (event.key == Key.Escape) {
         when {
+            handoff != null -> closeHandoff()
             mini -> showMini(false)
             panel != null -> show(null)
             immersive -> showPlayer(false)
@@ -203,6 +204,7 @@ internal fun DesktopModel.handleKey(event: KeyEvent): Boolean {
     }
     if (!event.isCtrlPressed) return false
     when (event.key) {
+        Key.H -> openHandoff()
         Key.I -> showMini(!mini)
         Key.D -> if (event.isShiftPressed) lockLyrics(!lyricsLocked) else showDesktopLyrics(!desktopLyrics)
         Key.P -> showPlayer(!immersive)

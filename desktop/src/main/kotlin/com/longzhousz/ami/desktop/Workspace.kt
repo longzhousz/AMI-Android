@@ -169,7 +169,7 @@ internal fun Workspace(
         val sideBySide = maxWidth >= 1090.dp
         val currentPanel = model.panel
         val focus = LocalFocusManager.current
-        LaunchedEffect(model.immersive) { focus.clearFocus() }
+        LaunchedEffect(model.immersive, model.handoff, model.dialog) { focus.clearFocus() }
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.fillMaxWidth().weight(1f)) {
                 Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -227,6 +227,7 @@ internal fun Workspace(
                 Text(toast, Modifier.clickable { model.notice = null }.padding(18.dp, 10.dp), fontSize = 14.sp)
             }
         }
+        model.handoff?.let { HandoffDialog(model, it) }
         model.dialog?.let { request ->
             AlertDialog(
                 onDismissRequest = { model.dialog = null },
@@ -317,6 +318,7 @@ private fun Header(model: DesktopModel) {
             Search(model.query, { model.query = it }, "搜索歌曲、艺人、专辑", Modifier.width(242.dp), model = model)
             Symbol(Icons.Rounded.CreateNewFolder, "添加音乐目录") { chooseFolder(frame, model) }
         }
+        Symbol(Icons.Rounded.Devices, desktopText("handoff.shortcut"), action = model::openHandoff)
         Action("AMI 助手", Icons.Rounded.AutoAwesome, model.panel == Panel.Assistant) {
             model.show(Panel.Assistant.takeUnless { model.panel == it })
         }
