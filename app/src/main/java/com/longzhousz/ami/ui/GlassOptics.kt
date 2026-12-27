@@ -47,12 +47,8 @@ half4 main(float2 position) {
     float slope = max(1.0 - depth / bevel, 0.0);
     float2 bend = normal * (displacement * slope * slope * slope);
     float2 sampleAt = origin + halfSize + p / (1.0 + 0.12 * motion) - bend;
+    // A single sample keeps black-and-white edges neutral even while the lens moves.
     half3 scene = sceneAt(sampleAt);
-    if (motion > 0.0 && slope > 0.0) {
-        float2 split = bend * (0.12 * motion);
-        scene.r = sceneAt(sampleAt + split).r;
-        scene.b = sceneAt(sampleAt - split).b;
-    }
     float luma = dot(scene, half3(0.2126, 0.7152, 0.0722));
     float glare = mix(1.0 - luma, luma, dark);
     half3 body = mix(scene, tint.rgb, mix(tintRange.x, tintRange.y, smoothstep(0.12, 0.88, glare)));

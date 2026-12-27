@@ -18,6 +18,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
@@ -171,10 +172,19 @@ private fun GlassSlider(
         val width = (4f + 2f * amount).dp.toPx()
         drawLine(Color.White.copy(.20f), start, end, width, StrokeCap.Round)
         if (!enabled) return@Canvas
-        drawLine(Brush.horizontalGradient(listOf(Color(0xFFFF786D), Color(0xFFFFBD91))), start, point, width, StrokeCap.Round)
-        val r = (5.5f + amount * 3.2f).dp.toPx()
-        drawCircle(accent.copy(alpha = .18f * amount), r * 1.55f, point)
-        drawCircle(Brush.linearGradient(listOf(Color.White, accent), point - Offset(r, r), point + Offset(r, r)), r, point)
-        drawCircle(Color.White.copy(.65f), r, point, style = Stroke(.85.dp.toPx()))
+        drawLine(Brush.horizontalGradient(trackGradient), start, point, width, StrokeCap.Round)
+        drawThumb(point, amount, focused)
     }
+}
+
+private fun DrawScope.drawThumb(
+    point: Offset,
+    amount: Float,
+    focused: Boolean,
+) {
+    val r = (5.5f + amount * 3.2f).dp.toPx()
+    drawCircle(accent.copy(alpha = .18f * amount), r * 1.55f, point)
+    drawCircle(Brush.linearGradient(listOf(Color.White, subtle), point - Offset(r, r), point + Offset(r, r)), r, point)
+    drawCircle(ink, r, point, style = Stroke(1.dp.toPx()))
+    if (focused) drawCircle(ink, r * .42f, point)
 }

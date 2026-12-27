@@ -3,8 +3,10 @@ package com.longzhousz.ami.desktop
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.*
@@ -15,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,15 +70,18 @@ internal fun ButtonPreview(
                         Selection.Excluded -> draft.excluded.size
                     }
                 val selected = choice == tab
+                val source = remember { MutableInteractionSource() }
                 val background by animateColorAsState(if (selected) accent.copy(.17f) else tile, tween(140))
                 Text(
                     desktopText(choice.label) + " " + count,
                     Modifier
                         .clip(CircleShape)
                         .background(background)
-                        .clickable { tab = choice }
+                        .focusRing(source)
+                        .selectable(selected, source, LocalIndication.current, role = Role.Tab) { tab = choice }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
-                    color = if (selected) accent else Color.White,
+                    color = if (selected) Color.White else subtle,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                     fontSize = 13.sp,
                     maxLines = 1,
                 )
@@ -210,7 +216,7 @@ private fun Candidate(
         val song = remember(ref, model.data.sceneSources) { model.data.recording(ref) }
         Artwork(song, Modifier.size(36.dp))
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-            Label(track.title, color = if (required) accent else Color.White, bold = true)
+            Label(track.title, bold = true)
             val subtitle = if (song == null) desktopText("buttons.missing") else track.artist + " · " + track.album
             Text(subtitle, color = subtle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

@@ -4,11 +4,10 @@ import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
@@ -25,48 +24,83 @@ import com.longzhousz.ami.core.MotionTempo
 
 internal val LocalMotionTempo = compositionLocalOf { MotionTempo.Default }
 
-private val Light =
-    lightColorScheme(
-        primary = Color(0xFF1756B8),
-        onPrimary = Color.White,
-        primaryContainer = Color(0xFFDCE9FF),
-        onPrimaryContainer = Color(0xFF133B78),
-        background = Color(0xFFF7F8FA),
-        onBackground = Color(0xFF171B23),
-        surface = Color(0xFFF7F8FA),
-        surfaceContainer = Color(0xFFEBEEF3),
-        surfaceContainerLow = Color.White,
-        surfaceContainerHigh = Color(0xFFE2E5EB),
-        onSurface = Color(0xFF171B23),
-        onSurfaceVariant = Color(0xFF515866),
-        tertiary = Color(0xFF876C93),
-        outlineVariant = Color(0xFFD0D6E0),
+// Set every role, including fixed tones: Material defaults otherwise reintroduce a purple
+// selection handle, switch track, ripple or date picker even on a neutral surface.
+private fun monochromeColors(dark: Boolean): ColorScheme {
+    fun tone(
+        light: Int,
+        night: Int = light,
+    ): Color {
+        val level = if (dark) night else light
+        return Color(level, level, level)
+    }
+    val paper = tone(0xF8, 0x10)
+    val ink = tone(0x18, 0xF5)
+    val accent = tone(0x0A, 0xFF)
+    val onAccent = tone(0xFF, 0x10)
+    val selected = tone(0xE0, 0x3A)
+    val quiet = tone(0xEB, 0x2C)
+    val secondaryInk = tone(0x52, 0xC4)
+    return ColorScheme(
+        primary = accent,
+        onPrimary = onAccent,
+        primaryContainer = selected,
+        onPrimaryContainer = accent,
+        inversePrimary = onAccent,
+        secondary = tone(0x3C, 0xDB),
+        onSecondary = onAccent,
+        secondaryContainer = quiet,
+        onSecondaryContainer = ink,
+        tertiary = tone(0x5E, 0xB4),
+        onTertiary = onAccent,
+        tertiaryContainer = selected,
+        onTertiaryContainer = ink,
+        background = paper,
+        onBackground = ink,
+        surface = paper,
+        onSurface = ink,
+        surfaceVariant = quiet,
+        onSurfaceVariant = secondaryInk,
+        surfaceTint = accent,
+        inverseSurface = tone(0x24, 0xED),
+        inverseOnSurface = onAccent,
+        error = tone(0x00, 0xFF),
+        onError = onAccent,
+        errorContainer = tone(0xD6, 0x44),
+        onErrorContainer = accent,
+        outline = tone(0x72, 0x98),
+        outlineVariant = tone(0xD3, 0x43),
+        scrim = Color.Black,
+        surfaceBright = tone(0xFF, 0x38),
+        surfaceDim = tone(0xD8, 0x10),
+        surfaceContainer = tone(0xEE, 0x20),
+        surfaceContainerHigh = tone(0xE7, 0x2A),
+        surfaceContainerHighest = selected,
+        surfaceContainerLow = tone(0xFF, 0x18),
+        surfaceContainerLowest = tone(0xFF, 0x08),
+        primaryFixed = tone(0xE2),
+        primaryFixedDim = tone(0xC6),
+        onPrimaryFixed = tone(0x12),
+        onPrimaryFixedVariant = tone(0x3C),
+        secondaryFixed = tone(0xEA),
+        secondaryFixedDim = tone(0xCE),
+        onSecondaryFixed = tone(0x18),
+        onSecondaryFixedVariant = tone(0x40),
+        tertiaryFixed = tone(0xDD),
+        tertiaryFixedDim = tone(0xC3),
+        onTertiaryFixed = tone(0x12),
+        onTertiaryFixedVariant = tone(0x3C),
     )
-private val DarkBackground = Color(0xFF101217)
-private val Dark =
-    darkColorScheme(
-        primary = Color(0xFFA7C8FF),
-        onPrimary = Color(0xFF12307A),
-        primaryContainer = Color(0xFF25395F),
-        onPrimaryContainer = Color(0xFFD9E3FF),
-        background = DarkBackground,
-        onBackground = Color.White,
-        surface = DarkBackground,
-        surfaceContainer = Color(0xFF20242D),
-        surfaceContainerLow = Color(0xFF181B22),
-        surfaceContainerHigh = Color(0xFF2C323E),
-        onSurface = Color.White,
-        onSurfaceVariant = Color(0xFFB3BAC7),
-        tertiary = Color(0xFFC7A9CE),
-        outlineVariant = Color(0xFF414957),
-    )
+}
+
+internal val AmiLightColors = monochromeColors(dark = false)
+internal val AmiDarkColors = monochromeColors(dark = true)
 internal val FavoritesColors =
-    PlayerColors.copy(
-        background = DarkBackground,
-        surface = DarkBackground,
-        surfaceContainer = Color(0xFF171D30),
-        surfaceContainerHigh = Color(0xFF20273B),
+    AmiDarkColors.copy(
+        surfaceContainer = Color(0xFF1B1B1B),
+        surfaceContainerHigh = Color(0xFF262626),
     )
+
 private val GlassShapes =
     Shapes(
         extraSmall = RoundedCornerShape(8.dp),
@@ -124,6 +158,6 @@ private val Type =
         }
     }
     CompositionLocalProvider(LocalMotionEnabled provides systemMotionEnabled(), LocalMotionTempo provides motionTempo) {
-        MaterialTheme(colorScheme = if (dark) Dark else Light, typography = Type, shapes = GlassShapes, content = content)
+        MaterialTheme(colorScheme = if (dark) AmiDarkColors else AmiLightColors, typography = Type, shapes = GlassShapes, content = content)
     }
 }

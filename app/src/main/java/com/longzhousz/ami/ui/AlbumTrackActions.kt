@@ -8,7 +8,6 @@ import androidx.compose.material.icons.rounded.PlaylistRemove
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -72,7 +71,6 @@ internal fun TrackOptionsMenu(
                     Icon(
                         if (song.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         null,
-                        tint = if (song.favorite && favoriteEnabled) FavoriteRed else LocalContentColor.current,
                     )
                 },
             )

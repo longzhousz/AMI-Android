@@ -55,7 +55,7 @@ import com.longzhousz.ami.core.experience.defaultSurfaceComponents
 import com.longzhousz.ami.core.isCloudSong
 import java.io.File
 
-private val CoverPalette = listOf(Color(0xFF7489B8), Color(0xFF8C9A86), Color(0xFFB58C82), Color(0xFF8D86A6), Color(0xFF789D9E))
+private val CoverPalette = listOf(Color(0xFF444444), Color(0xFF707070), Color(0xFF535353), Color(0xFF898989), Color(0xFF313131))
 
 @Composable internal fun Cover(
     path: String?,
@@ -238,8 +238,6 @@ private val CoverPalette = listOf(Color(0xFF7489B8), Color(0xFF8C9A86), Color(0x
     }
 }
 
-internal val FavoriteRed = Color(0xFFEE4865)
-
 internal val LocalTrackSlots = staticCompositionLocalOf { defaultSurfaceComponents(ExperiencePage.TRACK_ROW) }
 
 @Composable internal fun SongRow(
@@ -414,7 +412,7 @@ private fun SongRowTitle(
                 else -> 1
             },
         overflow = TextOverflow.Ellipsis,
-        fontWeight = FontWeight.Medium,
+        fontWeight = if (playing) FontWeight.SemiBold else FontWeight.Medium,
         color =
             when {
                 !playing -> colors.onSurface
@@ -440,7 +438,7 @@ private fun SongRowActions(
             if (song.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
             "${song.title}：${if (song.favorite) "取消喜欢" else "加入喜欢"}",
             onFavorite,
-            tint = if (song.favorite) FavoriteRed else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (song.favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             enabled = enabled && favoriteEnabled,
             glass = false,
         )

@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -626,15 +627,12 @@ private fun reportBars(
     progress: () -> Float,
 ) {
     var selected by remember(report) { mutableIntStateOf(0) }
+    val scheme = MaterialTheme.colorScheme
     val colors =
-        listOf(
-            MaterialTheme.colorScheme.primary,
-            Color(0xFF60B6AF),
-            Color(0xFFC99660),
-            Color(0xFF9383CB),
-            Color(0xFFD48593),
-            MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        remember(scheme, report.artists.size) {
+            val last = report.artists.lastIndex.coerceAtLeast(1)
+            List(report.artists.size) { index -> lerp(scheme.primary, scheme.surfaceContainerLow, .52f * index / last) }
+        }
     val percentages = remember(report) { listeningPercentages(report.artists.map { it.millis }) }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         ListeningDonut(report.artists, selected, colors, progress) { selected = it }

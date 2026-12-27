@@ -351,8 +351,8 @@ private fun ListeningSummary(
     val groups =
         listOf(
             Triple("我喜欢的本地音乐", liked, accent),
-            Triple("其他本地音乐", local - liked, Color(0xFF96B6FC)),
-            Triple("在线与未关联曲目", total - local, Color(0xFFB7A2D6)),
+            Triple("其他本地音乐", local - liked, gray(182)),
+            Triple("在线与未关联曲目", total - local, gray(126)),
         )
     Column(Modifier.fillMaxWidth().glass().padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(22.dp)) {
@@ -367,12 +367,14 @@ private fun ListeningSummary(
             Box(Modifier.size(108.dp), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.fillMaxSize().padding(6.dp)) {
                     val ring = Stroke(10.dp.toPx())
-                    drawCircle(edge, style = ring)
+                    drawCircle(ink, style = ring)
                     var start = -90f
                     if (total > 0L) {
+                        val separate = groups.count { it.second > 0L } > 1
                         for ((_, ms, color) in groups) {
                             val sweep = ms.toFloat() / total * 360f
-                            drawArc(color, start, sweep, false, style = ring)
+                            val gap = if (separate) minOf(2.5f, sweep / 4f) else 0f
+                            drawArc(color, start + gap / 2, sweep - gap, false, style = ring)
                             start += sweep
                         }
                     }
@@ -427,7 +429,7 @@ private fun RankRow(
                     .clip(CircleShape)
                     .background(edge),
             ) {
-                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Brush.horizontalGradient(listOf(accent, Color(0xFFFFB997)))))
+                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Brush.horizontalGradient(trackGradient)))
             }
         }
         Label(listeningTime(rank.millis), color = subtle)

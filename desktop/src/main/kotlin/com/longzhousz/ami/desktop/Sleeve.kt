@@ -22,14 +22,14 @@ private data class Palette(
 
 private val landscapes =
     listOf(
-        Palette(Color(0xFF34487F), Color(0xFFFFA26A), Color(0xFF171D38)),
-        Palette(Color(0xFF0E3652), Color(0xFF58D8CF), Color(0xFF092337)),
-        Palette(Color(0xFF492C68), Color(0xFFF697B6), Color(0xFF221B47)),
-        Palette(Color(0xFF263A81), Color(0xFF8BC5FF), Color(0xFF15234C)),
-        Palette(Color(0xFF9A3B55), Color(0xFFFFCE84), Color(0xFF361D3A)),
-        Palette(Color(0xFF255058), Color(0xFFECDF99), Color(0xFF102938)),
-        Palette(Color(0xFF372D70), Color(0xFFAD99FF), Color(0xFF181333)),
-        Palette(Color(0xFF743258), Color(0xFFFF8D86), Color(0xFF35162E)),
+        Palette(gray(65), gray(186), ink),
+        Palette(ink, gray(150), panel),
+        Palette(gray(93), gray(211), gray(46)),
+        Palette(gray(44), gray(169), gray(9)),
+        Palette(gray(122), gray(217), gray(62)),
+        Palette(panel, gray(204), ink),
+        Palette(gray(72), gray(151), panel),
+        Palette(gray(98), gray(172), gray(26)),
     )
 
 private fun Song?.seed(): Int = this?.run { album.ifBlank { title }.hashCode() } ?: 0
@@ -72,7 +72,7 @@ internal fun Modifier.sleeve(song: Song?): Modifier =
                 stars.forEachIndexed { i, point -> drawCircle(Color.White.copy(.55f), w * (if (i % 4 == 0) .002f else .001f), point) }
                 for (orbit in 1..3) drawCircle(Color.White.copy(.23f), (.16f + orbit * .08f) * w, sun, style = Stroke(.65.dp.toPx()))
             }
-            drawCircle(Color(0xFFFFF3D9), w * .139f, sun)
+            drawCircle(Color.White, w * .139f, sun)
             ridges.forEach { (path, color) -> drawPath(path, color) }
         }
     }

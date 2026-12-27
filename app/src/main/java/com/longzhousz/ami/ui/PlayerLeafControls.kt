@@ -32,7 +32,7 @@ internal fun PlayerFavorite(
         if (song.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
         if (song.favorite) stringResource(R.string.player_unlike) else stringResource(R.string.player_like),
         actions.favorite,
-        tint = if (song.favorite) FavoriteRed else Color.White.copy(alpha = .55f),
+        tint = if (song.favorite) Color.White else Color.White.copy(alpha = .55f),
         enabled = actions.canFavorite,
         modifier = modifier,
         glass = false,

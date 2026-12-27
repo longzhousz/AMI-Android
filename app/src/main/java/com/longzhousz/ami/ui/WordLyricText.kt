@@ -55,5 +55,5 @@ import com.longzhousz.ami.core.LyricLine
                     drawContext.canvas.restore()
                 }
         }
-    Text(line.text, modifier, color = Color(0xFFFFFCF8), style = style, onTextLayout = { if (line.words.isNotEmpty()) layout = it })
+    Text(line.text, modifier, color = Color.White, style = style, onTextLayout = { if (line.words.isNotEmpty()) layout = it })
 }

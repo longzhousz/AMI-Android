@@ -34,11 +34,6 @@ import com.longzhousz.ami.core.*
 import com.longzhousz.ami.playback.PlayMode
 import kotlinx.coroutines.*
 
-internal val accent = Color(0xFFFF927D)
-internal val subtle = Color(0xFFB2BED3)
-internal val ink = Color(0xFF131B2A)
-internal val tile = Color.White.copy(.065f)
-internal val edge = Color.White.copy(.115f)
 internal val glassShape = RoundedCornerShape(22.dp)
 
 @Composable
@@ -46,7 +41,7 @@ internal fun DesktopTheme(
     vivid: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(colors = darkColors(primary = accent, secondary = accent, surface = Color(0xFF212A3D), background = ink)) {
+    MaterialTheme(colors = desktopColors()) {
         Atmosphere(vivid) {
             CompositionLocalProvider(LocalContentColor provides Color.White, LocalContentAlpha provides 1f, content = content)
         }
@@ -68,7 +63,7 @@ internal fun Tip(
 ) {
     TooltipArea(
         tooltip = {
-            Surface(shape = RoundedCornerShape(9.dp), elevation = 5.dp, color = Color(0xFF30394C)) {
+            Surface(shape = RoundedCornerShape(9.dp), elevation = 5.dp, color = raisedPanel) {
                 Text(label, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), fontSize = 12.sp, color = Color.White)
             }
         },
@@ -98,16 +93,24 @@ internal fun Symbol(
             tween(145),
         )
     Tip(label) {
-        IconButton(onClick = action, modifier = Modifier.size(38.dp).pointerHoverIcon(PointerIcon.Hand), interactionSource = source) {
+        IconButton(
+            onClick = action,
+            modifier = Modifier.size(38.dp).pointerHoverIcon(PointerIcon.Hand).focusRing(source),
+            interactionSource = source,
+        ) {
             Icon(
                 icon,
                 label,
-                tint = if (selected) accent else Color.White,
+                tint = if (selected) ink else Color.White,
                 modifier =
-                    Modifier.size(21.dp).graphicsLayer {
-                        scaleX = scale.value
-                        scaleY = scale.value
-                    },
+                    Modifier
+                        .size(31.dp)
+                        .background(if (selected) accent else Color.Transparent, CircleShape)
+                        .padding(5.dp)
+                        .graphicsLayer {
+                            scaleX = scale.value
+                            scaleY = scale.value
+                        },
             )
         }
     }
@@ -145,7 +148,7 @@ internal fun Action(
         onClick = onClick,
         interactionSource = source,
         modifier =
-            Modifier.pointerHoverIcon(PointerIcon.Hand).graphicsLayer {
+            Modifier.pointerHoverIcon(PointerIcon.Hand).focusRing(source, inverse = primary).graphicsLayer {
                 scaleX = scale.value
                 scaleY = scale.value
             },
@@ -223,7 +226,7 @@ internal fun Workspace(
                 delay(3600)
                 if (model.notice == toast) model.notice = null
             }
-            Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 115.dp), shape = CircleShape, color = Color(0xFF37465E), elevation = 10.dp) {
+            Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 115.dp), shape = CircleShape, color = raisedPanel, elevation = 10.dp) {
                 Text(toast, Modifier.clickable { model.notice = null }.padding(18.dp, 10.dp), fontSize = 14.sp)
             }
         }
@@ -338,12 +341,20 @@ internal fun Search(
 ) {
     val target = remember { FocusRequester() }
     val focus = LocalFocusManager.current
+    val source = remember { MutableInteractionSource() }
     if (model?.searchRequested == true) {
         LaunchedEffect(model) {
             if (target.requestFocus()) model.searchFocused()
         }
     }
-    Row(modifier.height(42.dp).glass(CircleShape).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier
+            .height(42.dp)
+            .glass(CircleShape)
+            .focusRing(source)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Icon(Icons.Rounded.Search, null, Modifier.size(19.dp), subtle)
         androidx.compose.foundation.text.BasicTextField(
             value,
@@ -354,6 +365,7 @@ internal fun Search(
                 true
             },
             singleLine = true,
+            interactionSource = source,
             cursorBrush = SolidColor(accent),
             textStyle = LocalTextStyle.current.copy(color = Color.White, fontSize = 14.sp),
             keyboardOptions =

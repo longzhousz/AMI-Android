@@ -612,7 +612,7 @@ private fun localLibrarySearchAction(
     onMode: (Int) -> Unit,
 ) {
     if (favorites) {
-        Text("本地喜欢", style = MaterialTheme.typography.labelMedium, color = FavoriteRed)
+        Text("本地喜欢", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
     } else {
         LibrarySegments(listOf("专辑", "歌曲"), mode, listOf("library-mode-albums", "library-mode-songs"), onMode)
     }

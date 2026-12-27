@@ -2,6 +2,7 @@ package com.longzhousz.ami.desktop
 
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -103,6 +104,7 @@ internal fun Transport(
     val player = model.player
     val state = controlState(player.state.collectAsState())
     val mode = PlayMode.from(state.shuffle, state.repeat)
+    val source = remember { MutableInteractionSource() }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (mini) 0.dp else 5.dp)) {
         if (!mini) Symbol(Icons.Rounded.Shuffle, "随机播放", state.shuffle) { player.mode(if (state.shuffle) PlayMode.Loop else PlayMode.Shuffle) }
         Symbol(Icons.Rounded.SkipPrevious, "上一首", action = player::previous)
@@ -114,7 +116,7 @@ internal fun Transport(
             } else {
                 player.toggle()
             }
-        }, Modifier.size(44.dp).background(accent, CircleShape)) {
+        }, Modifier.size(44.dp).background(accent, CircleShape).focusRing(source, inverse = true), interactionSource = source) {
             when {
                 state.buffering -> CircularProgressIndicator(Modifier.size(22.dp), ink, 2.dp)
                 state.playing -> Icon(Icons.Rounded.Pause, "暂停", tint = ink)

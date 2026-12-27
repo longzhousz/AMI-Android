@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -154,11 +155,16 @@ private fun NavRow(
 ) {
     val color by animateColorAsState(if (emphasized) accent else subtle, tween(150))
     val size = animateFloatAsState(if (emphasized) 1.08f else 1f, spring(.68f, 680f))
+    val source = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(14.dp)
     Row(
         modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(shape)
+            .focusRing(source, shape)
             .selectable(
                 selected = model.page == page,
+                interactionSource = source,
+                indication = LocalIndication.current,
                 role = Role.Tab,
                 onClick = { if (model.page != page) model.navigate(page) },
             ).pointerHoverIcon(PointerIcon.Hand)

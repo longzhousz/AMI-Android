@@ -38,6 +38,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.cos
 import kotlin.math.sin
+import android.graphics.Color as AndroidColor
 
 private data class ArtworkColors(
     val top: Color,
@@ -46,7 +47,21 @@ private data class ArtworkColors(
     val accent: Color,
 )
 
-private val FallbackColors = ArtworkColors(Color(0xFF303A62), Color(0xFF111523), Color(0xFF7186C1), Color(0xFFB279A5))
+// Reserve separate brightness ranges for the base gradient and moving pools of light.
+private fun artworkTones(
+    darkest: Float,
+    brightest: Float,
+): ArtworkColors {
+    fun gray(level: Float) = Color(level, level, level)
+    return ArtworkColors(
+        top = gray(.10f + .09f * brightest),
+        bottom = gray(.025f + .05f * darkest),
+        glow = gray(.36f + .18f * brightest),
+        accent = gray(.24f + .15f * darkest),
+    )
+}
+
+private val FallbackColors = artworkTones(darkest = .32f, brightest = .66f)
 private val ArtworkColorCache = LruCache<String, ArtworkColors>(32)
 
 internal fun clearArtworkColorCache() {
@@ -106,7 +121,8 @@ private suspend fun artworkColors(
                     BitmapFactory.decodeFile(cover, BitmapFactory.Options().apply { inSampleSize = sample })
                 } ?: return@withContext FallbackColors
             try {
-                val regions = Array(4) { LongArray(4) }
+                val regionLuma = LongArray(4)
+                val regionCount = IntArray(4)
                 val row = IntArray(bitmap.width)
                 val height = bitmap.height
                 for (y in 0 until height) {
@@ -114,30 +130,20 @@ private suspend fun artworkColors(
                     val firstRegion = if (y >= height / 2) 2 else 0
                     for (x in row.indices) {
                         val pixel = row[x]
-                        if (android.graphics.Color.alpha(pixel) > 128) {
-                            val region = regions[firstRegion + if (x >= row.size / 2) 1 else 0]
-                            region[0] += android.graphics.Color.red(pixel)
-                            region[1] += android.graphics.Color.green(pixel)
-                            region[2] += android.graphics.Color.blue(pixel)
-                            region[3]++
+                        if (AndroidColor.alpha(pixel) > 128) {
+                            val region = firstRegion + if (x >= row.size / 2) 1 else 0
+                            // Rec. 709 luma weights scaled to 256 for these sRGB samples.
+                            regionLuma[region] += 54L * AndroidColor.red(pixel) + 183L * AndroidColor.green(pixel) + 19L * AndroidColor.blue(pixel)
+                            regionCount[region]++
                         }
                     }
                 }
-                val samples =
-                    regions.filter { it[3] > 0 }.map { region ->
-                        FloatArray(3).also {
-                            android.graphics.Color.RGBToHSV((region[0] / region[3]).toInt(), (region[1] / region[3]).toInt(), (region[2] / region[3]).toInt(), it)
-                        }
+                val tones =
+                    regionLuma.indices.filter { regionCount[it] > 0 }.map { region ->
+                        regionLuma[region] / (256f * 255f * regionCount[region])
                     }
-                if (samples.isEmpty()) return@withContext FallbackColors
-                val vivid = samples.maxBy { it[1] * it[2] }
-                val alternate = samples.maxBy { minOf(kotlin.math.abs(it[0] - vivid[0]), 360 - kotlin.math.abs(it[0] - vivid[0])) * it[1] }
-
-                fun tone(
-                    hsv: FloatArray,
-                    brightness: Float,
-                ) = Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], hsv[1].coerceIn(.22f, .72f), brightness)))
-                ArtworkColors(tone(vivid, .24f), tone(alternate, .09f), tone(vivid, .72f), tone(alternate, .65f))
+                if (tones.isEmpty()) return@withContext FallbackColors
+                artworkTones(darkest = tones.min(), brightest = tones.max())
                     .also { ArtworkColorCache.put(key, it) }
             } finally {
                 if (!remote) bitmap.recycle()
@@ -193,7 +199,7 @@ internal val ColorScheme.artworkSupportingText: Color get() = lerp(onSurfaceVari
                 if (dark) {
                     listOf(top.value, bottom.value)
                 } else {
-                    listOf(lerp(Color.White, glow.value, .10f), lerp(Color(0xFFF7F8FC), accent.value, .07f))
+                    listOf(lerp(Color.White, glow.value, .10f), lerp(Color(0xFFF7F7F7), accent.value, .07f))
                 },
             ),
         )
