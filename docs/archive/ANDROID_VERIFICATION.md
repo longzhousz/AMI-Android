@@ -6,7 +6,7 @@
 
 ## 0.1.4 界面精简与独立工程
 
-安卓版已提取为独立 Gradle 根工程，源自 `longzhousz/AMI` 的 `0cb32f4`；初始提取提交为 `0265191`。原包名、预览签名与 schema 2 延续，版本代码递增至 5。
+安卓版已提取为独立 Gradle 根工程，见本仓库的[初始提交](https://github.com/longzhousz/AMI-Android/commit/0265191b30c44fb5af7c6884df82cc5ec5de018f)。原包名、预览签名与 schema 2 延续，版本代码递增至 5。
 
 曲库默认直接显示歌曲；曲库和收藏页删除品牌大标题、口号、右上角导入加号及宣传卡片。导入统一在设置中；空曲库提供前往设置的入口。专辑详情改为紧凑封面与歌曲列表。播放页去掉重复标题、格式标签及菜单中的只读技术信息，保留沉浸式歌词、译文显隐、重新翻译、定时停止与播放控制。
 
@@ -22,11 +22,11 @@
 
 完整播放页使用独立深色内容与系统栏，保留队列、收藏、随机/循环、定时停止及单曲歌词导入。横屏分栏；顶部下拉收起与歌词浏览手势分开。细进度条保留原有滑动和无障碍跳转语义。
 
-[构建与 Lint 任务](https://github.com/longzhousz/AMI/actions/runs/39804378289/job/119914246603) 已通过：20 项 JVM 测试、Lint、优化 Preview 与 Release 构建。本地最终交付 APK 同样通过 20 项测试、Lint（0 Error）、不可调试设置、原预览签名与 16 KB zipalign 检查。
+20 项 JVM 测试、Lint 检查、优化 Preview 与 Release 构建均已通过。本地最终交付 APK 同样通过 20 项测试、Lint（0 Error）、不可调试设置、原预览签名与 16 KB zipalign 检查。
 
-[实际交付 APK 覆盖升级检查](https://github.com/longzhousz/AMI/actions/runs/39805750122) 在 API 30 和 API 37 均通过。从发行页下载 0.1.2 初始化数据库后，覆盖安装 0.1.3，检查两次冷启动、设置页和网易云歌词入口；两个设备报告中的 SHA-256 均与交付文件一致：`0a4cee67cddccc1b1b79ce3914ac016ed4243bcee45b0ce030e96fe553b49e27`。未记录到 AMI 进程崩溃。APK 为 2,747,995 字节，版本代码 4，包名 `com.longzhousz.ami.preview`，可直接覆盖上一预览版。
+交付 APK 在 API 30 和 API 37 上均通过了覆盖升级检查。从发行页下载 0.1.2 初始化数据库后，覆盖安装 0.1.3，检查两次冷启动、设置页和网易云歌词入口；两个设备报告中的 SHA-256 均与交付文件一致：`0a4cee67cddccc1b1b79ce3914ac016ed4243bcee45b0ce030e96fe553b49e27`。未记录到 AMI 进程崩溃。APK 为 2,747,995 字节，版本代码 4，包名 `com.longzhousz.ami.preview`，可直接覆盖上一预览版。
 
-歌词设备回归新增三项测试，覆盖双语显示、自然段落定位、点句/进度条跳转、手动浏览暂停跟随、返回当前句、隐藏译文、封面切换、320 dp 宽度下的 1.5 倍字体，以及无时间轴歌词。完整窗口检查还覆盖打开队列后返回、收起按钮和顶部下拉手势。[最终设备回归](https://github.com/longzhousz/AMI/actions/runs/39882305078) 已通过：Android 11 / API 30 与 Android 17 / API 37 各 11 项，均为 0 失败、0 错误、0 跳过。已检查两套设备的歌词截图及 Android 17 完整播放窗口，双语排版、控制区和细进度条显示正常。
+歌词设备回归新增三项测试，覆盖双语显示、自然段落定位、点句/进度条跳转、手动浏览暂停跟随、返回当前句、隐藏译文、封面切换、320 dp 宽度下的 1.5 倍字体，以及无时间轴歌词。完整窗口检查还覆盖打开队列后返回、收起按钮和顶部下拉手势。Android 11 / API 30 与 Android 17 / API 37 的最终设备回归各通过 11 项，均为 0 失败、0 错误、0 跳过。已检查两套设备的歌词截图及 Android 17 完整播放窗口，双语排版、控制区和细进度条显示正常。
 
 早先两次 API 37 设备回归未能启动模拟器，日志为 `Not enough space to create userdata partition`：镜像至少需要约 7.4 GB，设置 2 GB 数据分区也无法缩小镜像自带的 userdata。CI 现清理临时测试机上不参与 Android 构建的预装 .NET / Swift 工具链，给 API 37 显式配置 8 GB 数据分区；先编译测试包再启动模拟器，避免编译与虚拟设备争用资源。新增仅运行设备验证的手动入口；这些改动不改变产品代码或实际交付 APK。另一次镜像下载遇到 ZIP 读取错误，重试该设备任务后全部通过；上述失败均发生在运行应用之前。设备配置对应提交 `252163c`，与产品提交 `4b92f79` 的 Android 工程完全一致。
 
@@ -38,7 +38,7 @@
 
 采用用户选择的复制/导出目录方案：先把 `Android/data/com.netease.cloudmusic/files/LrcDownload` 复制到普通目录，再通过系统文件夹选择器授权读取。无 Shizuku 或全盘访问权限。歌词内容保存在本机 SQLite；歌曲先导入或歌词先导入都可匹配。同名 LRC 优先于数字缓存；单曲手动关联优先级最高，并可恢复自动匹配。
 
-已完成的检查：[0.1.2 构建与设备测试](https://github.com/longzhousz/AMI/actions/runs/39750502131)。
+0.1.2 已完成构建与设备测试。
 
 | 检查 | 结果 |
 | --- | --- |
@@ -50,7 +50,7 @@
 | 本地优化 Preview 构建与 Lint | 通过，Lint 无 Error |
 | Preview 签名、版本递增、16 KB zipalign | 通过；签名与 0.1.1 一致 |
 
-实际交付 APK 的覆盖升级检查：[从 0.1.1 安装并升级至 0.1.2](https://github.com/longzhousz/AMI/actions/runs/39753233792)，API 30 与 API 37 均通过。该检查从发行页下载两份实际安装包，验证旧版初始化数据库后可覆盖升级、两次冷启动、设置页和网易云歌词导入对话框。测试 APK 的 SHA-256 与实际交付文件一致：`1879d488f0b6d620bc8cf65c4c8ec69cf479abf3bcb452dea933425c66a7012f`。
+在 API 30 与 API 37 上，交付 APK 均通过了从 0.1.1 到 0.1.2 的覆盖升级检查。该检查从发行页下载两份实际安装包，验证旧版初始化数据库后可覆盖升级、两次冷启动、设置页和网易云歌词导入对话框。测试 APK 的 SHA-256 与实际交付文件一致：`1879d488f0b6d620bc8cf65c4c8ec69cf479abf3bcb452dea933425c66a7012f`。
 
 早先的覆盖检查在 API 37 上遇到系统进程 System UI 的 ANR 弹窗，旧版及升级后都曾被遮挡，AMI 崩溃缓冲区为空。测试辅助程序现会保存系统弹窗证据，按 UI 树中的“Wait”按钮坐标等待系统恢复；AMI 无响应等应用异常不作自动处理，原有应用窗口、歌词入口和崩溃检查全部保留。
 
@@ -58,19 +58,19 @@
 
 ## 0.1.1 启动修复
 
-0.1.0 优化 Preview 在启动 AndroidX Startup 时崩溃。已在 [Android 17 优化版复现任务](https://github.com/longzhousz/AMI/actions/runs/39728862319) 中取得日志：`NoSuchMethodException: androidx.work.impl.WorkDatabase_Impl.<init> []`。WorkManager 传递依赖的 Room 2.6.1 只保留了数据库类，R8 移除了反射创建数据库所需的无参构造方法。
+0.1.0 优化 Preview 在启动 AndroidX Startup 时崩溃。Android 17 上的优化版复现了崩溃，日志记录为 `NoSuchMethodException: androidx.work.impl.WorkDatabase_Impl.<init> []`。WorkManager 传递依赖的 Room 2.6.1 只保留了数据库类，R8 移除了反射创建数据库所需的无参构造方法。
 
 0.1.1 显式保留 Room 数据库的无参构造方法，保留代码压缩、资源缩减和不可调试设置。版本号递增，包名与本地预览签名保持一致。旧版 0.1.0 不应再用于安装。
 
 CI 新增独立的优化 APK 检查：安装实际 Preview，连续两次冷启动，验证曲库和导入入口，进入设置页，保存 APK SHA-256、UI XML、截图和崩溃日志。手动任务支持检查之前的构建产物，以及 Release 中的实际交付 APK。
 
-修复版实际交付 APK 已通过 [独立安装启动检查](https://github.com/longzhousz/AMI/actions/runs/39730306251)：Android 11 / API 30 与 Android 17 / API 37.0 各两次冷启动，曲库、导入入口和设置页均渲染成功，无进程崩溃。测试从发行页下载 APK，SHA-256 与本地交付文件完全一致：`72dc0eb4d3a47eaa0164e92296d24ec9dbf932c07516e9f949306c055dd33f46`。本地与发行 APK 的签名证书均和先前发出的 0.1.0 一致，可覆盖安装。
+修复版交付 APK 通过了独立安装启动检查。在 Android 11 / API 30 与 Android 17 / API 37.0 上各冷启动两次，曲库、导入入口和设置页均渲染成功，无进程崩溃。测试从发行页下载 APK，SHA-256 与本地交付文件完全一致：`72dc0eb4d3a47eaa0164e92296d24ec9dbf932c07516e9f949306c055dd33f46`。本地与发行 APK 的签名证书均和先前发出的 0.1.0 一致，可覆盖安装。
 
 这些是带硬件加速的模拟器验证；仍需要用户在 vivo X300 上确认实际启动和播放体验。
 
 ## 验证结果
 
-0.1.1 构建与 Debug 设备测试：[Android workflow](https://github.com/longzhousz/AMI/actions/runs/39729342146)，产品代码对应提交 `a60bcf6`。构建、核心测试、Lint 和两套设备测试已通过。此任务额外检查 CI 自行签名的 Preview；实际交付签名 APK 的独立检查见上方。
+0.1.1 的 Android 构建与 Debug 设备测试对应产品代码提交 `a60bcf6`。构建、核心测试、Lint 和两套设备测试已通过。此任务额外检查 CI 自行签名的 Preview；实际交付签名 APK 的独立检查见上方。
 
 | 检查 | 结果 |
 | --- | --- |

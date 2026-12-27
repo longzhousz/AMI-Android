@@ -97,8 +97,6 @@ Browse local albums, including single-file recordings indexed by CUE sheets, alo
 
 [反馈与建议 / Issues](https://github.com/longzhousz/AMI-Android/issues) · [项目文档 / Docs](docs/README.md) · [备份与迁移 / Backup and migration](docs/DATA_BACKUP.md) · [本地构建 / Build](docs/LOCAL_DEVELOPMENT.md) · [第三方说明 / Notices](docs/THIRD_PARTY_NOTICES.md)
 
-AMI Android 源自 [AMI](https://github.com/longzhousz/AMI) 的 Android 项目，现作为独立应用维护。
-
 ## 许可证 · License
 
 AMI Android 项目代码采用 [MIT 许可证](LICENSE)。第三方组件的许可见 [第三方说明](docs/THIRD_PARTY_NOTICES.md)。

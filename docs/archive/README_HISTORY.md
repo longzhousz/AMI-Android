@@ -2,7 +2,7 @@
 
 > 历史归档：以下版本号、操作入口和验证结论仅对应当时的代码。当前版本请从 [文档索引](../README.md) 开始；归档不代表这些步骤仍是推荐用法。
 
-网易云在线音乐与沉浸式歌词播放器，保留本地音乐支持。源自 [AMI](https://github.com/longzhousz/AMI)，安卓版本在此独立维护。Kotlin、Jetpack Compose、Media3；面向 Android 17（target / compile API 37），最低 Android 8.0（API 26）。
+网易云在线音乐与沉浸式歌词播放器，保留本地音乐支持。Kotlin、Jetpack Compose、Media3；面向 Android 17（target / compile API 37），最低 Android 8.0（API 26）。
 
 ## 在本地继续开发
 
@@ -205,4 +205,4 @@ GitHub Actions 在安卓变动时运行单元测试、Lint、预览 / 发行构�
 
 ## 来源
 
-初始工程提取自 `longzhousz/AMI` 的 `android/` 目录，提交 `0cb32f405729aec3e9cc3d13eb6ea2bcf9c0aa2f`。现有 Android 播放、曲库、歌词和数据迁移代码保留。桌面版本在原仓库维护。
+本仓库的[初始提交](https://github.com/longzhousz/AMI-Android/commit/0265191b30c44fb5af7c6884df82cc5ec5de018f)保留了当时 Android 版的播放、曲库、歌词和数据迁移代码。
