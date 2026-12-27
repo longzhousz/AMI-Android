@@ -171,13 +171,12 @@ private fun AudioPreferences(model: DesktopModel) {
         Hint(desktopText("audio.session"))
         if (Platform.isWindows()) {
             val availability by model.systemMedia.collectAsState()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = 18.dp)) {
-                    Label(desktopText("media.title"), bold = true)
-                    Hint(desktopText(if (availability == MediaAvailability.Unavailable) "media.unavailable" else "media.hint"))
-                }
-                Switch(model.options.systemMedia, model::systemControls)
-            }
+            PreferenceSwitch(
+                desktopText("media.title"),
+                model.options.systemMedia,
+                model::systemControls,
+                detail = desktopText(if (availability == MediaAvailability.Unavailable) "media.unavailable" else "media.hint"),
+            )
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MuteButton(model)
@@ -193,8 +192,7 @@ private fun WindowPreferences(model: DesktopModel) {
     Section(desktopText("floating.style"), Icons.Rounded.PictureInPictureAlt) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Action(desktopText("floating.mini"), Icons.Rounded.PictureInPictureAlt) { model.showMini(true) }
-            Label(desktopText("floating.pin"))
-            Switch(options.pinned, model::pinMini)
+            PreferenceSwitch(desktopText("floating.pin"), options.pinned, model::pinMini)
             Spacer(Modifier.weight(1f))
             Action(desktopText("floating.reset"), Icons.Rounded.Restore, onClick = model::resetWindows)
         }
@@ -215,8 +213,7 @@ private fun WindowPreferences(model: DesktopModel) {
             Symbol(Icons.Rounded.TextDecrease, desktopText("floating.smaller")) { model.lyricSize(-2) }
             Label(options.captionSize.toString())
             Symbol(Icons.Rounded.TextIncrease, desktopText("floating.larger")) { model.lyricSize(2) }
-            Label(desktopText("floating.double"))
-            Switch(options.secondLine, model::secondLine)
+            PreferenceSwitch(desktopText("floating.double"), options.secondLine, model::secondLine)
         }
         Hint(desktopText("floating.lines"))
         if (canLockLyrics()) Hint(desktopText("floating.help"))
