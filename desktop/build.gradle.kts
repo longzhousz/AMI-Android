@@ -26,13 +26,31 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
 }
 
+// Windows SDK C++/WinRT supplies the OS media controls only. A source-only
+// workstation without MSVC can still run the desktop client with foreground keys.
+val windowsHost = System.getProperty("os.name").startsWith("Windows")
+val mediaBridge = providers.gradleProperty("amiWindowsMedia").map(String::toBooleanStrict).orElse(true)
+if (windowsHost && mediaBridge.get()) {
+    val mediaResources = layout.buildDirectory.dir("generated/windowsMedia")
+    val compileWindowsMedia =
+        tasks.register<Exec>("compileWindowsMedia") {
+            val sources = layout.projectDirectory.dir("src/windows")
+            val output = mediaResources.get().dir("windows-x64")
+            inputs.dir(sources)
+            outputs.dir(mediaResources)
+            workingDir(temporaryDir)
+            commandLine("cmd.exe", "/d", "/c", sources.file("build.cmd").asFile.absolutePath, output.asFile.absolutePath)
+        }
+    sourceSets.main { resources.srcDir(compileWindowsMedia) }
+}
+
 compose.desktop {
     application {
         mainClass = "com.longzhousz.ami.desktop.MainKt"
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
             packageName = "AMI"
-            packageVersion = providers.gradleProperty("amiWindowsVersion").getOrElse("0.2.1")
+            packageVersion = providers.gradleProperty("amiWindowsVersion").getOrElse("0.3.0")
             vendor = "longzhousz"
             modules("java.sql", "java.naming", "java.net.http", "jdk.crypto.ec", "jdk.charsets", "jdk.unsupported", "jdk.localedata")
             windows {

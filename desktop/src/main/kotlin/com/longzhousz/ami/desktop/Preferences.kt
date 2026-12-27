@@ -24,6 +24,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.longzhousz.ami.core.Song
+import com.sun.jna.Platform
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -159,6 +160,16 @@ private fun AudioPreferences(model: DesktopModel) {
             Symbol(Icons.Rounded.Refresh, desktopText("audio.refresh"), action = model::refreshDevices)
         }
         Hint(desktopText("audio.session"))
+        if (Platform.isWindows()) {
+            val availability by model.systemMedia.collectAsState()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 18.dp)) {
+                    Label(desktopText("media.title"), bold = true)
+                    Hint(desktopText(if (availability == MediaAvailability.Unavailable) "media.unavailable" else "media.hint"))
+                }
+                Switch(model.options.systemMedia, model::systemControls)
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MuteButton(model)
             VolumeSlider(model, Modifier.weight(1f))

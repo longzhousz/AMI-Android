@@ -8,6 +8,7 @@ import com.longzhousz.ami.core.*
 import com.longzhousz.ami.playback.PlayMode
 import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.playback.playNextDestination
+import com.sun.jna.Platform
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 
@@ -124,6 +125,18 @@ internal class Assistant(
             "收起播放页", "关闭播放页" -> {
                 model.showPlayer(false)
                 return desktopText("player.closed")
+            }
+        }
+        if (Platform.isWindows()) {
+            if (request == "关闭系统媒体控制") {
+                model.systemControls(false)
+                return desktopText("media.disabled")
+            }
+            if (request == "开启系统媒体控制") {
+                return propose(desktopText("media.confirm"), state) {
+                    model.systemControls(true)
+                    desktopText("media.enabled")
+                }
             }
         }
         windowCommand(request)?.let { return it }

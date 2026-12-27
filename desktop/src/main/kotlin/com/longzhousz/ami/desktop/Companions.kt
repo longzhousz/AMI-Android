@@ -62,7 +62,7 @@ internal fun ApplicationScope.MiniWindow(
         onKeyEvent = model::handleKey,
     ) {
         DisposableEffect(window) {
-            val keys = if (Platform.isWindows()) WindowsKeys(window, model.player) else null
+            val keys = if (Platform.isWindows()) WindowsKeys(window, model.player) { model.systemMedia.value == MediaAvailability.Active } else null
             onDispose { keys?.close() }
         }
         CompositionLocalProvider(LocalCover provides cover) {

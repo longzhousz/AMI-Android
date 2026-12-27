@@ -28,6 +28,7 @@ private const val MEDIA_PAUSE = 47
 internal class WindowsKeys(
     private val window: Window,
     private val playback: PlaybackPort,
+    private val systemActive: () -> Boolean,
 ) : WindowAdapter(),
     AutoCloseable {
     private var target: HWND? = null
@@ -40,7 +41,7 @@ internal class WindowsKeys(
 
     private val handler =
         WinUser.WindowProc { hwnd, message, wParam, lParam ->
-            if (message == WM_APPCOMMAND && !closed && playback.state.value.id != null &&
+            if (message == WM_APPCOMMAND && !closed && !systemActive() && playback.state.value.id != null &&
                 hwnd == User32.INSTANCE.GetForegroundWindow() && dispatch((lParam.toInt() ushr 16) and 0xfff)
             ) {
                 LRESULT(1)

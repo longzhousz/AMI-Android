@@ -158,6 +158,35 @@ class DesktopPlayerTest {
         }
 
     @Test
+    fun systemTransportRequestsUseTheSameAudioThreadAndRejectStaleTargets() =
+        runBlocking {
+            val player = player()
+            try {
+                player.play(listOf(local, other))
+                val now = player.waitFor { it.playing }
+                val target = assertNotNull(mediaFrame(now, player.queue.value)).track
+                player.systemCommand(MediaRequest(MediaCommand.Seek, 1510, target))
+                player.waitFor { it.position == 1510L }
+                player.systemCommand(MediaRequest(MediaCommand.Pause, 0, target))
+                player.waitFor { !it.playing }
+                player.systemCommand(MediaRequest(MediaCommand.Play, 0, target))
+                player.waitFor { it.playing }
+                player.systemCommand(MediaRequest(MediaCommand.Next, 0, target))
+                player.waitFor { it.id == "b" && it.playing }
+                player.systemCommand(MediaRequest(MediaCommand.Seek, 3450, target))
+                player.mode(PlayMode.One)
+                val after = player.waitFor { it.repeat == 1 }
+                assertEquals(0L, after.position)
+                val next = assertNotNull(mediaFrame(after, player.queue.value)).track
+                player.systemCommand(MediaRequest(MediaCommand.Previous, 0, next))
+                player.waitFor { it.playing && it.id == "a" }
+                Unit
+            } finally {
+                player.shutdown()
+            }
+        }
+
+    @Test
     fun finalDeviceSampleIsCountedOnSkipAndShutdownAndStaleSeeksAreIgnored() =
         runBlocking {
             val player = player()
