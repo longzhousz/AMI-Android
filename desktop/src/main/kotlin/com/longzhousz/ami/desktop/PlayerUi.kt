@@ -54,9 +54,7 @@ internal fun PlayerStrip(
         }
         Row(Modifier.weight(if (narrow) 1.3f else 1.5f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
             if (!narrow) {
-                Symbol(if (model.volume == 0f) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "静音") {
-                    model.adjustVolume(if (model.volume > 0f) 0f else 1f)
-                }
+                MuteButton(model)
                 Slider(model.volume, model::adjustVolume, Modifier.width(78.dp))
             }
             Symbol(Icons.Rounded.Lyrics, "歌词", model.panel == Panel.Lyrics) { model.show(Panel.Lyrics.takeUnless { model.panel == it }) }
@@ -64,6 +62,12 @@ internal fun PlayerStrip(
             Symbol(Icons.Rounded.PictureInPictureAlt, "迷你播放器", action = resize)
         }
     }
+}
+
+@Composable
+internal fun MuteButton(model: DesktopModel) {
+    val muted = model.options.muted
+    Symbol(if (muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, desktopText(if (muted) "audio.restore" else "audio.mute"), muted, model::toggleMute)
 }
 
 @Composable
@@ -131,7 +135,7 @@ private fun Transport(
 @Composable
 private fun Progress(model: DesktopModel) {
     val state by model.player.state.collectAsState()
-    var drag by remember(state.id, state.currentIndex) { mutableStateOf<Float?>(null) }
+    var drag by remember(state.id, state.currentIndex, state.queueRevision) { mutableStateOf<Float?>(null) }
     val duration = state.duration.coerceAtLeast(1)
     val value = drag ?: (state.position.toFloat() / duration).coerceIn(0f, 1f)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -142,7 +146,7 @@ private fun Progress(model: DesktopModel) {
             Modifier.weight(1f).height(32.dp),
             enabled = state.duration > 0 && !state.buffering,
             onValueChangeFinished = {
-                drag?.let { model.player.seek((it * duration).toLong()) }
+                drag?.let { model.player.seekAt((it * duration).toLong(), state) }
                 drag = null
             },
         )
@@ -185,7 +189,7 @@ private fun Queue(model: DesktopModel) {
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Hint("${queue.size} 首", Modifier.weight(1f))
-        TextButton(onClick = { player.undoEdit(state.queueRevision) }) { Text("撤销调整") }
+        TextButton(enabled = player.canUndo, onClick = { player.undoEdit(state.queueRevision) }) { Text("撤销调整") }
     }
     LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         itemsIndexed(queue) { index, song ->

@@ -2,6 +2,7 @@ package com.longzhousz.ami.desktop
 
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.digest
+import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Rule
@@ -16,6 +17,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class LibraryTest {
@@ -39,6 +41,204 @@ class LibraryTest {
             .putShort(16)
         buffer.put("data".toByteArray()).putInt(32000)
         return resolve("$name.wav").apply { writeBytes(buffer.array()) }
+    }
+
+    @Test
+    fun cancellationBeforeCommitAndEmptyRescanDoNotReplaceTheSnapshot() =
+        runBlocking {
+            val original = temporary.newFolder()
+            original.silence()
+            val addition = temporary.newFolder()
+            repeat(12) { addition.silence("new$it") }
+            val home = temporary.newFolder()
+            Library(home).use { it.scan(original) }
+            withContext(Dispatchers.Main) {
+                val model = DesktopModel(home)
+                try {
+                    withTimeout(6000) {
+                        while (model.busy) delay(5)
+                        val before = model.data
+                        model.scan(addition)
+                        assertTrue(model.busy)
+                        model.cancelScan()
+                        while (model.busy) delay(5)
+                        assertSame(before, model.data)
+                        assertEquals(desktopText("scan.cancelled"), model.notice)
+                        assertEquals(null, model.scanProgress.value)
+                        model.refresh()
+                        while (model.busy) delay(5)
+                        assertSame(before, model.data)
+                        model.adjustVolume(.32f)
+                        model.toggleMute()
+                        assertEquals(0f, model.volume)
+                    }
+                } finally {
+                    model.shutdown()
+                }
+            }
+            Library(home).use { assertEquals(1, it.snapshot().roots.size) }
+            val saved = DesktopOptions.read(home)
+            assertTrue(saved.muted)
+            assertEquals(.32f, saved.gain)
+            assertEquals(saved, saved.withVolume(Float.NaN))
+        }
+
+    @Test
+    fun rapidHeartsOnlyReplaceTheAffectedSongsAndPersistTheLastIntent() =
+        runBlocking {
+            val root = temporary.newFolder()
+            repeat(5) { root.silence("song$it") }
+            val home = temporary.newFolder()
+            Library(home).use { it.scan(root) }
+            val expected =
+                withContext(Dispatchers.Main) {
+                    val model = DesktopModel(home)
+                    try {
+                        withTimeout(6000) {
+                            while (model.busy) delay(10)
+                            val before = model.data
+                            val first = before.songs[0]
+                            val second = before.songs[1]
+                            model.favorite(first, true)
+                            model.favorite(first, false)
+                            model.favorite(second, true)
+                            model.favorite(before.songs[2], true)
+                            model.favorite(before.songs[2], false)
+                            model.favorite(before.songs[2], true)
+                            assertFalse(model.liked(first))
+                            assertTrue(model.liked(second))
+                            val ids = setOf(second.id, before.songs[2].id)
+                            while (model.data.favorites != ids) delay(10)
+                            assertTrue(model.data.songs[1].favorite)
+                            assertSame(before.songs[3], model.data.songs[3])
+                            assertSame(before.positions, model.data.positions)
+                            assertSame(before.playlists, model.data.playlists)
+                            assertSame(before.stats, model.data.stats)
+                            ids
+                        }
+                    } finally {
+                        model.shutdown()
+                    }
+                }
+            Library(home).use { assertEquals(expected, it.snapshot().favorites.toSet()) }
+        }
+
+    @Test
+    fun newRecordingAtAnOldPathDoesNotOverwriteAWaitingPlaylistEntry() {
+        val root = temporary.newFolder()
+        root.silence()
+        val cue = root.resolve("image.cue")
+
+        fun sheet(title: String) = cue.writeText("FILE \"sample.wav\" WAVE\nTRACK 01 AUDIO\nTITLE \"$title\"\nINDEX 01 00:00:00")
+        sheet("甲")
+        Library(temporary.newFolder()).use { library ->
+            library.scan(root)
+            val original = library.snapshot().songs.single()
+            assertEquals("甲", original.title)
+            library.savePlaylist("原曲", listOf(original.id))
+            library.setFavorite(original.id, true)
+            library.removeRoot(root.resolve("."))
+            assertTrue(library.snapshot().roots.isEmpty())
+            assertTrue(library.snapshot().songs.isEmpty())
+            sheet("乙")
+            library.scan(root)
+            val replacement = library.snapshot().songs.single()
+            assertEquals("乙", replacement.title)
+            assertFalse(replacement.favorite)
+            library.savePlaylist("新曲", listOf(replacement.id))
+            val file = temporary.newFile("lists.json")
+            library.exportBackup(file)
+            val tables = JSONObject(file.readText()).getJSONObject("tables")
+            assertEquals(2, tables.getJSONArray("backup_song_links").length())
+            assertTrue(
+                library
+                    .snapshot()
+                    .playlists
+                    .getValue("原曲")
+                    .single()
+                    .startsWith("pending:"),
+            )
+            assertEquals(listOf(replacement.id), library.snapshot().playlists.getValue("新曲"))
+        }
+    }
+
+    @Test
+    fun unchangedFilesAndCuesNeverRewriteRowsAndSidecarChangesAreLocal() {
+        val music = temporary.newFolder()
+        val directory = temporary.newFolder()
+        music.silence("unchanged")
+        music.silence("tagged")
+        music.silence("image")
+        val cue = music.resolve("image.cue")
+        cue.writeText("FILE \"image.wav\" WAVE\nTRACK 01 AUDIO\nTITLE \"分轨\"\nINDEX 01 00:00:00")
+        val lyric = music.resolve("tagged.lrc")
+        lyric.writeText("[00:00]原版")
+        Library(directory).use { library ->
+            assertEquals(3, library.scan(music))
+            val before = library.snapshot().songs.associateBy { it.title }
+            DriverManager.getConnection("jdbc:sqlite:" + directory.resolve("library.sqlite3")).use { probe ->
+                probe.update("CREATE TABLE events(action TEXT, title TEXT)")
+                for (action in listOf("DELETE", "UPDATE", "INSERT")) {
+                    val row = if (action == "DELETE") "old" else "new"
+                    probe.update("CREATE TRIGGER on_$action AFTER $action ON songs BEGIN INSERT INTO events VALUES('$action', $row.title); END")
+                }
+                assertEquals(3, library.rescan())
+                assertEquals(emptyList(), probe.strings("SELECT action FROM events"))
+                lyric.writeText("[00:00]编辑后的歌词")
+                music.resolve("tagged.jpg").writeBytes(byteArrayOf(1, 2))
+                library.rescan()
+                assertEquals(listOf("UPDATE tagged"), probe.strings("SELECT action || ' ' || title FROM events"))
+                val changed = library.snapshot().songs.single { it.title == "tagged" }
+                assertEquals(before.getValue("tagged").importedAt, changed.importedAt)
+                assertTrue(changed.lyricsVersion != before.getValue("tagged").lyricsVersion)
+                assertEquals("编辑后的歌词", library.lyrics(changed).single().text)
+                assertContentEquals(byteArrayOf(1, 2), library.cover(changed))
+                assertTrue(cue.delete())
+                library.rescan()
+                assertEquals(
+                    setOf("unchanged", "tagged", "image"),
+                    library
+                        .snapshot()
+                        .songs
+                        .map { it.title }
+                        .toSet(),
+                )
+                assertEquals(0, probe.strings("SELECT action FROM events WHERE title='unchanged'").size)
+            }
+        }
+    }
+
+    @Test
+    fun versionOneKeepsImportedTimeFavoritesPlaylistHistoryAndDuplicatePosition() {
+        val music = temporary.newFolder()
+        music.silence()
+        val directory = temporary.newFolder()
+        val song =
+            Library(directory).use { library ->
+                library.scan(music)
+                val song = library.snapshot().songs.single()
+                library.setFavorite(song.id, true)
+                library.savePlaylist("老歌", listOf(song.id))
+                library.checkpoint(listOf(song.id, song.id), song.id, 738, 1)
+                library.recordListening(song.id, 301)
+                song
+            }
+        DriverManager.getConnection("jdbc:sqlite:" + directory.resolve("library.sqlite3")).use { old ->
+            // Recreate the 0.1.0 schema exactly, without the scan version.
+            if ("scan_stamp" in old.strings("SELECT name FROM pragma_table_info('songs')")) old.update("ALTER TABLE songs DROP COLUMN scan_stamp")
+            old.update("UPDATE songs SET imported_at=17")
+            old.update("PRAGMA user_version=1")
+        }
+        Library(directory).use { library ->
+            assertEquals(1, library.rescan())
+            val state = library.snapshot()
+            assertEquals(17, state.songs.single().importedAt)
+            assertEquals(setOf(song.id), state.favorites)
+            assertEquals(listOf(song.id), state.playlists.getValue("老歌"))
+            assertEquals(301L, state.stats.getValue(song.id))
+            assertEquals(1, state.currentIndex)
+            assertEquals(738, state.positionMs)
+        }
     }
 
     @Test
@@ -218,6 +418,9 @@ class LibraryTest {
             assertEquals(1, snapshot.repeat)
             assertTrue(snapshot.shuffle)
             assertEquals(921L, snapshot.stats[id])
+            val disconnected = snapshot.roots.map(::File).single { !it.exists() }
+            library.removeRoot(disconnected)
+            assertEquals(listOf(music.toPath().toRealPath().toString()), library.snapshot().roots)
             library.removeRoot(music.canonicalFile)
             assertTrue(file.isFile)
             assertTrue(library.snapshot().songs.isEmpty())

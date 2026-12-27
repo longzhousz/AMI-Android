@@ -6,6 +6,7 @@ import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.TranslationModels
 import com.longzhousz.ami.core.digest
 import com.longzhousz.ami.core.listeningTrack
+import kotlinx.collections.immutable.*
 import org.json.JSONArray
 import java.io.File
 import java.sql.Connection
@@ -16,9 +17,10 @@ import java.time.ZoneId
 import java.util.UUID
 
 data class LibrarySnapshot(
-    val songs: List<Song> = emptyList(),
+    val songs: PersistentList<Song> = persistentListOf(),
+    val positions: Map<String, Int> = emptyMap(),
     val roots: List<String> = emptyList(),
-    val favorites: Set<String> = emptySet(),
+    val favorites: PersistentSet<String> = persistentSetOf(),
     val playlists: Map<String, List<String>> = emptyMap(),
     val queue: List<String> = emptyList(),
     val currentId: String? = null,
@@ -27,7 +29,19 @@ data class LibrarySnapshot(
     val currentIndex: Int = -1,
     val repeat: Int = 2,
     val shuffle: Boolean = false,
-)
+) {
+    fun withFavorite(
+        id: String,
+        like: Boolean,
+    ): LibrarySnapshot {
+        val at = positions[id] ?: return this
+        if ((id in favorites) == like) return this
+        return copy(
+            songs = songs.set(at, songs[at].copy(favorite = like)),
+            favorites = if (like) favorites.add(id) else favorites.remove(id),
+        )
+    }
+}
 
 internal fun Connection.update(
     sql: String,
@@ -87,6 +101,7 @@ private fun ResultSet.song() =
         format = getString("format"),
         cover = getString("cover"),
         lyricsSource = getString("lyrics_source"),
+        lyricsVersion = getString("scan_stamp"),
         start = getLong("start"),
         end = getLong("end").takeUnless { wasNull() },
         importedAt = getLong("imported_at"),
@@ -106,6 +121,7 @@ class Library(
 ) : AutoCloseable {
     private val db: Connection
     private var lastQueue: List<String>? = null
+    private var historyKeys: Map<String, String>? = null
 
     init {
         require(directory.isDirectory || directory.mkdirs())
@@ -114,10 +130,12 @@ class Library(
         try {
             db.update("PRAGMA foreign_keys=ON")
             db.transaction {
-                when (db.rows("PRAGMA user_version") { it.getInt(1) }.single()) {
-                    0 -> createTables()
-                    1 -> Unit
-                    else -> error("曲库版本过高，请更新 AMI")
+                val version = db.rows("PRAGMA user_version") { it.getInt(1) }.single()
+                require(version in 0..2) { "曲库版本过高，请更新 AMI" }
+                if (version == 0) createTables()
+                if (version < 2) {
+                    db.update("ALTER TABLE songs ADD COLUMN scan_stamp TEXT NOT NULL DEFAULT ''")
+                    db.update("PRAGMA user_version=2")
                 }
             }
             opened = true
@@ -148,55 +166,100 @@ class Library(
 
     private fun roots() = db.strings("SELECT path FROM roots ORDER BY path")
 
-    fun snapshot(): LibrarySnapshot {
+    fun snapshot(includeStats: Boolean = true): LibrarySnapshot {
         val songs = db.rows("$READ_SONGS ORDER BY s.folder,s.album,COALESCE(l.user_order,2147483647),s.disc,s.track,s.title,s.id") { it.song() }
-        val ids = songs.mapTo(hashSetOf()) { it.id }
+        val positions = HashMap<String, Int>(songs.size)
+        songs.forEachIndexed { index, song -> positions[song.id] = index }
         val player =
             db
                 .rows("SELECT current_index,position_ms,repeat_mode,shuffle FROM player") {
                     Checkpoint(it.getInt(1), it.getLong(2), it.getInt(3), it.getBoolean(4))
                 }.singleOrNull()
         val queue = db.strings("SELECT song_id FROM queue ORDER BY position")
-        val current = player?.let { queue.getOrNull(it.index) }?.takeIf { it in ids }
+        val current = player?.let { queue.getOrNull(it.index) }?.takeIf { it in positions }
         return LibrarySnapshot(
-            songs = songs,
+            songs = songs.toPersistentList(),
+            positions = positions,
             roots = roots(),
-            favorites = songs.filter { it.favorite }.mapTo(linkedSetOf()) { it.id },
+            favorites =
+                songs
+                    .asSequence()
+                    .filter { it.favorite }
+                    .map { it.id }
+                    .toPersistentSet(),
             playlists = playlists(),
-            queue = queue.filter { it in ids },
+            queue = queue.filter { it in positions },
             currentId = current,
-            currentIndex = if (current != null) queue.subList(0, player.index).count { it in ids } else -1,
+            currentIndex = if (current != null) queue.subList(0, player.index).count { it in positions } else -1,
             positionMs = if (current != null) player.position else 0,
             repeat = player?.repeat ?: 2,
             shuffle = player?.shuffle ?: false,
-            stats = db.stats(songs),
+            stats = if (includeStats) stats(songs) else emptyMap(),
         )
     }
 
-    fun scan(root: File): Int {
-        val canonical = root.toPath().toRealPath()
-        require(canonical.toFile().isDirectory)
-        require(roots().map { File(it).toPath() }.none { it != canonical && (it.startsWith(canonical) || canonical.startsWith(it)) }) {
-            "音乐目录不能重叠"
-        }
-        return db.transaction {
-            db.update("INSERT OR IGNORE INTO roots VALUES(?)", canonical.toString())
-            replaceSongs(canonical.toFile()).also { db.applyLinks() }
-        }
+    internal fun stats(songs: List<Song>): Map<String, Long> {
+        val keys = historyKeys ?: db.historyKeys(songs).also { historyKeys = it }
+        return db.stats(keys)
     }
 
-    fun rescan(): Int =
+    fun scan(root: File): Int = commitScans(prepareScan(root).map { it.read() })
+
+    fun rescan(): Int = commitScans(prepareScan(null).map { it.read() })
+
+    internal fun prepareScan(root: File?): List<ScanRequest> {
+        val existing = roots()
+        if (root == null) return existing.map { planScan(File(it)) }
+        val canonical = root.toPath().toRealPath()
+        require(canonical.toFile().isDirectory)
+        require(existing.map { File(it).toPath() }.none { it != canonical && (it.startsWith(canonical) || canonical.startsWith(it)) }) {
+            "音乐目录不能重叠"
+        }
+        return listOf(planScan(canonical.toFile()))
+    }
+
+    private fun planScan(root: File): ScanRequest {
+        val stamps = mutableMapOf<String, String>()
+        db.prepareStatement("SELECT id,scan_stamp FROM songs WHERE root=?").use { query ->
+            query.setString(1, root.path)
+            query.executeQuery().use { rows ->
+                while (rows.next()) stamps[rows.getString(1)] = rows.getString(2)
+            }
+        }
+        return ScanRequest(root, stamps)
+    }
+
+    internal fun commitScans(plans: List<ScanChanges>): Int =
         db.transaction {
-            val count = roots().sumOf { replaceSongs(File(it)) }
-            db.applyLinks()
-            count
+            for (plan in plans) {
+                checkActive()
+                db.update("INSERT OR IGNORE INTO roots VALUES(?)", plan.root.path)
+                if (plan.changed.isNotEmpty()) upsert(plan)
+                db.prepareStatement("DELETE FROM songs WHERE id=? AND root=?").use { delete ->
+                    for (id in plan.removed) {
+                        checkActive()
+                        delete.setString(1, id)
+                        delete.setString(2, plan.root.path)
+                        delete.executeUpdate()
+                    }
+                }
+            }
+            if (plans.any { it.changed.isNotEmpty() || it.removed.isNotEmpty() }) {
+                db.applyLinks()
+                historyKeys = null
+            }
+            plans.sumOf { it.tracks }
         }
 
-    private fun replaceSongs(root: File): Int {
-        require(root.isDirectory && root.toPath().toRealPath() == root.toPath()) { "音乐目录不可用" }
-        db.update("DELETE FROM songs WHERE root=?", root.path)
-        return db.prepareStatement("INSERT INTO songs VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").use { insert ->
-            scanDirectory(root) { song ->
+    private fun upsert(plan: ScanChanges) {
+        val columns = "id,uri,source,folder,title,artist,album,album_artist,track,disc,duration,format,cover,lyrics_source,start,end,imported_at,release_year,root,fingerprint,scan_stamp"
+        val names = columns.split(',')
+        val assignments =
+            names.filterNot { it == "id" || it == "imported_at" }.joinToString { "$it=excluded.$it" }
+        val sql = "INSERT INTO songs($columns) VALUES(${names.joinToString { "?" }}) ON CONFLICT(id) DO UPDATE SET $assignments"
+        db.prepareStatement(sql).use { insert ->
+            for (song in plan.changed) {
+                checkActive()
                 with(song) {
                     val values =
                         listOf(
@@ -218,8 +281,9 @@ class Library(
                             end,
                             importedAt,
                             releaseYear,
-                            root.path,
+                            plan.root.path,
                             fingerprint(),
+                            lyricsVersion,
                         )
                     values.forEachIndexed { index, value -> insert.setObject(index + 1, value) }
                     insert.executeUpdate()
@@ -229,7 +293,14 @@ class Library(
     }
 
     fun removeRoot(root: File) {
-        db.update("DELETE FROM roots WHERE path=?", root.absolutePath)
+        // Scans store the real path. Windows also supplies short (8.3) directory names.
+        // A stored path must remain removable even when the disk is disconnected.
+        val path = roots().firstOrNull { File(it) == root.absoluteFile } ?: root.toPath().toRealPath().toString()
+        historyKeys = null
+        db.transaction {
+            require(db.update("DELETE FROM roots WHERE path=?", path) == 1)
+            db.applyLinks()
+        }
     }
 
     fun setFavorite(
@@ -242,7 +313,7 @@ class Library(
         }
     }
 
-    private fun playlists(): Map<String, List<String>> {
+    internal fun playlists(): Map<String, List<String>> {
         val result = linkedMapOf<String, MutableList<String>>()
         db
             .rows(
@@ -408,18 +479,23 @@ class Library(
 
     fun importBackup(file: File) {
         db.transaction { db.importPersonal(file) }
+        historyKeys = null
     }
 
     override fun close() = db.close()
 }
 
-private fun Connection.stats(songs: List<Song>): Map<String, Long> {
+private fun Connection.historyKeys(songs: List<Song>): Map<String, String> {
     val ids = songs.associate { "local:" + digest(it.id) to it.id }.toMutableMap()
     rows(
         "SELECT l.aliases,b.song_id FROM backup_song_links l JOIN bindings b USING(reference) JOIN songs s ON b.song_id=s.id",
     ) { it.getString(1) to it.getString(2) }.forEach { (aliases, id) ->
         for (alias in aliasList(aliases)) ids.putIfAbsent("local:" + digest(alias), id)
     }
+    return ids
+}
+
+private fun Connection.stats(ids: Map<String, String>): Map<String, Long> {
     val totals = mutableMapOf<String, Long>()
     rows("SELECT t.music_key,SUM(s.millis) FROM listening_song_day s JOIN listening_tracks t ON t.id=s.track GROUP BY s.track") {
         it.getString(1) to it.getLong(2)

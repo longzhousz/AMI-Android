@@ -55,10 +55,13 @@ internal class DesktopModel(
     private val cloudStore = lazy { CloudMusic(directory.toPath()) }
     private val cloud by cloudStore
     private val ai by lazy { DesktopAi(directory) }
-    var data by mutableStateOf(LibrarySnapshot())
+    var data by mutableStateOf(LibrarySnapshot(), referentialEqualityPolicy())
         private set
     var busy by mutableStateOf(false)
         private set
+    private var scanJob: Job? = null
+    private val inspected = MutableStateFlow<Int?>(null)
+    val scanProgress = inspected.asStateFlow()
     var notice by mutableStateOf<String?>(null)
     var dialog by mutableStateOf<Confirmation?>(null)
     var page by mutableStateOf(Page.Library)
@@ -95,6 +98,8 @@ internal class DesktopModel(
         private set
     var scanned by mutableStateOf(false)
         private set
+    private val localLikes = mutableStateMapOf<String, Boolean>()
+    private var statsJob: Job? = null
     private var cloudFavorites by mutableStateOf(emptySet<String>())
     private var cloudJob: Job? = null
     private var translateJob: Job? = null
@@ -108,48 +113,68 @@ internal class DesktopModel(
             save = ::checkpoint,
         )
     val assistant = Assistant(this, scope)
-    var volume by mutableFloatStateOf(1f)
+    var options by mutableStateOf(DesktopOptions())
         private set
+    val volume: Float get() = options.volume
+    private var saveOptions: Job? = null
+    private var optionsReady = false
+    var outputs by mutableStateOf<List<OutputDevice>>(emptyList())
+        private set
+    private var probing: Job? = null
 
     init {
+        scope.launch {
+            val saved = withContext(writer) { DesktopOptions.read(directory) }
+            if (saveOptions == null) {
+                options = saved
+                player.volume(saved.volume)
+            }
+            optionsReady = true
+        }
         libraryTask {
-            val initial = snapshot()
+            val initial = snapshot(includeStats = false)
             player.restore(PlaybackSnapshot(initial.queue, initial.currentIndex, initial.positionMs, initial.repeat, initial.shuffle), initial.songs)
+            initial
         }
         scope.launch {
-            player.state.map { it.id }.distinctUntilChanged().collectLatest { id ->
-                translateJob?.cancel()
-                translating = false
-                translation = null
-                lyrics = emptyList()
-                val song = player.queue.value.firstOrNull { it.id == id }
-                active = song
-                if (song != null) {
-                    // A missing lyric must never stop the next track from being observed.
-                    try {
-                        if (song.neteaseId == null) {
-                            val model = aiModel
-                            val loaded =
-                                withContext(writer) {
-                                    val original = store.value.lyrics(song)
-                                    original to store.value.cachedTranslation(song, original, model)
-                                }
-                            lyrics = loaded.first
-                            translation = loaded.second
-                        } else {
-                            val document = withContext(Dispatchers.IO) { cloud.lyrics(song) }
-                            lyrics = document.lines
-                            translation = document.embeddedTranslation
+            player.state
+                .map { it.currentIndex to it.id }
+                .distinctUntilChanged()
+                .combine(player.queue) { (index, id), queue ->
+                    index?.let(queue::getOrNull)?.takeIf { it.id == id }
+                }.distinctUntilChanged()
+                .collectLatest { song ->
+                    translateJob?.cancel()
+                    translating = false
+                    translation = null
+                    lyrics = emptyList()
+                    active = song
+                    if (song != null) {
+                        // A missing lyric must never stop the next track from being observed.
+                        try {
+                            if (song.neteaseId == null) {
+                                val model = aiModel
+                                val loaded =
+                                    withContext(writer) {
+                                        val original = store.value.lyrics(song)
+                                        original to store.value.cachedTranslation(song, original, model)
+                                    }
+                                lyrics = loaded.first
+                                translation = loaded.second
+                            } else {
+                                val document = withContext(Dispatchers.IO) { cloud.lyrics(song) }
+                                lyrics = document.lines
+                                translation = document.embeddedTranslation
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: java.io.IOException) {
+                            notice = "歌词暂时不可用"
+                        } catch (_: IllegalStateException) {
+                            notice = "歌词暂时不可用"
                         }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: java.io.IOException) {
-                        notice = "歌词暂时不可用"
-                    } catch (_: IllegalStateException) {
-                        notice = "歌词暂时不可用"
                     }
                 }
-            }
         }
         scope.launch {
             val (configured, model) = withContext(writer) { ai.hasKey() to ai.model }
@@ -171,11 +196,11 @@ internal class DesktopModel(
         val listened = player.queue.value.getOrNull(status.currentIndex ?: -1)
         playerWrites.launch {
             val db = store.value
-            val id = status.id ?: return@launch
-            if (elapsed > 0 && listened?.id == id) {
+            val id = status.id
+            if (elapsed > 0 && listened != null && listened.id == id) {
                 db.recordListening(listened, elapsed)
                 withContext(Dispatchers.Main) {
-                    if (page == Page.Stats && !busy) libraryTask {}
+                    if (page == Page.Stats) updateStats()
                 }
             }
             if (status.queue.none { it.startsWith("netease:") }) {
@@ -186,26 +211,39 @@ internal class DesktopModel(
 
     private fun libraryTask(
         success: String? = null,
-        work: Library.() -> Unit,
+        work: Library.(LibrarySnapshot) -> LibrarySnapshot,
+    ) = libraryUpdate(success) { before -> runInterruptible(writer) { store.value.work(before) } }
+
+    private fun libraryUpdate(
+        success: String?,
+        update: suspend CoroutineScope.(LibrarySnapshot) -> LibrarySnapshot,
     ) {
-        if (busy || closing) {
+        if (busy || closing || localLikes.isNotEmpty()) {
             notice = "正在更新音乐库，请稍候"
             return
         }
         busy = true
         scope.launch {
             try {
-                val updated =
-                    runInterruptible(writer) {
-                        store.value.work()
-                        store.value.snapshot()
-                    }
-                data = updated
+                val before = data
+                data = update(before)
                 if (success != null) notice = success
             } finally {
                 busy = false
+                if (page == Page.Stats) updateStats()
             }
         }
+    }
+
+    private fun updateStats() {
+        if (closing || busy) return
+        statsJob?.cancel()
+        statsJob =
+            scope.launch {
+                val current = data
+                val totals = runInterruptible(writer) { store.value.stats(current.songs) }
+                if (page == Page.Stats && current.positions === data.positions) data = data.copy(stats = totals)
+            }
     }
 
     fun navigate(target: Page) {
@@ -213,7 +251,7 @@ internal class DesktopModel(
         page = target
         playlist = null
         query = ""
-        if (page == Page.Stats && !busy) libraryTask {}
+        if (page == Page.Stats) updateStats() else statsJob?.cancel()
         if (page == Page.Online && cloudUser == null) {
             cloudCall {
                 cloudUser = withContext(Dispatchers.IO) { cloud.status() }
@@ -227,19 +265,99 @@ internal class DesktopModel(
         panel = target
     }
 
-    fun adjustVolume(value: Float) {
-        volume = value
-        player.volume(value)
+    private fun updateOptions(next: DesktopOptions) {
+        if (next == options || closing) return
+        if (next.volume != volume) player.volume(next.volume)
+        options = next
+        saveOptions?.cancel()
+        saveOptions =
+            scope.launch {
+                delay(350)
+                withContext(writer) { next.write(directory) }
+            }
     }
 
-    fun scan(root: File) = libraryTask("已更新音乐库") { scan(root) }
+    fun adjustVolume(value: Float) = updateOptions(options.withVolume(value))
 
-    fun refresh() = libraryTask("已重新扫描") { rescan() }
+    fun toggleMute() = updateOptions(options.copy(muted = !options.muted))
+
+    fun refreshDevices() {
+        probing?.cancel()
+        probing = scope.launch { audioDevices() }
+    }
+
+    suspend fun audioDevices(): List<OutputDevice> {
+        val available = runInterruptible(Dispatchers.IO) { OutputDevice.available() }
+        outputs = available
+        return available
+    }
+
+    private fun reload(
+        success: String,
+        mutation: Library.() -> Unit,
+    ) = libraryTask(success) {
+        mutation()
+        publishedSnapshot()
+    }
+
+    private fun Library.publishedSnapshot(): LibrarySnapshot {
+        val updated = snapshot(includeStats = false)
+        player.reconcile { id -> updated.positions[id]?.let(updated.songs::get) }
+        return updated
+    }
+
+    fun scan(root: File) = scanDirectoryTree(root)
+
+    fun refresh() = scanDirectoryTree(null)
+
+    fun cancelScan() {
+        val job = scanJob ?: return
+        job.cancel()
+        notice = desktopText("scan.cancelled")
+    }
+
+    private fun scanDirectoryTree(root: File?) =
+        libraryUpdate(null) { before ->
+            scanJob = coroutineContext.job
+            inspected.value = 0
+            var count = 0
+            val plans =
+                try {
+                    val requests = runInterruptible(writer) { store.value.prepareScan(root) }
+                    // Walking removable drives must not occupy the library writer or delay listening checkpoints.
+                    runInterruptible(Dispatchers.IO) {
+                        requests.map { request ->
+                            request.read {
+                                count++
+                                if (count % 64 == 0) inspected.value = count
+                            }
+                        }
+                    }
+                } finally {
+                    scanJob = null
+                    inspected.value = null
+                }
+            ensureActive()
+            val changed = plans.sumOf { it.changed.size }
+            val removed = plans.sumOf { it.removed.size }
+            if (changed == 0 && removed == 0 && plans.all { it.root.path in before.roots }) {
+                notice = desktopText("scan.same")
+                before
+            } else {
+                val updated =
+                    runInterruptible(writer) {
+                        store.value.commitScans(plans)
+                        store.value.publishedSnapshot()
+                    }
+                notice = desktopText("scan.done").format(changed, removed)
+                updated
+            }
+        }
 
     fun forget(root: File) {
         dialog =
             Confirmation("移除音乐目录", "仅从 AMI 移除，磁盘上的文件会保留。") {
-                libraryTask("已移除目录") { removeRoot(root) }
+                reload("已移除目录") { removeRoot(root) }
             }
     }
 
@@ -248,17 +366,20 @@ internal class DesktopModel(
         export: Boolean,
     ) {
         if (export) {
-            libraryTask("已导出个人数据") { exportBackup(file) }
+            libraryTask("已导出个人数据") {
+                exportBackup(file)
+                it
+            }
         } else {
             dialog =
                 Confirmation("合并个人数据", "将备份中的个人数据合并到此设备。请选择可信来源的备份文件。") {
-                    libraryTask("已完成合并") { importBackup(file) }
+                    reload("已完成合并") { importBackup(file) }
                 }
         }
     }
 
     fun liked(song: Song): Boolean {
-        if (song.neteaseId == null) return song.id in data.favorites
+        if (song.neteaseId == null) return localLikes[song.id] ?: (song.id in data.favorites)
         return song.neteaseId in cloudFavorites
     }
 
@@ -267,7 +388,7 @@ internal class DesktopModel(
         like: Boolean,
     ) {
         if (song.neteaseId == null) {
-            libraryTask { setFavorite(song.id, like) }
+            likeLocal(song.id, like)
         } else {
             val session = account
             scope.launch {
@@ -277,15 +398,45 @@ internal class DesktopModel(
         }
     }
 
+    // Serialize writes per track and coalesce repeated toggles. Restore the last confirmed value on failure.
+    private fun likeLocal(
+        id: String,
+        like: Boolean,
+    ) {
+        if (closing || busy || id !in data.positions) {
+            notice = "曲库正在更新或歌曲已移除"
+            return
+        }
+        if (localLikes.put(id, like) != null) return
+        scope.launch {
+            try {
+                while (true) {
+                    val desired = localLikes.getValue(id)
+                    if (desired == (id in data.favorites)) break
+                    withContext(writer) { store.value.setFavorite(id, desired) }
+                    data = data.withFavorite(id, desired)
+                }
+            } finally {
+                localLikes.remove(id)
+            }
+        }
+    }
+
     fun saveList(
         name: String,
         ids: List<String>,
-    ) = libraryTask("歌单已保存") { savePlaylist(name.trim(), ids) }
+    ) = libraryTask("歌单已保存") {
+        savePlaylist(name.trim(), ids)
+        it.copy(playlists = playlists())
+    }
 
     fun deleteList(name: String) {
         dialog =
             Confirmation("删除歌单", "确定删除「$name」吗？音乐文件会保留。") {
-                libraryTask("歌单已删除") { deletePlaylist(name) }
+                libraryTask("歌单已删除") {
+                    deletePlaylist(name)
+                    it.copy(playlists = playlists())
+                }
                 playlist = null
             }
     }
@@ -430,6 +581,13 @@ internal class DesktopModel(
         pending.complete()
         pending.join()
         withContext(writer) {
+            if (optionsReady && saveOptions != null && directory.isDirectory) {
+                try {
+                    options.write(directory)
+                } catch (_: java.io.IOException) {
+                    // Do not let a read-only directory keep the database or audio device open.
+                }
+            }
             if (store.isInitialized()) store.value.close()
             if (cloudStore.isInitialized()) cloud.close()
         }

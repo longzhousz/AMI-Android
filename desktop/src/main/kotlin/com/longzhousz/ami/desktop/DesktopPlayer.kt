@@ -20,6 +20,8 @@ internal class DesktopPlayer(
     private val scope = CoroutineScope(SupervisorJob() + thread)
     private val mutable = MutableStateFlow(PlaybackState(connected = true))
     override val state = mutable.asStateFlow()
+    private val selectedDevice = MutableStateFlow<OutputDevice?>(null)
+    val device = selectedDevice.asStateFlow()
     private val tracks = MutableStateFlow<List<Song>>(emptyList())
     val queue = tracks.asStateFlow()
     private val current get() = mutable.value
@@ -50,6 +52,9 @@ internal class DesktopPlayer(
             block()
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: OutputUnavailable) {
+            currentCoroutineContext().ensureActive()
+            fail(desktopText("audio.unavailable"))
         } catch (_: LinkageError) {
             currentCoroutineContext().ensureActive()
             fail("请安装 Windows 媒体功能包后重试")
@@ -84,6 +89,21 @@ internal class DesktopPlayer(
             engine = null
             active.close()
         }
+    }
+
+    // Save the final hardware position between regular samples, even on a rapid skip or exit.
+    // A disconnected output must not prevent moving to the next track or closing the app.
+    private fun finishTrack() {
+        if (loaded && current.playing) {
+            try {
+                engine?.let { sample(it) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: IllegalStateException) {
+                // Keep the last confirmed frame.
+            }
+        }
+        checkpoint()
     }
 
     private fun checkpoint() {
@@ -141,7 +161,7 @@ internal class DesktopPlayer(
         index: Int,
     ) = command {
         if (index !in songs.indices) return@command
-        checkpoint()
+        finishTrack()
         assign(songs.toList(), index, 0, replacing = true)
         select(index, 0L)
     }
@@ -171,7 +191,11 @@ internal class DesktopPlayer(
                     val path = withContext(Dispatchers.IO) { resolve(song) }
                     ensureActive()
                     if (ticket != generation) return@safely
-                    val audio = engine ?: createEngine().also { engine = it }
+                    val audio =
+                        engine ?: createEngine().also {
+                            engine = it
+                            it.output(selectedDevice.value)
+                        }
                     audio.open(path, song.end)
                     audio.setVolume(gain)
                     val duration = song.end?.minus(song.start) ?: (audio.durationMs() - song.start).takeIf { it > 0 } ?: song.duration
@@ -247,21 +271,35 @@ internal class DesktopPlayer(
         duration: Long,
     ): Long = if (duration > 0) position.coerceIn(0, duration - 1) else position.coerceAtLeast(0)
 
-    override fun seek(ms: Long) {
-        val target = current
-        command {
-            if (index < 0 || target.queueRevision != current.queueRevision || target.currentIndex != index || current.buffering) return@command
-            val position = clamp(ms, current.duration)
-            if (loaded) {
-                engine?.let {
-                    if (current.playing) sample(it)
-                    it.seek(queue.value[index].start + position)
-                }
+    override fun seek(ms: Long) = seekAt(ms, current)
+
+    fun seekAt(
+        ms: Long,
+        target: PlaybackState,
+    ) = command {
+        if (index < 0 || target.queueRevision != current.queueRevision || target.currentIndex != index || current.buffering) return@command
+        val position = clamp(ms, current.duration)
+        if (loaded) {
+            engine?.let {
+                if (current.playing) sample(it)
+                it.seek(queue.value[index].start + position)
             }
-            mutable.value = current.copy(position = position, advancing = false)
-            checkpoint()
         }
+        mutable.value = current.copy(position = position, advancing = false)
+        checkpoint()
     }
+
+    fun switchOutput(device: OutputDevice?) =
+        command {
+            try {
+                engine?.output(device)
+                selectedDevice.value = device
+                if (loaded) mutable.value = current.copy(error = null)
+            } catch (_: OutputUnavailable) {
+                // The previous device still owns playback, so don't tear down the decoder.
+                mutable.value = current.copy(error = desktopText("audio.unavailable"))
+            }
+        }
 
     fun volume(value: Float) =
         command {
@@ -274,7 +312,7 @@ internal class DesktopPlayer(
     override fun previous() =
         command {
             if (current.position > 3000) {
-                checkpoint()
+                finishTrack()
                 select(index, 0)
             } else {
                 advance(-1)
@@ -286,7 +324,7 @@ internal class DesktopPlayer(
         automatic: Boolean = false,
     ) {
         if (order.isEmpty()) return
-        checkpoint()
+        if (automatic) checkpoint() else finishTrack()
         val repeat = automatic && current.repeat == PlayMode.One.repeat
         val target = if (repeat) index else order[(order.indexOf(index) + step).mod(order.size)]
         select(target, 0)
@@ -296,6 +334,7 @@ internal class DesktopPlayer(
         command {
             mutable.value = current.copy(repeat = mode.repeat, shuffle = mode.shuffle)
             reorder()
+            checkpoint()
         }
 
     override fun jump(index: Int) = jumpAt(index, current.queueRevision)
@@ -305,7 +344,7 @@ internal class DesktopPlayer(
         revision: Long,
     ) = command {
         if (at !in queue.value.indices || revision != current.queueRevision) return@command
-        checkpoint()
+        finishTrack()
         select(at, 0)
     }
 
@@ -338,6 +377,41 @@ internal class DesktopPlayer(
             checkpoint()
         }
 
+    // Reconcile against the latest completed scan. Keep duplicate occurrences and online rows,
+    // but never let undo, a pending load or a changed CUE boundary reopen a forgotten track.
+    fun reconcile(lookup: (String) -> Song?) =
+        command {
+            fun resolveTrack(song: Song): Song? = if (song.neteaseId != null) song else lookup(song.id)
+            if (undo?.first?.any { resolveTrack(it) != it } == true) undo = null
+            val original = queue.value
+            val active = original.getOrNull(index) ?: return@command
+            if (original.all { resolveTrack(it) == it }) return@command
+            val selected = resolveTrack(active)
+            val keep = selected != null && selected.uri == active.uri && selected.start == active.start && selected.end == active.end
+            val before = original.subList(0, index).count { resolveTrack(it) != null }
+            val remaining = original.mapNotNull(::resolveTrack)
+            undo = null
+            if (!keep) {
+                finishTrack()
+                stopEngine()
+                mutable.value = current.copy(playing = false, buffering = false, advancing = false, error = null)
+            }
+            if (remaining.isEmpty()) {
+                resetQueue()
+                save(current, 0)
+            } else {
+                assign(remaining, before.coerceAtMost(remaining.lastIndex), if (keep) current.position else 0)
+                checkpoint()
+            }
+        }
+
+    private fun resetQueue() {
+        tracks.value = emptyList()
+        order = intArrayOf()
+        undo = null
+        mutable.value = PlaybackState(connected = true, queueRevision = current.queueRevision + 1)
+    }
+
     suspend fun clear() = clearQueue(cloudOnly = false)
 
     suspend fun clearCloud() = clearQueue(cloudOnly = true)
@@ -347,12 +421,9 @@ internal class DesktopPlayer(
             clearing = true
             try {
                 if (!cloudOnly || queue.value.any { it.neteaseId != null }) {
-                    checkpoint()
+                    finishTrack()
                     stopEngine()
-                    tracks.value = emptyList()
-                    order = intArrayOf()
-                    undo = null
-                    mutable.value = PlaybackState(connected = true, queueRevision = current.queueRevision + 1)
+                    resetQueue()
                 } else if (undo?.first?.any { it.neteaseId != null } == true) {
                     undo = null
                 }
@@ -371,7 +442,7 @@ internal class DesktopPlayer(
         withContext(NonCancellable) {
             try {
                 withContext(thread) {
-                    checkpoint()
+                    finishTrack()
                     stopEngine()
                     loads.cancelAndJoin()
                     runCatching { engine?.close() }.getOrNull()

@@ -157,6 +157,20 @@ internal fun Workspace(
             )
         }
         if (model.busy || model.cloudBusy) LinearProgressIndicator(Modifier.align(Alignment.TopCenter).fillMaxWidth(.42f).height(2.dp))
+        val progress by model.scanProgress.collectAsState()
+        progress?.let { count ->
+            Row(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 116.dp)
+                    .background(ink, CircleShape)
+                    .padding(start = 18.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Label(if (count == 0) desktopText("scan.check") else desktopText("scan.files").format(count))
+                TextButton(onClick = model::cancelScan) { Text(desktopText("scan.stop")) }
+            }
+        }
         val toast = model.notice
         if (toast != null) {
             LaunchedEffect(toast) {
