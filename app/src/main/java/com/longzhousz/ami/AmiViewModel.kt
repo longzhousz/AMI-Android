@@ -72,7 +72,7 @@ class AmiViewModel internal constructor(
             listOfNotNull(
                 PlaylistOperations.register(neteaseHarnessProvider(cloud, { online.onlineLibrary.value }, online::submitCloud), cloud.neteasePlaylists) { cloud.isAgentAccountCurrent(it.account) },
                 PlaylistOperations.register(localHarnessProvider(repository, ::submitLocalHarness), repository.localPlaylists),
-                agentPlaybackHarnessProvider(cloud) { library.agentActions },
+                agentPlaybackHarnessProvider(cloud, hiddenSources = { experiences.state.value.layout.hiddenSources }) { library.agentActions },
                 qqMusicSkills?.provider,
             ) + harnessProviders,
         )

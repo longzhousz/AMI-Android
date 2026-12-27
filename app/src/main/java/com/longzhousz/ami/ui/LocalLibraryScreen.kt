@@ -206,7 +206,7 @@ internal fun rememberLocalSearchResults(
     if (term.isEmpty()) return remember(library, favorites) { library.search("", favorites, false) }
     return key(library, favorites, term) {
         val searched by produceState<LibrarySearchResult?>(null) {
-            value = withContext(Dispatchers.Default) { library.search(term, favorites, false) }
+            value = withContext(Dispatchers.Default) { library.search(term, favorites, false, coroutineContext) }
         }
         searched
     }
@@ -488,7 +488,7 @@ private fun localLibraryContentInset(
     }
 
 @Composable
-private fun <T : ScrollableState> rememberQueryScrollState(
+internal fun <T : ScrollableState> rememberQueryScrollState(
     query: String,
     browsing: T,
     searchState: @Composable () -> T,

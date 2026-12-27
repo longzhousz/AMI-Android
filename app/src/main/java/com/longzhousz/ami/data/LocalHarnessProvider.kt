@@ -88,7 +88,7 @@ private class LocalMusicOperations(
             // A folder grant can disappear while searching. Exclude its rows before they share a batch with other folders.
             val stillGranted = access.submissionGrantCheck()
 
-            fun readable(song: Song) = !song.isCloudSong() && access.canRead(song.sourceUri) && access.canRead(song.uri) && stillGranted(song)
+            fun readable(song: Song) = !song.isCloudSong() && access.canRead(song) && stillGranted(song)
             val matches =
                 if (request.kind == MusicOperations.ALBUM_TYPE) {
                     library
@@ -128,7 +128,7 @@ private class LocalMusicOperations(
                 album.songs
                     .asSequence()
                     .filter {
-                        !it.isCloudSong() && access.canRead(it.sourceUri) && access.canRead(it.uri)
+                        !it.isCloudSong() && access.canRead(it)
                     }.take(11)
                     .map { it.candidate(context.account) }
                     .toList()
@@ -163,7 +163,7 @@ private class LocalMusicOperations(
                 selection.tracks.mapNotNull {
                     ensureActive()
                     library.songsById[it.target.id]?.takeIf { song ->
-                        !song.isCloudSong() && readable.canRead(song.sourceUri) && readable.canRead(song.uri)
+                        !song.isCloudSong() && readable.canRead(song)
                     }
                 }
             if (queue.none { it.id == selectedId }) return@withContext HarnessResult.Failed("local_access_unavailable")
@@ -191,6 +191,9 @@ internal class LocalMediaAccess(
     private val context: Context,
 ) {
     private val preparationGrants = mutableMapOf<String, Boolean>()
+
+    // CUE recordings need both grants. Ordinary tracks have just one URI to check.
+    fun canRead(song: Song): Boolean = canRead(song.sourceUri) && (song.sourceUri == song.uri || canRead(song.uri))
 
     fun canRead(rawUri: String): Boolean {
         val uri = Uri.parse(rawUri)

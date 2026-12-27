@@ -19,6 +19,23 @@ import org.junit.Test
 class ExperienceLayoutWireTest {
     private val catalog = ExperienceCatalog(includeTrackDuration = true)
 
+    @Test fun pageBudgetCountsTheEncodedPageAndPreservesEscapedUserText() {
+        val label = "现场 \"慢车\" 🎧\n曲库\\专辑 </歌名> }"
+        val page = JSONObject().put("selection", JSONObject().put("title", label))
+
+        fun envelope() = JSONObject().put("pageData", page).toString()
+
+        assertEquals(envelope(), page.modelPageData(0))
+        page.put("instances", JSONArray()).put("editableInstances", JSONArray())
+        val budget = page.toString().length
+        val original = envelope()
+        assertEquals(original, page.modelPageData(budget))
+        val compact = JSONObject(page.modelPageData(budget - 1)).getJSONObject("pageData")
+        assertEquals("instance_index", compact.getString("layoutDetail"))
+        assertEquals(label, compact.getJSONObject("selection").getString("title"))
+        assertEquals(original, envelope())
+    }
+
     @Test fun noArgumentDiscoveryNamesEveryTypeAndPagesThroughEveryFullDescriptor() {
         val all = catalog.describe().getJSONArray("components").types()
         val index = checkNotNull(catalog.describe().catalogWindow(null, 0))
@@ -94,7 +111,7 @@ class ExperienceLayoutWireTest {
         assertTrue(lookup.getBoolean("editable"))
         assertFalse(lookup.getBoolean("renderable"))
         assertEquals("unknown_instance", inspectExperienceInstance(full, "missing").code)
-        assertNotNull(full.modelPageInfo(12_000).optJSONArray("editableInstances"))
+        assertNotNull(JSONObject(full.modelPageData(12_000)).getJSONObject("pageData").optJSONArray("editableInstances"))
     }
 
     @Test fun oversizedMutationIndexRetainsTheRejectedInstanceAndItsLegalDestinations() {
@@ -113,7 +130,7 @@ class ExperienceLayoutWireTest {
                 .put("validAreas", JSONArray().put(page.id))
                 .put("validParentIds", JSONArray().put(ExperienceLimits.ROOT))
         val budget = 384
-        assertTrue(full.modelPageInfo(budget).toString().length > budget)
+        assertTrue(JSONObject(full.modelPageData(budget)).getJSONObject("pageData").toString().length > budget)
         val payload = ExperienceChatReceipt("invalid_placement", full).modelPayload(budget)
         assertTrue(payload.length <= budget)
         val envelope = JSONObject(payload)

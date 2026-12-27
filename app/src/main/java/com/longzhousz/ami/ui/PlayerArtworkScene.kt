@@ -71,7 +71,7 @@ internal fun BoxWithConstraintsScope.playerArtworkSide(): Dp {
 @Composable internal fun PlayerArtworkScene(
     song: Song,
     savedLyrics: MutableState<Boolean>,
-    header: @Composable () -> Unit,
+    header: @Composable ((() -> Unit)?) -> Unit,
     lyrics: @Composable () -> Unit,
     controls: @Composable (lyricsMode: Boolean, progress: State<Float>, thumbnail: Modifier, toggle: () -> Unit) -> Unit,
 ) {
@@ -143,7 +143,7 @@ internal fun BoxWithConstraintsScope.playerArtworkSide(): Dp {
         }
         // The gesture owner stays still while its image moves/scales under the finger.
         Box(Modifier.fillMaxSize().then(gesture)) {
-            PlayerStageLayout(landscape, header, stage) { controls(lyricsMode, progress, thumbnail, toggle) }
+            PlayerStageLayout(landscape, { header(if (lyricsMode) null else toggle) }, stage) { controls(lyricsMode, progress, thumbnail, toggle) }
             if (artworkBounds.width > 0f && thumbnailBounds.width > 0f) {
                 val side = artworkBounds.width
                 // Root-relative anchors keep system bars, font scaling and window resizing honest.

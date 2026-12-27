@@ -1,6 +1,8 @@
 package com.longzhousz.ami.ui
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -13,6 +15,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.R
+import com.longzhousz.ami.core.LyricLine
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.PlayerLeaf
@@ -89,7 +92,7 @@ internal fun PlayerTransportControl(
 
         "player_queue" -> {
             TransportButton(
-                if (actions.external) Icons.Rounded.OpenInNew else Icons.Rounded.QueueMusic,
+                if (actions.external) Icons.AutoMirrored.Rounded.OpenInNew else Icons.AutoMirrored.Rounded.QueueMusic,
                 if (actions.external) stringResource(R.string.player_open_netease) else stringResource(R.string.player_queue),
                 actions.queue,
                 modifier,
@@ -108,6 +111,7 @@ internal fun PlayerLeafContent(
     actions: PlayerActions,
     duration: Long,
     position: () -> Long,
+    previewLines: List<LyricLine>,
     modifier: Modifier,
     onSelect: (() -> Unit)?,
     onLyrics: (() -> Unit)?,
@@ -140,7 +144,7 @@ internal fun PlayerLeafContent(
         }
 
         PlayerLeaf.Timeline -> {
-            PlayerTimeline(song.id, duration, playback.buffering, position, actions.seek, modifier, actions.canSeek)
+            PlayerTimeline(song.id, duration, playback.buffering, position, actions.seek, modifier, actions.canSeek, previewLines, playback.currentIndex)
         }
 
         PlayerLeaf.Favorite -> {

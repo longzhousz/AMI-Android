@@ -48,14 +48,24 @@ data class Album(
     val duration get() = songs.sumOf { it.duration }
 }
 
-fun albumsOf(songs: List<Song>): List<Album> {
-    fun norm(s: String) = s.trim().replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
+private val albumWhitespace = Regex("\\s+")
+private val discFolder = Regex("(?i)/((cd|disc|disk)\\s*\\d+)$")
 
-    fun scope(s: Song) = s.folder.replace(Regex("(?i)/((cd|disc|disk)\\s*\\d+)$"), "")
+fun albumsOf(songs: List<Song>): List<Album> {
+    fun norm(s: String) = s.trim().replace(albumWhitespace, " ").lowercase(Locale.ROOT)
+
+    // Imports often deliver adjacent tracks from one folder. Reuse just the last raw key.
+    var last: Song? = null
+    var groupKey = ""
     val grouped =
-        songs.groupBy {
-            val artist = if (it.albumArtist.isNotBlank()) "artist:${norm(it.albumArtist)}" else "folder:${scope(it)}"
-            "${norm(it.album)}::$artist"
+        songs.groupBy { song ->
+            val before = last
+            if (before == null || before.album != song.album || before.albumArtist != song.albumArtist || before.folder != song.folder) {
+                val artist = if (song.albumArtist.isNotBlank()) "artist:${norm(song.albumArtist)}" else "folder:${song.folder.replace(discFolder, "")}"
+                groupKey = "${norm(song.album)}::$artist"
+                last = song
+            }
+            groupKey
         }
     val collator = Collator.getInstance(Locale.CHINA)
     return grouped
@@ -78,7 +88,20 @@ fun digest(value: String): String = digest(value.toByteArray(Charsets.UTF_8))
 
 fun digest(value: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(value).toHexString()
 
+/** Reaching the exact end can select another Media3 item. Keep relative jumps in this one. */
+internal fun relativeSeekTarget(
+    position: Long,
+    duration: Long,
+    offset: Long,
+): Long? {
+    if (duration <= 0 || offset == 0L) return null
+    val last = duration - 1
+    val current = position.coerceIn(0L, last)
+    return current + offset.coerceIn(-current, last - current)
+}
+
 fun durationLabel(ms: Long): String {
     val seconds = ms.coerceAtLeast(0) / 1000
-    return "%d:%02d".format(Locale.ROOT, seconds / 60, seconds % 60)
+    val remainder = seconds % 60
+    return if (remainder < 10) "${seconds / 60}:0$remainder" else "${seconds / 60}:$remainder"
 }

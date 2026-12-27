@@ -406,14 +406,14 @@ class AmiExperienceFlowTest {
                 val toggle = compose.onNodeWithTag("settings-assistant-toggle")
                 toggle.assertIsOff().performClick()
                 compose.onNodeWithTag("experience-open").assertIsDisplayed().performClick()
-                compose.onNodeWithText("设置模型密钥").assertIsDisplayed().performClick()
+                compose.onNode(hasText("设置模型密钥") or hasContentDescription("设置模型密钥")).assertIsDisplayed().performClick()
                 compose.onNodeWithTag("experience-panel").assertDoesNotExist()
                 compose.onNodeWithTag("settings-assistant").assertIsDisplayed()
                 compose.onNodeWithTag("experience-open").assertIsNotFocused()
                 compose.onNodeWithContentDescription("返回设置").performClick()
                 compose.onNodeWithText("存储与数据").performScrollTo().performClick()
                 compose.onNodeWithTag("experience-open").performClick()
-                compose.onNodeWithText("设置模型密钥").assertIsDisplayed().performClick()
+                compose.onNode(hasText("设置模型密钥") or hasContentDescription("设置模型密钥")).assertIsDisplayed().performClick()
                 compose.onNodeWithTag("settings-assistant").assertIsDisplayed()
                 assertTrue(model.repository.prefs.getBoolean("assistantButtonEnabled", false))
                 toggle.assertIsOn().performClick()
@@ -673,6 +673,390 @@ class AmiExperienceFlowTest {
             assertEquals(callsBeforePlay, modelCalls.get())
         }
     }
+
+    @Test
+    fun assistantExamplesSelectOnlyTheSearchTermAndRequireAnExplicitSend() =
+        LocalLibraryFixture(InstrumentationRegistry.getInstrumentation().targetContext).use { fixture ->
+            withModel(ExperienceChatClient { _, _, _ -> error("Local help called a model") }, keyAvailable = false, fixtureRepository = fixture.repository) { model, _ ->
+                compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+                openAssistant(model, ExperiencePage.LIBRARY)
+                val lyrics = "在歌词里找「晚风」"
+                val queue = "在队列里找《晚风》"
+                compose.onNodeWithText(lyrics).assertDoesNotExist()
+                compose.onNodeWithText("更多指令").performScrollTo().performClick()
+                compose.onNodeWithText("当前音质").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("收起指令").performScrollTo().performClick()
+                compose.onNodeWithText(lyrics).assertDoesNotExist()
+
+                fun choose(text: String) {
+                    compose.onNodeWithText(text).performScrollTo().performClick()
+                    compose.onNodeWithTag("experience-input").assertTextEquals(text).assertIsFocused()
+                    val draft = compose.runOnIdle { checkNotNull(model.experienceChat.draft.value) }
+                    assertEquals("晚风", draft.text.substring(draft.selectionStart, draft.selectionEnd))
+                }
+                compose.onNodeWithText("更多指令").performScrollTo().performClick()
+                choose(lyrics)
+                assertTrue(
+                    model.experienceChat.state.value.messages
+                        .isEmpty(),
+                )
+                send(model, "播放指令")
+                assertEquals(
+                    "playback_help",
+                    model.experienceChat.state.value.messages
+                        .last()
+                        .code,
+                )
+                choose(queue)
+                assertEquals(2, model.experienceChat.state.value.messages.size)
+            }
+        }
+
+    @Test
+    fun boundLyricButtonsUseTheirActionNamesAndPreservePauseWithoutAKey() =
+        LocalLibraryFixture(InstrumentationRegistry.getInstrumentation().targetContext).use { fixture ->
+            withModel(ExperienceChatClient { _, _, _ -> error("Local buttons called a model") }, keyAvailable = false, fixtureRepository = fixture.repository, audioSeconds = 60) { model, songs ->
+                val operations =
+                    JSONArray(
+                        """[
+                        {"op":"add","id":"back","type":"action_button","binding":"previous_lyric_line"},
+                        {"op":"add","id":"again","type":"action_button","binding":"replay_current_line","properties":{"label":"再听一遍"}},
+                        {"op":"add","id":"ahead","type":"action_button","binding":"next_lyric_line"}
+                    ]""",
+                    )
+                val revision = model.experiences.state.value.revision
+                assertTrue(runBlocking { model.experiences.edit(ExperiencePage.PLAYER, emptyList(), revision, operations, preview = false).ok })
+                compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+                compose.waitUntil(10_000) { model.player.state.value.connected }
+                compose.runOnIdle {
+                    model.play(songs)
+                    model.player.pause()
+                }
+                compose.waitUntil(10_000) {
+                    model.lyrics.value.document
+                        ?.lines
+                        ?.size == 2 &&
+                        model.player.state.value
+                            .run { id == songs.first().id && !playing && duration > 0 }
+                }
+                compose.runOnIdle { model.player.seek(1500L) }
+                compose.waitUntil(10_000) { model.player.state.value.position == 1500L }
+                compose.onNodeWithTag("mini-player").performClick()
+
+                fun press(
+                    label: String,
+                    expectedPosition: Long,
+                ) {
+                    compose.onNodeWithText(label).performScrollTo().performClick()
+                    compose.waitUntil(10_000) {
+                        model.player.state.value
+                            .run { position == expectedPosition && !playing }
+                    }
+                }
+                press("再听一遍", 1000L)
+                press("上一句歌词", 200L)
+                press("下一句歌词", 1000L)
+                assertEquals(songs.map { it.id }, model.player.state.value.queue)
+            }
+        }
+
+    @Test
+    fun assistantPlaybackAndQueueSearchWorkWithoutAModelKey() =
+        LocalLibraryFixture(InstrumentationRegistry.getInstrumentation().targetContext).use { fixture ->
+            withModel(ExperienceChatClient { _, _, _ -> error("Local commands called a model") }, keyAvailable = false, fixtureRepository = fixture.repository, audioSeconds = 60) { model, songs ->
+                compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+                compose.waitUntil(10_000) { model.player.state.value.connected }
+                compose.runOnIdle {
+                    model.play(listOf(songs[0], songs[1], songs[0], songs[2]), 0)
+                    model.player.pause()
+                }
+                compose.waitUntil(10_000) {
+                    model.player.state.value
+                        .run { currentIndex == 0 && duration >= 20_000 && !playing }
+                }
+                openAssistant(model, ExperiencePage.LIBRARY)
+                compose.onNodeWithTag("experience-input").assertIsDisplayed().assertIsEnabled()
+                compose.onNode(hasText("设置模型密钥") or hasContentDescription("设置模型密钥")).assertIsDisplayed()
+                compose.onNodeWithText("播放进度").performScrollTo().performClick()
+                compose.onNodeWithTag("experience-input").assertTextEquals("播放进度")
+                compose.onNodeWithText("查看播放队列").assertDoesNotExist()
+                compose.runOnIdle {
+                    assertTrue(
+                        model.experienceChat.state.value.messages
+                            .isEmpty(),
+                    )
+                }
+                submitDraft(model, "播放进度")
+                compose.onNodeWithText("查看播放队列").assertDoesNotExist()
+                compose.runOnIdle {
+                    val quick = model.experienceRuntime.playbackContext(PlaybackShortcut.Current.Progress)
+                    assertEquals(0, quick.info.length())
+                    assertNull(quick.searchBatchId)
+                    assertTrue(quick.tools.values.all { it.name == "playback_action" || it.nativeCapability?.providerId == "playback" })
+                    assertTrue(
+                        model.experienceRuntime
+                            .context()
+                            .info
+                            .has("page"),
+                    )
+                }
+                send(model, "这首歌是什么音质？")
+                compose.onNodeWithText("本地文件\nWAV").assertIsDisplayed()
+                assertEquals(
+                    "WAV",
+                    model.experienceChat.state.value.messages
+                        .last()
+                        .text,
+                )
+                assertFalse(model.player.state.value.playing)
+                send(model, "给这首歌加红心")
+                compose.onNodeWithText("这首歌已加红心").assertIsDisplayed()
+                assertTrue(
+                    model.repository.library.value.songsById
+                        .getValue(songs[0].id)
+                        .favorite,
+                )
+                send(model, "这首歌有红心吗？")
+                assertEquals(
+                    "favorite_on",
+                    model.experienceChat.state.value.messages
+                        .last()
+                        .code,
+                )
+                send(model, "取消这首歌的红心")
+                compose.onNodeWithText("这首歌未加红心").assertIsDisplayed()
+                assertFalse(
+                    model.repository.library.value.songsById
+                        .getValue(songs[0].id)
+                        .favorite,
+                )
+                assertFalse(model.player.state.value.playing)
+                send(model, "队列下一页")
+                compose.onNodeWithText("请先查看或搜索播放队列").assertIsDisplayed()
+                send(model, "定位到0:20")
+                compose.waitUntil(10_000) { model.player.state.value.position == 20_000L }
+                send(model, "后退五秒")
+                compose.waitUntil(10_000) {
+                    model.player.state.value
+                        .run { position == 15_000L && !playing }
+                }
+                send(model, "播放进度")
+                assertTrue(
+                    model.experienceChat.state.value.messages
+                        .last()
+                        .text
+                        .contains("0:15 / 1:00"),
+                )
+                send(model, "切换到列表循环")
+                send(model, "队列还剩多久？")
+                compose.onNodeWithText("队列总时长\n4:00\n距队尾约 3:45").assertIsDisplayed()
+                assertFalse(model.player.state.value.playing)
+                compose.waitUntil(10_000) { model.lyrics.value.document != null && model.lyrics.value.songId == songs[0].id }
+                send(model, "在歌词里找「s」")
+                assertEquals(
+                    "1. 0:00\n2. 0:01",
+                    model.experienceChat.state.value.messages
+                        .last()
+                        .text,
+                )
+                assertEquals(15_000L, model.player.state.value.position)
+                send(model, "跳到第三次出现的歌词「s」")
+                compose.onNodeWithText("没有找到指定的这一次，请先查找歌词位置").assertIsDisplayed()
+                assertEquals(15_000L, model.player.state.value.position)
+                send(model, "在歌词里找「s」")
+                compose
+                    .onNodeWithTag("assistant-lyric-2")
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                    .performClick()
+                compose.waitUntil(10_000) { !model.experienceChat.state.value.running }
+                compose.waitUntil(10_000) {
+                    model.player.state.value
+                        .run { position == 1000L && !playing }
+                }
+                send(model, "快进五秒")
+                compose.waitUntil(10_000) { model.player.state.value.position == 6000L }
+                send(model, "重听这一句")
+                compose.waitUntil(10_000) {
+                    model.player.state.value
+                        .run { position == 1000L && !playing }
+                }
+                send(model, "上一句")
+                compose.waitUntil(10_000) {
+                    model.player.state.value
+                        .run { position == 200L && !playing }
+                }
+                send(model, "上一句")
+                compose.onNodeWithText("前面没有带时间的歌词了").assertIsDisplayed()
+                send(model, "下一句")
+                compose.waitUntil(10_000) {
+                    model.player.state.value
+                        .run { position == 1000L && !playing }
+                }
+                send(model, "下一句")
+                compose.onNodeWithText("后面没有带时间的歌词了").assertIsDisplayed()
+                send(model, "在队列里找《Agent fixture 0》")
+                compose
+                    .onNodeWithTag("assistant-queue-1")
+                    .assertIsDisplayed()
+                    .assertIsSelected()
+                    .assertTextContains("1. ${songs[0].title}")
+                    .assertTextContains("${songs[0].artist} · ${songs[0].album}")
+                assertEquals(
+                    listOf(1, 3),
+                    model.experienceChat.state.value.messages
+                        .last()
+                        .displayedQueue
+                        ?.tracks
+                        ?.map { it.number },
+                )
+                compose
+                    .onNodeWithTag("assistant-queue-3")
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                    .performClick()
+                compose.waitUntil(10_000) { model.player.state.value.currentIndex == 2 }
+                compose.onNodeWithTag("assistant-queue-3").assertDoesNotExist()
+                assertFalse(model.hasKey.value)
+            }
+        }
+
+    @Test
+    fun assistantPageButtonsKeepAbsoluteNumbersForLyricsAndRepeatedSongs() =
+        LocalLibraryFixture(InstrumentationRegistry.getInstrumentation().targetContext).use { fixture ->
+            val lyrics = (0..11).joinToString("\n") { "[00:${it.toString().padStart(2, '0')}]Repeat" }
+            withModel(
+                ExperienceChatClient { _, _, _ -> error("Local pages called a model") },
+                keyAvailable = false,
+                fixtureRepository = fixture.repository,
+                audioSeconds = 60,
+                firstLyrics = lyrics,
+            ) { model, songs ->
+                compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+                compose.waitUntil(10_000) { model.player.state.value.connected }
+                compose.runOnIdle {
+                    model.play(List(12) { songs[it % songs.size] }, 0)
+                    model.player.pause()
+                }
+                compose.waitUntil(10_000) {
+                    val playback = model.player.state.value
+                    playback.currentIndex == 0 && !playback.playing && playback.duration >= 20_000 && model.lyrics.value.document
+                        ?.lines
+                        ?.size == 12
+                }
+                openAssistant(model, ExperiencePage.LIBRARY)
+                send(model, "在歌词里找「Repeat」")
+                compose.onNodeWithTag("assistant-lyric-1").assertIsDisplayed()
+                compose.onNodeWithText("查看新消息").assertDoesNotExist()
+                compose.onNodeWithText("歌词下一页").performScrollTo().performClick()
+                compose.waitUntil(10_000) { !model.experienceChat.state.value.running }
+                compose.onNodeWithText("歌词上一页").assertExists()
+                compose
+                    .onNodeWithTag("assistant-lyric-11")
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                    .performClick()
+                compose.waitUntil(10_000) {
+                    model.player.state.value
+                        .run { position == 10_000L && !playing }
+                }
+                // A delayed tool uses the line that was current when the user sent the request.
+                val visit = compose.runOnIdle { model.experienceRuntime.context() }
+                compose.runOnIdle { model.player.seek(1_000L) }
+                compose.waitUntil(10_000) { model.player.state.value.position == 1_000L }
+                val delayed =
+                    runBlocking {
+                        withContext(Dispatchers.Main) { model.experienceRuntime.execute("playback_action", JSONObject().put("action", PREVIOUS_LYRIC_LINE), visit) }
+                    }
+                assertEquals("line_positioned", delayed.code)
+                assertEquals(9_000L, delayed.body.getLong("positionMs"))
+                compose.waitUntil(10_000) {
+                    model.player.state.value
+                        .run { position == 9_000L && !playing }
+                }
+                send(model, "在歌词里找「Repeat」")
+                send(model, "下一页")
+                send(model, "跳到第十二处")
+                compose.waitUntil(10_000) {
+                    model.player.state.value
+                        .run { position == 11_000L && !playing }
+                }
+                // A page of unavailable IDs must still let the user reach later, readable songs.
+                val missing = List(10) { songs[0].copy(id = "missing-$it") }
+                compose.runOnIdle {
+                    model.play(missing + listOf(songs[1], songs[1]), 10)
+                    model.player.pause()
+                }
+                compose.waitUntil(10_000) { model.player.state.value.currentIndex == 10 && !model.player.state.value.playing }
+                send(model, "查看播放队列")
+                compose.onNodeWithText("这一页的歌曲暂不可用").assertIsDisplayed()
+                compose.onNodeWithText("队列下一页").performScrollTo().performClick()
+                compose.waitUntil(10_000) { !model.experienceChat.state.value.running }
+                compose.onNodeWithText("队列上一页").assertExists()
+                compose
+                    .onNodeWithTag("assistant-queue-12")
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                    .performClick()
+                compose.waitUntil(10_000) { model.player.state.value.currentIndex == 11 }
+                send(model, "查看播放队列")
+                send(model, "下一页")
+                send(model, "播放第十一首")
+                compose.waitUntil(10_000) { model.player.state.value.currentIndex == 10 }
+                assertFalse(model.hasKey.value)
+            }
+        }
+
+    @Test
+    fun undoFromTheQueueAndAssistantPreservesThePausedOccurrence() =
+        LocalLibraryFixture(InstrumentationRegistry.getInstrumentation().targetContext).use { fixture ->
+            withModel(ExperienceChatClient { _, _, _ -> error("Undo called a model") }, keyAvailable = false, fixtureRepository = fixture.repository, audioSeconds = 60) { model, songs ->
+                val queue = listOf(songs[0], songs[1], songs[0], songs[2])
+                val original = queue.map(Song::id)
+                compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+                compose.waitUntil(10_000) { model.player.state.value.connected }
+                compose.runOnIdle {
+                    model.play(queue, 1)
+                    model.player.mode(PlayMode.Loop)
+                    model.player.pause()
+                }
+
+                fun awaitQueue(
+                    ids: List<String>,
+                    index: Int,
+                ) {
+                    compose.waitUntil(10_000) {
+                        model.player.state.value
+                            .run { this.queue == ids && currentIndex == index && id == songs[1].id && !playing }
+                    }
+                }
+                awaitQueue(original, 1)
+                compose.onNodeWithTag("mini-player").performClick()
+                compose.onNodeWithContentDescription("播放队列").performClick()
+                compose.onNodeWithTag("queue-track-0").performTouchInput { longClick() }
+                compose.onNodeWithText("从队列移除").performClick()
+                awaitQueue(original.drop(1), 0)
+                compose.onNodeWithText("撤销").assertIsDisplayed().performClick()
+                awaitQueue(original, 1)
+                compose.onNodeWithTag("queue-track-3").performTouchInput { longClick() }
+                compose.onNodeWithText("下一首播放").performClick()
+                awaitQueue(listOf(original[0], original[1], original[3], original[2]), 1)
+                compose.onNodeWithContentDescription("关闭播放队列").performClick()
+                openAssistant(model, ExperiencePage.PLAYER)
+                send(model, "撤销上次队列操作")
+                awaitQueue(original, 1)
+                send(model, "撤销上次队列操作")
+                compose.onNodeWithText("当前没有可撤销的队列操作").assertIsDisplayed()
+                awaitQueue(original, 1)
+                send(model, "移除队列第2首")
+                compose.onNodeWithText("这首歌正在播放").assertIsDisplayed()
+                awaitQueue(original, 1)
+                send(model, "从队列移除第一首")
+                awaitQueue(original.drop(1), 0)
+                send(model, "撤销上次队列操作")
+                awaitQueue(original, 1)
+            }
+        }
 
     @Test
     fun assistantPlaybackCommandsAndFavoritesReachNativeState() =
@@ -2592,6 +2976,7 @@ class AmiExperienceFlowTest {
         store: ExperienceStore? = null,
         fixtureRepository: LibraryRepository? = null,
         audioSeconds: Int = 6,
+        firstLyrics: String = "[00:00.200]First\n[00:01.000]Second",
         test: (AmiViewModel, List<Song>) -> Unit,
     ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -2613,8 +2998,8 @@ class AmiExperienceFlowTest {
             }
         }
         val songs =
-            listOf("[00:00.200]First\n[00:01.000]Second", "[00:00.400]First\n[00:00.900]Second", "Untimed").mapIndexed { index, lyrics ->
-                Song("experience-test-$index", Uri.fromFile(audio).toString(), folder = "experience-test", title = "Agent fixture $index", album = "Agent fixture album", duration = audioSeconds * 1_000L, lyrics = lyrics)
+            listOf(firstLyrics, "[00:00.400]First\n[00:00.900]Second", "Untimed").mapIndexed { index, lyrics ->
+                Song("experience-test-$index", Uri.fromFile(audio).toString(), folder = "experience-test", title = "Agent fixture $index", album = "Agent fixture album", duration = audioSeconds * 1_000L, lyrics = lyrics, format = "WAV")
             }
         val addedKey = keyAvailable && !repo.secrets.configured()
         val assistantSetting = "assistantButtonEnabled"

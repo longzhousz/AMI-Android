@@ -5,6 +5,9 @@ import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.collections.immutable.toPersistentMap
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /** Immutable views share metadata/search/order indexes across favorite changes. */
 @Immutable
@@ -19,6 +22,9 @@ class LibrarySnapshot private constructor(
     val albumsByKey: PersistentMap<String, Album> get() = data.albumsByKey
     internal val localGrantRoots: Set<String> get() = data.index.localGrantRoots
     internal val hasFileBackedLocalTracks: Boolean get() = data.index.hasFileBackedLocalTracks
+
+    internal fun songDocument(id: String): String? = data.index.songPositions[id]?.let { data.index.songTerms[it] }
+
     private val recentSongs by lazy {
         data.index.recentSongIds
             .map(songsById::getValue)
@@ -63,8 +69,15 @@ class LibrarySnapshot private constructor(
         query: String,
         onlyFavorites: Boolean,
         recent: Boolean,
+    ): LibrarySearchResult = search(query, onlyFavorites, recent, EmptyCoroutineContext)
+
+    internal fun search(
+        query: String,
+        onlyFavorites: Boolean,
+        recent: Boolean,
+        context: CoroutineContext,
     ): LibrarySearchResult {
-        val term = MusicQuery(query)
+        val term = if (query.isBlank()) null else MusicQuery(query)
         val source =
             if (recent) {
                 recentSongs
@@ -74,25 +87,33 @@ class LibrarySnapshot private constructor(
                 songs
             }
         val tracks =
-            if (query.isBlank() && (!onlyFavorites || !recent)) {
-                source
+            if (term == null) {
+                if (onlyFavorites && recent) source.filter(Song::favorite).toPersistentList() else source
             } else {
+                // Only the full, unfiltered list shares positions with the search index.
+                val inLibraryOrder = source === songs && data.index.songPositions.size == songs.size
+                var scanned = 0
                 val filtered =
-                    source.asSequence().filter {
-                        (!onlyFavorites || it.favorite) && (query.isBlank() || term.matches(data.index.songTerms.getValue(it.id)))
+                    source.asSequence().filter { song ->
+                        val row = scanned++
+                        if (row % 128 == 0) context.ensureActive()
+                        if (onlyFavorites && !song.favorite) return@filter false
+                        val index = if (inLibraryOrder) row else data.index.songPositions.getValue(song.id)
+                        term.matches(data.index.songTerms[index])
                     }
-                if (query.isBlank()) {
-                    filtered.toList().toPersistentList()
-                } else {
-                    term.ranked(filtered, source.size) { term.rank(it.title, it.artist) }.toPersistentList()
-                }
+                term.ranked(filtered, source.size) { term.rank(it.title, it.artist) }.toPersistentList()
             }
         val sourceAlbums = if (recent) recentAlbums else albums
         val matchedAlbums =
-            if (query.isBlank()) {
+            if (term == null) {
                 sourceAlbums
             } else {
-                val filtered = sourceAlbums.asSequence().filter { term.matches(data.index.albumTerms.getValue(it.key)) }
+                var scanned = 0
+                val filtered =
+                    sourceAlbums.asSequence().filter { album ->
+                        if (scanned++ % 128 == 0) context.ensureActive()
+                        term.matches(data.index.albumTerms.getValue(album.key))
+                    }
                 term.ranked(filtered, sourceAlbums.size) { term.rank(it.title, it.artist) }.toPersistentList()
             }
         return LibrarySearchResult(tracks, matchedAlbums)
@@ -107,7 +128,7 @@ class LibrarySnapshot private constructor(
     internal fun matchingSongs(query: String): Sequence<Song> {
         val term = MusicQuery(query)
         return songs.asSequence().filter {
-            term.matches(data.index.songTerms.getValue(it.id))
+            term.matches(checkNotNull(songDocument(it.id)))
         }
     }
 }
@@ -143,7 +164,9 @@ private class LibraryIndex(
                 }
             }
         }
-    val songTerms = songs.associate { it.id to MusicQuery.normalize("${it.title} ${it.album} ${it.artist}") }
+
+    // Favorite changes retain song order and leave searchable metadata intact.
+    val songTerms = songs.map(Song::searchDocument)
     val localGrantRoots =
         songs
             .asSequence()

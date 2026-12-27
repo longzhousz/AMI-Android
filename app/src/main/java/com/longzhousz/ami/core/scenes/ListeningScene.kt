@@ -1,5 +1,7 @@
 package com.longzhousz.ami.core.scenes
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlin.random.Random
 
 internal enum class SceneSource { LOCAL, NETEASE }
@@ -77,7 +79,7 @@ internal data class SceneDraft(
     val tracks: List<SceneTrack>,
     val pinned: Set<SceneTrackRef>,
     val excluded: Set<SceneTrackRef>,
-    val candidates: List<SceneTrack>,
+    val candidates: Map<SceneTrackRef, SceneTrack>,
 ) {
     val totalDurationMs get() = tracks.sumOf { it.durationMs }
 
@@ -98,19 +100,31 @@ internal interface ScenePersistence {
     suspend fun save(scenes: List<SavedScene>)
 }
 
+/** Index once per source snapshot. Overlapping albums and playlists keep the first usable recording. */
+internal suspend fun sceneCandidates(batches: List<List<SceneTrack>>): Map<SceneTrackRef, SceneTrack> {
+    val context = currentCoroutineContext()
+    return buildMap {
+        for (batch in batches) {
+            batch.forEachIndexed { index, track ->
+                if (index % 64 == 0) context.ensureActive()
+                if (track.durationMs > 0) putIfAbsent(track.ref, track)
+            }
+        }
+    }
+}
+
 /** Try several orders against the same budget so a long early pick needn't starve the rest. */
 internal fun sceneSequence(
-    candidates: List<SceneTrack>,
+    candidates: Map<SceneTrackRef, SceneTrack>,
     minutes: Int,
     pinned: Set<SceneTrackRef>,
     excluded: Set<SceneTrackRef>,
     random: Random = Random.Default,
 ): List<SceneTrack> {
-    val byRef = candidates.associateBy(SceneTrack::ref)
-    val required = pinned.mapNotNull(byRef::get)
+    val required = pinned.mapNotNull(candidates::get)
     val remaining = minutes * 60_000L - required.sumOf { it.durationMs }
     if (remaining <= 0 || required.size >= 1000) return required
-    val pool = candidates.filter { it.ref !in pinned && it.ref !in excluded && it.durationMs > 0 }
+    val pool = candidates.values.filter { it.ref !in pinned && it.ref !in excluded }
     if (pool.isEmpty()) return required
 
     val maxAdditional = 1000 - required.size

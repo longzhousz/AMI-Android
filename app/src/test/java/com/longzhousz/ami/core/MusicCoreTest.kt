@@ -69,6 +69,26 @@ class MusicCoreTest {
         assertEquals(1, albumsOf(listOf(song("1", "A", "a/CD1", "Artist"), song("2", "B", "b/CD2", "Artist"))).size)
     }
 
+    @Test fun anAdjacentAlbumKeyNeverSurvivesAChangeOfTitleFolderOrAlbumArtist() {
+        val song = Song("a", "a", folder = "mix/CD 1", album = "  New  Album ", title = "One", importedAt = 1)
+        val tracks =
+            listOf(
+                song,
+                song.copy(id = "b", artist = "Another Artist"),
+                song.copy(id = "c", album = "Live"),
+                song.copy(id = "d", albumArtist = "Studio"),
+                song.copy(id = "e", albumArtist = "Guest"),
+                song.copy(id = "f", folder = "other"),
+                song.copy(id = "g", folder = "mix/disc 2", album = "New\tAlbum"),
+            )
+        val groups = albumsOf(tracks).associate { it.key to it.songs.map(Song::id) }
+        assertEquals(listOf("a", "b", "g"), groups.getValue("new album::folder:mix"))
+        assertEquals(listOf("c"), groups.getValue("live::folder:mix"))
+        assertEquals(listOf("d"), groups.getValue("new album::artist:studio"))
+        assertEquals(listOf("e"), groups.getValue("new album::artist:guest"))
+        assertEquals(listOf("f"), groups.getValue("new album::folder:other"))
+    }
+
     @Test fun manualOrderWinsOverDiscTrackTags() {
         val a = Song("a", "a", folder = "f", title = "A", track = 1, disc = 1, order = 1)
         val b = Song("b", "b", folder = "f", title = "B", track = 9, disc = 2, order = 0)

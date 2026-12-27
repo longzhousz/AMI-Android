@@ -107,11 +107,15 @@ private suspend fun artworkColors(
                 } ?: return@withContext FallbackColors
             try {
                 val regions = Array(4) { LongArray(4) }
-                for (y in 0 until bitmap.height) {
-                    for (x in 0 until bitmap.width) {
-                        val pixel = bitmap.getPixel(x, y)
+                val row = IntArray(bitmap.width)
+                val height = bitmap.height
+                for (y in 0 until height) {
+                    bitmap.getPixels(row, 0, row.size, 0, y, row.size, 1)
+                    val firstRegion = if (y >= height / 2) 2 else 0
+                    for (x in row.indices) {
+                        val pixel = row[x]
                         if (android.graphics.Color.alpha(pixel) > 128) {
-                            val region = regions[(if (y >= bitmap.height / 2) 2 else 0) + if (x >= bitmap.width / 2) 1 else 0]
+                            val region = regions[firstRegion + if (x >= row.size / 2) 1 else 0]
                             region[0] += android.graphics.Color.red(pixel)
                             region[1] += android.graphics.Color.green(pixel)
                             region[2] += android.graphics.Color.blue(pixel)

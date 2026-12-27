@@ -1,6 +1,7 @@
 package com.longzhousz.ami
 
 import com.longzhousz.ami.ui.AssistantReadingPosition
+import com.longzhousz.ami.ui.AssistantReadingState
 import com.longzhousz.ami.ui.AssistantScrollTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -26,6 +27,23 @@ class AssistantReadingPositionTest {
     @Test
     fun followingTargetsTheEndMarkerPastEvenATallLastMessage() {
         assertEquals(AssistantScrollTarget(3), reading.scrollTarget(messages(3, 4, 5), restore = false, follow = true))
+    }
+
+    @Test
+    fun newChoicesOpenAtTheFirstOptionWithoutLosingTheReadingPosition() {
+        val page = DisplayedQueue("q1", listOf(QueueReplyTrack(1, "A", false)), nextOffset = 1)
+        val choices = ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", code = "queue_first_page", playbackPage = page, id = 6)
+        val thread = messages(3, 4, 5) + choices
+        val state = AssistantReadingState(reading)
+        assertEquals(AssistantScrollTarget(4), state.position.scrollTarget(thread, restore = false, follow = true, hasHeader = true))
+        assertNull(state.position.scrollTarget(thread, restore = false, follow = false))
+        state.updateViewport(6, 42, endId = null)
+        assertEquals(6L, state.position.latestReadId)
+        assertEquals(AssistantScrollTarget(3, 42), state.position.scrollTarget(thread, restore = true, follow = false))
+        state.updateViewport(6, 700, endId = 6)
+        assertEquals(AssistantScrollTarget(4), state.position.scrollTarget(thread, restore = true, follow = true))
+        val help = choices.copy(id = 7, code = "playback_help", playbackPage = null)
+        assertEquals(AssistantScrollTarget(4), state.position.scrollTarget(thread + help, restore = false, follow = true))
     }
 
     @Test

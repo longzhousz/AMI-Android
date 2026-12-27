@@ -1,9 +1,15 @@
 package com.longzhousz.ami
 
+import com.longzhousz.ami.core.LyricTargets
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.ExperienceCatalog
 import com.longzhousz.ami.core.experience.ExperienceLayoutState
 import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.harness.HarnessCapability
+import com.longzhousz.ami.core.harness.HarnessEffect
+import com.longzhousz.ami.core.harness.HarnessKey
+import com.longzhousz.ami.core.harness.HarnessModelBinding
+import com.longzhousz.ami.core.harness.HarnessModelTool
 import com.longzhousz.ami.data.ExperienceChatCall
 import com.longzhousz.ami.data.ExperienceChatClient
 import com.longzhousz.ami.data.ExperienceChatCode
@@ -22,6 +28,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -29,6 +38,757 @@ import java.io.IOException
 private val experienceTools by lazy { layoutExperienceTools + musicSearchTool() + musicPlayTool() }
 
 class ExperienceChatHolderTest {
+    private fun playbackTool(name: String): ExperienceChatTool {
+        val key =
+            HarnessKey(
+                name,
+                when (name) {
+                    "playback_status", "lyric_positions", "favorite_read" -> HarnessEffect.Read
+                    "favorite_set" -> HarnessEffect.Write
+                    else -> HarnessEffect.Playback
+                },
+                HarnessModelTool(name, "fixture", JSONObject().put("type", "object")),
+                HarnessModelBinding<JSONObject, JSONObject>({ it }, { it }),
+            )
+        return checkNotNull(HarnessCapability("playback", "AMI", key).nativeTool())
+    }
+
+    @Test fun previewBlocksNativePlaybackAndQueueWritesEvenWhenTheModelInsists() =
+        runBlocking {
+            val writes = mutableListOf<String>()
+            val nativeTools = listOf("playback_control", "queue_control").map(::playbackTool)
+            val host =
+                object : TestHost({ name, _, _ ->
+                    writes += name
+                    ExperienceChatReceipt("native_submitted")
+                }) {
+                    override val tools = nativeTools
+                }
+            for (input in listOf("先给我看看队列里有哪些歌，不要播放", "播放音质", "队列总时长", "这首歌有红心吗？", "在歌词里找“北岸”")) {
+                val client =
+                    ScriptedClient(
+                        calls(
+                            call("play", nativeTools.first().name, """{"action":"resume"}"""),
+                            call("next", nativeTools.last().name, """{"action":"play_next","queueBatchId":"qb1","number":2}"""),
+                        ),
+                        ExperienceChatReply("只查看。"),
+                    )
+                val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+                holder.send(input)
+                holder.awaitIdle()
+                assertTrue(input, writes.isEmpty())
+                assertEquals(input, listOf(ONLINE_PLAY_INTENT_REQUIRED, ONLINE_PLAY_INTENT_REQUIRED), holder.receiptCodes())
+            }
+        }
+
+    @Test fun exactCommandsUseTheRegisteredPlaybackToolsWithoutAKeyAndKeepTheShownQueueReference() =
+        runBlocking {
+            val reads = mutableListOf<JSONObject>()
+            val writes = mutableListOf<JSONObject>()
+            val tools = listOf("playback_status", "playback_control", "queue_control").map(::playbackTool)
+            val host =
+                object : TestHost({ name, args, _ ->
+                    if (name == tools.first().name) {
+                        reads += args
+                        val current = JSONObject().put("available", true).put("number", 2).put("title", "此刻")
+                        val row =
+                            JSONObject()
+                                .put("available", true)
+                                .put("number", 241)
+                                .put("title", "晚风")
+                                .put("artist", "北岸")
+                        val unavailable = JSONObject().put("available", false).put("number", 250).put("title", "未授权")
+                        val status =
+                            JSONObject()
+                                .put("connected", true)
+                                .put("count", 300)
+                                .put("currentTrack", current)
+                                .put("positionMs", 83_500)
+                                .put("durationMs", 181_000)
+                                .put("queueBatchId", "qb${reads.size}")
+                                .put("tracks", JSONArray().put(row).put(unavailable))
+                        ExperienceChatReceipt("native_result", status)
+                    } else {
+                        writes += args
+                        ExperienceChatReceipt(if (args.optString("action") == "play_next") "stale_reference" else "native_submitted")
+                    }
+                }) {
+                    override val tools = tools
+                }
+            val client = ScriptedClient()
+            val holder = ExperienceChatHolder(this, client, { error("no model key needed") }, host)
+
+            suspend fun send(text: String) {
+                holder.send(text)
+                holder.awaitIdle()
+            }
+            send("有哪些播放指令？")
+            assertEquals(
+                "playback_help",
+                holder.state.value.messages
+                    .last()
+                    .code,
+            )
+            assertTrue(reads.isEmpty() && writes.isEmpty())
+            send("暂停一下")
+            assertEquals("pause", writes.single().getString("action"))
+            assertEquals(1, writes.single().length())
+            send("定位到1:29")
+            assertEquals(89_000L, writes.last().getLong("positionMs"))
+            send("播放进度")
+            assertTrue(
+                holder.state.value.messages
+                    .last()
+                    .text
+                    .contains("1:23 / 3:01"),
+            )
+            send("在播放队列里找《晚风》")
+            assertEquals("晚风", reads.last().getString("query"))
+            val listing =
+                holder.state.value.messages
+                    .last()
+            assertEquals("241. 晚风 · 北岸", listing.text)
+            assertEquals(host.origin.accountSession, listing.accountSession)
+            assertEquals(DisplayedQueue("qb2", listOf(QueueReplyTrack(241, "晚风", false, "北岸")), "晚风"), listing.displayedQueue)
+            send("把队列第241首排到下一首")
+            assertEquals(2, reads.size)
+            assertEquals("qb2", writes.last().getString("queueBatchId"))
+            assertEquals(241, writes.last().getInt("number"))
+            assertEquals("stale_reference", holder.receiptCodes().last())
+            send("在队列里搜晚风")
+            send("播放队列第250首")
+            assertEquals("invalid_number", holder.receiptCodes().last())
+            assertEquals(3, writes.size)
+            send("播放队列第241首")
+            assertEquals(240, reads.last().getInt("offset"))
+            assertEquals("jump", writes.last().getString("action"))
+            assertEquals("qb4", writes.last().getString("queueBatchId"))
+            send("帮我后退半分钟")
+            assertEquals("seek_relative", writes.last().getString("action"))
+            assertEquals(-30_000L, writes.last().getLong("offsetMs"))
+            assertEquals(2, writes.last().length())
+            send("在队列里搜晚风")
+            val last =
+                holder.state.value.messages
+                    .last()
+            assertNull(holder.replyToPlayback(last, "移除队列第 241 首"))
+            assertSame(
+                last,
+                holder.state.value.messages
+                    .last(),
+            )
+            send("从队列移除第 241 首")
+            assertEquals("remove", writes.last().getString("action"))
+            assertEquals("qb5", writes.last().getString("queueBatchId"))
+            assertEquals(241, writes.last().getInt("number"))
+            assertEquals(5, reads.size)
+            val writesBeforeLookup = writes.size
+            send("在队列里找《不要说话》")
+            assertEquals("不要说话", reads.last().getString("query"))
+            assertEquals(writesBeforeLookup, writes.size)
+            assertTrue(client.requests.isEmpty())
+        }
+
+    @Test fun queuePagesReuseTheQueryAndNeverResolveAnUnseenNumberAfterAnEmptySearch() =
+        runBlocking {
+            val reads = mutableListOf<JSONObject>()
+            val writes = mutableListOf<JSONObject>()
+            val tools = listOf("playback_status", "queue_control").map(::playbackTool)
+            val host =
+                object : TestHost({ name, args, _ ->
+                    if (name == tools.first().name) {
+                        reads += args
+                        val page = JSONObject().put("connected", true).put("count", 300).put("queueBatchId", "qb${reads.size}")
+                        val tracks = JSONArray()
+                        if (args.optString("query") == "晚风") {
+                            val first = args.optInt("offset") == 0
+                            if (first) page.put("more", true).put("nextOffset", 10) else page.put("previousOffset", 0)
+                            tracks.put(JSONObject().put("available", true).put("number", if (first) 7 else 90).put("title", "晚风"))
+                        }
+                        ExperienceChatReceipt("native_result", page.put("tracks", tracks))
+                    } else {
+                        writes += args
+                        ExperienceChatReceipt("native_submitted")
+                    }
+                }) {
+                    override val tools = tools
+                }
+            val holder = ExperienceChatHolder(this, ScriptedClient(), { error("local operation") }, host)
+
+            suspend fun send(input: String): String {
+                holder.send(input)
+                holder.awaitIdle()
+                return checkNotNull(holder.receiptCodes().last())
+            }
+            assertEquals("queue_page_missing", send("队列下一页"))
+            assertEquals("queue_first_page", send("在队列里搜晚风"))
+            assertEquals("queue_at_start", send("队列上一页"))
+            assertEquals("queue_list", send("队列下一页"))
+            assertEquals(10, reads.last().getInt("offset"))
+            assertEquals("queue_last_page", send("队列下一页"))
+            assertEquals("queue_first_page", send("播放队列上一页"))
+            assertEquals(0, reads.last().getInt("offset"))
+            assertEquals(3, reads.size)
+            assertTrue(reads.all { it.getString("query") == "晚风" })
+            send("播放队列第七首")
+            assertEquals("qb3", writes.single().getString("queueBatchId"))
+            assertEquals("queue_no_matches", send("在队列里找没听过的曲名"))
+            assertEquals("invalid_number", send("播放队列第七首"))
+            assertEquals(4, reads.size)
+            assertEquals(1, writes.size)
+            send("在队列里搜晚风")
+            assertEquals("queue_list", send("下一页"))
+            send("播放第九十首")
+            assertEquals("qb6", writes.last().getString("queueBatchId"))
+            assertEquals(90, writes.last().getInt("number"))
+            assertEquals(6, reads.size)
+            send("在队列里搜晚风")
+            assertEquals("invalid_number", send("第九十首"))
+            assertEquals(7, reads.size)
+            assertEquals(2, writes.size)
+        }
+
+    @Test fun queueChoicesKeepVersionNamesIntactAndMarkOnlyTheCurrentOccurrence() {
+        fun row(number: Int) =
+            JSONObject()
+                .put("number", number)
+                .put("available", true)
+                .put("title", "晚风 · 现场")
+                .put("artist", "北岸")
+                .put("album", "海边 · 夏")
+
+        val data =
+            JSONObject()
+                .put("queueBatchId", "qb9")
+                .put("currentNumber", 12)
+                .put("tracks", JSONArray().put(row(7)).put(row(12)))
+        val tracks = checkNotNull(data.displayedQueue()).tracks
+        assertEquals(listOf(false, true), tracks.map { it.current })
+        assertEquals("晚风 · 现场", tracks.last().title)
+        assertEquals("北岸 · 海边 · 夏", tracks.last().subtitle)
+        assertEquals("● 12. 晚风 · 现场 · 北岸 · 海边 · 夏", tracks.last().displayText())
+    }
+
+    @Test fun unavailableQueuePageKeepsNavigationButCannotSupplyAPlayTarget() {
+        val data =
+            JSONObject()
+                .put("connected", true)
+                .put("queueBatchId", "qb8")
+                .put("count", 20)
+                .put("more", true)
+                .put("nextOffset", 10)
+                .put("tracks", JSONArray().put(JSONObject().put("available", false).put("number", 1).put("title", "不可读的标题")))
+        val page = checkNotNull(data.displayedQueue())
+        assertTrue(page.tracks.isEmpty())
+        val preview = ExperienceChatReceipt("native_result", data).playbackPreview(page = page)
+        assertEquals("queue_page_unavailable", preview.code)
+        assertTrue(preview.detail.isEmpty())
+        val origin = TestHost().origin
+        val message = ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", preview.code, accountSession = origin.accountSession, playbackPage = page)
+        assertTrue(message.allowsPlaybackReply(PlaybackShortcut.Page(true), origin))
+        assertFalse(message.allowsPlaybackReply(PlaybackShortcut.Select(1, "jump"), origin))
+    }
+
+    @Test fun localLyricCommandsAreExplicitAndReadOnlyUntilAskedToJump() =
+        runBlocking {
+            val tools = listOf("lyric_positions", "playback_control").map(::playbackTool)
+            val requests = mutableListOf<Pair<String, JSONObject>>()
+            val host =
+                object : TestHost({ name, args, _ ->
+                    requests += name to args
+                    if (name == tools.first().name) {
+                        ExperienceChatReceipt("native_result", JSONObject().put("positionsMs", JSONArray().put(4000).put(81000)))
+                    } else {
+                        ExperienceChatReceipt("native_submitted", JSONObject().put("action", "seek_lyric").put("positionMs", 81000))
+                    }
+                }) {
+                    override val tools = tools
+                }
+            val holder = ExperienceChatHolder(this, host, { ChatModelConnection(ScriptedClient(), { error("No model key") }) }, { 0L })
+            holder.send("在歌词里找「北岸」")
+            holder.awaitIdle()
+            assertEquals(tools.first().name, requests.single().first)
+            assertEquals("北岸", requests.single().second.getString("query"))
+            assertEquals(
+                "1. 0:04\n2. 1:21",
+                holder.state.value.messages
+                    .last()
+                    .text,
+            )
+            holder.send("跳到第二次出现的歌词「北岸」")
+            holder.awaitIdle()
+            assertEquals(2, requests.size)
+            assertEquals(tools.last().name, requests.last().first)
+            val args = requests.last().second
+            assertEquals("seek_lyric", args.getString("action"))
+            assertEquals(2, args.getInt("occurrence"))
+            assertEquals("北岸", args.getString("query"))
+            assertEquals(
+                "1:21",
+                holder.state.value.messages
+                    .last()
+                    .text,
+            )
+            holder.send("在歌词里找「北岸」")
+            holder.awaitIdle()
+            val old =
+                holder.state.value.messages
+                    .last()
+            host.origin = host.origin.copy(playbackRevision = host.origin.playbackRevision + 1)
+            assertNull(holder.replyToPlayback(old, "跳到第 2 处歌词「北岸」"))
+            assertEquals(
+                "stale_song",
+                holder.state.value.messages
+                    .last()
+                    .code,
+            )
+            assertEquals(3, requests.size)
+        }
+
+    @Test fun lyricPagesKeepAbsoluteOccurrencesAndExpireWithTheCurrentDocument() =
+        runBlocking {
+            val offsets = mutableListOf<Int>()
+            val seeks = mutableListOf<Int>()
+            val tools = listOf("lyric_positions", "playback_control").map(::playbackTool)
+            val host =
+                object : TestHost({ name, args, _ ->
+                    assertEquals("北岸", args.getString("query"))
+                    if (name == tools.first().name) {
+                        val offset = args.getInt("offset")
+                        offsets += offset
+                        val times = JSONArray()
+                        for (index in offset until minOf(offset + 10, 12)) times.put(index * 1000L)
+                        val body = JSONObject().put("positionsMs", times).put("more", offset == 0)
+                        if (offset == 0) body.put("nextOffset", 10) else body.put("previousOffset", 0)
+                        ExperienceChatReceipt("native_result", body)
+                    } else {
+                        seeks += args.getInt("occurrence")
+                        ExperienceChatReceipt("native_submitted")
+                    }
+                }) {
+                    override val tools = tools
+                }
+            val holder = ExperienceChatHolder(this, ScriptedClient(), { error("No key needed") }, host)
+
+            suspend fun send(text: String): ExperienceChatMessage {
+                holder.send(text)
+                holder.awaitIdle()
+                return holder.state.value.messages
+                    .last()
+            }
+            assertEquals("lyric_page_missing", send("歌词下一页").code)
+            val first = send("在歌词里找「北岸」")
+            assertEquals("lyric_first_page", first.code)
+            assertNotNull(holder.replyToPlayback(first, "歌词下一页"))
+            holder.awaitIdle()
+            val second =
+                holder.state.value.messages
+                    .last()
+            assertEquals("11. 0:10\n12. 0:11", second.text)
+            assertFalse(second.allowsPlaybackReply(PlaybackShortcut.Lyric("北岸", 1), host.origin))
+            assertFalse(second.allowsPlaybackReply(PlaybackShortcut.Page(false), host.origin))
+            assertEquals("queue_last_page", send("歌词下一页").code)
+            send("歌词上一页")
+            val again = send("歌词下一页")
+            assertEquals(listOf(0, 10, 0, 10), offsets)
+            assertTrue(seeks.isEmpty())
+            assertNotNull(holder.replyToPlayback(again, "跳到第 11 处歌词「北岸」"))
+            holder.awaitIdle()
+            assertEquals(listOf(11), seeks)
+            send("在歌词里找「北岸」")
+            host.origin = host.origin.copy(lyricRevision = "changed")
+            assertEquals("stale_song", send("歌词下一页").code)
+            assertEquals(listOf(0, 10, 0, 10, 0), offsets)
+            send("在歌词里找「北岸」")
+            send("下一页")
+            send("跳到第十二处")
+            assertEquals(listOf(11, 12), seeks)
+            send("在歌词里找「北岸」")
+            assertEquals("invalid_number", send("第十一处").code)
+            send("在歌词里找「北岸」")
+            host.origin = host.origin.copy(playbackRevision = 99)
+            assertEquals("stale_song", send("跳到第二处").code)
+            assertEquals(listOf(11, 12), seeks)
+        }
+
+    @Test fun currentHeartUsesOnlyTheVisibleCurrentTrackAndReportsTheNativeState() =
+        runBlocking {
+            val tools = listOf("playback_status", "favorite_read", "favorite_set").associateWith(::playbackTool)
+            val requests = mutableListOf<JSONObject>()
+            var liked = false
+            var visible = true
+            val host =
+                object : TestHost({ name, args, _ ->
+                    if (name == tools.getValue("playback_status").name) {
+                        assertTrue(args.getBoolean("currentOnly"))
+                        val body = JSONObject().put("connected", true).put("count", 100).put("queueBatchId", "qb8")
+                        if (visible) {
+                            body.put("currentNumber", 93).put("currentTrack", JSONObject().put("number", 93).put("available", true))
+                        }
+                        ExperienceChatReceipt("native_result", body)
+                    } else {
+                        requests += args
+                        assertEquals("qb8", args.getString("batchId"))
+                        assertEquals(93, args.getInt("number"))
+                        if (name == tools.getValue("favorite_set").name) liked = args.getBoolean("liked")
+                        ExperienceChatReceipt("native_result", JSONObject().put("liked", liked))
+                    }
+                }) {
+                    override val tools = tools.values.toList()
+                }
+            val holder = ExperienceChatHolder(this, ScriptedClient(), { error("Local hearts must not use the model") }, host)
+
+            suspend fun send(input: String): String {
+                holder.send(input)
+                holder.awaitIdle()
+                return checkNotNull(holder.receiptCodes().last())
+            }
+            assertEquals("favorite_off", send("这首歌有红心吗？"))
+            assertEquals(PlaybackShortcut.Favorite(true), parsePlaybackShortcut("把当前这首加红心"))
+            assertEquals(PlaybackShortcut.Favorite(true), parsePlaybackShortcut("把这首歌加红心"))
+            assertFalse(requests.single().has("liked"))
+            assertEquals("favorite_on", send("请给这首歌加红心"))
+            assertTrue(liked)
+            assertEquals("favorite_on", send("查看当前歌曲红心状态"))
+            assertEquals("favorite_off", send("取消这首歌的红心"))
+            assertFalse(liked)
+            visible = false
+            assertEquals("unavailable_object", send("给当前歌曲加红心"))
+            assertEquals(4, requests.size)
+            for (input in listOf("不要给这首歌加红心", "取消这首歌的红心？", "给这首歌加红心然后切歌", "取消所有红心", "不喜欢这首歌")) {
+                assertNull(input, parsePlaybackShortcut(input))
+            }
+        }
+
+    @Test fun undoNeedsAnExplicitQueueRequestAndAnAvailableRevision() =
+        runBlocking {
+            var available = false
+            val writes = mutableListOf<JSONObject>()
+            val tools = listOf("playback_status", "queue_control").map(::playbackTool)
+            val host =
+                object : TestHost({ name, args, _ ->
+                    if (name == tools.first().name) {
+                        ExperienceChatReceipt("native_result", JSONObject().put("queueBatchId", "qb7").put("canUndo", available))
+                    } else {
+                        writes += args
+                        ExperienceChatReceipt("native_submitted", args)
+                    }
+                }) {
+                    override val tools = tools
+                }
+            val client =
+                ScriptedClient(
+                    calls(call("undo", tools.last().name, """{"action":"undo","queueBatchId":"qb7"}""")),
+                    ExperienceChatReply("没有修改队列。"),
+                )
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+            holder.send("撤销上次队列操作")
+            holder.awaitIdle()
+            assertEquals("queue_undo_unavailable", holder.receiptCodes().last())
+            assertTrue(writes.isEmpty())
+            available = true
+            holder.send("请撤销刚才的队列调整")
+            holder.awaitIdle()
+            assertEquals("queue_undo_submitted", holder.receiptCodes().last())
+            assertEquals("qb7", writes.single().getString("queueBatchId"))
+            assertEquals("undo", writes.single().getString("action"))
+            assertTrue(client.requests.isEmpty())
+            holder.send("撤销刚才的布局调整")
+            holder.awaitIdle()
+            assertEquals(ONLINE_PLAY_INTENT_REQUIRED, holder.receiptCodes().last())
+            assertEquals(1, writes.size)
+        }
+
+    @Test fun localPlaybackQueriesStayOnDeviceAndLeaveTheConversationOnAccountChange() =
+        runBlocking {
+            val sessions = MutableStateFlow(81L)
+            val host =
+                object : TestHost({ _, _, _ ->
+                    ExperienceChatReceipt("native_result", JSONObject().put("positionsMs", JSONArray().put(3000)))
+                }) {
+                    override val accountSessions = sessions
+                    override val tools = listOf(playbackTool("lyric_positions"))
+
+                    override fun isAccountCurrent(session: Long) = session == sessions.value
+                }
+            val client = ScriptedClient(ExperienceChatReply("已收到。"))
+            val scope = CoroutineScope(coroutineContext + Job(coroutineContext[Job]))
+            try {
+                val holder = ExperienceChatHolder(scope, client, { "fixture-key" }, host)
+                holder.send("在歌词里找「只在这台手机上查找的片段」")
+                holder.awaitIdle()
+                assertTrue(client.requests.isEmpty())
+                val local = holder.state.value.messages
+                assertEquals(2, local.size)
+                assertTrue(local.all { it.accountSession == 81L })
+                holder.send("我可以怎样调整页面？")
+                holder.awaitIdle()
+                val sent = client.requests.single()
+                assertEquals(listOf("system", "user", "user"), sent.map { it.getString("role") })
+                assertFalse(sent.toString().contains("只在这台手机上查找的片段"))
+                sessions.value = 82L
+                withTimeout(5_000) { holder.state.first { state -> state.messages.none { it in local } } }
+                assertTrue(
+                    holder.state.value.messages
+                        .any { it.text == "我可以怎样调整页面？" },
+                )
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test fun directPlaybackDoesNotAttachOrConsumeSongsWaitingForAnotherRequest() =
+        runBlocking {
+            val commands = mutableListOf<String>()
+            val host =
+                object : TestHost({ _, args, origin ->
+                    assertNull(origin.trackSelection)
+                    commands += args.getString("action")
+                    ExperienceChatReceipt("native_submitted")
+                }) {
+                    override val tools = listOf(playbackTool("playback_control"))
+                }
+            val holder = ExperienceChatHolder(this, ScriptedClient(), { error("No key needed") }, host)
+            val song = Song("one", "file:///fixture", folder = "fixture", title = "第一首")
+            assertEquals(ChatTrackAddResult.ADDED, holder.addTrack(81L, song))
+            holder.send("暂停")
+            holder.awaitIdle()
+            assertEquals(listOf("pause"), commands)
+            val state = holder.state.value
+            assertEquals(song.id, state.selectedTracks.single().songId)
+            val request = state.messages.single { it.kind == ExperienceChatMessageKind.USER }
+            assertEquals("暂停", request.text)
+            assertNull(request.trackSelection)
+        }
+
+    @Test fun tappingAQueueReplyKeepsItsBatchAndCannotOverwriteADraftOrReplayAnOldMessage() =
+        runBlocking {
+            val writes = mutableListOf<JSONObject>()
+            val tools = listOf("playback_status", "queue_control").map(::playbackTool)
+            val host =
+                object : TestHost({ name, args, _ ->
+                    if (name == tools.first().name) {
+                        val track = JSONObject().put("number", 93).put("available", true).put("title", "西岸")
+                        val status =
+                            JSONObject()
+                                .put("count", 93)
+                                .put("queueBatchId", "qb71")
+                                .put("connected", true)
+                                .put("tracks", JSONArray().put(track))
+                        ExperienceChatReceipt("native_result", status)
+                    } else {
+                        writes += args
+                        ExperienceChatReceipt("native_submitted")
+                    }
+                }) {
+                    override val tools = tools
+                }
+            val holder = ExperienceChatHolder(this, ScriptedClient(), { error("Reply cannot call a model") }, host)
+            holder.send("在队列里查找西岸")
+            holder.awaitIdle()
+            val source =
+                holder.state.value.messages
+                    .last()
+            val play = "播放队列第 93 首"
+            val session = host.origin.accountSession
+            holder.updateDraft(session, "正在输入", 4, 4)
+            assertNull(holder.replyToPlayback(source, play))
+            assertEquals("正在输入", holder.draft.value?.text)
+            holder.updateDraft(session, "", 0, 0)
+            val song = Song("one", "file:///fixture", folder = "fixture", title = "第一首")
+            assertEquals(ChatTrackAddResult.ADDED, holder.addTrack(session, song))
+            assertNull(holder.replyToPlayback(source, play))
+            assertEquals(
+                song.id,
+                holder.state.value.selectedTracks
+                    .single()
+                    .songId,
+            )
+            holder.removeTrack(session, song.id)
+            assertTrue(checkNotNull(holder.replyToPlayback(source, play)) > source.id)
+            holder.awaitIdle()
+            assertNull(holder.replyToPlayback(source, play))
+            assertEquals("qb71", writes.single().getString("queueBatchId"))
+            assertEquals(93, writes.single().getInt("number"))
+            assertEquals("jump", writes.single().getString("action"))
+            holder.send("在队列里查找西岸")
+            holder.awaitIdle()
+            val latest =
+                holder.state.value.messages
+                    .last()
+            assertNull(holder.replyToPlayback(latest, "播放队列第 92 首"))
+            holder.send("查看播放队列")
+            holder.awaitIdle()
+            val beforeSwitch =
+                holder.state.value.messages
+                    .last()
+            host.origin = host.origin.copy(accountSession = session + 1)
+            assertNull(holder.replyToPlayback(beforeSwitch, play))
+            holder.awaitIdle()
+            assertEquals(1, writes.size)
+        }
+
+    @Test fun queueSearchTreatsAQuotedTitleAsOneReadOnlyPhrase() {
+        for (
+        (command, title) in
+        listOf(
+            "在队列里找《不要说话》" to "不要说话",
+            "从播放队列中搜索“然后呢？”" to "然后呢？",
+            "队列搜「雨，停了。」" to "雨，停了。",
+            "队列里搜晚风？" to "晚风",
+            "队列搜\"先别走\"" to "先别走",
+        )
+        ) {
+            assertEquals(PlaybackShortcut.Queue(title), parsePlaybackShortcut(command))
+        }
+        for (query in listOf("晚风然后暂停", "《晚风》然后切歌", "《晚风》并播放《北岸》", "“晚风」", "《 》", "歌".repeat(101))) {
+            val command = "在队列里找$query"
+            assertNull(command, parsePlaybackShortcut(command))
+            assertTrue(command, requestsReadOnlyPreview(command))
+        }
+        for (command in listOf("队列", "播放队列", "当前队列？")) {
+            assertEquals(PlaybackShortcut.Queue(""), parsePlaybackShortcut(command))
+        }
+        assertNull(parsePlaybackShortcut("跳到歌词「晚风」？"))
+        val limit = "歌".repeat(100)
+        assertEquals(PlaybackShortcut.Queue(limit), parsePlaybackShortcut("在队列里找《$limit》"))
+    }
+
+    @Test fun lyricShortcutsDoNotInterpretInstructionsAsPartOfTheTarget() {
+        assertEquals(PlaybackShortcut.Line.Replay, parsePlaybackShortcut("重听这一句"))
+        assertEquals(PlaybackShortcut.Line.Previous, parsePlaybackShortcut("请重听上一句"))
+        assertEquals(PlaybackShortcut.Line.Next, parsePlaybackShortcut("下一句歌词"))
+        assertNull(parsePlaybackShortcut("上一句是什么"))
+        assertNull(parsePlaybackShortcut("不要跳到下一句"))
+        assertEquals(PlaybackShortcut.Lyric("北岸"), parsePlaybackShortcut("在本曲歌词中查找北岸"))
+        assertEquals(PlaybackShortcut.Lyric("北岸", 1), parsePlaybackShortcut("请跳到唱“北岸”的地方"))
+        assertEquals(PlaybackShortcut.Lyric("北岸", 3), parsePlaybackShortcut("跳到第3处歌词「北岸」"))
+        assertTrue(requestsReadOnlyPreview("在歌词里找北岸"))
+        for (request in listOf("跳到歌词北岸", "跳到歌词「北岸」然后暂停", "跳到歌词「北岸」和「南方」", "跳到第0次歌词「北岸」", "跳到歌词「 」", "先别跳到歌词「北岸」")) {
+            assertNull(request, parsePlaybackShortcut(request))
+        }
+    }
+
+    @Test fun playbackReceiptsDescribeTargetsWithoutInventingASuccessfulSeek() {
+        val seek = JSONObject().put("action", "seek_relative").put("positionMs", 80_500)
+        val target = ExperienceChatReceipt("native_submitted", seek).playbackFeedback()
+        assertEquals("seek_submitted", target.code)
+        assertEquals("1:20", target.detail)
+        assertEquals("stale_reference", ExperienceChatReceipt("stale_reference", seek).playbackFeedback().code)
+        val next = JSONObject().put("action", "play_next").put("alreadyNext", true)
+        assertEquals("queue_already_next", ExperienceChatReceipt("native_result", next).playbackFeedback().code)
+        val hidden = JSONObject().put("connected", true).put("count", 0).put("hiddenCount", 2)
+        assertEquals("queue_all_hidden", ExperienceChatReceipt("native_result", hidden).playbackPreview().code)
+    }
+
+    @Test fun queueTimeReportsOnlyKnownDurationsAndNeverGuessesTheEndOfShuffleOrRadio() {
+        val status = JSONObject().put("connected", true).put("count", 3)
+
+        fun response() = ExperienceChatReceipt("native_result", status).playbackPreview(PlaybackShortcut.Current.QueueTime)
+        assertEquals(PlaybackShortcut.Current.QueueTime, parsePlaybackShortcut("队列还剩多久？"))
+        assertEquals(PlaybackShortcut.Current.QueueTime, parsePlaybackShortcut("播放队列总时长"))
+        assertEquals("queue_time_incomplete", response().code)
+        status.put("mode", "loop").put("totalMs", 3_750_000L).put("remainingMs", 126_000L)
+        assertEquals("1:02:30\n距队尾约 2:06", response().detail)
+        status.put("mode", "shuffle")
+        assertEquals("1:02:30\n随机播放中", response().detail)
+        status.put("mode", "one")
+        assertEquals("1:02:30\n单曲循环中", response().detail)
+        status.put("hiddenCount", 2)
+        assertEquals("queue_time_visible", response().code)
+        assertEquals("1:02:30", response().detail)
+        status.put("privateFm", true)
+        assertEquals("queue_time_radio", response().code)
+        assertTrue(response().detail.isEmpty())
+    }
+
+    @Test fun qualityReportsOnlyTheResolvedSourceOfAReadableSong() {
+        val row = JSONObject().put("source", "netease")
+        val status = JSONObject().put("connected", true).put("count", 1).put("currentTrack", row)
+
+        fun response() = ExperienceChatReceipt("native_result", status).playbackPreview(PlaybackShortcut.Current.Quality)
+        assertEquals("quality_unknown", response().code)
+        status.put("buffering", true)
+        assertEquals("quality_loading", response().code)
+        row.put("sourceQuality", "无损 · FLAC · 986 kbps").put("cached", false)
+        assertEquals("quality_online", response().code)
+        assertEquals("无损 · FLAC · 986 kbps", response().detail)
+        row.put("cached", true)
+        assertEquals("quality_cached", response().code)
+        status.remove("currentTrack")
+        assertEquals("unavailable_object", response().code)
+        assertTrue(response().detail.isEmpty())
+    }
+
+    @Test fun playbackQueriesCannotBecomeSongTitlesWhenALayoutComponentIsSelected() =
+        runBlocking {
+            val calls = mutableListOf<String>()
+            val host =
+                TestHost { name, _, _ ->
+                    calls += name
+                    ExperienceChatReceipt("online_no_matches")
+                }
+            host.origin = host.snapshot.copy(selectedInstanceId = "cover")
+            val holder = ExperienceChatHolder(this, ScriptedClient(), { null }, host)
+            for (input in listOf("播放进度", "播放指令", "播放音质")) {
+                holder.send(input)
+                holder.awaitIdle()
+                assertEquals(
+                    ExperienceChatCode.MISSING_KEY,
+                    holder.state.value.messages
+                        .last()
+                        .code,
+                )
+            }
+            assertTrue(calls.isEmpty())
+        }
+
+    @Test fun abbreviatedFollowUpsAreScopedToTheRightKindOfPlaybackPage() {
+        val queue = DisplayedQueue("qb1", listOf(QueueReplyTrack(2, "晚风", false)))
+        val times = DisplayedLyricTimes("北岸", listOf(200L, 800L), 1, null, 0, null, null)
+        assertEquals(PlaybackShortcut.Page(false, lyrics = true), parsePlaybackShortcut("上一页", times))
+        assertEquals(PlaybackShortcut.Page(true), parsePlaybackShortcut("下一页", queue))
+        for (input in listOf("第 2 首", "请播放第二首", "放刚才第二首", "听刚刚的第二首")) {
+            assertNull(parsePlaybackShortcut(input))
+            assertNull(parsePlaybackShortcut(input, times))
+            assertEquals(PlaybackShortcut.Pick(queue, 2), parsePlaybackShortcut(input, queue))
+        }
+        for (input in listOf("第2处", "跳到第二次")) {
+            assertNull(parsePlaybackShortcut(input))
+            assertNull(parsePlaybackShortcut(input, queue))
+            assertEquals(PlaybackShortcut.Pick(times, 2), parsePlaybackShortcut(input, times))
+        }
+        for (input in listOf("第二处？", "播放第二首吗", "第二首然后暂停", "不要听第二首", "从曲库里移除第二首", "先看看第二处")) {
+            assertNull(parsePlaybackShortcut(input, queue))
+            assertNull(parsePlaybackShortcut(input, times))
+        }
+    }
+
+    @Test fun playbackShortcutNeverGuessesAnAmbiguousOrCompoundAction() {
+        assertEquals(PlaybackShortcut.Current.Progress, parsePlaybackShortcut("这是什么歌？"))
+        assertEquals(PlaybackShortcut.Current.Quality, parsePlaybackShortcut("这首歌是什么音质？"))
+        assertNull(parsePlaybackShortcut("把音质改成最高"))
+        assertEquals(PlaybackShortcut.Queue(""), parsePlaybackShortcut("队列里有哪些歌?"))
+        assertEquals(PlaybackShortcut.Control("seek_relative", offsetMs = 15_000), parsePlaybackShortcut("麻烦快进 十五 秒"))
+        assertEquals(PlaybackShortcut.Control("seek_relative", offsetMs = -120_000), parsePlaybackShortcut("回退两分钟"))
+        assertEquals(PlaybackShortcut.Control("seek_relative", offsetMs = -30_000), parsePlaybackShortcut("快退半分钟"))
+        for (input in listOf("快进", "快进 0 秒", "快进 3 分钟？", "倒退-3秒", "后退15秒再暂停", "队列下一页然后播放", "下一页", "快进到第3首")) {
+            assertEquals(input, null, parsePlaybackShortcut(input))
+        }
+        assertEquals(PlaybackShortcut.Control("mode", "one"), parsePlaybackShortcut("请切换到单曲循环"))
+        assertEquals(PlaybackShortcut.Select(12, "play_next"), parsePlaybackShortcut("请把播放队列第十二首排到下一首"))
+        assertEquals(PlaybackShortcut.Select(13, "jump"), parsePlaybackShortcut("播放队列里的第十三首"))
+        for (input in listOf("请移除队列第 12 首", "把当前播放队列里的第十二首移除", "从队列中移除第十二首歌")) {
+            assertEquals(input, PlaybackShortcut.Select(12, "remove"), parsePlaybackShortcut(input))
+        }
+        for (input in listOf("先不要移除队列第1首", "从队列移除第0首", "移除队列第1首？", "移除第一首", "从曲库移除第1首", "移除队列第1首和第3首", "移除队列第1首然后切歌")) {
+            assertEquals(input, null, parsePlaybackShortcut(input))
+        }
+        for (input in listOf("下一首？", "不要暂停", "暂停一下然后播放下一首", "播放第三首", "播放队列第0首", "先看看队列第2首", "跳到1:70", "把队列清空", "给我加个暂停按钮", "播放《下一首》")) {
+            assertEquals(input, null, parsePlaybackShortcut(input))
+        }
+    }
+
     @Test fun selectedSearchGroupPlaysTheRequestedRecordingWithoutRemoteLookup() =
         runBlocking {
             val submitted = mutableListOf<String>()
@@ -922,7 +1682,7 @@ class ExperienceChatHolderTest {
                 client.requests
                     .first()
                     .toString()
-                    .contains("lyricLineStart"),
+                    .contains("lyricTargets"),
             )
             assertFalse(
                 client.requests
@@ -1745,7 +2505,7 @@ class ExperienceChatHolderTest {
     private open class TestHost(
         private val run: suspend (String, JSONObject, ExperienceChatContext) -> ExperienceChatReceipt = { _, _, _ -> error("Unexpected tool execution") },
     ) : ExperienceChatHost {
-        var origin = ExperienceChatContext(43, 81, JSONObject().put("page", "player"), playbackRevision = 934, lyricLineStart = 12_342)
+        var origin = ExperienceChatContext(43, 81, JSONObject().put("page", "player"), playbackRevision = 934, lyricTargets = LyricTargets(0, 12_342, 14_000))
         var contextReads = 0
 
         open val tools =

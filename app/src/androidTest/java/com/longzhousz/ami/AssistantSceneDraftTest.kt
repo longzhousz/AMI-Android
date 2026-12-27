@@ -22,10 +22,12 @@ import org.junit.Test
 class AssistantSceneDraftTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun manualConditionsCreateAnEditableCardAndSaveItsActualSequence() {
+    private var saved = emptyList<SavedScene>()
+    private var plays = 0
+
+    private fun withEditor(test: (SceneController) -> Unit) {
         val album = SceneSourceRef(SceneSource.LOCAL, SceneSourceKind.ALBUM, "concert", "夏日音乐会")
         val tracks = (1..3).map { SceneTrack(SceneTrackRef(SceneSource.LOCAL, "id-$it"), "终曲", "合成乐团", "现场版 $it", it * 60_000L) }
-        var saved = emptyList<SavedScene>()
         val storage =
             object : ScenePersistence {
                 override suspend fun load() = saved
@@ -45,7 +47,10 @@ class AssistantSceneDraftTest {
                 override suspend fun play(
                     tracks: List<SceneTrackRef>,
                     guard: () -> Boolean,
-                ) = guard()
+                ): Boolean {
+                    plays++
+                    return guard()
+                }
             }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         val controller = SceneController(scope, storage, music)
@@ -57,6 +62,14 @@ class AssistantSceneDraftTest {
                     if (creating) SceneSpecDialog(controller, null) { creating = false }
                 }
             }
+            test(controller)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun manualConditionsCreateAnEditableCardAndSaveItsActualSequence() =
+        withEditor { controller ->
             compose.onNodeWithTag("scene-name").performTextReplacement("返程")
             compose.onNodeWithTag("scene-spec-fields").performScrollToNode(hasText("固定曲序"))
             compose.onNodeWithText("固定曲序").performClick()
@@ -81,8 +94,67 @@ class AssistantSceneDraftTest {
             }
             assertEquals(SceneMode.FIXED, saved.single().spec.mode)
             assertEquals(ordered.tracks, saved.single().tracks)
-        } finally {
-            scope.cancel()
         }
-    }
+
+    @Test fun excludeBeforePickingAndManageBothListsWithoutStartingPlayback() =
+        withEditor { controller ->
+            val fields = compose.onNodeWithTag("scene-spec-fields")
+            compose.onNodeWithTag("scene-name").performTextReplacement("练习")
+            compose.onNodeWithTag("scene-minutes").performTextReplacement("1")
+            fields.performScrollToNode(hasTestTag("scene-source-search"))
+            compose.onNodeWithTag("scene-source-search").performScrollTo().performTextReplacement("音乐会")
+            fields.performScrollToNode(hasText("夏日音乐会"))
+            compose.onNodeWithText("夏日音乐会").performClick()
+            compose.onNodeWithText("生成曲序").performClick()
+            compose.waitUntil(5_000) { controller.state.value.draft != null }
+            val initial = checkNotNull(controller.state.value.draft)
+            assertEquals(listOf("现场版 1"), initial.tracks.map { it.album })
+            val target = SceneTrackRef(SceneSource.LOCAL, "id-3")
+
+            fun pickThird() {
+                val row = hasAnyAncestor(hasTestTag("scene-track-matches")) and hasText("现场版 3", substring = true)
+                compose.waitUntil(5_000) { compose.onAllNodes(row).fetchSemanticsNodes().size == 1 }
+                compose.onNode(row).performScrollTo().performClick()
+            }
+
+            fun open(label: String) = compose.onNodeWithText(label).performScrollTo().performClick()
+            open("选择排除曲目")
+            val query = compose.onNodeWithTag("scene-track-search")
+            query.performTextReplacement("不存在")
+            query.performTextReplacement("终曲 乐团 3")
+            pickThird()
+            compose.waitUntil(5_000) {
+                controller.state.value.draft
+                    ?.excluded == setOf(target)
+            }
+            assertEquals(
+                initial.tracks,
+                controller.state.value.draft
+                    ?.tracks,
+            )
+            open("已排除 (1)")
+            pickThird()
+            compose.waitUntil(5_000) {
+                controller.state.value.draft
+                    ?.excluded
+                    ?.isEmpty() == true
+            }
+            open("选择必听曲目")
+            query.performTextReplacement("现场版 3")
+            pickThird()
+            compose.waitUntil(5_000) {
+                controller.state.value.draft
+                    ?.pinned == setOf(target)
+            }
+            open("必听曲目 (1)")
+            compose.onNodeWithText("必听 (1)").performClick()
+            pickThird()
+            compose.waitUntil(5_000) {
+                controller.state.value.draft
+                    ?.pinned
+                    ?.isEmpty() == true
+            }
+            assertEquals(emptyList<SavedScene>(), saved)
+            assertEquals(0, plays)
+        }
 }

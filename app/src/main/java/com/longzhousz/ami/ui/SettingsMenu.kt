@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -34,7 +35,7 @@ import com.longzhousz.ami.core.experience.ExperienceSpacing
 import com.longzhousz.ami.core.experience.surfaceSlots
 
 internal enum class SettingsSection(
-    @StringRes val title: Int,
+    @param:StringRes val title: Int,
     private val control: String?,
 ) {
     HOME(R.string.common_settings, "settings_content"),
@@ -71,7 +72,7 @@ internal fun SettingsMenu(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ActionIcon(Icons.Rounded.ArrowBack, stringResource(backLabel), onBack)
+                ActionIcon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(backLabel), onBack)
                 Text(stringResource(section.title), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
             }
         }

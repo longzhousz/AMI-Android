@@ -195,7 +195,7 @@ internal class LocalPlaylistStore(
     private fun mediaAccess(id: String): Boolean {
         val song = db.playbackSongs(listOf(id)).singleOrNull() ?: return false
         val access = LocalMediaAccess(context)
-        return access.canRead(song.sourceUri) && access.canRead(song.uri)
+        return access.canRead(song)
     }
 
     private fun snapshot(id: String): LocalPlaylistSnapshot? {
@@ -225,7 +225,7 @@ internal class LocalPlaylistStore(
                 val song =
                     currentSongs[it.songId]?.takeIf { song ->
                         (song.id == it.reference || song.id !in references) &&
-                            access.canRead(song.sourceUri) && access.canRead(song.uri) && seen.add(song.id)
+                            access.canRead(song) && seen.add(song.id)
                     }
                 LocalPlaylistMember(it.reference, it.title, it.artist, it.album, song)
             },

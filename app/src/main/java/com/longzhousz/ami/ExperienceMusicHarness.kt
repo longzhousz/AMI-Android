@@ -31,6 +31,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+private val playbackCommands = setOf("playback_status", "playback_control", "lyric_positions", "queue_control", "favorite_read", "favorite_set")
 internal const val MUSIC_SOURCE_CANNOT_PLAY = "music_source_cannot_play"
 
 internal data class ExperienceTrackRow(
@@ -87,6 +88,8 @@ internal class ExperienceMusicHarness(
     private val weeklyPlaylist = WeeklyPlaylistWorkflow(kernel, weeklyTracks)
 
     fun catalog(session: Long): List<HarnessCapability> = kernel.catalog(caller(session))
+
+    fun playbackCatalog(session: Long): List<HarnessCapability> = kernel.catalog(caller(session).copy(allows = { provider, action -> provider == "playback" && action in playbackCommands }))
 
     fun currentBatch(
         session: Long,

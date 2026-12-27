@@ -16,14 +16,18 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.longzhousz.ami.core.LyricLine
 import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.durationLabel
 import com.longzhousz.ami.playback.PlayMode
 import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.ui.AmiTheme
+import com.longzhousz.ami.ui.LocalVisualsActive
 import com.longzhousz.ami.ui.PlayerActions
 import com.longzhousz.ami.ui.PlayerContent
 import com.longzhousz.ami.ui.PlayerSheet
 import com.longzhousz.ami.ui.PlayerTimeline
+import com.longzhousz.ami.ui.rememberPlaybackClock
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -32,6 +36,56 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PlayerMotionTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun playbackClockSleepsUnderTheQueueAndResumesAtTheLivePosition() {
+        var visible by mutableStateOf(true)
+        var playback by mutableStateOf(PlaybackState(id = "a", position = 100, advancing = true))
+        var livePosition = 510L
+        var reads = 0
+        lateinit var clock: LongState
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalVisualsActive provides visible) {
+                clock =
+                    rememberPlaybackClock(playback) {
+                        reads++
+                        livePosition
+                    }
+            }
+        }
+        compose.mainClock.advanceTimeBy(96)
+        compose.runOnIdle {
+            assertEquals(510L, clock.longValue)
+            assertTrue(reads > 1)
+            visible = false
+        }
+        compose.mainClock.advanceTimeBy(64)
+        val hiddenReads =
+            compose.runOnIdle {
+                livePosition = 16_200L
+                reads
+            }
+        compose.mainClock.advanceTimeBy(800)
+        compose.runOnIdle {
+            assertEquals(hiddenReads, reads)
+            visible = true
+        }
+        compose.mainClock.advanceTimeBy(64)
+        compose.runOnIdle {
+            assertEquals(16_200L, clock.longValue)
+            playback = PlaybackState(id = "b", advancing = false)
+            livePosition = 802L
+        }
+        compose.mainClock.advanceTimeBy(64)
+        val pausedReads =
+            compose.runOnIdle {
+                assertEquals(802L, clock.longValue)
+                reads
+            }
+        compose.mainClock.advanceTimeBy(800)
+        compose.runOnIdle { assertEquals(pausedReads, reads) }
+        compose.mainClock.autoAdvance = true
+    }
 
     @Test fun playbackDiagnosticsAreOnlyExposedOnFailureAndCopiedAfterExplicitTap() {
         val report = "song=1234\nandroid/jyeffect: api=200 source=404 url=none trial=false"
@@ -289,6 +343,135 @@ class PlayerMotionTest {
         compose.runOnIdle { assertEquals(4100L, position) }
     }
 
+    @Test fun longTrackUpdatesItsTimeWithinOnePixelAndExposesTheLivePositionOnFocus() {
+        val position = mutableLongStateOf(900L)
+        compose.setContent {
+            AmiTheme("dark") {
+                PlayerTimeline("long-track", 3_600_000L, false, { position.longValue }, {})
+            }
+        }
+        val slider = compose.onNodeWithTag("playback-seek")
+        compose.onNodeWithText("0:00").assertIsDisplayed()
+        compose.runOnIdle { position.longValue = 1_001L }
+        compose.onNodeWithText("0:01").assertIsDisplayed()
+        compose.runOnIdle { position.longValue = 1_125L }
+        slider.performSemanticsAction(SemanticsActions.RequestFocus)
+        val progress = slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+        assertEquals(1_125f, progress.current, 0f)
+        compose.runOnIdle { position.longValue = 0L }
+        compose.onNodeWithText("0:00").assertIsDisplayed()
+    }
+
+    @Test fun accessibleSeekStepsReadTheLatestPositionAndStayInsideTheTrack() {
+        var position by mutableLongStateOf(20_000L)
+        var enabled by mutableStateOf(true)
+        compose.setContent {
+            AmiTheme("dark") {
+                PlayerTimeline("steps", 60_000L, false, { position }, { position = it }, seekEnabled = enabled)
+            }
+        }
+        val slider = compose.onNodeWithTag("playback-seek")
+        val steps = slider.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        val back = steps.single { it.label == "后退 15 秒" }
+        val forward = steps.single { it.label == "快进 15 秒" }
+        compose.runOnIdle {
+            position = 47_230L
+            assertTrue(forward.action())
+            assertEquals(59_999L, position)
+            assertTrue(back.action())
+            assertEquals(44_999L, position)
+            position = 42L
+            assertTrue(back.action())
+            assertEquals(0L, position)
+            enabled = false
+        }
+        slider.assertIsNotEnabled().assert(SemanticsMatcher.keyNotDefined(SemanticsActions.CustomActions))
+    }
+
+    @Test fun accessibilityMovesByTimedLineWithoutRepeatingAnIdenticalTimestamp() {
+        var position by mutableLongStateOf(0L)
+        var lines by mutableStateOf(listOf(LyricLine(1500L, "第一句"), LyricLine(1500L, "同一时间"), LyricLine(4600L, "下一句")))
+        compose.setContent {
+            AmiTheme("dark") {
+                PlayerTimeline("lyric-steps", 8000L, false, { position }, { position = it }, previewLines = lines)
+            }
+        }
+        val slider = compose.onNodeWithTag("playback-seek")
+        val steps = slider.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        val previous = steps.single { it.label == "上一句歌词" }
+        val next = steps.single { it.label == "下一句歌词" }
+        compose.runOnIdle {
+            assertTrue(next.action())
+            assertEquals(1500L, position)
+            assertTrue(next.action())
+            assertEquals(4600L, position)
+            assertFalse(next.action())
+            assertTrue(previous.action())
+            assertEquals(1500L, position)
+            assertFalse(previous.action())
+            lines = listOf(LyricLine(null, "没有时间"))
+        }
+        assertEquals(2, slider.fetchSemanticsNode().config[SemanticsActions.CustomActions].size)
+    }
+
+    @Test fun interruptedScrubDoesNotSeekAReplacementOrAnotherCopyOfTheSameSong() {
+        var playing by mutableIntStateOf(0)
+        val ids = listOf("first", "second", "second")
+        val seeks = mutableListOf<Int>()
+        compose.setContent {
+            val index = playing
+            val id = ids[index]
+            val song = Song(id, "file:///unused", folder = "qa", title = id, duration = 90_000L)
+            AmiTheme("dark") {
+                PlayerContent(
+                    song,
+                    PlaybackState(id = id, currentIndex = index, queue = ids, duration = song.duration),
+                    null,
+                    false,
+                    PlayerActions(seek = { seeks += index }),
+                    lyricPosition = { 2_000L },
+                )
+            }
+        }
+        val slider = compose.onNodeWithTag("playback-seek")
+        for (next in 1..2) {
+            slider.performTouchInput {
+                down(Offset(width * .25f, centerY))
+                moveTo(Offset(width * .66f, centerY), delayMillis = 180)
+            }
+            assertTrue(slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current > 40_000f)
+            compose.runOnIdle { playing = next }
+            slider.performTouchInput {
+                moveTo(Offset(width * .89f, centerY), delayMillis = 220)
+                up()
+            }
+            compose.runOnIdle { assertEquals(emptyList<Int>(), seeks) }
+            assertEquals(2_000f, slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current, 0f)
+        }
+        slider.performTouchInput { click(Offset(width * .4f, centerY)) }
+        compose.runOnIdle { assertEquals(listOf(2), seeks) }
+    }
+
+    @Test fun cancellingAScrubClearsItsPreviewWithoutSeeking() {
+        val seeks = mutableListOf<Long>()
+        compose.setContent {
+            AmiTheme("dark") {
+                PlayerTimeline("song", 90_000L, false, { 2_000L }, { seeks += it })
+            }
+        }
+        val slider = compose.onNodeWithTag("playback-seek")
+        slider.performTouchInput {
+            down(Offset(width * .25f, centerY))
+            moveTo(Offset(width * .75f, centerY), delayMillis = 180)
+        }
+        assertTrue(slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current > 50_000f)
+        slider.performTouchInput { cancel() }
+        compose.runOnIdle { assertEquals(emptyList<Long>(), seeks) }
+        assertEquals(2_000f, slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current, 0f)
+        slider.performTouchInput { click(Offset(width * .4f, centerY)) }
+        compose.runOnIdle { assertEquals(1, seeks.size) }
+    }
+
     @Test fun scrubbingKeepsTheThumbUnderTheFingerAndSeeksOnlyOnRelease() {
         val position = mutableLongStateOf(1000)
         var seeks = 0
@@ -306,6 +489,7 @@ class PlayerMotionTest {
                         target = it
                     }),
                     lyricPosition = { position.longValue },
+                    preparedLines = listOf(LyricLine(50_000, "目标句"), LyricLine(null, "未定时")),
                 )
             }
         }
@@ -324,7 +508,10 @@ class PlayerMotionTest {
                 .config[SemanticsProperties.ProgressBarRangeInfo]
                 .current
         assertTrue("A playback tick must not override the user's preview", dragged > 50000f)
+        val preview = hasText("+" + durationLabel(dragged.toLong() - 1000), substring = true) and hasText("目标句", substring = true)
+        compose.onNode(preview).assertIsDisplayed()
         compose.onNodeWithTag("playback-seek").performTouchInput { up() }
+        compose.onNode(preview).assertDoesNotExist()
         compose.runOnIdle {
             assertEquals(1, seeks)
             assertTrue(target > 50000)

@@ -542,11 +542,11 @@ class LibraryDatabase(
     ) {
         toIds.forEach { id ->
             if (data.favorite) writableDatabase.execSQL("UPDATE songs SET favorite=1 WHERE id=?", arrayOf(id))
-            if (data.order != null) writableDatabase.execSQL("UPDATE songs SET user_order=COALESCE(user_order,?) WHERE id=?", arrayOf(data.order, id))
+            if (data.order != null) writableDatabase.execSQL("UPDATE songs SET user_order=COALESCE(user_order,?) WHERE id=?", arrayOf<Any>(data.order, id))
             data.lyrics?.let { lyrics ->
                 writableDatabase.execSQL(
                     "INSERT OR IGNORE INTO lyric_overrides(song_id,original,translated,name,has_original,revision) VALUES(?,?,?,?,?,?)",
-                    arrayOf(id, lyrics.original, lyrics.translated, data.lyricName, if (data.hasOriginal) 1 else 0, lyricRevision(lyrics.original, lyrics.translated)),
+                    arrayOf<Any>(id, lyrics.original, lyrics.translated, data.lyricName, if (data.hasOriginal) 1 else 0, lyricRevision(lyrics.original, lyrics.translated)),
                 )
             }
         }

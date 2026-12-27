@@ -14,20 +14,21 @@ internal class MusicQuery(
             for (word in text.split(' ').filter(String::isNotEmpty)) {
                 if (word.all(Char::isDigit) && isNotEmpty()) add(removeAt(lastIndex) + " " + word) else add(word)
             }
-        }.distinct()
+        }.distinct().map(::Token)
 
-    fun matches(document: String): Boolean = tokens.isNotEmpty() && tokens.all { document.contains(it) || nearWord(it, document) }
+    fun matches(document: String): Boolean = tokens.isNotEmpty() && tokens.all { it.matches(document) }
 
     fun rank(
         title: String,
         artist: String,
     ): Int {
         val name = normalize(title)
-        val performer = normalize(artist)
-        return when (text) {
-            name, "$performer $name", "$name $performer" -> 3
-            else -> if (text.isNotEmpty() && name.contains(text)) 2 else 1
+        if (text == name) return 3
+        if (text.length > name.length && (text.startsWith(name) || text.endsWith(name))) {
+            val performer = normalize(artist)
+            if (text == "$performer $name" || text == "$name $performer") return 3
         }
+        return if (text.isNotEmpty() && name.contains(text)) 2 else 1
     }
 
     /** Keep only the requested prefix per rank, retaining the source order for ties. */
@@ -42,6 +43,8 @@ internal class MusicQuery(
             if (bucket.size < limit) bucket.add(item)
             if (buckets.last().size == limit) break
         }
+        // Broad searches often put every match in one rank. Its prefix is already bounded and ordered.
+        buckets.singleOrNull { it.isNotEmpty() }?.let { return it }
         return buckets
             .asReversed()
             .asSequence()
@@ -50,36 +53,58 @@ internal class MusicQuery(
             .toList()
     }
 
-    private fun nearWord(
-        token: String,
-        document: String,
-    ): Boolean {
-        if (token.length !in 4..48 || token.any(Char::isDigit)) return false
-        // An edit can affect only one of the two halves. Avoid edit-distance work on unrelated records.
-        val mid = token.length / 2
-        if (!document.contains(token.substring(0, mid - 1)) && !document.contains(token.substring(mid + 1))) return false
-        return document.splitToSequence(' ').any { word -> abs(word.length - token.length) <= 1 && oneEdit(token, word) }
+    private class Token(
+        private val text: String,
+    ) {
+        // Leave the two middle characters out of the prefilter so a transposition can straddle them.
+        private val fuzzy = text.length in 4..48 && text.none(Char::isDigit)
+        private val prefix = if (fuzzy) text.substring(0, text.length / 2 - 1) else ""
+        private val suffix = if (fuzzy) text.substring(text.length / 2 + 1) else ""
+
+        fun matches(document: String): Boolean {
+            if (document.contains(text)) return true
+            if (!fuzzy || (!document.contains(prefix) && !document.contains(suffix))) return false
+            var start = 0
+            while (start < document.length) {
+                val end = document.indexOf(' ', start).let { if (it < 0) document.length else it }
+                val size = end - start
+                if (abs(size - text.length) <= 1 && oneEdit(document, start, size)) return true
+                start = end + 1
+            }
+            return false
+        }
+
+        /** Compare a word in place instead of allocating substrings for every library row. */
+        private fun oneEdit(
+            document: String,
+            start: Int,
+            size: Int,
+        ): Boolean {
+            val length = minOf(text.length, size)
+            var i = 0
+            while (i < length && text[i] == document[start + i]) i++
+            if (i == length) return true
+            val j = start + i
+            if (size > text.length) return text.regionMatches(i, document, j + 1, length - i)
+            if (size < text.length) return text.regionMatches(i + 1, document, j, length - i)
+            if (text.regionMatches(i + 1, document, j + 1, length - i - 1)) return true
+            return i + 1 < length && text[i] == document[j + 1] && text[i + 1] == document[j] &&
+                text.regionMatches(i + 2, document, j + 2, length - i - 2)
+        }
     }
 
     companion object {
         private val separators = Regex("[^\\p{L}\\p{N}\\p{M}]+")
 
-        fun normalize(value: String): String = separators.replace(Normalizer.normalize(value, Normalizer.Form.NFKC).lowercase(Locale.ROOT), " ").trim()
-
-        private fun oneEdit(
-            first: String,
-            second: String,
-        ): Boolean {
-            val short = if (first.length <= second.length) first else second
-            val long = if (first.length <= second.length) second else first
-            val different = short.indices.firstOrNull { short[it] != long[it] } ?: return true
-            if (short.length != long.length) return short.regionMatches(different, long, different + 1, short.length - different)
-            val rest = short.length - different - 1
-            return short.regionMatches(different + 1, long, different + 1, rest) ||
-                (
-                    rest > 0 && short[different] == long[different + 1] && short[different + 1] == long[different] &&
-                        short.regionMatches(different + 2, long, different + 2, rest - 1)
-                )
+        fun normalize(value: String): String {
+            val folded = Normalizer.normalize(value, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
+            for (i in folded.indices) {
+                val c = folded[i]
+                if (c.isLetterOrDigit()) continue
+                if (c == ' ' && i > 0 && i < folded.lastIndex && folded[i - 1] != ' ') continue
+                return separators.replace(folded, " ").trim()
+            }
+            return folded
         }
     }
 }

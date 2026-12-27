@@ -2,6 +2,8 @@ package com.longzhousz.ami
 
 import com.longzhousz.ami.core.digest
 import com.longzhousz.ami.core.scenes.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -18,13 +20,13 @@ internal val sceneTools =
         ),
         ExperienceChatTool(
             READ_SCENE,
-            "读取当前场景、曲序及候选曲。query 匹配歌名、艺人、专辑；candidateRef 指代确切录音。可翻页。",
-            objectSchema(mapOf("query" to type("string"), "offset" to type("integer"))),
+            "读取当前场景与曲序。query 可组合歌名、艺人、专辑。可选 forAction 只列该操作的候选曲，unpin 看必听，include 看已排除，replace 看可替换曲目。沿用 nextOffset 翻页。用最新返回的 candidateRef 指定录音。",
+            objectSchema(mapOf("query" to type("string"), "offset" to type("integer"), "forAction" to choices("pin", "unpin", "replace", "exclude", "include"))),
         ),
         ExperienceChatTool(
             EDIT_SCENE,
             "新建用 begin 和来源 refs、name、minutes。有草稿时每次操作带最新 draft 和 revision。revise 仅更新传入条件。" +
-                "换某首用 replace 与 candidateRef（或本轮已选清单 selectionNumber）；重排用 move；pin 必选、unpin 取消、exclude 以后排除、include 取消排除。" +
+                "用 replace 换歌，可传 candidateRef 或本轮 selectionNumber，不传时选时长最接近的。move 重排，pin 必选，unpin 取消，exclude 排除候选曲，include 取消排除。" +
                 "曲序行号从 1 起。save 默认保存动态规则，mode=fixed 固定当前曲序，仅在明确要求播放时使用 play。",
             objectSchema(
                 mapOf(
@@ -55,7 +57,8 @@ internal class ExperienceSceneTools(
     private val selectionRef: suspend (ChatSelectedTrack) -> SceneTrackRef? = { null },
 ) {
     private var session: Long? = null
-    private val offered = LinkedHashMap<String, SceneSourceRef>()
+    private val offered = sceneReferences<SceneSourceRef>()
+    private val recordings = sceneReferences<Pair<String, SceneTrackRef>>()
 
     fun context(): JSONObject? =
         scenes.state.value.draft
@@ -67,14 +70,15 @@ internal class ExperienceSceneTools(
         origin: ExperienceChatContext,
         guard: () -> Boolean,
     ): ExperienceChatReceipt {
+        if (!guard()) return ExperienceChatReceipt("stale_page")
         if (session != origin.accountSession) {
             offered.clear()
+            recordings.clear()
             session = origin.accountSession
         }
-        if (!guard()) return ExperienceChatReceipt("stale_page")
         return when (name) {
             FIND_SCENE_SOURCES -> find(args, origin.accountSession, guard)
-            READ_SCENE -> read(args)
+            READ_SCENE -> read(args, guard)
             EDIT_SCENE -> edit(args, origin, guard)
             else -> invalid()
         }
@@ -88,40 +92,50 @@ internal class ExperienceSceneTools(
         val source = SceneSource.entries.firstOrNull { it.name.equals(args.optString("source"), true) } ?: return invalid()
         val query = args.optString("query").trim()
         val offset = args.optInt("offset", 0).coerceAtLeast(0)
-        val matches = sources(source).filter { it.title.contains(query, ignoreCase = true) }
+        val options = sources(source)
+        val page = withContext(Dispatchers.Default) { options.findSources(query, offset, 21) }
         if (!guard() || session != account) return ExperienceChatReceipt("stale_page")
         val results = JSONArray()
-        matches.drop(offset).take(20).forEach { item ->
+        page.take(20).forEach { item ->
             val ref = digest(listOf(account, item.source, item.kind, item.owner.orEmpty(), item.id).joinToString("\u0000"))
             offered[ref] = item
-            if (offered.size > 256) offered.remove(offered.keys.first())
             results.put(JSONObject().put("ref", ref).put("title", item.title.take(200)).put("kind", item.kind.name))
         }
         val body = JSONObject().put("sources", results)
-        if (offset + results.length() < matches.size) body.put("nextOffset", offset + results.length())
+        if (page.size > 20) body.put("nextOffset", offset + 20)
         return ExperienceChatReceipt("scene_sources", body)
     }
 
-    private fun read(args: JSONObject): ExperienceChatReceipt {
+    private suspend fun read(
+        args: JSONObject,
+        guard: () -> Boolean,
+    ): ExperienceChatReceipt {
         val draft = scenes.state.value.draft ?: return ExperienceChatReceipt("scene_no_draft")
-        val query = args.optString("query").trim()
-        val offset = args.optInt("offset", 0).coerceAtLeast(0)
-        val ranked =
-            draft.candidates.asSequence().filter {
-                it.title.contains(query, true) || it.artist.contains(query, true) || it.album.contains(query, true)
+        val action =
+            if (args.has("forAction")) {
+                ScenePick.entries.firstOrNull { it.name.equals(args.optString("forAction"), true) } ?: return invalid()
+            } else {
+                null
             }
-        val page = ranked.drop(offset).take(9).toList()
-        val body = summary(draft).put("candidates", JSONArray(page.take(8).map { trackJson(it) }))
-        if (page.size > 8 || draft.tracks.size - offset > 8) body.put("nextOffset", offset + 8)
-        body.put(
-            "rows",
-            JSONArray(
-                draft.tracks
-                    .drop(offset)
-                    .take(8)
-                    .mapIndexed { index, track -> trackJson(track).put("number", offset + index + 1) },
-            ),
-        )
+        val offset = args.optInt("offset", 0).coerceAtLeast(0)
+        val query = args.optString("query")
+        val page = withContext(Dispatchers.Default) { draft.findTracks(query, action, offset, 9) }
+        if (!guard()) return ExperienceChatReceipt("stale_page")
+        if (draft !== scenes.state.value.draft) return ExperienceChatReceipt("stale_revision", context() ?: JSONObject())
+        val body = description(draft)
+        val candidates = JSONArray()
+        page.take(8).forEach { ref -> candidates.put(draft.trackJson(ref, draft.candidates[ref])) }
+        body.put("candidates", candidates)
+        if (page.size > 8 || (action == null && draft.tracks.size - offset > 8)) body.put("nextOffset", offset + 8)
+        val rows = JSONArray()
+        if (action == null) {
+            val end = offset + (draft.tracks.size - offset).coerceIn(0, 8)
+            for (index in offset until end) {
+                val track = draft.tracks[index]
+                rows.put(draft.trackJson(track.ref, track).put("number", index + 1))
+            }
+        }
+        body.put("rows", rows)
         return ExperienceChatReceipt("scene_preview", body)
     }
 
@@ -224,10 +238,15 @@ internal class ExperienceSceneTools(
         if (args.has("selectionNumber")) {
             val track = origin.trackSelection?.tracks?.getOrNull(args.optInt("selectionNumber") - 1) ?: return null
             val ref = selectionRef(track) ?: return null
-            return ref.takeIf { draft.candidates.any { track -> track.ref == ref } }
+            return ref.takeIf { it in draft.candidates }
         }
-        val token = args.optString("candidateRef")
-        return draft.candidates.firstOrNull { trackToken(it.ref) == token }?.ref
+        val (id, ref) = recordings[args.optString("candidateRef")] ?: return null
+        if (draft.id != id) return null
+        return when (args.optString("operation")) {
+            "include" -> ref.takeIf { it in draft.excluded }
+            "unpin" -> ref.takeIf { it in draft.pinned || it in draft.candidates }
+            else -> ref.takeIf { it in draft.candidates }
+        }
     }
 
     private suspend fun editTracks(
@@ -276,21 +295,42 @@ internal class ExperienceSceneTools(
             .put("minutes", draft.spec.targetMinutes)
             .put("mode", draft.spec.mode.name)
             .put("count", draft.tracks.size)
+            .put("requiredCount", draft.pinned.size)
+            .put("excludedCount", draft.excluded.size)
             .put("actualMillis", draft.totalDurationMs)
 
-    private fun summary(draft: SceneDraft) =
+    private fun description(draft: SceneDraft) =
         draftHeader(draft)
             .put("name", draft.spec.name)
             .put("sources", JSONArray(draft.spec.sources.map { it.title.take(100) }))
-            .put("firstRows", JSONArray(draft.tracks.take(3).mapIndexed { i, track -> trackJson(track).put("number", i + 1).put("required", track.ref in draft.pinned) }))
 
-    private fun trackToken(ref: SceneTrackRef) = digest(listOf(ref.source, ref.id, ref.owner.orEmpty()).joinToString("\u0000"))
+    private fun summary(draft: SceneDraft) =
+        description(draft)
+            .put("firstRows", JSONArray(draft.tracks.take(3).mapIndexed { i, track -> draft.trackJson(track.ref, track).put("number", i + 1) }))
 
-    private fun trackJson(track: SceneTrack) =
-        JSONObject()
-            .put("candidateRef", trackToken(track.ref))
+    private fun SceneDraft.trackJson(
+        ref: SceneTrackRef,
+        track: SceneTrack?,
+    ): JSONObject {
+        val token = digest(listOf(id, ref.source, ref.id, ref.owner.orEmpty()).joinToString("\u0000"))
+        recordings[token] = id to ref
+        val body =
+            JSONObject()
+                .put("candidateRef", token)
+                .put("source", ref.source.name.lowercase())
+                .put("required", ref in pinned)
+                .put("excluded", ref in excluded)
+        if (track == null) return body.put("available", false)
+        return body
             .put("title", track.title.take(120))
             .put("artist", track.artist.take(100))
             .put("album", track.album.take(120))
             .put("durationMs", track.durationMs)
+    }
 }
+
+// Only return identifiers the caller has actually seen. Draft revisions may reuse them while the recording remains eligible.
+private fun <V> sceneReferences(): MutableMap<String, V> =
+    object : LinkedHashMap<String, V>(16, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, V>?): Boolean = size > 256
+    }

@@ -4,6 +4,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PerformanceCoreTest {
+    @Test fun relativeSeekStaysInsideOneTrackAndNeverOverflows() {
+        assertEquals(21_250L, relativeSeekTarget(6_250, 60_000, 15_000))
+        assertEquals(6_250L, relativeSeekTarget(21_250, 60_000, -15_000))
+        assertEquals(0L, relativeSeekTarget(100, 60_000, Long.MIN_VALUE))
+        assertEquals(59_999L, relativeSeekTarget(59_500, 60_000, Long.MAX_VALUE))
+        assertEquals(0L, relativeSeekTarget(3, 1, 1))
+        assertEquals(Long.MAX_VALUE - 1, relativeSeekTarget(Long.MAX_VALUE, Long.MAX_VALUE, 10))
+        assertNull(relativeSeekTarget(0, 0, 1))
+        assertNull(relativeSeekTarget(20, -1, 1))
+        assertNull(relativeSeekTarget(20, 100, 0))
+    }
+
+    @Test fun durationLabelsKeepWholeMinutesAndTwoSecondDigits() {
+        assertEquals("0:00", durationLabel(-1))
+        assertEquals("1:09", durationLabel(69_999))
+        assertEquals("1:10", durationLabel(70_000))
+        assertEquals("100:59", durationLabel(6_059_000))
+    }
+
     @Test fun digestOptimizationPreservesExistingSongAndCacheIdentifiers() {
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", digest("abc"))
         assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", digest(byteArrayOf()))
@@ -107,5 +126,21 @@ class PerformanceCoreTest {
         assertTrue(result.songs.all { it.favorite })
         assertEquals(listOf("9990", "9980", "9970"), result.songs.take(3).map { it.id })
         assertTrue(library.search("does not exist", false, false).songs.isEmpty())
+    }
+
+    @Test fun indexedSearchPreservesFavoriteAndRecentOrderAfterEdits() {
+        val first = Song("a", "a", folder = "f", title = "午后", artist = "海岸", importedAt = 2L)
+        val second = first.copy(id = "b", title = "晚风", artist = "北岸", importedAt = 1L, favorite = true)
+        val third = first.copy(id = "c", title = "归途", artist = "北岸", importedAt = 3L)
+        val original = LibrarySnapshot(listOf(first, second, third))
+        val edited = original.withFavorite("c", true)
+        assertEquals(listOf("b", "c"), edited.search("北岸", false, false).songs.map { it.id })
+        assertEquals(listOf("b", "c"), edited.search("北岸", true, false).songs.map { it.id })
+        assertEquals(listOf("c", "b"), edited.search("北岸", false, true).songs.map { it.id })
+        assertEquals(listOf("c", "b"), edited.search("北岸", true, true).songs.map { it.id })
+        assertEquals(listOf("b"), original.search("北岸", true, true).songs.map { it.id })
+        assertEquals(listOf("c"), edited.matchingSongs("归途").map { it.id }.toList())
+        assertEquals(second.searchDocument(), edited.songDocument("b"))
+        assertNull(edited.songDocument("missing"))
     }
 }

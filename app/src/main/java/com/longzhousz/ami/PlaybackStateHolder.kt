@@ -12,7 +12,9 @@ import com.longzhousz.ami.data.LibraryRepository
 import com.longzhousz.ami.data.TranslationClient
 import com.longzhousz.ami.data.TranslationModelCatalog
 import com.longzhousz.ami.data.TranslationModelState
+import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.playback.PlayerConnection
+import com.longzhousz.ami.playback.playNextDestination
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -71,6 +73,7 @@ class PlaybackStateHolder internal constructor(
     private val restoreRevision = MutableStateFlow(0)
     private var translationJob: Deferred<List<String>>? = null
     private var translationEpoch = 0L
+    private var lastQueueEdit: QueueEdit? = null
     private var stateKey: LyricsKey? = null
     private var translationKey: LyricsKey? = null
     private val songSources =
@@ -125,6 +128,7 @@ class PlaybackStateHolder internal constructor(
         uiActive.value = active
         repository.setUiActive(active)
         if (!active) {
+            lastQueueEdit = null
             repository.lyrics.trim()
             repository.trimCloud()
             if (_lyrics.value.document
@@ -145,6 +149,86 @@ class PlaybackStateHolder internal constructor(
             true
         }
     }
+
+    internal fun jumpInQueue(
+        expected: PlaybackState,
+        index: Int,
+    ) = tryAction("player.jump") {
+        if (!matchesQueue(expected, index)) return@tryAction queueChanged()
+        player.jump(index)
+        true
+    }
+
+    internal fun playNext(
+        expected: PlaybackState,
+        index: Int,
+    ) = tryAction("queue.reorder") {
+        if (!canEditQueue(expected, index)) return@tryAction queueChanged()
+        val destination = player.state.value.playNextDestination(index) ?: return@tryAction queueChanged()
+        if (index == destination) return@tryAction false
+        changeQueue(index, destination)
+        true
+    }
+
+    internal fun removeFromQueue(
+        expected: PlaybackState,
+        index: Int,
+    ) = tryAction("queue.remove") {
+        if (!canEditQueue(expected, index)) return@tryAction queueChanged()
+        changeQueue(index, null)
+        true
+    }
+
+    /** Shared by the queue sheet and the assistant. Keep only one inverse, never a playlist copy. */
+    internal fun changeQueue(
+        index: Int,
+        destination: Int?,
+    ) {
+        val before = player.state.value
+        val song = findSong(before.queue[index])
+        val session = cloud.likes.value.session
+        val origin = if (song?.isCloudSong() == true) cloud.activeQueue?.origin else null
+        if (destination == null) player.removeQueueItem(index) else player.moveQueueItem(index, destination)
+        val after = player.state.value
+        lastQueueEdit =
+            if (song == null || index == before.currentIndex || after.id != before.id || after.queueRevision == before.queueRevision) {
+                null
+            } else {
+                QueueEdit(after.queueRevision, player.mediaSelectionRevision, session, song, origin, index, destination)
+            }
+    }
+
+    internal fun undoableQueueRevision(hidden: Set<String>): Long? = lastQueueEdit?.takeIf { it.isCurrent(player, repository, hidden) }?.revision
+
+    internal suspend fun undoQueueChange(
+        revision: Long,
+        hidden: Set<String>,
+        isCurrent: () -> Boolean,
+    ): Boolean =
+        withContext(Dispatchers.Main.immediate) {
+            val edit = lastQueueEdit ?: return@withContext false
+            if (undoableQueueRevision(hidden) != revision || !edit.canRestore(repository.context)) return@withContext false
+            ensureActive()
+            if (!isCurrent() || lastQueueEdit !== edit || undoableQueueRevision(hidden) != revision || !player.queueMatches(player.state.value.queue)) return@withContext false
+            tryAction("queue.undo") {
+                edit.restore(player, repository.context).also { if (it) lastQueueEdit = null }
+            }
+        }
+
+    private fun queueChanged(): Boolean {
+        message(app.getString(R.string.queue_changed))
+        return false
+    }
+
+    private fun canEditQueue(
+        expected: PlaybackState,
+        index: Int,
+    ): Boolean = cloud.radio.value == null && expected.currentIndex != index && player.state.value.currentIndex == expected.currentIndex && matchesQueue(expected, index)
+
+    private fun matchesQueue(
+        expected: PlaybackState,
+        index: Int,
+    ): Boolean = index in expected.queue.indices && player.state.value.queueRevision == expected.queueRevision && player.queueMatches(expected.queue)
 
     internal fun tryAction(
         name: String,

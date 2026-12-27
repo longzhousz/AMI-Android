@@ -13,6 +13,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -108,7 +110,7 @@ import kotlinx.coroutines.launch
     Column(Modifier.fillMaxSize().testTag("cloud-page")) {
         LibrarySceneToolbar(minContentWidth = if (showingTracks && configured) 204.dp else 156.dp) {
             if (showingTracks) {
-                ActionIcon(Icons.Rounded.ArrowBack, "返回网易云歌单", {
+                ActionIcon(Icons.AutoMirrored.Rounded.ArrowBack, "返回网易云歌单", {
                     selected = null
                     submitted = ""
                     query = ""
@@ -250,7 +252,7 @@ import kotlinx.coroutines.launch
                                     )
                                 } else {
                                     Icon(
-                                        Icons.Rounded.OpenInNew,
+                                        Icons.AutoMirrored.Rounded.OpenInNew,
                                         "在网易云音乐中收听",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp),

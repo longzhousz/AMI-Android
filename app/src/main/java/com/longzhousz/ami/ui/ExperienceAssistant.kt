@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
@@ -244,6 +245,10 @@ internal fun ExperienceAssistantPanel(
                 selected,
                 panelNotice,
                 management.running,
+                showExamples = !hasKey && chat.messages.isEmpty() && ExperiencePage.ASSISTANT !in layout.layout.pages,
+                onPlaybackExample = { text ->
+                    model.experienceChat.fillPlaybackExample(accountSession, text) { resumeTyping = true }
+                },
                 onEdit = {
                     editCurrentPage = true
                     page = AssistantPanelPage.Editor
@@ -256,6 +261,7 @@ internal fun ExperienceAssistantPanel(
                 accountSession,
                 chat,
                 hasKey,
+                selected == null,
                 availableHeight < AssistantCompactHeight,
                 tracks.size,
                 onReview = { typing ->
@@ -384,7 +390,7 @@ internal fun selectedComponentLabel(component: ExperienceComponent): String =
         }
 
         "action_button" -> {
-            component.properties["label"].orEmpty().ifBlank { stringResource(R.string.experience_selected_button) }
+            component.displayLabel ?: stringResource(R.string.experience_selected_button)
         }
 
         "row" -> {
@@ -412,6 +418,9 @@ internal fun AssistantHistory(
     task: (@Composable () -> Unit)? = null,
     taskStartedAt: Long = 0L,
     retry: (() -> Unit)? = null,
+    onPlaybackReply: ((ExperienceChatMessage, String) -> Unit)? = null,
+    onPlaybackExample: ((String) -> Unit)? = null,
+    replyEnabled: Boolean = false,
     onOpenResult: (Long, String, Int) -> Unit = { _, _, _ -> },
 ) {
     val hasHeader = header != null
@@ -442,16 +451,15 @@ internal fun AssistantHistory(
             assistantHistoryHeader(header, task, messages.isEmpty())
             items(messages, key = { it.id }, contentType = { it.kind }) { message ->
                 Column(Modifier.fillMaxWidth().testTag("experience-message-${message.id}")) {
-                    AssistantMessage(message, latestUser > enteredAfter && message.id > latestUser, onOpenResult) {
+                    val reply = onPlaybackReply.takeIf { message.id == latestId }
+                    AssistantMessage(message, latestUser > enteredAfter && message.id > latestUser, onOpenResult, reply, replyEnabled) {
                         val index = currentMessages.indexOfFirst { it.id == message.id }
                         if (index >= 0 && !list.isScrollInProgress) {
                             reading.stopFollowingTurn()
                             list.requestScrollToItem(index + if (hasHeader) 1 else 0)
                         }
                     }
-                    if (message.id == latestId && retry != null) {
-                        TextButton(retry) { Text(stringResource(R.string.assistant_chat_retry)) }
-                    }
+                    if (message.id == latestId) AssistantReplyActions(message, retry, onPlaybackExample)
                     if (message.id == taskAnchor) task?.invoke()
                 }
             }
@@ -466,6 +474,18 @@ internal fun AssistantHistory(
                 Text(label)
             }
         }
+    }
+}
+
+@Composable
+private fun AssistantReplyActions(
+    message: ExperienceChatMessage,
+    retry: (() -> Unit)?,
+    onPlaybackExample: ((String) -> Unit)?,
+) {
+    if (retry != null) TextButton(retry) { Text(stringResource(R.string.assistant_chat_retry)) }
+    if (onPlaybackExample != null && message.offersPlaybackExamples()) {
+        AssistantPlaybackExamples(initiallyExpanded = message.code == "playback_help", fillDraft = onPlaybackExample)
     }
 }
 
@@ -557,8 +577,14 @@ private fun AssistantMessage(
     message: ExperienceChatMessage,
     currentTurn: Boolean,
     onOpenResult: (Long, String, Int) -> Unit,
+    onPlaybackReply: ((ExperienceChatMessage, String) -> Unit)?,
+    replyEnabled: Boolean,
     onExpandDetail: () -> Unit,
 ) {
+    if (onPlaybackReply != null && message.hasPlaybackChoices()) {
+        AssistantPlaybackChoices(message, replyEnabled) { onPlaybackReply(message, it) }
+        return
+    }
     val code = message.code
     val text = if (code != null) stringResource(experienceStatus(code)) else message.text
     when (message.kind) {
@@ -707,6 +733,7 @@ private fun AssistantComposer(
     accountSession: Long,
     state: ExperienceChatState,
     hasKey: Boolean,
+    canUseShortcuts: Boolean,
     compact: Boolean,
     selectedCount: Int,
     onReview: (Boolean) -> Unit,
@@ -716,9 +743,7 @@ private fun AssistantComposer(
     onKey: () -> Unit,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
-    val bottom = if (compact) 0.dp else 12.dp
     val running = state.running
-    val hasSentSelection = remember(state.messages, accountSession) { state.messages.any { it.accountSession == accountSession && it.trackSelection != null } }
     val picker: @Composable () -> Unit = {
         if (selectedCount > 0) AssistantTrackSelectionButton(selectedCount, compact, onReview)
     }
@@ -731,36 +756,66 @@ private fun AssistantComposer(
             },
         )
     }
-    if (hasKey || selectedCount > 0 || hasSentSelection || running) {
-        key(accountSession) {
-            val focus = remember { FocusRequester() }
-            LaunchedEffect(resumeTyping) {
-                if (resumeTyping) {
-                    focus.requestFocus()
-                    // Give the returning field a frame to attach its text input session.
-                    withFrameNanos { }
-                    keyboard?.show()
-                    onTypingRestored()
-                }
+    key(accountSession) {
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(resumeTyping) {
+            if (resumeTyping) {
+                focus.requestFocus()
+                // Give the returning field a frame to attach its text input session.
+                withFrameNanos { }
+                keyboard?.show()
+                onTypingRestored()
             }
-            val stored by chat.draft.collectAsStateWithLifecycle()
-            val draft = stored?.takeIf { it.accountSession == accountSession }
-            var composition by remember { mutableStateOf<TextRange?>(null) }
-            val input = TextFieldValue(draft?.text.orEmpty(), TextRange(draft?.selectionStart ?: 0, draft?.selectionEnd ?: 0), composition)
-            AssistantInputDock(
-                input,
-                focus,
-                compact,
-                picker,
-                onChange = {
-                    composition = it.composition
-                    chat.updateDraft(accountSession, it.text, it.selection.start, it.selection.end)
-                },
-                sendAction = { AssistantSendAction(chat, accountSession, running, input.text.isNotBlank(), onSent) },
-            )
         }
-    } else {
-        OutlinedButton(onKey, Modifier.fillMaxWidth().padding(bottom = bottom)) { Text(stringResource(R.string.experience_set_key)) }
+        val stored by chat.draft.collectAsStateWithLifecycle()
+        val draft = stored?.takeIf { it.accountSession == accountSession }
+        var composition by remember { mutableStateOf<TextRange?>(null) }
+        val input = TextFieldValue(draft?.text.orEmpty(), TextRange(draft?.selectionStart ?: 0, draft?.selectionEnd ?: 0), composition)
+        AssistantInputDock(
+            input,
+            focus,
+            compact,
+            picker,
+            localHint = !hasKey && canUseShortcuts && selectedCount == 0,
+            onChange = {
+                composition = it.composition
+                chat.updateDraft(accountSession, it.text, it.selection.start, it.selection.end)
+            },
+            sendAction = {
+                if (!hasKey && !running && input.text.isBlank() && selectedCount == 0) {
+                    AssistantKeyAction(onKey)
+                } else {
+                    AssistantSendAction(chat, accountSession, running, input.text.isNotBlank(), onSent)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun AssistantKeyAction(onKey: () -> Unit) {
+    val label = stringResource(R.string.experience_set_key)
+    val type = MaterialTheme.typography
+    BoxWithConstraints {
+        // Leave room for the example, the button label and both sets of horizontal padding.
+        val hint = stringResource(R.string.assistant_playback_hint)
+        val textWidth = with(LocalDensity.current) { type.bodyLarge.fontSize.toDp() * hint.length + type.labelLarge.fontSize.toDp() * label.length }
+        if (maxWidth < textWidth + 48.dp) {
+            ActionIcon(Icons.Rounded.Key, label, onKey, tint = MaterialTheme.colorScheme.primary, glass = false)
+        } else {
+            TextButton(onKey, Modifier.heightIn(min = 48.dp)) { Text(label, maxLines = 1) }
+        }
+    }
+}
+
+@Composable
+private fun AssistantInputHint(localHint: Boolean) {
+    val style = MaterialTheme.typography.bodyLarge
+    BoxWithConstraints {
+        val prompt = stringResource(if (localHint) R.string.assistant_playback_hint else R.string.experience_prompt)
+        val compact = localHint && maxWidth < with(LocalDensity.current) { style.fontSize.toDp() * prompt.length }
+        val text = if (compact) stringResource(R.string.assistant_short_hint) else prompt
+        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -770,6 +825,7 @@ private fun AssistantInputDock(
     focus: FocusRequester,
     compact: Boolean,
     picker: @Composable () -> Unit,
+    localHint: Boolean,
     onChange: (TextFieldValue) -> Unit,
     sendAction: @Composable () -> Unit,
 ) {
@@ -814,7 +870,7 @@ private fun AssistantInputDock(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                        if (input.text.isEmpty()) Text(stringResource(R.string.experience_prompt), style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+                        if (input.text.isEmpty()) AssistantInputHint(localHint)
                         field()
                     }
                 },
@@ -851,15 +907,7 @@ private fun AssistantSendAction(
         {
             focus.clearFocus()
             keyboard?.hide()
-            val beforeSend =
-                chat.state.value.messages
-                    .lastOrNull()
-                    ?.id ?: 0L
-            chat.sendDraft(accountSession)
-            val sent =
-                chat.state.value.messages
-                    .lastOrNull { it.kind == ExperienceChatMessageKind.USER }
-            if (sent != null && sent.id > beforeSend) onSent(sent.id)
+            chat.sendDraft(accountSession)?.let(onSent)
         },
         tint = if (enabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
         enabled = enabled,
@@ -1184,6 +1232,9 @@ internal fun experienceStatus(code: String): Int =
         "chat_cancelled" -> R.string.experience_chat_cancelled
         ExperienceChatCode.CHAT_LIMIT -> R.string.experience_chat_limit
         "line_replayed" -> R.string.experience_line_replayed
+        "line_positioned" -> R.string.experience_line_positioned
+        "lyric_no_previous" -> R.string.experience_lyric_no_previous
+        "lyric_no_next" -> R.string.experience_lyric_no_next
         "no_current_song" -> R.string.experience_no_song
         "stale_song" -> R.string.experience_stale_song
         "seek_unavailable" -> R.string.experience_seek_unavailable
@@ -1246,7 +1297,6 @@ private fun nativeExperienceStatus(code: String): Int =
         "unknown_outcome" -> R.string.experience_native_unknown
         "request_limit" -> R.string.experience_native_request_limit
         "cancelled" -> R.string.experience_chat_cancelled
-        "private_fm_queue_locked" -> R.string.experience_private_fm_queue_locked
         "system_stats_ready" -> R.string.experience_system_stats_ready
         "system_translation_ready" -> R.string.experience_system_translation_ready
         "system_scan_submitted" -> R.string.experience_system_scan_submitted
@@ -1260,6 +1310,51 @@ private fun nativeExperienceStatus(code: String): Int =
         "system_cache_empty" -> R.string.experience_system_cache_empty
         "system_navigation_requested" -> R.string.experience_system_navigation
         "system_navigation_unavailable" -> R.string.experience_system_navigation_unavailable
+        else -> playbackStatusLabel(code)
+    }
+
+private fun playbackStatusLabel(code: String): Int =
+    when (code) {
+        "private_fm_queue_locked" -> R.string.experience_private_fm_queue_locked
+        "queue_next_unavailable" -> R.string.queue_next_unavailable
+        "queue_already_current" -> R.string.queue_already_current
+        "queue_current_track" -> R.string.queue_current_track
+        "playback_help" -> R.string.assistant_commands
+        "quality_online" -> R.string.player_quality
+        "quality_local" -> R.string.player_quality_local
+        "quality_cached" -> R.string.player_quality_cached
+        "quality_loading" -> R.string.player_quality_loading
+        "quality_unknown" -> R.string.assistant_quality_unknown
+        "queue_paused_track" -> R.string.queue_paused_track
+        "queue_buffering" -> R.string.player_buffering
+        "queue_page_missing" -> R.string.queue_page_missing
+        "lyric_page_missing" -> R.string.assistant_lyric_missing
+        "queue_at_start" -> R.string.queue_at_start
+        "queue_last_page" -> R.string.queue_last_page
+        "queue_empty" -> R.string.queue_empty
+        "queue_time" -> R.string.queue_time
+        "queue_time_visible" -> R.string.queue_time_visible
+        "queue_time_incomplete" -> R.string.queue_time_incomplete
+        "queue_time_radio" -> R.string.queue_time_radio
+        "queue_all_hidden" -> R.string.queue_all_hidden
+        "queue_already_next" -> R.string.queue_already_next
+        "queue_undo_unavailable" -> R.string.queue_undo_unavailable
+        "queue_undo_submitted" -> R.string.queue_undo_submitted
+        "queue_next_submitted" -> R.string.queue_next_submitted
+        "favorite_on" -> R.string.assistant_favorite_on
+        "favorite_off" -> R.string.assistant_favorite_off
+        "like_unavailable" -> R.string.assistant_favorite_unavailable
+        "queue_remove_submitted" -> R.string.queue_remove_submitted
+        "seek_submitted" -> R.string.player_seek_submitted
+        "lyrics_unavailable" -> R.string.player_no_timed_lyrics
+        "lyric_positions" -> R.string.player_lyric_matches
+        "lyric_first_page" -> R.string.player_lyric_first_page
+        "lyric_occurrence_missing" -> R.string.player_lyric_occurrence_missing
+        "lyric_no_matches" -> R.string.player_lyric_empty
+        "queue_no_matches" -> R.string.queue_search_empty
+        "queue_first_page" -> R.string.queue_first_page
+        "queue_list" -> R.string.player_queue
+        "queue_page_unavailable" -> R.string.queue_page_unavailable
         else -> R.string.experience_failed
     }
 

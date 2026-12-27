@@ -15,6 +15,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -242,7 +243,7 @@ internal fun SettingsScreen(
                                 dialog = "roots"
                             })
                             SettingRow(Icons.Rounded.NotificationsNone, stringResource(R.string.settings_notifications), onNotifications)
-                            if (importState.message.isNotEmpty() && !importState.running) SettingRow(Icons.Rounded.FactCheck, stringResource(R.string.settings_import_result), { dialog = "import" })
+                            if (importState.message.isNotEmpty() && !importState.running) SettingRow(Icons.AutoMirrored.Rounded.FactCheck, stringResource(R.string.settings_import_result), { dialog = "import" })
                         }
                     }
                     item { SettingsNote(stringResource(R.string.settings_local_info, roots.size, songs.size)) }

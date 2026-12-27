@@ -103,9 +103,9 @@ internal val layoutExperienceTools =
         ),
         ExperienceChatTool(
             "playback_action",
-            "仅在用户明确要现在执行时调用。replay_current_line 定位到本轮发出时的行首并保持播放或暂停状态。" +
+            "仅在用户明确要现在执行时调用。replay_current_line 定位到本轮发出时的行首，previous_lyric_line 和 next_lyric_line 分别定位到相邻上一句和下一句，保持播放或暂停状态。" +
                 "shuffle_local_favorites 用此刻的本地收藏开始随机播放。添加按钮时只编辑布局。",
-            objectSchema(mapOf("action" to choices(REPLAY_CURRENT_LINE, SHUFFLE_LOCAL_FAVORITES)), "action"),
+            objectSchema(mapOf("action" to choices(REPLAY_CURRENT_LINE, PREVIOUS_LYRIC_LINE, NEXT_LYRIC_LINE, SHUFFLE_LOCAL_FAVORITES)), "action"),
             mutation = true,
         ),
     )

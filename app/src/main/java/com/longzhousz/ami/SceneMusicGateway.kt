@@ -61,10 +61,12 @@ internal class SceneMusicGateway(
         val local = library()
         val access = LocalMediaAccess(repository.context)
         val albumNames = local.albums.groupingBy { it.title }.eachCount()
+        val context = currentCoroutineContext()
         return buildList {
             add(SceneSourceRef(SceneSource.LOCAL, SceneSourceKind.FAVORITES, "favorites", "本地收藏"))
             for (album in local.albums) {
-                if (album.songs.any { access.canRead(it.sourceUri) && access.canRead(it.uri) }) {
+                context.ensureActive()
+                if (album.songs.any(access::canRead)) {
                     val title = if (albumNames.getValue(album.title) > 1) "${album.title} · ${album.artist}" else album.title
                     add(SceneSourceRef(SceneSource.LOCAL, SceneSourceKind.ALBUM, digest(album.key), title))
                 }
@@ -146,7 +148,10 @@ internal class SceneMusicGateway(
                 }
             }
         val access = LocalMediaAccess(repository.context)
-        return songs.filter { access.canRead(it.sourceUri) && access.canRead(it.uri) }.map {
+        val context = currentCoroutineContext()
+        return songs.mapNotNull {
+            context.ensureActive()
+            if (!access.canRead(it)) return@mapNotNull null
             SceneTrack(SceneTrackRef(SceneSource.LOCAL, it.id), it.title, it.artist, it.album, it.duration)
         }
     }
@@ -212,7 +217,15 @@ internal class SceneMusicGateway(
     private fun prepareLocal(refs: List<SceneTrackRef>): Map<SceneTrackRef, Song>? {
         val songs = repository.db.playbackSongs(refs.map(SceneTrackRef::id))
         val access = LocalMediaAccess(repository.context)
-        if (songs.any { !access.canRead(it.sourceUri) || !access.canRead(it.uri) } || songs.map(Song::uri).distinct().any { !access.canOpen(it) }) return null
+        if (songs.any { !access.canRead(it) } ||
+            songs
+                .asSequence()
+                .map(Song::uri)
+                .distinct()
+                .any { !access.canOpen(it) }
+        ) {
+            return null
+        }
         return songs.associateBy { SceneTrackRef(SceneSource.LOCAL, it.id) }.takeIf { it.keys.containsAll(refs) }
     }
 

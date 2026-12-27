@@ -35,7 +35,10 @@ class ExperienceLayoutTest {
         assertEquals(setOf("compact", "large"), scope.getJSONObject("cover").getJSONArray("allowedValues").strings())
         assertFalse(components.getValue("native_library").getBoolean("editable"))
         val click = components.getValue("action_button").getJSONObject("events").getJSONArray("click")
-        assertEquals(setOf("replay_current_line", "shuffle_local_favorites"), click.strings())
+        assertEquals(setOf("replay_current_line", "previous_lyric_line", "next_lyric_line", "shuffle_local_favorites"), click.strings())
+        for (binding in click.strings()) {
+            assertTrue(catalog.isRenderable(ExperiencePage.PLAYER, ExperienceComponent("step", "action_button", binding = binding)))
+        }
         val capabilities = library.getJSONArray("capabilities").objects().map { it.getString("id") }
         assertTrue(capabilities.containsAll(listOf("current_track", "current_lyric_line", "local_favorites", "netease_favorites")))
 

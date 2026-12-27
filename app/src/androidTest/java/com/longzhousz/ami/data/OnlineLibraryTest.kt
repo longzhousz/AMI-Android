@@ -2515,6 +2515,9 @@ class OnlineLibraryTest {
                 assertTrue(cloud.audioQuality.value.isEmpty())
                 cloud.resolve(song.song().uri, allowCache = false)
                 assertEquals(2, requests.count { it.first == "client-audio" })
+                assertNotNull(cloud.audioQuality.value[song.song().id])
+                cloud.login("MUSIC_U=qa-only-not-a-real-session")
+                assertTrue(cloud.audioQuality.value.isEmpty())
             } finally {
                 gate.countDown()
                 streamGate = null

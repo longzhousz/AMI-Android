@@ -241,7 +241,7 @@ fun openPhoneMusic(context: Context): Boolean =
                                 canNext = state.supports(AndroidPlaybackState.ACTION_SKIP_TO_NEXT),
                                 canPrevious = state.supports(AndroidPlaybackState.ACTION_SKIP_TO_PREVIOUS),
                             ),
-                            lyricPosition = { clock.value },
+                            lyricPosition = { clock.longValue },
                             preparedLines = doc?.lines,
                             lyricsReady = doc != null,
                         )

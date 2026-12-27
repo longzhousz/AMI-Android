@@ -73,8 +73,15 @@ internal fun ExperienceChatReceipt.modelPayload(maxChars: Int): String {
     return JSONObject().put("code", code).put("bodyOmitted", true).toString()
 }
 
-/** The opening page snapshot and subsequent tools use the same compact layout representation. */
-internal fun JSONObject.modelPageInfo(maxChars: Int): JSONObject = if (hasLayoutInstances() && toString().length > maxChars) layoutInstanceIndex() else this
+private fun JSONObject.pageEnvelope(): String = JSONObject().put("pageData", this).toString()
+
+// The size limit applies to the page alone, excluding the outer field.
+private val pageEnvelopeSize = JSONObject().run { pageEnvelope().length - toString().length }
+
+internal fun JSONObject.modelPageData(maxChars: Int): String {
+    val full = pageEnvelope()
+    return if (hasLayoutInstances() && full.length - pageEnvelopeSize > maxChars) layoutInstanceIndex().pageEnvelope() else full
+}
 
 private fun JSONObject.hasLayoutInstances(): Boolean = optJSONArray("instances") != null && optJSONArray("editableInstances") != null
 

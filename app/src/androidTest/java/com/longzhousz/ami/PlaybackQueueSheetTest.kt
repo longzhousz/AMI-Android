@@ -8,8 +8,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.core.Song
@@ -34,6 +36,7 @@ class PlaybackQueueSheetTest {
     }
 
     @Test fun repeatedOpenCloseAndLongQueueSelectionStayResponsive() {
+        val catalog = songs.associateBy { it.id }
         var show by mutableStateOf(false)
         var selected = -1
         compose.setContent {
@@ -45,10 +48,11 @@ class PlaybackQueueSheetTest {
                             ids,
                             ids[500],
                             null,
-                            { id -> songs.firstOrNull { it.id == id } },
+                            catalog::get,
                             { show = false },
                             { selected = it },
                             {},
+                            timingSource = catalog::get,
                         )
                     }
                 }
@@ -63,10 +67,70 @@ class PlaybackQueueSheetTest {
         compose.onNodeWithText("打开队列").performClick()
         compose.onNodeWithTag("queue-tracks").performScrollToIndex(700)
         compose.onNodeWithTag("queue-track-700").assertIsDisplayed()
+        val total = context.getString(R.string.queue_duration, "50:00:00")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(total).fetchSemanticsNodes().isNotEmpty() }
+        assertLabelFits(context.getString(R.string.queue_heading, ids.size))
+        assertLabelFits(total)
+        compose.onNodeWithContentDescription(context.getString(R.string.queue_current)).assertIsDisplayed()
         screenshot("queue-long-list")
         compose.onNodeWithTag("queue-track-700").performClick()
         compose.onNodeWithTag("queue-surface").assertDoesNotExist()
         compose.runOnIdle { assertEquals(700, selected) }
+    }
+
+    private fun assertLabelFits(text: String) {
+        val node = compose.onNodeWithText(text).assertIsDisplayed()
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        val bounds = node.fetchSemanticsNode().boundsInRoot
+        // A wrap-content Text can report its parent's paragraph width. Check the actual lines.
+        assertFalse(text, layout.didOverflowHeight)
+        assertTrue(text, layout.size.height <= bounds.height + 1f)
+        for (line in 0 until layout.lineCount) {
+            assertFalse(text, layout.isLineEllipsized(line))
+            assertTrue(text, layout.getLineLeft(line) >= -1f && layout.getLineRight(line) <= bounds.width + 1f)
+        }
+    }
+
+    @Test fun queueTimeCountsRepeatedSongsAndDisappearsForUnknownOrHiddenDurations() {
+        val catalog = songs.take(2).associateBy { it.id }
+        var queue by mutableStateOf(listOf(ids[0], ids[1], ids[0]))
+        var showTime by mutableStateOf(true)
+        compose.setContent {
+            AmiTheme("dark") {
+                val slots = LocalTrackSlots.current.filter { showTime || it.type != "row_duration" }
+                CompositionLocalProvider(LocalTrackSlots provides slots) {
+                    PlaybackQueueSheet(
+                        queue,
+                        ids[0],
+                        null,
+                        catalog::get,
+                        {},
+                        {},
+                        {},
+                        visible = { !it.startsWith("netease:") },
+                        timingSource = catalog::get,
+                    )
+                }
+            }
+        }
+
+        fun expect(label: String) {
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(label).assertIsDisplayed()
+        }
+        expect("共 9:00")
+        compose.runOnIdle { queue = listOf(ids[0], "netease:42", ids[0]) }
+        expect("可见歌曲共 6:00")
+        compose.runOnIdle { showTime = false }
+        compose.onNodeWithText("可见歌曲共 6:00").assertDoesNotExist()
+        compose.runOnIdle {
+            showTime = true
+            queue = listOf(ids[0], "unknown", ids[0])
+        }
+        compose.onNodeWithText("第 2 首暂不可用").assertIsDisplayed()
+        compose.onNodeWithText("共 ", substring = true).assertDoesNotExist()
     }
 
     @Test fun filteredRowsDisplayContiguousNumbersAndPlayTheirOriginalQueueIndex() {
@@ -90,6 +154,129 @@ class PlaybackQueueSheetTest {
         compose.onNodeWithText(hidden.title).assertDoesNotExist()
         compose.onNode(hasText(songs[2].title) and hasText("02")).performClick()
         compose.runOnIdle { assertEquals(2, selected) }
+    }
+
+    @Test fun missingMediaRetainsItsNumberWithoutExposingAnAction() {
+        var selected = -1
+        compose.setContent {
+            AmiTheme("dark") {
+                PlaybackQueueSheet(
+                    listOf(songs[0].id, "unavailable", songs[1].id),
+                    songs[0].id,
+                    null,
+                    { id -> songs.firstOrNull { it.id == id } },
+                    {},
+                    { selected = it },
+                    {},
+                )
+            }
+        }
+        compose.onNodeWithText("第 2 首暂不可用").assertIsDisplayed().assertHasNoClickAction()
+        compose.onNode(hasText(songs[1].title) and hasText("03")).performClick()
+        compose.runOnIdle { assertEquals(2, selected) }
+    }
+
+    @Test fun aHiddenQueueExplainsWhyItIsEmptyWithoutExposingTrackDetails() {
+        var empty by mutableStateOf(false)
+        compose.setContent {
+            AmiTheme("dark") {
+                PlaybackQueueSheet(
+                    if (empty) emptyList() else ids,
+                    ids[2],
+                    null,
+                    { error("The hidden catalog should not be read") },
+                    {},
+                    {},
+                    {},
+                    visible = { false },
+                )
+            }
+        }
+        compose.onNodeWithText("当前布局隐藏了队列中的所有歌曲").assertIsDisplayed()
+        compose.onNodeWithContentDescription("搜索播放队列").assertDoesNotExist()
+        compose.onNodeWithContentDescription("定位正在播放的歌曲").assertDoesNotExist()
+        compose.onNodeWithContentDescription("关闭播放队列").assertIsDisplayed()
+        compose.runOnIdle { empty = true }
+        compose.onNodeWithText("播放队列是空的").assertIsDisplayed()
+        compose.onNodeWithText("当前布局隐藏了队列中的所有歌曲").assertDoesNotExist()
+    }
+
+    @Test fun queueSearchPreservesOccurrencesNumbersAndBrowsingPosition() {
+        val repeated = songs[1].copy(title = "天色", artist = "北岸", album = "暮光")
+        val queue =
+            songs.toMutableList().apply {
+                this[0] = songs[0].copy(id = "netease:42", title = "隐藏曲目", artist = "北岸")
+                this[1] = repeated
+                this[700] = repeated
+            }
+        val byId = queue.associateBy(Song::id)
+        var played = -1
+        compose.setContent {
+            AmiTheme("dark") {
+                PlaybackQueueSheet(
+                    queue.map(Song::id),
+                    repeated.id,
+                    null,
+                    byId::get,
+                    {},
+                    { played = it },
+                    {},
+                    visible = { !it.startsWith("netease:") },
+                    currentIndex = 700,
+                )
+            }
+        }
+        compose.onNodeWithTag("queue-track-700").assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithTag("queue-tracks").performScrollToIndex(51)
+        compose.onNodeWithTag("queue-track-52").assertIsDisplayed()
+        compose.onNodeWithContentDescription("搜索播放队列").performClick()
+        val input = compose.onNodeWithTag("queue-search")
+        input.performTextInput("隐藏曲目")
+        compose.waitUntil(5000) { compose.onAllNodesWithText("队列里没有匹配的歌曲").fetchSemanticsNodes().isNotEmpty() }
+        input.performTextReplacement("暮光 北岸")
+        compose.waitUntil(5000) { compose.onAllNodesWithText("找到 2 首").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("queue-track-1").assertIsNotSelected().assert(hasText("01"))
+        compose.onNodeWithTag("queue-track-700").assertIsSelected()
+        compose.onNodeWithContentDescription("清空搜索").performClick()
+        compose.onNodeWithTag("queue-track-52").assertIsDisplayed()
+        compose.onNodeWithContentDescription("收起搜索").performClick()
+        compose.onNodeWithContentDescription("定位正在播放的歌曲").performClick()
+        compose.onNodeWithTag("queue-track-700").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(-1, played) }
+        compose.onNodeWithContentDescription("搜索播放队列").performClick()
+        input.performTextInput("天色")
+        compose.waitUntil(5000) { compose.onAllNodesWithText("找到 2 首").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("queue-track-1").performClick()
+        compose.runOnIdle { assertEquals(1, played) }
+    }
+
+    @Test fun queueMenuTargetsOneOccurrenceAndNeverOffersLibraryDeletion() {
+        val repeated = listOf(songs[0], songs[1], songs[0])
+        var next = -1
+        var removed = -1
+        compose.setContent {
+            AmiTheme("dark") {
+                PlaybackQueueSheet(
+                    repeated.map(Song::id),
+                    songs[0].id,
+                    null,
+                    { id -> repeated.first { it.id == id } },
+                    {},
+                    { fail("long press must not jump") },
+                    {},
+                    currentIndex = 0,
+                    queueActions = { index -> QueueRowActions(4L, 0, { next = index }, { removed = index }) },
+                )
+            }
+        }
+        compose.onNodeWithTag("queue-track-2").performTouchInput { longClick() }
+        compose.onNodeWithText("从曲库移除").assertDoesNotExist()
+        compose.onNodeWithText("下一首播放").performClick()
+        compose.runOnIdle { assertEquals(2, next) }
+        compose.onNodeWithContentDescription("队列歌曲 1的更多操作").performClick()
+        compose.onNodeWithText("从队列移除").performClick()
+        compose.runOnIdle { assertEquals(1, removed) }
+        compose.onNodeWithTag("queue-surface").assertIsDisplayed()
     }
 
     @Test fun queueUsesItsOwnCoverPaletteAndDarkThemeOverALightPlayerHost() {

@@ -16,9 +16,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +85,7 @@ internal fun AssistantTrackSelectionButton(
         modifier = Modifier.heightIn(min = 48.dp).testTag("experience-review-tracks").semantics { contentDescription = label },
         contentPadding = PaddingValues(horizontal = 8.dp),
     ) {
-        Icon(Icons.Rounded.QueueMusic, null, Modifier.size(20.dp))
+        Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, Modifier.size(20.dp))
         Spacer(Modifier.width(if (compact) 4.dp else 8.dp))
         Text(if (compact) count.toString() else label)
         if (!compact) Icon(Icons.Rounded.ExpandMore, null, Modifier.size(20.dp))

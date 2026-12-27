@@ -57,7 +57,7 @@ internal fun ExperiencePlayerLayout(
     song: Song,
     duration: Long,
     onAction: (ExperienceComponent) -> Unit,
-    header: @Composable () -> Unit,
+    header: @Composable ((() -> Unit)?) -> Unit,
     lyrics: @Composable () -> Unit,
     onSelectComponent: ((ExperienceComponent) -> Unit)? = null,
     atom: @Composable (PlayerLeaf, ExperienceComponent, Modifier, (() -> Unit)?, (() -> Unit)?) -> Unit,
@@ -87,7 +87,7 @@ internal fun ExperiencePlayerLayout(
             null
         }
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        header()
+        header(showLyrics)
         if (roots.isEmpty()) return@Column
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val contentWidth = maxWidth.coerceAtMost(600.dp)

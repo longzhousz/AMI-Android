@@ -61,6 +61,16 @@
     <string name="player_collapse" formatted="false">收起播放页</string>
     <string name="common_settings" formatted="false">设置</string>
     <string name="player_lyrics_options" formatted="false">歌词选项</string>
+    <string name="player_lyric_find">查找本曲歌词</string>
+    <string name="player_lyric_hint">输入原文歌词片段</string>
+    <string name="player_lyric_matches">匹配的歌词位置</string>
+    <string name="player_lyric_first_page">前 10 处匹配的歌词位置</string>
+    <string name="player_lyric_empty">本曲没有匹配的歌词</string>
+    <string name="player_lyric_count">找到 %1$d 处</string>
+    <string name="player_lyric_occurrence_missing">没有找到指定的这一次，请先查找歌词位置</string>
+    <string name="player_no_timed_lyrics">当前歌曲暂无可跳转的时间轴歌词</string>
+    <string name="player_lyric_search_help">点选匹配的歌词即可跳到那一句</string>
+    <string name="player_lyric_go">跳到 %1$s</string>
     <string name="player_diagnostics_copy" formatted="false">复制播放诊断</string>
     <string name="player_import_lyrics" formatted="false">为这首歌导入歌词</string>
     <string name="player_automatic_lyrics" formatted="false">恢复自动匹配</string>
@@ -77,6 +87,71 @@
     <string name="player_next" formatted="false">下一首</string>
     <string name="player_open_netease" formatted="false">打开网易云音乐</string>
     <string name="player_queue" formatted="false">播放队列</string>
+    <string name="queue_heading">播放队列 · %1$d</string>
+    <string name="queue_time">队列总时长</string>
+    <string name="queue_time_visible">可见歌曲总时长</string>
+    <string name="queue_time_radio">私人 FM 会陆续补歌，没有固定队尾</string>
+    <string name="queue_time_incomplete">部分歌曲的时长未知，暂时无法算出总时长</string>
+    <string name="queue_duration">共 %1$s</string>
+    <string name="queue_duration_visible">可见歌曲共 %1$s</string>
+    <string name="assistant_playback_hint">试试“播放进度”</string>
+    <string name="assistant_short_hint">输入指令</string>
+    <string name="assistant_examples">点选填入，无需密钥</string>
+    <string name="assistant_example_now">播放进度</string>
+    <string name="assistant_example_queue">查看播放队列</string>
+    <string name="assistant_example_replay">重听这一句</string>
+    <string name="assistant_commands">常用播放指令</string>
+    <string name="assistant_more_commands">更多指令</string>
+    <string name="assistant_less_commands">收起指令</string>
+    <string name="assistant_example_previous">上一句</string>
+    <string name="assistant_example_next">下一句</string>
+    <string name="assistant_example_heart">这首歌有红心吗？</string>
+    <string name="assistant_example_queue_search">在队列里找《晚风》</string>
+    <string name="assistant_example_lyric_search">在歌词里找「晚风」</string>
+    <string name="assistant_example_undo">撤销上次队列操作</string>
+    <string name="queue_close">关闭播放队列</string>
+    <string name="queue_search">搜索播放队列</string>
+    <string name="queue_search_hint">搜索队列中的歌曲、艺人或专辑</string>
+    <string name="queue_search_count">找到 %1$d 首</string>
+    <string name="queue_search_empty">队列里没有匹配的歌曲</string>
+    <string name="queue_current">定位正在播放的歌曲</string>
+    <string name="queue_more">%1$s的更多操作</string>
+    <string name="queue_play_next">下一首播放</string>
+    <string name="queue_next_done">已排到下一首</string>
+    <string name="queue_remove">从队列移除</string>
+    <string name="queue_remove_done">已从播放队列移除</string>
+    <string name="queue_undo">撤销</string>
+    <string name="queue_track_unavailable">第 %1$d 首暂不可用</string>
+    <string name="queue_undo_done">已撤销上次队列操作</string>
+    <string name="queue_undo_unavailable">当前没有可撤销的队列操作</string>
+    <string name="queue_undo_submitted">已请求撤销上次队列操作</string>
+    <string name="queue_changed">播放状态已变化，请重新选择</string>
+    <string name="queue_all_hidden">当前布局隐藏了队列中的所有歌曲</string>
+    <string name="queue_already_next">这首歌已经排在下一首了</string>
+    <string name="queue_next_submitted">已请求下一首播放</string>
+    <string name="queue_remove_submitted">已请求从队列移除，可说「撤销上次队列操作」</string>
+    <string name="player_seek_submitted">已请求跳转到</string>
+    <string name="queue_next_unavailable">请在列表循环模式下使用“下一首播放”</string>
+    <string name="queue_already_current">这首歌正在播放</string>
+    <string name="queue_current_track">正在播放</string>
+    <string name="queue_paused_track">已暂停</string>
+    <string name="queue_page_missing">请先查看或搜索播放队列</string>
+    <string name="queue_at_start">已经是第一页了</string>
+    <string name="queue_last_page">已经是最后一页了</string>
+    <string name="queue_empty">播放队列是空的</string>
+    <string name="queue_page_unavailable">这一页的歌曲暂不可用</string>
+    <string name="queue_first_page">还有更多歌曲，回复“队列下一页”继续查看</string>
+    <string name="assistant_queue_previous">队列上一页</string>
+    <string name="assistant_favorite_on">这首歌已加红心</string>
+    <string name="assistant_quality_unknown">暂时没有这首歌的音质信息</string>
+    <string name="assistant_favorite_off">这首歌未加红心</string>
+    <string name="assistant_favorite_unavailable">暂时无法确认这首歌的红心状态，请稍后再试</string>
+    <string name="assistant_queue_next">队列下一页</string>
+    <string name="assistant_queue_play">播放队列第 %1$s 首</string>
+    <string name="assistant_lyric_seek">跳到第 %1$s 处歌词「%2$s」</string>
+    <string name="assistant_lyric_missing">请先在本曲歌词里查找一句歌词</string>
+    <string name="assistant_lyric_previous">歌词上一页</string>
+    <string name="assistant_lyric_next">歌词下一页</string>
     <string name="player_switch_cover" formatted="false">切换到封面</string>
     <string name="player_switch_lyrics" formatted="false">切换到歌词</string>
     <string name="player_hide_translation" formatted="false">隐藏译文</string>
@@ -86,6 +161,13 @@
     <string name="player_translation_ai" formatted="false">AI 智能翻译</string>
     <string name="player_translation_netease" formatted="false">网易云译文</string>
     <string name="player_buffering" formatted="false">正在缓冲…</string>
+    <string name="player_rewind">后退 %1$d 秒</string>
+    <string name="player_previous_line">上一句歌词</string>
+    <string name="player_next_line">下一句歌词</string>
+    <string name="player_fast_forward">快进 %1$d 秒</string>
+    <string name="player_seek_delta_forward">+%1$s</string>
+    <string name="player_seek_delta_back">−%1$s</string>
+    <string name="player_seek_preview">%1$s　%2$s</string>
     <string name="settings_account_section" formatted="false">账号</string>
     <string name="settings_account" formatted="false">网易云账号</string>
     <string name="settings_qq_music_account">QQ 音乐</string>

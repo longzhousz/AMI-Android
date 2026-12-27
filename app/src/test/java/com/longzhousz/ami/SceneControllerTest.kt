@@ -75,10 +75,10 @@ class SceneControllerTest {
             fun draft() = holder.state.value.draft!!
             assertTrue(holder.begin(spec))
             assertEquals(5 * 60_000L, draft().totalDurationMs)
-            assertTrue(draft().candidates.none { it.durationMs == 0L })
+            assertTrue(draft().candidates.values.none { it.durationMs == 0L })
             val old = draft()
             val chosen = old.tracks.first { it.ref.source == SceneSource.LOCAL }
-            val alternate = old.candidates.first { it.ref.source == SceneSource.LOCAL && it !in old.tracks }
+            val alternate = old.candidates.values.first { it.ref.source == SceneSource.LOCAL && it !in old.tracks }
             assertTrue(holder.replace(old.revision, chosen.ref, alternate.ref))
             assertFalse(holder.move(old.revision, 1, 0))
             assertTrue(holder.move(draft().revision, 1, 0))

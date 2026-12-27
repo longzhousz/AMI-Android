@@ -118,7 +118,7 @@ internal class SceneController(
         suspend fun pool(
             spec: SceneSpec,
             knownTracks: List<SceneTrack> = emptyList(),
-        ): List<SceneTrack>? {
+        ): Map<SceneTrackRef, SceneTrack>? {
             spec.problem()?.let {
                 reject(it)
                 return null
@@ -127,7 +127,7 @@ internal class SceneController(
                 reject("来源暂不可用，请检查当前账号、曲库来源或文件夹授权。")
                 return null
             }
-            val all =
+            val batches =
                 buildList {
                     for (source in spec.sources) {
                         if (!valid()) return null
@@ -140,10 +140,10 @@ internal class SceneController(
                             }
                             return null
                         }
-                        addAll(rows)
+                        add(rows)
                     }
                 }
-            val candidates = withContext(Dispatchers.Default) { all.filter { it.durationMs > 0 }.distinctBy { it.ref } }
+            val candidates = withContext(Dispatchers.Default) { sceneCandidates(batches) }
             if (valid()) return candidates
             return null
         }
@@ -340,7 +340,7 @@ internal class SceneController(
         guard: () -> Boolean = { true },
     ): Boolean =
         change(revision, guard) { old ->
-            val candidate = old.candidates.find { it.ref == track }
+            val candidate = old.candidates[track]
             if (candidate == null && track !in old.pinned) return@change reject("这首歌暂不可用。")
             val tracks = if (candidate != null && old.tracks.none { it.ref == track }) old.tracks + candidate else old.tracks
             val pinned = if (track in old.pinned) old.pinned - track else old.pinned + track
@@ -357,9 +357,7 @@ internal class SceneController(
             val index = old.tracks.indexOfFirst { it.ref == track }
             if (index < 0) return@change reject("请选择草稿中的歌曲。")
             if (track in old.pinned) return@change reject("这首是每次必听，请先取消必听再替换。")
-            val used = old.tracks.mapTo(HashSet()) { it.ref }
-            val options = old.candidates.filter { it.ref !in used && it.ref !in old.excluded }
-            val row = if (replacement == null) options.minByOrNull { kotlin.math.abs(it.durationMs - old.tracks[index].durationMs) } else options.find { it.ref == replacement }
+            val row = old.replacementFor(index, replacement)
             if (row == null) return@change reject("当前来源没有符合条件的替换歌曲。")
             val tracks = old.tracks.toMutableList().apply { this[index] = row }
             draft(old.copy(tracks = tracks))
@@ -371,7 +369,7 @@ internal class SceneController(
         guard: () -> Boolean = { true },
     ): Boolean =
         change(revision, guard) { old ->
-            if (old.tracks.none { it.ref == track } && old.candidates.none { it.ref == track }) return@change reject("找不到这首歌。")
+            if (track !in old.candidates && old.tracks.none { it.ref == track }) return@change reject("找不到这首歌。")
             val tracks = old.tracks.filterNot { it.ref == track }
             draft(old.copy(tracks = tracks, pinned = old.pinned - track, excluded = old.excluded + track))
         }
@@ -397,8 +395,23 @@ internal class SceneController(
         return draft(old.copy(tracks = sequence))
     }
 
+    private suspend fun SceneDraft.replacementFor(
+        index: Int,
+        choice: SceneTrackRef?,
+    ): SceneTrack? {
+        if (choice != null) return candidates[choice]?.takeIf { choice !in excluded && tracks.none { row -> row.ref == choice } }
+        return withContext(Dispatchers.Default) {
+            val used = tracks.mapTo(HashSet()) { it.ref }
+            val duration = tracks[index].durationMs
+            candidates.values
+                .asSequence()
+                .filter { it.ref !in used && it.ref !in excluded }
+                .minByOrNull { kotlin.math.abs(it.durationMs - duration) }
+        }
+    }
+
     private suspend fun chooseTracks(
-        candidates: List<SceneTrack>,
+        candidates: Map<SceneTrackRef, SceneTrack>,
         spec: SceneSpec,
         pinned: Set<SceneTrackRef>,
         excluded: Set<SceneTrackRef>,
@@ -406,10 +419,9 @@ internal class SceneController(
 
     private fun missingTracks(
         required: List<SceneTrack>,
-        available: List<SceneTrack>,
+        available: Map<SceneTrackRef, SceneTrack>,
     ): String? {
-        val present = available.mapTo(HashSet()) { it.ref }
-        val missing = required.filter { it.ref !in present }
+        val missing = required.filter { it.ref !in available }
         return if (missing.isEmpty()) null else "${describe(missing)}暂不可用，请更换歌曲或调整来源。"
     }
 

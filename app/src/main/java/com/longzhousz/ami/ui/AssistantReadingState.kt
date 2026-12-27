@@ -24,7 +24,13 @@ internal data class AssistantReadingPosition(
         hasHeader: Boolean = false,
     ): AssistantScrollTarget? {
         val firstMessage = if (hasHeader) 1 else 0
-        if (follow && messages.isNotEmpty()) return AssistantScrollTarget(firstMessage + messages.size)
+        if (follow && messages.isNotEmpty()) {
+            val latest = messages.last()
+            // Long lists open on the first option. Reopening after scrolling to the end still restores the end.
+            val choices = latest.searchResults != null || latest.hasPlaybackChoices() || latest.offersPlaybackExamples()
+            val target = if (choices && latest.id > latestReadId) messages.lastIndex else messages.size
+            return AssistantScrollTarget(firstMessage + target)
+        }
         if (messageId == 0L) return if (restore && hasHeader) AssistantScrollTarget(0, offset) else null
         if (messages.isEmpty()) return null
         val anchor = messages.indexOfFirst { it.id == messageId }
@@ -86,7 +92,7 @@ internal class AssistantReadingState(
         offset: Int,
         endId: Long?,
     ) {
-        position = AssistantReadingPosition(messageId, offset, maxOf(position.latestReadId, endId ?: 0L), atEnd = endId != null)
+        position = AssistantReadingPosition(messageId, offset, maxOf(position.latestReadId, messageId, endId ?: 0L), atEnd = endId != null)
     }
 }
 

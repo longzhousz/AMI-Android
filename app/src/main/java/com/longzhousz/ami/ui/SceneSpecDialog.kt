@@ -12,6 +12,8 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -22,7 +24,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.longzhousz.ami.SceneController
 import com.longzhousz.ami.core.scenes.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val sourceSelectionSaver =
     listSaver<List<SceneSourceRef>, String>(
@@ -47,11 +51,11 @@ internal fun SceneSpecDialog(
     var provider by rememberSaveable { mutableStateOf(SceneSource.LOCAL) }
     var query by rememberSaveable { mutableStateOf("") }
     var reload by remember { mutableIntStateOf(0) }
-    var options by remember(provider, reload) { mutableStateOf<List<SceneSourceRef>?>(null) }
-    LaunchedEffect(controller, provider, reload) {
-        options = controller.sources(provider)
-    }
-    val matches = remember(options, query) { options.orEmpty().filter { it.title.contains(query.trim(), ignoreCase = true) } }
+    val matches =
+        key(controller, provider, reload) {
+            val options by produceState<List<SceneSourceRef>?>(null) { value = controller.sources(provider) }
+            options?.let { sources -> matchingSources(sources, query.trim()) }
+        }
     val spec = SceneSpec(name.trim(), selected, minutes.toIntOrNull() ?: 0, mode)
     SettingsEditorDialog(
         close,
@@ -94,9 +98,10 @@ internal fun SceneSpecDialog(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (source in SceneSource.entries) FilterChip(provider == source, { provider = source }, { Text(source.label()) })
                     }
-                    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("搜索来源") }, singleLine = true)
+                    val focus = LocalFocusManager.current
+                    LibrarySearchField(query, { query = it }, remember { FocusRequester() }, "搜索来源", "scene-source-search") { focus.clearFocus() }
                 }
-                sceneSourceRows(provider, options == null, matches, query, selected, { selected = it }, { reload++ })
+                sceneSourceRows(provider, matches, query, selected, { selected = it }, { reload++ })
             }
         },
         confirmButton = {
@@ -111,17 +116,30 @@ internal fun SceneSpecDialog(
     )
 }
 
+@Composable
+private fun matchingSources(
+    sources: List<SceneSourceRef>,
+    term: String,
+): List<SceneSourceRef>? {
+    if (term.isEmpty()) return sources
+    return key(term) {
+        val matches by produceState<List<SceneSourceRef>?>(null) {
+            value = withContext(Dispatchers.Default) { sources.findSources(term) }
+        }
+        matches
+    }
+}
+
 private fun LazyListScope.sceneSourceRows(
     provider: SceneSource,
-    loading: Boolean,
-    matches: List<SceneSourceRef>,
+    matches: List<SceneSourceRef>?,
     query: String,
     selected: List<SceneSourceRef>,
     onSelect: (List<SceneSourceRef>) -> Unit,
     reload: () -> Unit,
 ) {
     when {
-        loading -> {
+        matches == null -> {
             item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp)) }
         }
 

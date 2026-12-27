@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -207,7 +208,12 @@ internal enum class GlassMaterial(
     if (LocalInsideGlass.current) {
         return if (role == ExperienceSurfaceRole.Panel) background(base.copy(alpha = tint.endInclusive), shape) else this
     }
-    if (backdrop == null) return background(base, shape)
+    val view = LocalView.current
+    if (backdrop == null || (view.isAttachedToWindow && !view.isHardwareAccelerated)) {
+        // RenderEffect cannot blur the labels behind controls on a software window.
+        // A tab lens is drawn above its own label, so keep that highlight translucent.
+        return background(if (profile == GlassMaterial.TextLens) colors.onSurface.copy(alpha = .14f) else base, shape)
+    }
     return drawBackdrop(
         backdrop,
         shape = { shape },

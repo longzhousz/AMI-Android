@@ -1,10 +1,34 @@
 package com.longzhousz.ami.data
 
+import com.longzhousz.ami.core.AudioQuality
+import com.longzhousz.ami.core.Song
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class NeteaseAudioTest {
+    @Test fun currentTrackOnlySharesAudioLabelsAndNeverTheLocationOrAnUnrelatedSource() {
+        val local = Song("fixture", "file:///private/song.flac", folder = "local", title = "test", format = "CUE · FLAC")
+        val online = local.copy(id = "netease:7", uri = "ami-cloud://song/7", format = "网易云 · 在线")
+        val measured = AudioQuality(online.id, "lossless", "flac", 986000, cached = true)
+
+        fun info(
+            song: Song,
+            quality: AudioQuality?,
+        ) = JSONObject().apply { putSourceQuality(song, quality) }
+        val file = info(local, measured)
+        assertEquals(1, file.length())
+        assertEquals("CUE · FLAC", file.getString("sourceQuality"))
+        assertEquals(0, info(local.copy(format = local.uri), null).length())
+        assertEquals(0, info(online, null).length())
+        assertEquals(0, info(online, measured.copy(id = "netease:8")).length())
+        assertEquals(0, info(online, measured.copy(codec = local.uri)).length())
+        val cached = info(online, measured)
+        assertEquals(2, cached.length())
+        assertEquals("无损 · FLAC · 986 kbps", cached.getString("sourceQuality"))
+        assertTrue(cached.getBoolean("cached"))
+    }
+
     private fun response(
         level: String,
         codec: String = "flac",

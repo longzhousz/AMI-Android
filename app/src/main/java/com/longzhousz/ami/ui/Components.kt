@@ -242,7 +242,7 @@ internal val FavoriteRed = Color(0xFFEE4865)
 
 internal val LocalTrackSlots = staticCompositionLocalOf { defaultSurfaceComponents(ExperiencePage.TRACK_ROW) }
 
-@Composable fun SongRow(
+@Composable internal fun SongRow(
     song: Song,
     playing: Boolean,
     onPlay: () -> Unit,
@@ -256,6 +256,7 @@ internal val LocalTrackSlots = staticCompositionLocalOf { defaultSurfaceComponen
     onMenuVisibilityChange: ((Boolean) -> Unit)? = null,
     albumTrack: Boolean = false,
     searchDetails: String? = null,
+    queue: QueueRowActions? = null,
 ) {
     val slots = LocalTrackSlots.current
     if (slots.isEmpty()) return
@@ -264,14 +265,15 @@ internal val LocalTrackSlots = staticCompositionLocalOf { defaultSurfaceComponen
         tween(LocalAmiMotion.current.millis(220, 150)),
         label = "track-highlight",
     )
-    val addToChat = if (albumTrack || searchDetails != null) LocalAddSongToChat.current else null
-    val rowActions = albumTrack && slots.any { it.type == "row_actions" }
-    val albumMenu = if (enabled && (rowActions || addToChat != null)) remember(song.id) { mutableStateOf(false) } else null
+    val rowActions = (albumTrack || queue != null) && slots.any { it.type == "row_actions" }
+    val allowChat = if (queue != null) rowActions else albumTrack || searchDetails != null
+    val addToChat = if (allowChat) LocalAddSongToChat.current else null
+    val menu = if (enabled && (rowActions || addToChat != null)) remember(song.id, queue?.revision, queue?.currentIndex) { mutableStateOf(false) } else null
     val gesture =
-        if (albumMenu != null) {
+        if (menu != null) {
             Modifier.combinedClickable(
                 onLongClickLabel = stringResource(R.string.album_song_options),
-                onLongClick = { albumMenu.value = true },
+                onLongClick = { menu.value = true },
                 onClick = onPlay,
             )
         } else {
@@ -290,20 +292,23 @@ internal val LocalTrackSlots = staticCompositionLocalOf { defaultSurfaceComponen
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SongRowSlots(song, slots, playing, number, albumTrack, searchDetails) {
-                if (!albumTrack) SongRowActions(song, enabled, showFavorite, favoriteEnabled, onFavorite, onRemove, onMenuVisibilityChange)
+                if (!albumTrack) {
+                    SongRowActions(song, enabled, showFavorite, favoriteEnabled, onFavorite, onRemove, onMenuVisibilityChange, menu.takeIf { queue != null })
+                }
             }
         }
     }
-    if (albumMenu != null) {
+    if (menu != null) {
         TrackOptionsMenu(
-            albumMenu.value,
-            { albumMenu.value = false },
+            menu.value,
+            { menu.value = false },
             song,
             onFavorite.takeIf { rowActions && showFavorite },
             favoriteEnabled,
             onRemove.takeIf { rowActions },
             addToChat,
             kind = GlassMenuKind.Context,
+            queue = queue,
             trigger = row,
         )
     } else {
@@ -321,7 +326,7 @@ private fun RowScope.SongRowSlots(
     searchDetails: String?,
     actions: @Composable () -> Unit,
 ) {
-    val durationUnderTitle = searchDetails != null && LocalDensity.current.fontScale >= 1.3f && slots.any { it.type == "row_heading" } && slots.any { it.type == "row_duration" }
+    val durationUnderTitle = LocalDensity.current.fontScale >= 1.3f && slots.any { it.type == "row_heading" } && slots.any { it.type == "row_duration" }
     slots.forEach { slot ->
         key(slot.id) {
             when (slot.type) {
@@ -334,8 +339,7 @@ private fun RowScope.SongRowSlots(
                 }
 
                 "row_duration" -> {
-                    val color = if (albumTrack) MaterialTheme.colorScheme.artworkSupportingText else MaterialTheme.colorScheme.onSurfaceVariant
-                    if (!durationUnderTitle && (searchDetails == null || song.duration > 0)) Text(durationLabel(song.duration), style = MaterialTheme.typography.labelSmall, color = color)
+                    if (!durationUnderTitle) TrackDuration(song, albumTrack, searchDetails != null)
                 }
 
                 "row_actions" -> {
@@ -378,8 +382,19 @@ private fun TrackHeading(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (stackDuration && song.duration > 0) Text(durationLabel(song.duration), style = MaterialTheme.typography.labelSmall)
+        if (stackDuration) TrackDuration(song, albumTrack, searchDetails != null)
     }
+}
+
+@Composable
+private fun TrackDuration(
+    song: Song,
+    albumTrack: Boolean,
+    searching: Boolean,
+) {
+    if (searching && song.duration <= 0) return
+    val color = if (albumTrack) MaterialTheme.colorScheme.artworkSupportingText else MaterialTheme.colorScheme.onSurfaceVariant
+    Text(durationLabel(song.duration), style = MaterialTheme.typography.labelSmall, color = color)
 }
 
 @Composable
@@ -392,7 +407,12 @@ private fun SongRowTitle(
     val colors = MaterialTheme.colorScheme
     Text(
         song.title,
-        maxLines = if (wrap) Int.MAX_VALUE else 1,
+        maxLines =
+            when {
+                wrap -> Int.MAX_VALUE
+                LocalDensity.current.fontScale >= 1.3f -> 2
+                else -> 1
+            },
         overflow = TextOverflow.Ellipsis,
         fontWeight = FontWeight.Medium,
         color =
@@ -413,6 +433,7 @@ private fun SongRowActions(
     onFavorite: () -> Unit,
     onRemove: (() -> Unit)?,
     onMenuVisibilityChange: ((Boolean) -> Unit)?,
+    queueMenu: MutableState<Boolean>?,
 ) {
     if (song.isCloudSong() && showFavorite) {
         ActionIcon(
@@ -424,7 +445,9 @@ private fun SongRowActions(
             glass = false,
         )
     }
-    if (!song.isCloudSong()) {
+    if (!song.isCloudSong() && queueMenu != null) {
+        ActionIcon(Icons.Rounded.MoreVert, stringResource(R.string.queue_more, song.title), { queueMenu.value = true }, glass = false)
+    } else if (!song.isCloudSong()) {
         LocalSongOptions(song, onFavorite, onRemove, enabled, onMenuVisibilityChange)
     }
 }
@@ -436,11 +459,11 @@ private fun SongRowLeading(
     playing: Boolean,
 ) {
     if (number != null) {
-        Box(Modifier.width(35.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.widthIn(min = 35.dp), contentAlignment = Alignment.Center) {
             if (playing) {
                 Icon(Icons.Rounded.Equalizer, "正在播放", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
             } else {
-                Text("%02d".format(java.util.Locale.ROOT, number), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                Text(number.toString().padStart(2, '0'), Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, maxLines = 1)
             }
         }
     } else {

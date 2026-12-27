@@ -13,6 +13,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MusicDiscoveryTest {
+    @Test fun rankedResultsKeepTheOriginalOrderAndDuplicatesWithinEachRank() {
+        val query = MusicQuery("北岸")
+        val tracks = listOf("a", "b", "b", "c", "d")
+        for (rank in 1..3) {
+            for (limit in listOf(0, 1, 3, 8)) {
+                assertEquals(tracks.take(limit), query.ranked(tracks.asSequence(), limit) { rank })
+            }
+        }
+        assertEquals(emptyList<String>(), query.ranked(emptySequence<String>(), 2) { 2 })
+        assertEquals(
+            listOf("c", "b", "b", "a"),
+            query.ranked(tracks.asSequence(), 4) {
+                if (it == "c") {
+                    3
+                } else if (it == "b") {
+                    2
+                } else {
+                    1
+                }
+            },
+        )
+    }
+
     @Test fun fuzzyQueriesNormalizeAndRankWithoutGuessingShortWordsOrNumbers() {
         val document = MusicQuery.normalize("Ｎｏｒｔｈ岸 Midnight Train")
         for (q in listOf("north night", "Ｍｉｄｎｉｇｈｔ  岸", "midnihgt", "midnigt", "midnighht", "midnigth", "midnighx")) {
@@ -24,6 +47,19 @@ class MusicDiscoveryTest {
         assertEquals(3, query.rank("晴夜列车", "北岸"))
         assertTrue(query.matches(MusicQuery.normalize("晴夜列车 石桥 北岸")))
         assertEquals(listOf(3, 3, 2), query.ranked(sequenceOf(1, 2, 3, 2, 3, 1), 3) { it })
+    }
+
+    @Test fun fuzzyWordsStayInsideTheirOwnMetadataFieldAndPreserveTitlePriority() {
+        val query = MusicQuery("starlight")
+        for (word in listOf("tarlight", "starligh", "starllight", "startlight", "starlgiht", "starlighx")) {
+            assertTrue(word, query.matches("north $word night"))
+        }
+        assertFalse(query.matches("star light"))
+        assertFalse(query.matches("sky startlights night"))
+        assertFalse(MusicQuery("star 1234").matches("sky star 1235"))
+        assertEquals("étoile 现场 2026", MusicQuery.normalize("  E\u0301TOILE・现场 （２０２６） "))
+        assertEquals(3, MusicQuery("Starlight North").rank("Starlight", "North"))
+        assertEquals(2, query.rank("Starlight (Live)", "North"))
     }
 
     @Test fun directoryLayersUseRealKindsAndMixedSelectionsCommitOneProviderQueue() =
@@ -160,6 +196,17 @@ class MusicDiscoveryTest {
         }
         assertEquals(2, explicitOnlineTrackNumber("播放第2首"))
         assertEquals(2, explicitOnlineTrackNumber("play the second song"))
+    }
+
+    @Test fun queueRequestsAreDistinctFromPlayingAQuotedSongTitle() {
+        for (command in listOf("播放队列里的《晴夜列车》", "播放当前队列中第十首", "播放队列第二首", "play the second song from my queue")) {
+            assertNull(command, explicitNamedTrackRequest(command))
+            assertNull(command, explicitOnlineTrackNumber(command))
+        }
+        assertEquals("队列里的风", explicitNamedTrackRequest("播放《队列里的风》")?.title)
+        assertTrue(requestsReadOnlyPreview("帮我在播放队列里找一下晚风"))
+        assertTrue(requestsReadOnlyPreview("当前队列有哪些歌"))
+        assertFalse(requestsReadOnlyPreview("把队列里的晚风安排到下一首"))
     }
 
     @Test fun onlyExplicitNamedPlayCanChooseAUniqueRecording() {

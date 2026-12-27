@@ -24,7 +24,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.longzhousz.ami.NEXT_LYRIC_LINE
+import com.longzhousz.ami.PREVIOUS_LYRIC_LINE
 import com.longzhousz.ami.R
+import com.longzhousz.ami.REPLAY_CURRENT_LINE
+import com.longzhousz.ami.SHUFFLE_LOCAL_FAVORITES
 import com.longzhousz.ami.core.experience.*
 import org.json.JSONObject
 
@@ -245,7 +249,8 @@ private fun ComponentProperties(
         }
     }
     if (type.clickActions.isNotEmpty()) {
-        ChoiceMenu("点击动作", listOf("" to "清除绑定") + type.clickActions.map { it to (optionNames[it] ?: it) }, enabled) {
+        val selected = actionNames[node.binding]?.let { "点击动作 · $it" } ?: "点击动作"
+        ChoiceMenu(selected, listOf("" to "清除绑定") + type.clickActions.map { it to (actionNames[it] ?: it) }, enabled) {
             onEdit(layoutOperation("bind", node.id).put("binding", it.takeIf(String::isNotEmpty) ?: JSONObject.NULL))
         }
     }
@@ -300,9 +305,18 @@ private val optionNames =
         "hidden" to "隐藏",
         "local" to "本地",
         "netease" to "网易云",
-        "replay_current_line" to "重听当前歌词",
-        "shuffle_local_favorites" to "随机播放本地收藏",
     )
+
+private val actionNames =
+    mapOf(
+        REPLAY_CURRENT_LINE to "重听当前歌词",
+        PREVIOUS_LYRIC_LINE to "上一句歌词",
+        NEXT_LYRIC_LINE to "下一句歌词",
+        SHUFFLE_LOCAL_FAVORITES to "随机播放本地收藏",
+    )
+
+internal val ExperienceComponent.displayLabel: String?
+    get() = properties["label"]?.takeIf(String::isNotBlank) ?: actionNames[binding]
 
 private fun typeName(type: ExperienceCatalog.ComponentType): String =
     when (type.id) {
@@ -323,7 +337,7 @@ private fun editorComponentLabels(
 private fun componentName(
     node: ExperienceComponent,
     types: Map<String, ExperienceCatalog.ComponentType>,
-): String = node.properties["label"]?.takeIf(String::isNotBlank) ?: types[node.type]?.let(::typeName) ?: node.type + "（不可用）"
+): String = node.displayLabel ?: types[node.type]?.let(::typeName) ?: node.type + "（不可用）"
 
 @Composable
 private fun InsertComponent(

@@ -1,10 +1,14 @@
 package com.longzhousz.ami.data
 
+import com.longzhousz.ami.core.AudioQuality
 import com.longzhousz.ami.core.CloudPlaylist
 import com.longzhousz.ami.core.CloudTracks
+import com.longzhousz.ami.core.LYRIC_QUERY_LIMIT
+import com.longzhousz.ami.core.QueueRows
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.digest
 import com.longzhousz.ami.core.experience.hasOnlyExperienceFields
+import com.longzhousz.ami.core.findLyricPositions
 import com.longzhousz.ami.core.harness.HarnessCaller
 import com.longzhousz.ami.core.harness.HarnessContext
 import com.longzhousz.ami.core.harness.HarnessEffect
@@ -22,9 +26,14 @@ import com.longzhousz.ami.core.harness.HarnessWritePolicy
 import com.longzhousz.ami.core.harness.MusicCandidate
 import com.longzhousz.ami.core.harness.MusicOperations
 import com.longzhousz.ami.core.harness.MusicSelection
+import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.core.jsonInt
 import com.longzhousz.ami.core.jsonLong
+import com.longzhousz.ami.core.queueSourceFilter
+import com.longzhousz.ami.core.timing
 import com.longzhousz.ami.playback.PlayMode
+import com.longzhousz.ami.playback.PlaybackState
+import com.longzhousz.ami.playback.playNextDestination
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -33,8 +42,9 @@ import org.json.JSONObject
 
 internal fun agentPlaybackHarnessProvider(
     cloud: CloudMusic,
+    hiddenSources: () -> Set<String> = { emptySet() },
     actions: () -> AgentActions,
-): HarnessProvider = AgentPlaybackHarness(cloud, actions).provider()
+): HarnessProvider = AgentPlaybackHarness(cloud, hiddenSources, actions).provider()
 
 private const val SOURCE = "playback"
 private const val PAGE_SIZE = 10
@@ -43,8 +53,22 @@ private val collectionTypes = arrayOf("created", "album", "liked")
 
 private data class PlaybackCall(
     val action: String,
-    val positionMs: Long?,
-    val mode: String?,
+    val positionMs: Long? = null,
+    val mode: String? = null,
+    val offsetMs: Long? = null,
+    val lyric: LyricQuery? = null,
+)
+
+private data class LyricQuery(
+    val query: String,
+    val offset: Int,
+)
+
+private data class QueueQuery(
+    val query: String,
+    val offset: Int,
+    val currentOnly: Boolean = false,
+    val durationOnly: Boolean = false,
 )
 
 private data class QueueCall(
@@ -92,15 +116,15 @@ private data class CollectionRow(
 private data class QueueView(
     val account: Long,
     val revision: Long,
-    val ids: List<String>,
-    val visible: IntRange,
-    val currentNumber: Int?,
-) {
-    fun shown(number: Int): Boolean = number in visible || number == currentNumber
-}
+    val rows: QueueRows,
+    val hidden: Set<String>,
+    val visibleNumbers: Set<Int>,
+    val currentIndex: Int?,
+)
 
 private class AgentPlaybackHarness(
     private val cloud: CloudMusic,
+    private val hiddenSources: () -> Set<String>,
     private val getActions: () -> AgentActions,
 ) {
     private val actions get() = getActions()
@@ -114,14 +138,36 @@ private class AgentPlaybackHarness(
     private fun playerOperations(): List<HarnessOperation<*, *>> =
         listOf(
             operation(
-                key("playback_status", "读取原生播放状态与队列的 1 起始编号。用 offset 查看下一页。", schema("offset" to integer), ::offset),
+                key(
+                    "playback_status",
+                    "读取播放状态与队列。单独传 currentOnly=true 查当前歌曲、音质、红心或撤销状态。currentTrack.sourceQuality 是实际音源或本地格式，cached 表示来自缓存。单独传 durationOnly=true 查可见歌曲总时长 totalMs，只有到队尾的顺序明确时才有 remainingMs。缺少信息时不要推测。用 query 按歌曲、艺人、专辑查找。number 是当前布局下未搜索时的队列编号，从 1 开始。保留 query 并用 nextOffset 翻页。同名多条时先请用户选编号。",
+                    schema("query" to string, "offset" to integer, "currentOnly" to boolean, "durationOnly" to boolean),
+                    ::queueQuery,
+                ),
                 handler = ::playbackStatus,
             ),
             operation(
                 key(
+                    "lyric_positions",
+                    "查找当前歌曲已载入的原文歌词，query 传用户给出的片段。只返回匹配次数与时间点，不改变播放。用 nextOffset 翻页。",
+                    schema("query" to string, "offset" to integer, required = listOf("query")),
+                    ::lyricQuery,
+                ),
+                handler = { context, query -> locateLyric(context, query, seek = false) },
+            ),
+            operation(
+                key(
                     "playback_control",
-                    "执行用户要求的播放控制。seek 使用毫秒，mode 使用 loop、one 或 shuffle。",
-                    schema("action" to choices("pause", "resume", "toggle", "next", "previous", "seek", "mode", "stop"), "positionMs" to integer, "mode" to choices("loop", "one", "shuffle"), required = listOf("action")),
+                    "执行用户要求的播放控制。seek 用绝对位置 positionMs，seek_relative 用有符号的 offsetMs（快进为正，后退为负），单位毫秒。seek_lyric 按用户指定的原文片段 query 跳转，occurrence 从 1 开始，默认第 1 处。跳转保持播放或暂停状态。mode 使用 loop、one 或 shuffle。",
+                    schema(
+                        "action" to choices("pause", "resume", "toggle", "next", "previous", "seek", "seek_relative", "seek_lyric", "mode", "stop"),
+                        "positionMs" to integer,
+                        "offsetMs" to integer,
+                        "query" to string,
+                        "occurrence" to integer,
+                        "mode" to choices("loop", "one", "shuffle"),
+                        required = listOf("action"),
+                    ),
                     ::playbackCall,
                     effect = HarnessEffect.Playback,
                 ),
@@ -130,8 +176,8 @@ private class AgentPlaybackHarness(
             operation(
                 key(
                     "queue_control",
-                    "根据 playback_status 的 queueBatchId 使用队列快照。jump、remove、move 都用原队列的 1 起始 number，move 另给 1 起始 destination；clear 需要用户明确清空。",
-                    schema("action" to choices("jump", "remove", "move", "clear"), "queueBatchId" to string, "number" to integer, "destination" to integer, required = listOf("action", "queueBatchId")),
+                    "使用最新 playback_status 的 queueBatchId 和已展示的原队列 number。jump 立即播放，play_next 在列表循环中排到下一首，remove 仅从队列移除，move 另给从 1 开始的 destination。仅当用户明确要求撤销队列操作且 canUndo 为 true 时使用 undo，不传序号。clear 需要用户明确清空。",
+                    schema("action" to choices("jump", "play_next", "remove", "move", "undo", "clear"), "queueBatchId" to string, "number" to integer, "destination" to integer, required = listOf("action", "queueBatchId")),
                     ::queueCall,
                     effect = HarnessEffect.Playback,
                 ),
@@ -232,36 +278,148 @@ private class AgentPlaybackHarness(
 
     private suspend fun playbackStatus(
         context: HarnessContext,
-        offset: Int,
+        request: QueueQuery,
     ): HarnessResult<JSONObject> =
         withContext(Dispatchers.Main.immediate) {
-            val state = actions.playbackSnapshot()
-            val currentIndex = state.currentIndex
-            val body =
-                actions.playbackStatus(includeIdentifiers = false).apply {
-                    put("connected", state.connected)
-                    put("count", state.queue.size)
-                    put("currentNumber", currentIndex?.plus(1) ?: JSONObject.NULL)
-                    put("privateFm", actions.inPrivateFm())
-                }
-            val ticket = queue.begin(context) ?: return@withContext failed(HarnessFailure.STALE_CONTEXT)
-            val from = offset.coerceAtMost(state.queue.size)
-            val songs = state.queue.subList(from, (from + PAGE_SIZE).coerceAtMost(state.queue.size))
-            val view =
-                state.queue.takeIf(List<String>::isNotEmpty)?.let {
-                    QueueView(context.account, state.queueRevision, it, offset + 1..offset + songs.size, currentIndex?.plus(1))
-                }
-            val published = queue.publish(context, ticket, listOfNotNull(view))
-            if (published !is HarnessResult.Complete) return@withContext failed(HarnessFailure.STALE_CONTEXT)
-            val rows = songs.mapIndexed { index, id -> queueRow(actions.readableSong(id), offset + index + 1) }
-            body.put("queueBatchId", published.value?.id?.let { "q$it" } ?: JSONObject.NULL)
-            body.put("tracks", JSONArray(rows))
-            body.put("more", offset + songs.size < state.queue.size)
-            body.put("nextOffset", offset + songs.size)
-            val current = actions.readableSong(state.id.orEmpty())
-            if (current != null && currentIndex != null) body.put("currentTrack", queueRow(current, currentIndex + 1))
-            HarnessResult.Complete(body)
+            if (request.durationOnly) queueTiming(context) else queueStatus(context, request)
         }
+
+    private suspend fun queueStatus(
+        context: HarnessContext,
+        request: QueueQuery,
+    ): HarnessResult<JSONObject> {
+        val ticket = queue.begin(context) ?: return failed(HarnessFailure.STALE_CONTEXT)
+        val original = actions.playbackSnapshot()
+        val hidden = hiddenSources()
+        val (entries, page) = actions.queuePage(original.queue, hidden, request.query, request.offset, PAGE_SIZE, context.account)
+        if (!context.isCurrent()) return failed(HarnessFailure.STALE_CONTEXT)
+        val state = actions.playbackSnapshot()
+        if (state.queueRevision != original.queueRevision || hidden != hiddenSources()) return failed(HarnessFailure.STALE_REFERENCE)
+        // An unavailable placeholder keeps its position but grants no permission to act
+        // on the song if access returns before the next request.
+        val read = actions.queueSongReader(context.account)
+        val visibleNumbers = mutableSetOf<Int>()
+
+        fun readable(row: Int) = read(state.queue[entries.indexAt(row)])?.also { visibleNumbers += row + 1 }
+
+        val rows = if (request.currentOnly) emptyList() else page.indices.map { row -> queueRow(readable(row), row + 1) }
+        val current = entries.rowOf(state.currentIndex)
+        val now = current?.let { row -> readable(row)?.let { currentTrack(it, row + 1, state, request.currentOnly) } }
+        val view = QueueView(context.account, state.queueRevision, entries, hidden, visibleNumbers, state.currentIndex)
+        val body =
+            actions.playbackStatus(includeIdentifiers = false).apply {
+                put("connected", state.connected)
+                put("count", entries.size)
+                put("hiddenCount", state.queue.size - entries.size)
+                put("matchCount", page.count)
+                put("currentNumber", current?.plus(1) ?: JSONObject.NULL)
+                if (now != null) put("currentTrack", now)
+                put("privateFm", actions.inPrivateFm())
+                put("canUndo", actions.undoableQueueRevision(hidden) == state.queueRevision)
+            }
+        val published = queue.publish(context, ticket, listOfNotNull(view.takeIf { entries.size > 0 }))
+        if (published !is HarnessResult.Complete) return failed(HarnessFailure.STALE_CONTEXT)
+        body.put("queueBatchId", published.value?.id?.let { "q$it" } ?: JSONObject.NULL)
+        if (!request.currentOnly) {
+            body.put("tracks", JSONArray(rows))
+            body.putPageOffsets(request.offset, page.nextOffset, page.count)
+        }
+        return HarnessResult.Complete(body)
+    }
+
+    /** This summary grants no track references and never replaces a page of numbered results. */
+    private suspend fun queueTiming(context: HarnessContext): HarnessResult<JSONObject> {
+        if (!context.isCurrent()) return failed(HarnessFailure.STALE_CONTEXT)
+        val source = actions
+        val original = source.playbackSnapshot()
+        val hidden = hiddenSources()
+        val radio = source.inPrivateFm()
+        val (rows, timing) =
+            withContext(Dispatchers.Default) {
+                val rows = QueueRows(original.queue, queueSourceFilter(hidden))
+                val timing = if (radio || !original.connected) null else rows.timing(original.currentIndex, source.queueSongReader(context.account))
+                rows to timing
+            }
+        if (!context.isCurrent()) return failed(HarnessFailure.STALE_CONTEXT)
+        val state = source.playbackSnapshot()
+        if (state.queueRevision != original.queueRevision || state.currentIndex != original.currentIndex ||
+            hidden != hiddenSources() || radio != source.inPrivateFm()
+        ) {
+            return failed(HarnessFailure.STALE_REFERENCE)
+        }
+        val hiddenCount = state.queue.size - rows.size
+        val body =
+            JSONObject()
+                .put("connected", state.connected)
+                .put("count", rows.size)
+                .put("hiddenCount", hiddenCount)
+                .put("privateFm", radio)
+        if (timing != null && state.connected) {
+            body.put("totalMs", timing.totalMs)
+            val playback = source.playbackStatus(includeIdentifiers = false)
+            val mode = playback.getString("mode")
+            body.put("mode", mode)
+            if (hiddenCount == 0 && mode == "loop" && state.error == null) {
+                body.put("remainingMs", timing.remainingMs(playback.getLong("positionMs")))
+            }
+        }
+        return HarnessResult.Complete(body)
+    }
+
+    private fun currentTrack(
+        song: Song,
+        number: Int,
+        state: PlaybackState,
+        includeQuality: Boolean,
+    ): JSONObject {
+        val track = queueRow(song, number)
+        if (includeQuality && song.id == state.id && state.connected && state.error == null) {
+            track.putSourceQuality(song, cloud.audioQuality.value[song.id])
+        }
+        return track
+    }
+
+    private suspend fun locateLyric(
+        context: HarnessContext,
+        request: LyricQuery,
+        seek: Boolean,
+    ): HarnessResult<JSONObject> =
+        withContext(Dispatchers.Main.immediate) {
+            if (!context.isCurrent()) return@withContext failed(HarnessFailure.STALE_CONTEXT)
+            val state = actions.playbackSnapshot()
+            val id = state.id ?: return@withContext failed("no_current_song")
+            if (!state.connected || state.duration <= 0) return@withContext failed("seek_unavailable")
+            val hidden = hiddenSources()
+            if (queueSourceFilter(hidden)?.invoke(id) == false) return@withContext failed(HarnessFailure.UNAVAILABLE_OBJECT)
+            val document = actions.currentLyricDocument(id) ?: return@withContext failed("lyrics_unavailable")
+            val matches =
+                withContext(Dispatchers.Default) {
+                    val lines = document.lines
+                    if (lines.firstOrNull()?.time == null) null else findLyricPositions(lines, request.query, state.duration, request.offset, if (seek) 1 else PAGE_SIZE)
+                }
+            ensureActive()
+            if (!context.isCurrent() || hidden != hiddenSources() || actions.currentLyricDocument(id) !== document) return@withContext failed(HarnessFailure.STALE_REFERENCE)
+            if (matches == null) return@withContext failed("lyrics_unavailable")
+            val body = JSONObject().put("matchCount", matches.count)
+            if (!seek) {
+                val next = minOf(request.offset, matches.count) + matches.hits.size
+                body.put("positionsMs", JSONArray(matches.hits.map { it.timeMs }))
+                body.putPageOffsets(request.offset, next, matches.count)
+                return@withContext HarnessResult.Complete(body)
+            }
+            val hit = matches.hits.firstOrNull() ?: return@withContext failed(if (matches.count == 0) "lyric_no_matches" else "lyric_occurrence_missing")
+            if (!actions.seekToLine(id, hit.timeMs)) return@withContext failed("seek_unavailable")
+            HarnessResult.Submitted(body.put("action", "seek_lyric").put("positionMs", hit.timeMs).put("occurrence", request.offset + 1))
+        }
+
+    private fun JSONObject.putPageOffsets(
+        offset: Int,
+        next: Int,
+        count: Int,
+    ) {
+        put("nextOffset", next).put("more", next < count)
+        if (offset > 0) put("previousOffset", (offset - PAGE_SIZE).coerceAtLeast(0))
+    }
 
     private suspend fun controlPlayback(
         context: HarnessContext,
@@ -272,7 +430,9 @@ private class AgentPlaybackHarness(
             if (!context.isCurrent()) return@withContext failed(HarnessFailure.STALE_CONTEXT)
             val state = actions.playbackSnapshot()
             if (!state.connected || state.id == null) return@withContext failed("playback_unavailable")
+            request.lyric?.let { return@withContext locateLyric(context, it, seek = true) }
             if (request.action == "mode" && actions.inPrivateFm()) return@withContext failed("private_fm_queue_locked")
+            val body = JSONObject().put("action", request.action)
             when (request.action) {
                 "pause" -> {
                     actions.pause()
@@ -280,6 +440,12 @@ private class AgentPlaybackHarness(
 
                 "seek" -> {
                     if (!actions.seek(checkNotNull(request.positionMs))) return@withContext failed(HarnessFailure.INVALID_ARGUMENTS)
+                    body.put("positionMs", request.positionMs)
+                }
+
+                "seek_relative" -> {
+                    val target = actions.seekBy(checkNotNull(request.offsetMs)) ?: return@withContext failed("seek_unavailable")
+                    body.put("positionMs", target)
                 }
 
                 else -> {
@@ -287,7 +453,7 @@ private class AgentPlaybackHarness(
                     actions.execute("player.$name", JSONObject().put("mode", request.mode))
                 }
             }
-            HarnessResult.Submitted(JSONObject().put("action", request.action))
+            HarnessResult.Submitted(body)
         }
 
     private suspend fun controlQueue(
@@ -299,23 +465,20 @@ private class AgentPlaybackHarness(
             if (!context.isCurrent()) return@withContext failed(HarnessFailure.STALE_CONTEXT)
             if (actions.inPrivateFm()) return@withContext failed("private_fm_queue_locked")
             val view = queueView(context, request.batchId) ?: return@withContext failed(HarnessFailure.STALE_REFERENCE)
-            if (!actions.liveQueueMatches(view.ids)) return@withContext failed(HarnessFailure.STALE_REFERENCE)
-            if (request.number != null && !view.shown(request.number)) return@withContext failed(HarnessFailure.INVALID_NUMBER)
-            if (request.destination != null && request.destination !in 1..view.ids.size) return@withContext failed(HarnessFailure.INVALID_NUMBER)
+            if (!actions.liveQueueMatches(view.rows.ids)) return@withContext failed(HarnessFailure.STALE_REFERENCE)
+            if (request.number != null && request.number !in view.visibleNumbers) return@withContext failed(HarnessFailure.INVALID_NUMBER)
+            if (request.destination != null && request.destination !in 1..view.rows.size) return@withContext failed(HarnessFailure.INVALID_NUMBER)
             when (request.action) {
-                "jump" -> {
-                    val index = checkNotNull(request.number) - 1
-                    val id = view.ids.getOrNull(index) ?: return@withContext failed(HarnessFailure.INVALID_NUMBER)
-                    if (actions.readableSong(id) == null) return@withContext failed(HarnessFailure.UNAVAILABLE_OBJECT)
-                    if (!actions.jump(index)) return@withContext failed(HarnessFailure.STALE_REFERENCE)
+                "jump", "play_next", "remove", "move" -> {
+                    return@withContext selectQueueTrack(view, request)
                 }
 
-                "remove" -> {
-                    actions.removeQueueItem(checkNotNull(request.number) - 1)
-                }
-
-                "move" -> {
-                    actions.moveQueueItem(checkNotNull(request.number) - 1, checkNotNull(request.destination) - 1)
+                "undo" -> {
+                    val restored =
+                        actions.undoQueueChange(view.revision, view.hidden) {
+                            context.isCurrent() && queueView(context, request.batchId) === view
+                        }
+                    if (!restored) return@withContext failed("queue_undo_unavailable")
                 }
 
                 "clear" -> {
@@ -324,6 +487,34 @@ private class AgentPlaybackHarness(
             }
             HarnessResult.Submitted(JSONObject().put("action", request.action))
         }
+
+    private fun selectQueueTrack(
+        view: QueueView,
+        request: QueueCall,
+    ): HarnessResult<JSONObject> {
+        val index = view.rows.indexForNumber(checkNotNull(request.number))
+        val id = view.rows.ids[index]
+        if (actions.readableSong(id) == null) return failed(HarnessFailure.UNAVAILABLE_OBJECT)
+        val body = JSONObject().put("action", request.action).put("number", request.number)
+        if (request.action == "jump") {
+            return if (actions.jump(index)) HarnessResult.Submitted(body) else failed(HarnessFailure.STALE_REFERENCE)
+        }
+        if (request.action == "move") {
+            actions.moveQueueItem(index, view.rows.indexForNumber(checkNotNull(request.destination)))
+            return HarnessResult.Submitted(body)
+        }
+        val state = actions.playbackSnapshot()
+        if (state.currentIndex != view.currentIndex) return failed(HarnessFailure.STALE_REFERENCE)
+        if (state.currentIndex == index) return failed("queue_already_current")
+        if (request.action == "remove") {
+            actions.removeQueueItem(index)
+            return HarnessResult.Submitted(body)
+        }
+        val destination = state.playNextDestination(index) ?: return failed("queue_next_unavailable")
+        if (index == destination) return HarnessResult.Complete(body.put("alreadyNext", true))
+        actions.moveQueueItem(index, destination)
+        return HarnessResult.Submitted(body)
+    }
 
     private suspend fun controlOnlineLibrary(
         context: HarnessContext,
@@ -343,7 +534,7 @@ private class AgentPlaybackHarness(
         if (!batchId.startsWith("qb")) return null
         val visible = queue.current(context)?.takeIf { "q${it.id}" == batchId } ?: return null
         val state = actions.playbackSnapshot()
-        return visible.items.single().takeIf { it.revision == state.queueRevision && it.ids == state.queue }
+        return visible.items.single().takeIf { it.revision == state.queueRevision && it.rows.ids == state.queue && it.hidden == hiddenSources() }
     }
 
     private suspend fun addCandidate(
@@ -389,7 +580,8 @@ private class AgentPlaybackHarness(
     ): HarnessObject? {
         val result = candidate(context, reference)?.target
         if (result != null) return result.takeIf { it.providerId == LOCAL_HARNESS_SOURCE || it.providerId == NETEASE_HARNESS_SOURCE }
-        val id = queueView(context, reference.batchId)?.takeIf { it.shown(reference.number) }?.ids?.getOrNull(reference.number - 1) ?: return null
+        val view = queueView(context, reference.batchId)?.takeIf { reference.number in it.visibleNumbers } ?: return null
+        val id = view.rows.ids[view.rows.indexForNumber(reference.number)]
         val song = actions.readableSong(id) ?: return null
         val source = if (song.id.startsWith("netease:")) NETEASE_HARNESS_SOURCE else LOCAL_HARNESS_SOURCE
         return HarnessObject(source, MusicOperations.TRACK_TYPE, song.id.removePrefix("netease:"), context.account)
@@ -485,6 +677,22 @@ private suspend fun onlineResult(execute: suspend () -> HarnessResult<JSONObject
 
 private fun failed(code: String) = HarnessResult.Failed(code)
 
+private val localAudioFormat = Regex("""(?:(?:CUE|NCM) · ){0,2}[A-Za-z0-9+_-]{1,12}""")
+
+/** Only the selected song's measured source may leave the player. Never send a file path or stream URL. */
+internal fun JSONObject.putSourceQuality(
+    song: Song,
+    quality: AudioQuality?,
+) {
+    if (song.isCloudSong()) {
+        if (quality?.id != song.id || quality.codec.length > 12 || !quality.codec.all(Char::isLetterOrDigit)) return
+        put("sourceQuality", quality.label)
+        put("cached", quality.cached)
+    } else if (!song.id.startsWith("netease:") && localAudioFormat.matches(song.format)) {
+        put("sourceQuality", song.format)
+    }
+}
+
 private fun queueRow(
     song: Song?,
     number: Int,
@@ -517,12 +725,28 @@ private fun displayText(text: String): String =
         .joinToString("")
         .trim()
 
+private fun JSONObject.lyricText() = (opt("query") as? String)?.trim()?.takeIf { it.length in 1..LYRIC_QUERY_LIMIT }
+
+private fun lyricQuery(args: JSONObject): LyricQuery? {
+    if (!args.hasOnlyExperienceFields("query", "offset")) return null
+    return LyricQuery(args.lyricText() ?: return null, args.offset(Int.MAX_VALUE) ?: return null)
+}
+
+private fun lyricSeek(args: JSONObject): PlaybackCall? {
+    if (!args.hasOnlyExperienceFields("action", "query", "occurrence")) return null
+    val text = args.lyricText() ?: return null
+    val occurrence = if (args.has("occurrence")) jsonInt(args.opt("occurrence"), 1..Int.MAX_VALUE) ?: return null else 1
+    return PlaybackCall("seek_lyric", lyric = LyricQuery(text, occurrence - 1))
+}
+
 private fun playbackCall(args: JSONObject): PlaybackCall? {
     val action = args.opt("action") as? String ?: return null
     return when (action) {
-        "seek" -> jsonLong(args.opt("positionMs"))?.takeIf { it >= 0 && args.hasOnlyExperienceFields("action", "positionMs") }?.let { PlaybackCall(action, it, null) }
-        "mode" -> (args.opt("mode") as? String)?.takeIf { appPlayMode(it) && args.hasOnlyExperienceFields("action", "mode") }?.let { PlaybackCall(action, null, it) }
-        "pause", "resume", "toggle", "next", "previous", "stop" -> PlaybackCall(action, null, null).takeIf { args.hasOnlyExperienceFields("action") }
+        "seek" -> jsonLong(args.opt("positionMs"))?.takeIf { it >= 0 && args.hasOnlyExperienceFields("action", "positionMs") }?.let { PlaybackCall(action, positionMs = it) }
+        "seek_relative" -> jsonLong(args.opt("offsetMs"))?.takeIf { it != 0L && args.hasOnlyExperienceFields("action", "offsetMs") }?.let { PlaybackCall(action, offsetMs = it) }
+        "seek_lyric" -> lyricSeek(args)
+        "mode" -> (args.opt("mode") as? String)?.takeIf { appPlayMode(it) && args.hasOnlyExperienceFields("action", "mode") }?.let { PlaybackCall(action, mode = it) }
+        "pause", "resume", "toggle", "next", "previous", "stop" -> PlaybackCall(action).takeIf { args.hasOnlyExperienceFields("action") }
         else -> null
     }
 }
@@ -533,17 +757,17 @@ private fun queueCall(args: JSONObject): QueueCall? {
     val action = args.opt("action") as? String ?: return null
     val batch = args.batch("queueBatchId") ?: return null
     return when (action) {
-        "clear" -> {
+        "clear", "undo" -> {
             QueueCall(action, batch, null, null).takeIf { args.hasOnlyExperienceFields("action", "queueBatchId") }
         }
 
-        "jump", "remove" -> {
-            args.number()?.takeIf { args.hasOnlyExperienceFields("action", "queueBatchId", "number") }?.let { QueueCall(action, batch, it, null) }
+        "jump", "play_next", "remove" -> {
+            args.queueNumber()?.takeIf { args.hasOnlyExperienceFields("action", "queueBatchId", "number") }?.let { QueueCall(action, batch, it, null) }
         }
 
         "move" -> {
             if (!args.hasOnlyExperienceFields("action", "queueBatchId", "number", "destination")) return null
-            QueueCall(action, batch, args.number() ?: return null, args.number("destination") ?: return null)
+            QueueCall(action, batch, args.queueNumber() ?: return null, args.queueNumber("destination") ?: return null)
         }
 
         else -> {
@@ -577,8 +801,7 @@ private fun replaceCall(args: JSONObject): ReplaceCall? {
 private fun collectionQuery(args: JSONObject): CollectionQuery? {
     if (!args.hasOnlyExperienceFields("kind", "query", "offset")) return null
     val kind = (args.opt("kind") as? String)?.takeIf { it in collectionTypes } ?: return null
-    val query = if (args.has("query")) (args.opt("query") as? String)?.trim()?.takeIf { it.length <= 100 } ?: return null else ""
-    return CollectionQuery(kind, query, args.offset(QUEUE_LIMIT) ?: return null)
+    return CollectionQuery(kind, args.queryText() ?: return null, args.offset(QUEUE_LIMIT) ?: return null)
 }
 
 private fun collectionTracks(args: JSONObject): CollectionTracks? {
@@ -586,7 +809,17 @@ private fun collectionTracks(args: JSONObject): CollectionTracks? {
     return CollectionTracks(position(args) ?: return null, args.offset(20_000) ?: return null)
 }
 
-private fun offset(args: JSONObject): Int? = args.offset(QUEUE_LIMIT).takeIf { args.hasOnlyExperienceFields("offset") }
+private fun queueQuery(args: JSONObject): QueueQuery? {
+    if (args.has("durationOnly")) {
+        return QueueQuery("", 0, durationOnly = true).takeIf { args.length() == 1 && args.opt("durationOnly") == true }
+    }
+    if (!args.hasOnlyExperienceFields("query", "offset", "currentOnly")) return null
+    val currentOnly = if (args.has("currentOnly")) args.opt("currentOnly") as? Boolean ?: return null else false
+    if (currentOnly) return QueueQuery("", 0, currentOnly = true).takeIf { args.length() == 1 }
+    return QueueQuery(args.queryText() ?: return null, args.offset(Int.MAX_VALUE) ?: return null)
+}
+
+private fun JSONObject.queryText(): String? = if (has("query")) (opt("query") as? String)?.trim()?.takeIf { it.length <= 100 } else ""
 
 private fun discoveryKind(args: JSONObject): String? = (args.opt("kind") as? String)?.takeIf { it in setOf("fm", "daily") && args.hasOnlyExperienceFields("kind") }
 
@@ -602,12 +835,15 @@ private fun onlineLibraryAction(args: JSONObject): String? {
 
 private fun position(args: JSONObject): Position? {
     val batch = args.batch() ?: return null
-    return Position(batch, args.number() ?: return null)
+    val number = if (batch.startsWith("qb")) args.queueNumber() else args.number()
+    return Position(batch, number ?: return null)
 }
 
 private fun JSONObject.batch(key: String = "batchId") = (opt(key) as? String)?.takeIf { it.length in 1..80 }
 
 private fun JSONObject.number(field: String = "number") = jsonInt(opt(field), 1..QUEUE_LIMIT)
+
+private fun JSONObject.queueNumber(field: String = "number") = jsonInt(opt(field), 1..Int.MAX_VALUE)
 
 private fun JSONObject.offset(maximum: Int): Int? = if (has("offset")) jsonInt(opt("offset"), 0..maximum) else 0
 

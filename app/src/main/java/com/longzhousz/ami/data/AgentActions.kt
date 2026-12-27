@@ -6,9 +6,13 @@ import com.longzhousz.ami.PlaybackStateHolder
 import com.longzhousz.ami.core.CloudPlaylist
 import com.longzhousz.ami.core.CloudTrack
 import com.longzhousz.ami.core.CloudTracks
+import com.longzhousz.ami.core.LibrarySnapshot
 import com.longzhousz.ami.core.ListeningPeriod
 import com.longzhousz.ami.core.ListeningScale
+import com.longzhousz.ami.core.QueueMatches
+import com.longzhousz.ami.core.QueueRows
 import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.SongLyrics
 import com.longzhousz.ami.core.digest
 import com.longzhousz.ami.core.harness.HarnessCaller
 import com.longzhousz.ami.core.harness.HarnessContext
@@ -22,6 +26,11 @@ import com.longzhousz.ami.core.harness.MusicOperations
 import com.longzhousz.ami.core.harness.MusicSearch
 import com.longzhousz.ami.core.harness.MusicSelection
 import com.longzhousz.ami.core.neteaseId
+import com.longzhousz.ami.core.queueSourceFilter
+import com.longzhousz.ami.core.queueWindow
+import com.longzhousz.ami.core.relativeSeekTarget
+import com.longzhousz.ami.core.searchDocument
+import com.longzhousz.ami.core.searchQueue
 import com.longzhousz.ami.playback.PlayMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -54,6 +63,21 @@ internal class AgentActions(
 
     internal fun inPrivateFm() = repository.cloud.radio.value != null
 
+    /** Only the live document is searchable. Nothing is loaded from disk or requested online. */
+    @MainThread
+    internal fun currentLyricDocument(id: String): SongLyrics? {
+        if (id != player.state.value.id) return null
+        val song = readableSong(id) ?: return null
+        val current = playback.lyrics.value
+        return current.document.takeIf { current.songId == id && current.revision == song.lyricsVersion }
+    }
+
+    @MainThread
+    internal fun seekToLine(
+        id: String,
+        time: Long,
+    ): Boolean = player.replay(id, time)
+
     @MainThread
     internal fun pause() = player.pause()
 
@@ -62,6 +86,15 @@ internal class AgentActions(
         if (positionMs !in 0..player.state.value.duration) return false
         player.seek(positionMs)
         return true
+    }
+
+    @MainThread
+    internal fun seekBy(offsetMs: Long): Long? {
+        val state = player.state.value
+        val id = state.id ?: return null
+        val position = player.positionForReplay(id) ?: return null
+        val target = relativeSeekTarget(position, state.duration, offsetMs) ?: return null
+        return target.takeIf { player.replay(id, it) }
     }
 
     @MainThread
@@ -78,12 +111,54 @@ internal class AgentActions(
         return song.takeIf { LocalMediaAccess(repository.context).hasCurrentGrants(it) }
     }
 
-    internal fun removeQueueItem(index: Int) = playback.actForAgent("queue.remove") { player.removeQueueItem(index) }
+    /** Only reuse grant checks within one pass. A subsequent page or mutation must recheck access. */
+    internal fun queueSongReader(
+        account: Long,
+        library: LibrarySnapshot = repository.library.value,
+    ): (String) -> Song? {
+        val cloud = repository.cloud
+        val catalog = cloud.catalog.value.takeIf { cloud.isAgentAccountCurrent(account) }
+        val granted = LocalMediaAccess(repository.context).submissionGrantCheck()
+        return { id -> if (id.startsWith("netease:")) catalog?.get(id) else library.songsById[id]?.takeIf(granted) }
+    }
+
+    internal suspend fun queuePage(
+        ids: List<String>,
+        hiddenSources: Set<String>,
+        query: String,
+        offset: Int,
+        limit: Int,
+        account: Long,
+    ): Pair<QueueRows, QueueMatches> {
+        val visible = queueSourceFilter(hiddenSources)
+        if (visible == null && query.isBlank()) return QueueRows(ids, null) to queueWindow(ids.size, offset, limit)
+        return withContext(Dispatchers.Default) {
+            val rows = QueueRows(ids, visible)
+            val library = repository.library.value
+            val read = queueSongReader(account, library)
+            rows to
+                searchQueue(rows.size, query, offset, limit) { row ->
+                    val id = ids[rows.indexAt(row)]
+                    val song = read(id) ?: return@searchQueue null
+                    library.songDocument(id) ?: song.searchDocument()
+                }
+        }
+    }
+
+    internal fun removeQueueItem(index: Int) = playback.actForAgent("queue.remove") { playback.changeQueue(index, null) }
 
     internal fun moveQueueItem(
         index: Int,
         destination: Int,
-    ) = playback.actForAgent("queue.reorder") { player.moveQueueItem(index, destination) }
+    ) = playback.actForAgent("queue.reorder") { playback.changeQueue(index, destination) }
+
+    internal fun undoableQueueRevision(hidden: Set<String>) = playback.undoableQueueRevision(hidden)
+
+    internal suspend fun undoQueueChange(
+        revision: Long,
+        hidden: Set<String>,
+        isCurrent: () -> Boolean,
+    ) = playback.undoQueueChange(revision, hidden, isCurrent)
 
     internal suspend fun playCandidates(
         context: HarnessContext,
@@ -288,13 +363,14 @@ internal class AgentActions(
 
     private fun playerState(): AgentBridge.ActionResult = result(playbackStatus(includeIdentifiers = true))
 
+    @MainThread
     internal fun playbackStatus(includeIdentifiers: Boolean): JSONObject {
         val state = player.state.value
         val mod = PlayMode.from(state.shuffle, state.repeat).name.lowercase()
         return JSONObject()
             .put("playing", state.playing)
             .put("buffering", state.buffering)
-            .put("positionMs", state.position)
+            .put("positionMs", player.currentPosition(state.id))
             .put("durationMs", state.duration)
             .put("mode", mod)
             .apply {

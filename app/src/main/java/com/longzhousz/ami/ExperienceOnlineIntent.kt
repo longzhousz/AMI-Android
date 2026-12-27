@@ -21,6 +21,8 @@ private const val CHINESE_DIGITS = "零一二三四五六七八九"
 private val readOnlyPhrases = listOf("先看看", "先给我看", "先让我看", "先列出", "仅展示", "只展示", "只看看", "先别放", "不要播放", "不播放", "别播放")
 
 private val searchOnlyRequest = Regex("""^(?:(?:请|帮我|请帮我)\s*)?(?:搜索|查找|找一下|找歌|找专辑|搜一下|只查|只搜|search\b|find\b|look up\b)""", RegexOption.IGNORE_CASE)
+private val queueLookup = Regex("""^(?:(?:请|帮我|请帮我)\s*)?(?:在|从)?(?:当前)?(?:播放)?队列(?:里|中)?\s*(?:搜索|搜|查|找|看看|有|还|包含|哪)""")
+private val lyricLookupRequest = Regex("""^(?:(?:请|帮我|请帮我)\s*)?在?(?:本曲|当前)?歌词(?:里|中)?\s*(?:搜|查|找)""")
 
 internal fun explicitOnlineTrackNumber(input: String): Int? {
     if (input.length > 128) return null
@@ -36,7 +38,7 @@ internal fun explicitOnlineTrackNumber(input: String): Int? {
     return ordinal.toIntOrNull() ?: (englishTrackOrdinals.indexOf(ordinal) + 1).takeIf { it > 0 }
 }
 
-private fun chineseTrackNumber(number: String): Int? {
+internal fun chineseTrackNumber(number: String): Int? {
     val parts = number.split('十', limit = 2)
     if (parts.size == 1) return trackDigit(number)
     val tens = if (parts[0].isEmpty()) 1 else trackDigit(parts[0]) ?: return null
@@ -46,7 +48,10 @@ private fun chineseTrackNumber(number: String): Int? {
 
 private fun trackDigit(text: String): Int? = text.singleOrNull()?.let { CHINESE_DIGITS.indexOf(it).takeIf { digit -> digit >= 0 } }
 
-internal fun requestsReadOnlyPreview(input: String): Boolean = readOnlyPhrases.any(input::contains) || searchOnlyRequest.containsMatchIn(input)
+internal fun requestsReadOnlyPreview(input: String): Boolean =
+    readOnlyPhrases.any(input::contains) || searchOnlyRequest.containsMatchIn(input) ||
+        ("队列" in input && queueLookup.containsMatchIn(input)) ||
+        ("歌词" in input && lyricLookupRequest.containsMatchIn(input))
 
 internal data class NamedTrackRequest(
     val title: String,
@@ -81,6 +86,7 @@ internal data class NamedTrackRequest(
 private val namedPlay = Regex("""^(?:(?:请|帮我|麻烦|请帮我)\s*)?(?:(?:在|用|从)\s*(本地曲库|本地|网易云音乐|网易云|QQ音乐|QQ 音乐)\s*)?(?:播放|我想听|放一首|来一首)\s*(.+?)[。！!]*$""", RegexOption.IGNORE_CASE)
 private val quotedName = Regex("""^(?:(.{1,48}?)\s*的\s*)?《([^《》]{1,96})》$""")
 private val englishNamedPlay = Regex("""^(?:please\s+)?play\s+(.+?)(?:\s+by\s+(.+?))?[.!]*$""", RegexOption.IGNORE_CASE)
+private val queueReference = Regex("""^(?:当前)?(?:播放)?队列(?:里|中|的|第|$)|^(?:(?:the|my) )?queue\b|\b(?:in|from) (?:the |my )?queue\b""", RegexOption.IGNORE_CASE)
 private val chinesePlaybackReference =
     Regex(
         """(?:(?:刚才|刚刚|现在|当前)(?:播放|选中)?的?)?(?:[上下这那]一?(?:首(?:歌曲?)?|曲|个|条)|第\s*[0-9零一二两三四五六七八九十百千]+\s*(?:首|项|个|条)(?:歌曲?)?|歌曲?|音乐|曲目)(?:吧|一下)?""" +
@@ -99,10 +105,12 @@ private fun reservedPlaybackTarget(target: String): Boolean {
 }
 
 internal fun explicitNamedTrackRequest(input: String): NamedTrackRequest? {
-    if (input.length !in 3..128 || requestsReadOnlyPreview(input) || explicitOnlineTrackNumber(input) != null) return null
+    if (input.length !in 3..128) return null
     val chinese = namedPlay.matchEntire(input)
     val english = if (chinese == null) englishNamedPlay.matchEntire(input) ?: return null else null
+    if (requestsReadOnlyPreview(input) || explicitOnlineTrackNumber(input) != null) return null
     val target = (chinese?.groupValues?.get(2) ?: english!!.groupValues[1]).trim()
+    if (queueReference.containsMatchIn(target)) return null
     val quoted = quotedName.matchEntire(target)
     if (quoted == null && reservedPlaybackTarget(target)) return null
     val artist = (quoted?.groupValues?.get(1) ?: english?.groupValues?.get(2)).orEmpty().trim().ifBlank { null }

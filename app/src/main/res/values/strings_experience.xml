@@ -85,6 +85,9 @@
     <string name="experience_chat_cancelled">已停止回复</string>
     <string name="experience_chat_limit">本轮已达到工具调用上限，可继续发送消息</string>
     <string name="experience_line_replayed">已跳回这句的起点</string>
+    <string name="experience_line_positioned">已跳到歌词行首</string>
+    <string name="experience_lyric_no_previous">前面没有带时间的歌词了</string>
+    <string name="experience_lyric_no_next">后面没有带时间的歌词了</string>
     <string name="experience_no_song">当前没有可操作的歌曲</string>
     <string name="experience_stale_song">歌曲已切换，请对当前歌曲重试</string>
     <string name="experience_seek_unavailable">当前歌曲暂时无法跳转</string>

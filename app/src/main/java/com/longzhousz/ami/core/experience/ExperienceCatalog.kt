@@ -240,6 +240,8 @@ internal class ExperienceCatalog(
         val actions =
             mapOf(
                 "replay_current_line" to Capability("用执行时的当前歌词行跳回真实行首。", listOf("current_lyric_line", "seekable_playback")),
+                "previous_lyric_line" to Capability("跳到当前歌曲上一句歌词的起点，保持播放或暂停状态。", listOf("current_lyric_line", "seekable_playback")),
+                "next_lyric_line" to Capability("跳到当前歌曲下一句歌词的起点，保持播放或暂停状态。", listOf("current_lyric_line", "seekable_playback")),
                 "shuffle_local_favorites" to Capability("用执行时的本地收藏建立随机播放队列。", listOf("local_favorites")),
             )
     }

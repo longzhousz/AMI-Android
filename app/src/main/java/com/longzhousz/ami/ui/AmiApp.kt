@@ -822,7 +822,7 @@ fun AmiApp(
                         }
                     }
                 }
-                if (playerBackdrop == null) {
+                if (playerBackdrop == null && !queue) {
                     GlassSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = floatingInset))
                 }
                 MaterialTheme(colorScheme = floatingColors) {
@@ -839,7 +839,7 @@ fun AmiApp(
                             GlassButton({ originalLibrary = false }) { Text(stringResource(R.string.experience_back_to_layout)) }
                         }
                         if (showMiniPlayer) {
-                            val miniClock = rememberPlaybackClock(model.player, playback, !fullPlayer && layout.hasControl("mini_progress"))
+                            val miniClock = rememberPlaybackClock(model.player, playback, !fullPlayer && !queue && layout.hasControl("mini_progress"))
                             val openPlayer = {
                                 focus.clearFocus()
                                 playerOverStatusBar = false
@@ -849,7 +849,7 @@ fun AmiApp(
                             MiniPlayer(
                                 current,
                                 playback,
-                                position = { miniClock.value },
+                                position = { miniClock.longValue },
                                 layout = layout,
                                 modifier = Modifier.padding(horizontal = 12.dp).graphicsLayer { alpha = if (fullPlayer) 0f else 1f },
                                 onBounds = { miniBounds = it },
@@ -926,30 +926,13 @@ fun AmiApp(
                                 }
                             }
                             CompositionLocalProvider(LocalGlassBackdrop provides playerBackdrop) {
-                                GlassSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 64.dp + clearance.bottom))
+                                if (!queue) GlassSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 64.dp + clearance.bottom))
                             }
                         }
                     }
                 }
                 if (queue) {
-                    PlaybackQueueSheet(
-                        playback.queue,
-                        playback.id,
-                        current?.cover,
-                        songFor = { id ->
-                            model.findSong(id)?.let { song ->
-                                if (song.isCloudSong()) song.copy(favorite = song.neteaseId in onlineLikes.ids) else song
-                            }
-                        },
-                        layout = layout,
-                        visible = { id -> if (id.startsWith("netease:")) neteaseVisible else localVisible },
-                        onDismiss = { queueRequested = false },
-                        onPlay = { index -> model.act("player.jump") { model.player.jump(index) } },
-                        onFavorite = model::favorite,
-                        favoriteEnabled = { song ->
-                            !song.isCloudSong() || (model.cloud.direct && onlineLikes.ready && song.neteaseId !in onlineLikes.pending)
-                        },
-                    )
+                    AppPlaybackQueue(model, playback, current?.cover, library, onlineLikes, layout, snackbar) { queueRequested = false }
                 }
                 GlassDialogHost(remove) { song ->
                     GlassAlertDialog(

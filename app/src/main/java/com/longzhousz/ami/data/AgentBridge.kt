@@ -724,7 +724,6 @@ class AgentBridge(
                 arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_SIZE),
                 null,
                 null,
-                null,
             )?.use { cursor ->
                 buildList {
                     while (cursor.moveToNext()) {

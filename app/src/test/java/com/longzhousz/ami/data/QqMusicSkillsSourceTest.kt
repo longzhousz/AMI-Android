@@ -230,6 +230,8 @@ class QqMusicSkillsSourceTest {
                 listOf(
                     Response("""{"ret":1,"sub_ret":0,"songs":[]}""") to QQ_MUSIC_SEARCH_FAILED,
                     Response("""{"sub_ret":10,"songs":[]}""") to QQ_MUSIC_SEARCH_FAILED,
+                    Response("""{"ret":"invalid","songs":[]}""") to QQ_MUSIC_SEARCH_FAILED,
+                    Response("""{"ret":0,"sub_ret":false,"songs":[]}""") to QQ_MUSIC_SEARCH_FAILED,
                     Response("""{"songs":[]}""", 302) to QQ_MUSIC_SEARCH_FAILED,
                     Response("""{"songs":[]}""", 429) to QQ_MUSIC_RATE_LIMITED,
                     Response("x".repeat(256 * 1024 + 1)) to QQ_MUSIC_SEARCH_FAILED,

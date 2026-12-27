@@ -81,6 +81,22 @@ internal fun AssistantVisitEffect(
 }
 
 @Composable
+private fun stockPlayerControlLabel(
+    type: String,
+    page: ExperiencePage,
+    layout: ExperienceLayoutState,
+): String? {
+    if (page != ExperiencePage.PLAYER || page in layout.layout.pages) return null
+    return when (type) {
+        "favorite_toggle" -> stringResource(R.string.experience_favorite_control)
+        "play_pause" -> stringResource(R.string.player_play)
+        "previous_track" -> stringResource(R.string.player_previous)
+        "next_track" -> stringResource(R.string.player_next)
+        else -> null
+    }
+}
+
+@Composable
 internal fun ColumnScope.AssistantConversationLayout(
     model: AmiViewModel,
     layout: ExperienceLayoutState,
@@ -91,13 +107,19 @@ internal fun ColumnScope.AssistantConversationLayout(
     selected: ExperienceComponent?,
     notice: String?,
     running: Boolean,
+    showExamples: Boolean,
+    onPlaybackExample: (String) -> Unit,
     onEdit: () -> Unit,
     onManage: (String, String?) -> Unit,
     onName: () -> Unit,
 ) {
     val runtime = model.experienceRuntime
     val scenes by model.scenes.state.collectAsStateWithLifecycle()
-    val draft by model.experienceChat.draft.collectAsStateWithLifecycle()
+    val draft = model.experienceChat.draft.collectAsStateWithLifecycle()
+    // Edits within an existing draft only need to recompose the input field.
+    val hasDraft by remember(draft) { derivedStateOf { draft.value != null } }
+    val replyEnabled = selected == null && chat.canReplyToPlayback(hasDraft)
+    val fillExample = onPlaybackExample.takeIf { replyEnabled && scenes.draft == null }
     var savedName by rememberSaveable(accountSession) { mutableStateOf<String?>(null) }
     val taskStart = rememberSaveable(scenes.draft?.id, accountSession) { chat.messages.lastOrNull()?.id ?: 0L }
     LaunchedEffect(scenes.draft?.id) { if (scenes.draft != null) savedName = null }
@@ -106,18 +128,7 @@ internal fun ColumnScope.AssistantConversationLayout(
             if (chat.messages.lastOrNull()?.code in retryableChatCodes) chat.messages.lastOrNull { it.kind == ExperienceChatMessageKind.USER }?.text else null
         }
     val components = remember(layout) { runtime.editorPage(ExperiencePage.ASSISTANT, layout).displayedInstances }
-    val nativeControl =
-        if (selected != null && runtime.presentedPage == ExperiencePage.PLAYER && ExperiencePage.PLAYER !in layout.layout.pages) {
-            when (selected.type) {
-                "favorite_toggle" -> stringResource(R.string.experience_favorite_control)
-                "play_pause" -> stringResource(R.string.player_play)
-                "previous_track" -> stringResource(R.string.player_previous)
-                "next_track" -> stringResource(R.string.player_next)
-                else -> null
-            }
-        } else {
-            null
-        }
+    val nativeControl = selected?.let { stockPlayerControlLabel(it.type, runtime.presentedPage, layout) }
     val header: @Composable () -> Unit = {
         CompositionLocalProvider(
             LocalExperienceGroupReport provides { id, lines, gap -> runtime.reportGroupLayout(ExperiencePage.ASSISTANT, layout.revision, id, lines, gap) },
@@ -125,6 +136,7 @@ internal fun ColumnScope.AssistantConversationLayout(
             AssistantLayoutHeader(layout, components, onEdit, { onManage("undo", null) }) {
                 AssistantTitle(false, false, selected)
             }
+            if (showExamples && fillExample != null) AssistantPlaybackExamples(fillDraft = fillExample)
         }
     }
     val userScroll =
@@ -148,6 +160,11 @@ internal fun ColumnScope.AssistantConversationLayout(
             reading,
             enteredAfter = enteredAfter,
             header = header.takeIf { components.isNotEmpty() },
+            onPlaybackReply = { reply, text ->
+                model.experienceChat.replyToPlayback(reply, text)?.let(reading::followSentTurn)
+            },
+            replyEnabled = replyEnabled,
+            onPlaybackExample = fillExample,
             onOpenResult = model::openResultPage,
             taskStartedAt = taskStart,
             task =
@@ -157,7 +174,7 @@ internal fun ColumnScope.AssistantConversationLayout(
                     else -> null
                 },
             retry =
-                if (!chat.running && retryInput != null && draft?.text.isNullOrEmpty()) {
+                if (!chat.running && retryInput != null && !hasDraft) {
                     { model.experienceChat.updateDraft(accountSession, retryInput, retryInput.length, retryInput.length) }
                 } else {
                     null

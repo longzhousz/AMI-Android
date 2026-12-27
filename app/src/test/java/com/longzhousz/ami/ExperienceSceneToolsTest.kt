@@ -168,6 +168,92 @@ class ExperienceSceneToolsTest {
             )
         }
 
+    @Test fun assistantCanExcludeAnUnselectedRecordingAndReviewBothListsWithoutPlaying() =
+        runBlocking {
+            val catalog = Catalog()
+            val controller = SceneController(this, Storage(), catalog)
+            val tools = ExperienceSceneTools(controller, catalog::sources, catalog::isAvailable)
+            val spec = SceneSpec("练习", listOf(local, remote), 10)
+            assertTrue(controller.begin(spec))
+
+            suspend fun choices(action: String): List<JSONObject> {
+                val query = JSONObject().put("forAction", action).put("query", "同一首歌  艺人")
+                val result = checkPrivacy(tools.execute(READ_SCENE, query, session) { true })
+                assertEquals("scene_preview", result.code)
+                assertEquals(0, result.body.getJSONArray("rows").length())
+                assertFalse(result.body.has("nextOffset"))
+                return result.body.getJSONArray("candidates").objects()
+            }
+            val order =
+                controller.state.value.draft!!
+                    .tracks
+            val token = choices("replace").first().getString("candidateRef")
+
+            suspend fun edit(
+                action: String,
+                origin: ExperienceChatContext = session,
+            ): String {
+                val state = controller.state.value.draft!!
+                val args =
+                    JSONObject()
+                        .put("operation", action)
+                        .put("candidateRef", token)
+                        .put("draft", state.id)
+                        .put("revision", state.revision)
+                return checkPrivacy(tools.execute(EDIT_SCENE, args, origin) { true }).code
+            }
+            assertEquals("scene_draft_changed", edit("exclude"))
+            assertEquals(
+                order,
+                controller.state.value.draft!!
+                    .tracks,
+            )
+            assertEquals(1, tools.context()!!.getInt("excludedCount"))
+            assertTrue(choices("replace").none { it.getString("candidateRef") == token })
+            val excluded = choices("include").single()
+            assertTrue(excluded.getBoolean("excluded"))
+            assertEquals(token, excluded.getString("candidateRef"))
+            assertEquals("scene_draft_changed", edit("include"))
+            assertTrue(choices("include").isEmpty())
+            assertEquals("scene_draft_changed", edit("pin"))
+            val pinned = choices("unpin").single()
+            assertTrue(pinned.getBoolean("required"))
+            assertEquals(1, tools.context()!!.getInt("requiredCount"))
+            assertEquals(token, pinned.getString("candidateRef"))
+            assertTrue(choices("pin").none { it.getString("candidateRef") == token })
+            assertEquals("scene_draft_changed", edit("unpin"))
+            assertTrue(choices("unpin").isEmpty())
+            assertEquals("invalid_arguments", tools.execute(READ_SCENE, JSONObject().put("forAction", "play"), session) { true }.code)
+            var checks = 0
+            assertEquals("stale_page", tools.execute(READ_SCENE, JSONObject(), session) { ++checks == 1 }.code)
+            assertEquals("invalid_arguments", edit("exclude", session.copy(accountSession = 11)))
+            assertTrue(catalog.played.isEmpty())
+        }
+
+    @Test fun fullPagesOfLongTitlesFitTheModelReceiptAndKeepAbsoluteRowNumbers() =
+        runBlocking {
+            val sources = List(24) { local.copy(id = "local-$it", title = "山".repeat(100)) }
+            val library =
+                object : SceneGateway by Catalog() {
+                    override suspend fun isAvailable(source: SceneSourceRef) = source in sources
+
+                    override suspend fun tracks(source: SceneSourceRef): List<SceneTrack> = listOf(SceneTrack(SceneTrackRef(source.source, source.id), "风".repeat(120), "人".repeat(100), "海".repeat(120), 60_000))
+                }
+            val controller = SceneController(this, Storage(), library)
+            val tools = ExperienceSceneTools(controller, library::sources, library::isAvailable)
+            assertTrue(controller.begin(SceneSpec("山".repeat(80), sources, 24)))
+            val seen = mutableSetOf<String>()
+            for (offset in listOf(0, 8, 16)) {
+                val result = tools.execute(READ_SCENE, JSONObject().put("offset", offset), session) { true }
+                val body = JSONObject(result.modelPayload(12_000)).getJSONObject("body")
+                val rows = body.getJSONArray("rows").objects()
+                assertEquals((offset + 1..offset + 8).toList(), rows.map { it.getInt("number") })
+                assertEquals(if (offset == 16) -1 else offset + 8, body.optInt("nextOffset", -1))
+                for (candidate in body.getJSONArray("candidates").objects()) assertTrue(seen.add(candidate.getString("candidateRef")))
+            }
+            assertEquals(24, seen.size)
+        }
+
     @Test fun referencesMustBeOfferedForTheCurrentAccountAndPage() =
         runBlocking {
             val catalog = Catalog()

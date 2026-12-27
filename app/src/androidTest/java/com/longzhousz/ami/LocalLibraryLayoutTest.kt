@@ -555,7 +555,9 @@ class LocalLibraryLayoutTest {
 internal fun SemanticsNodeInteraction.dragLibraryContentBy(distance: Dp) =
     performTouchInput {
         down(center)
-        moveBy(Offset(0f, -distance.toPx()), delayMillis = 350)
+        // The list only consumes movement beyond the device-specific touch slop.
+        val dy = -distance.toPx()
+        moveBy(Offset(0f, dy + kotlin.math.sign(dy) * viewConfiguration.touchSlop), delayMillis = 350)
         advanceEventTime(140)
         up()
     }

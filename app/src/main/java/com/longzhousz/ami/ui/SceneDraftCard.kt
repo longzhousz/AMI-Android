@@ -11,6 +11,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -21,7 +23,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.longzhousz.ami.SceneController
 import com.longzhousz.ami.core.durationLabel
 import com.longzhousz.ami.core.scenes.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun SceneDraftCard(
@@ -33,7 +37,7 @@ internal fun SceneDraftCard(
     val scope = rememberCoroutineScope()
     var discard by rememberSaveable(draft.revision) { mutableStateOf(false) }
     var conditions by rememberSaveable(draft.id) { mutableStateOf(false) }
-    var picker by rememberSaveable(draft.id) { mutableStateOf<ScenePick?>(null) }
+    var picker by rememberSaveable(draft.revision) { mutableStateOf<ScenePick?>(null) }
     var replaceIndex by rememberSaveable(draft.revision) { mutableIntStateOf(-1) }
     var page by rememberSaveable(draft.id) { mutableIntStateOf(0) }
     var retry by remember(draft.revision) { mutableStateOf<(suspend () -> Boolean)?>(null) }
@@ -81,8 +85,7 @@ internal fun SceneDraftCard(
             SceneTrackPager(start / TRACK_PAGE, lastPage) { page = it }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton({ conditions = true }, enabled = !state.busy) { Text("调整来源与条件") }
-                TextButton({ picker = ScenePick.Pin }, enabled = !state.busy) { Text("选择必听曲目") }
-                if (draft.excluded.isNotEmpty()) TextButton({ picker = ScenePick.Restore }, enabled = !state.busy) { Text("已排除 (${draft.excluded.size})") }
+                SceneRuleButtons(draft, enabled = !state.busy) { picker = it }
                 TextButton({ discard = true }, enabled = !state.busy) { Text("放弃草案") }
                 TextButton({ execute { controller.reroll(rev) } }, enabled = !state.busy) { Text("重新选曲") }
             }
@@ -106,11 +109,24 @@ internal fun SceneDraftCard(
     SceneDraftChoice(controller, draft, picker, replaceIndex, { picker = null }, execute)
 }
 
+@Composable
+private fun SceneRuleButtons(
+    draft: SceneDraft,
+    enabled: Boolean,
+    open: (ScenePick) -> Unit,
+) {
+    TextButton({ open(ScenePick.Pin) }, enabled = enabled) {
+        Text(if (draft.pinned.isEmpty()) "选择必听曲目" else "必听曲目 (${draft.pinned.size})")
+    }
+    val excluded = draft.excluded.size
+    TextButton({ open(if (excluded == 0) ScenePick.Exclude else ScenePick.Include) }, enabled = enabled) {
+        Text(if (excluded == 0) "选择排除曲目" else "已排除 ($excluded)")
+    }
+}
+
 private const val TRACK_PAGE = 6
 
 private enum class TrackAction { Pin, Exclude, Up, Down, Replace }
-
-private enum class ScenePick { Pin, Restore, Replace }
 
 @Composable
 private fun SceneDraftTracks(
@@ -168,50 +184,109 @@ private fun SceneDraftTracks(
 @Composable
 private fun SceneTrackPicker(
     draft: SceneDraft,
-    mode: ScenePick,
-    original: SceneTrackRef?,
+    initial: ScenePick,
     close: () -> Unit,
-    select: (SceneTrackRef?) -> Unit,
+    select: (ScenePick, SceneTrackRef?) -> Unit,
 ) {
+    var mode by rememberSaveable(initial) { mutableStateOf(initial) }
     var query by rememberSaveable { mutableStateOf("") }
+    val term = query.trim()
     val rows =
-        remember(draft, mode, original, query) {
-            val current = draft.tracks.mapTo(hashSetOf()) { it.ref }
-            val byRef = draft.candidates.associateBy(SceneTrack::ref)
-            val options =
-                when (mode) {
-                    ScenePick.Restore -> draft.excluded.map { it to byRef[it] }
-                    ScenePick.Pin -> draft.candidates.filterNot { it.ref in draft.pinned }.map { it.ref to it }
-                    ScenePick.Replace -> draft.candidates.filterNot { it.ref in current || it.ref in draft.excluded }.map { it.ref to it }
-                }
-            options.filter { (_, track) -> query.isBlank() || track?.let { "${it.title} ${it.artist} ${it.album}".contains(query.trim(), true) } == true }
+        key(draft.revision, mode, term) {
+            val matches by produceState<List<SceneTrackRef>?>(null) {
+                value = withContext(Dispatchers.Default) { draft.findTracks(term, mode) }
+            }
+            matches
         }
     val title =
         when (mode) {
-            ScenePick.Pin -> "选择每次必听的录音"
-            ScenePick.Replace -> "选择本次替换的录音"
-            ScenePick.Restore -> "移出排除清单"
+            ScenePick.Pin -> "设为每次必听"
+            ScenePick.Unpin -> "取消必听"
+            ScenePick.Replace -> "仅这次换歌"
+            ScenePick.Exclude -> "以后排除"
+            ScenePick.Include -> "移出排除清单"
         }
-    GlassAlertDialog(
+    SettingsEditorDialog(
         close,
-        title = { Text(title) },
-        text = {
-            Column {
-                OutlinedTextField(query, { query = it }, singleLine = true, label = { Text("歌曲、艺人或专辑") })
-                if (rows.isEmpty()) Text("没有符合条件的录音", Modifier.padding(vertical = 12.dp))
-                LazyColumn(Modifier.heightIn(max = 380.dp)) {
-                    items(rows) { (ref, track) ->
-                        Column(Modifier.fillMaxWidth().clickable { select(ref) }.padding(vertical = 10.dp)) {
-                            Text(track?.title ?: "原来源中已不可用的曲目", style = MaterialTheme.typography.titleSmall)
-                            Text(track?.detail() ?: ref.source.label(), style = MaterialTheme.typography.bodySmall)
+        title,
+        editing = true,
+        confirmButton = {
+            if (mode == ScenePick.Replace) {
+                TextButton({ select(mode, null) }, enabled = !rows.isNullOrEmpty() && term.isEmpty()) { Text("换成时长相近的歌") }
+            }
+        },
+        dismissButton = { TextButton(close) { Text("返回") } },
+    ) {
+        val focus = LocalFocusManager.current
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LibrarySearchField(query, { query = it }, remember { FocusRequester() }, "歌曲、艺人或专辑", "scene-track-search") {
+                focus.clearFocus()
+            }
+            key(mode, term) {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 380.dp).testTag("scene-track-matches")) {
+                    if (mode != ScenePick.Replace) item { ScenePickTabs(mode, draft) { mode = it } }
+                    when {
+                        rows == null -> {
+                            item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                        }
+
+                        rows.isEmpty() -> {
+                            item { Text("没有符合条件的录音", Modifier.padding(vertical = 12.dp)) }
+                        }
+
+                        else -> {
+                            items(rows) { ref ->
+                                SceneCandidate(draft, ref, mode) { select(mode, ref) }
+                            }
                         }
                     }
                 }
             }
-        },
-        confirmButton = { if (mode == ScenePick.Replace) TextButton({ select(null) }, enabled = rows.isNotEmpty() && query.isBlank()) { Text("随机换一首") } },
-        dismissButton = { TextButton(close) { Text("返回") } },
-    )
+        }
+    }
+}
+
+@Composable
+private fun ScenePickTabs(
+    mode: ScenePick,
+    draft: SceneDraft,
+    change: (ScenePick) -> Unit,
+) {
+    val pinList = mode == ScenePick.Pin || mode == ScenePick.Unpin
+    val add = if (pinList) ScenePick.Pin else ScenePick.Exclude
+    val remove = if (pinList) ScenePick.Unpin else ScenePick.Include
+    val label = if (pinList) "必听 (${draft.pinned.size})" else "已排除 (${draft.excluded.size})"
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(mode == add, { change(add) }, { Text(if (pinList) "可添加" else "可排除") })
+        FilterChip(mode == remove, { change(remove) }, { Text(label) })
+    }
+}
+
+@Composable
+private fun SceneCandidate(
+    draft: SceneDraft,
+    ref: SceneTrackRef,
+    mode: ScenePick,
+    select: () -> Unit,
+) {
+    val track = draft.candidates[ref]
+    val note =
+        when {
+            mode == ScenePick.Pin && ref in draft.excluded -> "设为必听后会移出排除清单"
+            mode == ScenePick.Exclude && ref in draft.pinned -> "排除后会取消必听"
+            else -> null
+        }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = select)
+            .heightIn(min = 48.dp)
+            .padding(vertical = 10.dp),
+    ) {
+        Text(track?.title ?: "原来源中已不可用的曲目", style = MaterialTheme.typography.titleSmall)
+        Text(track?.detail() ?: ref.source.label(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (note != null) Text(note, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+    }
 }
 
 private fun SceneTrack.detail() = listOf(artist, album, durationLabel(durationMs), ref.source.label()).filter(String::isNotBlank).joinToString(" · ")
@@ -275,11 +350,12 @@ private fun SceneDraftChoice(
         if (mode == ScenePick.Replace && original == null) {
             LaunchedEffect(mode) { close() }
         } else {
-            SceneTrackPicker(draft, mode, original, { close() }) { chosen ->
+            SceneTrackPicker(draft, mode, close) { action, chosen ->
                 close()
-                when (mode) {
-                    ScenePick.Pin -> execute { controller.pin(draft.revision, requireNotNull(chosen)) }
-                    ScenePick.Restore -> execute { controller.include(draft.revision, requireNotNull(chosen)) }
+                when (action) {
+                    ScenePick.Pin, ScenePick.Unpin -> execute { controller.pin(draft.revision, requireNotNull(chosen)) }
+                    ScenePick.Exclude -> execute { controller.exclude(draft.revision, requireNotNull(chosen)) }
+                    ScenePick.Include -> execute { controller.include(draft.revision, requireNotNull(chosen)) }
                     ScenePick.Replace -> execute { controller.replace(draft.revision, requireNotNull(original), chosen) }
                 }
             }

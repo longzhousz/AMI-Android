@@ -57,6 +57,14 @@ data class PlaybackState(
     val queueRevision: Long = 0L,
 )
 
+/** Media3 destinations are final indices. Removing an earlier row shifts the current item left. */
+internal fun PlaybackState.playNextDestination(index: Int): Int? {
+    val current = currentIndex ?: return null
+    if (!connected || shuffle || repeat != Player.REPEAT_MODE_ALL || current !in queue.indices || index !in queue.indices || index == current) return null
+    if (current == queue.lastIndex && index == 0) return index
+    return if (index < current) current else current + 1
+}
+
 class PlayerConnection(
     private val context: Context,
 ) {
@@ -78,8 +86,12 @@ class PlayerConnection(
                 mediaItem: MediaItem?,
                 reason: Int,
             ) {
-                // Automatic repeat starts a new playback pass, but keeps the selected queue item.
-                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) mediaSelectionRevision++
+                // Media3 may report an auto transition when the service confirms an edit before
+                // the playing item. The controller already published its new index in that case.
+                val sameOccurrence =
+                    reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                        mediaItem?.mediaId == state.value.id && controller?.currentMediaItemIndex == state.value.currentIndex
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT && !sameOccurrence) mediaSelectionRevision++
             }
 
             override fun onEvents(
@@ -100,17 +112,20 @@ class PlayerConnection(
         }, ContextCompat.getMainExecutor(context))
     }
 
+    private fun refreshQueue(controller: MediaController) {
+        val size = controller.mediaItemCount
+        // Source updates (duration, buffering) also invalidate the timeline. Retain both lists
+        // when the playlist is unchanged, but keep checking metadata for same-ID replacements.
+        if (size == queueItems.size && queueItems.indices.all { controller.getMediaItemAt(it).matchesQueueItem(queueItems[it]) }) return
+        val items = List(size) { controller.getMediaItemAt(it) }
+        if (size != queue.size || queue.indices.any { items[it].mediaId != queue[it] }) queue = items.map { it.mediaId }
+        queueItems = items
+        queueRevision++
+    }
+
     private fun update(updateQueue: Boolean = false) {
         val c = controller ?: return
-        if (updateQueue) {
-            val items = (0 until c.mediaItemCount).map(c::getMediaItemAt)
-            val ids = items.map { it.mediaId }
-            if (ids != queue || items.indices.any { !items[it].matchesQueueItem(queueItems[it]) }) {
-                queueItems = items
-                if (ids != queue) queue = ids
-                queueRevision++
-            }
-        }
+        if (updateQueue) refreshQueue(c)
         val recovering = c.currentMediaItem?.mediaId?.let { cloud.recoveringAudio == it } == true
         val playRequested = c.playWhenReady && c.playbackState != Player.STATE_ENDED && (c.playerError == null || recovering)
         _state.value =
@@ -297,6 +312,9 @@ class PlayerConnection(
     internal fun removeQueueItem(index: Int) {
         val current = editableQueue(index)
         current.removeMediaItem(index)
+        // The controller updates its timeline synchronously, but onEvents is dispatched later.
+        // Publish the edit before the caller records an undo against the new revision.
+        update(updateQueue = true)
     }
 
     internal fun moveQueueItem(
@@ -305,7 +323,14 @@ class PlayerConnection(
     ) {
         val current = editableQueue(index)
         require(destination in 0 until current.mediaItemCount)
+        if (index == destination) return
+        val before = queueRevision
         current.moveMediaItem(index, destination)
+        refreshQueue(current)
+        // Moving one copy of the same media item past another changes their occurrences
+        // even when all the media IDs and metadata in the resulting list are identical.
+        if (queueRevision == before) queueRevision++
+        update()
     }
 
     private fun editableQueue(index: Int): MediaController {
@@ -353,6 +378,7 @@ class PlayerConnection(
         }
         val origin = preparedOrigin ?: cloud.activeQueue?.origin
         c.addMediaItems(index, songs.map { playerItem(it, origin) })
+        update(updateQueue = true)
     }
 
     fun clear() {

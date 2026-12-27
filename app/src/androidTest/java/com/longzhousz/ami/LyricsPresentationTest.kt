@@ -20,6 +20,8 @@ import com.longzhousz.ami.core.AudioQuality
 import com.longzhousz.ami.core.Lyrics
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.SongLyrics
+import com.longzhousz.ami.core.experience.ExperienceLayout
+import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.PlayerActions
@@ -307,6 +309,76 @@ class LyricsPresentationTest {
         screenshot("lyrics-untimed")
     }
 
+    @Test fun playerFindsRepeatedLyricsAndSeeksOnlyTheTappedLine() {
+        val stage = song.copy(lyrics = "[00:01]北岸起点\n[00:07]第二段\n[00:36.500]再次到北岸\n北岸没有时间轴")
+        val lines = Lyrics.parse(stage.lyrics)
+        val seeks = mutableListOf<Long>()
+        val position = mutableLongStateOf(7100)
+        compose.setContent {
+            AmiTheme("dark") {
+                PlayerContent(
+                    stage,
+                    PlaybackState(duration = 90000),
+                    null,
+                    false,
+                    PlayerActions(seek = {
+                        seeks += it
+                        position.longValue = it
+                    }),
+                    lyricPosition = { position.longValue },
+                    preparedLines = lines,
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("歌词选项").performClick()
+        compose.onNodeWithText("查找本曲歌词").assertIsDisplayed().performClick()
+        val input = compose.onNodeWithTag("lyric-search-input")
+        input.performTextInput("不存在")
+        compose.waitUntil(5000) { compose.onAllNodesWithText("本曲没有匹配的歌词").fetchSemanticsNodes().isNotEmpty() }
+        input.performTextReplacement("北岸")
+        compose.waitUntil(5000) { compose.onAllNodesWithText("找到 2 处").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("lyric-hit-0").assert(hasText("0:01"))
+        compose.onNodeWithTag("lyric-hit-3").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(seeks.isEmpty()) }
+        compose.onNodeWithTag("lyric-hit-2").assert(hasText("0:36")).performClick()
+        compose.onNodeWithTag("lyric-search-surface").assertDoesNotExist()
+        compose.onNodeWithTag("lyric-2").assertIsSelected().assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf(36_500L), seeks) }
+    }
+
+    @Test fun lyricSearchIsDismissedWhenTheSongOrVisibleControlsChange() {
+        var track by mutableStateOf(song)
+        val lines = Lyrics.parse(song.lyrics)
+        val defaults = ExperienceLayout()
+        var layout by mutableStateOf(defaults)
+        val seeks = mutableListOf<Long>()
+        compose.setContent {
+            AmiTheme("dark") {
+                PlayerContent(track, PlaybackState(), null, false, PlayerActions(seek = { seeks += it }), preparedLines = lines, layout = layout)
+            }
+        }
+
+        fun openSearch() {
+            compose.onNodeWithContentDescription("歌词选项").performClick()
+            compose.onNodeWithText("查找本曲歌词").performClick()
+            compose.onNodeWithTag("lyric-search-input").performTextInput("风")
+            compose.onNodeWithTag("lyric-search-surface").assertIsDisplayed()
+        }
+        openSearch()
+        compose.runOnIdle { track = song.copy(id = "other-track") }
+        compose.onNodeWithTag("lyric-search-surface").assertDoesNotExist()
+        for (control in listOf("player_content", "player_lyrics", "player_more")) {
+            openSearch()
+            compose.runOnIdle {
+                layout = ExperienceLayout(pages = mapOf(ExperiencePage.SHELL to defaults.shell.filterNot { it.type == control }))
+            }
+            compose.onNodeWithTag("lyric-search-surface").assertDoesNotExist()
+            compose.runOnIdle { layout = defaults }
+            compose.onNodeWithTag("lyric-search-surface").assertDoesNotExist()
+        }
+        compose.runOnIdle { assertTrue(seeks.isEmpty()) }
+    }
+
     @Test fun cloudPlayerUsesIconsAndShowsTheCurrentSourceQualityInItsMenu() {
         val quality = mutableStateOf<AudioQuality?>(null)
         compose.setContent {
@@ -320,7 +392,7 @@ class LyricsPresentationTest {
                     null,
                     false,
                     PlayerActions(),
-                    audioQuality = quality.value,
+                    audioQuality = { quality.value },
                     lyricsPage =
                         remember {
                             mutableStateOf(true)
@@ -345,6 +417,9 @@ class LyricsPresentationTest {
         compose.runOnIdle { quality.value = resolved.copy(cached = true) }
         compose.onNodeWithText("来自常听歌曲缓存").assertIsDisplayed()
         compose.onNodeWithText("已自动选择最高可用音质").assertDoesNotExist()
+        compose.runOnIdle { quality.value = resolved.copy(id = "netease:other") }
+        compose.onNodeWithText("暂不可知").assertIsDisplayed()
+        compose.onNodeWithText("无损 · FLAC · 986 kbps").assertDoesNotExist()
     }
 
     @Test fun localQualityIsReadOnlyAndLeavesTheLyricsActionAvailable() {

@@ -156,6 +156,6 @@ internal fun ExperienceActionButton(
         enabled = enabled,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Text(component.properties["label"].orEmpty().ifBlank { stringResource(R.string.experience_library_action) }, textAlign = TextAlign.Center)
+        Text(component.displayLabel ?: stringResource(R.string.experience_library_action), textAlign = TextAlign.Center)
     }
 }

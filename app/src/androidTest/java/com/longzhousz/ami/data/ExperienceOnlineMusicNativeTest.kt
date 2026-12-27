@@ -18,6 +18,7 @@ import com.longzhousz.ami.OnlinePlaySubmission
 import com.longzhousz.ami.core.CloudLibraryState
 import com.longzhousz.ami.core.PlaybackSnapshot
 import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.harness.HarnessCaller
 import com.longzhousz.ami.core.harness.HarnessContext
 import com.longzhousz.ami.core.harness.HarnessFailure
@@ -32,6 +33,7 @@ import com.longzhousz.ami.core.harness.PlaylistSummary
 import com.longzhousz.ami.core.scenes.SceneSource
 import com.longzhousz.ami.core.scenes.SceneSourceKind
 import com.longzhousz.ami.core.scenes.SceneTrackRef
+import com.longzhousz.ami.playback.PlayMode
 import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.stopPreviousPlaybackSession
 import kotlinx.coroutines.CompletableDeferred
@@ -556,6 +558,67 @@ class ExperienceOnlineMusicNativeTest {
             }
         }
 
+    private fun withLocalPlayer(
+        fixture: Fixture = Fixture(),
+        test: suspend (AmiViewModel, List<Song>) -> Unit,
+    ) = runBlocking {
+        withPlaybackFixture(fixture) {
+            val songs = fixture.localPlayerSongs()
+            val owner = ViewModelStore()
+            val model =
+                withContext(Dispatchers.Main) {
+                    AmiViewModel(fixture.app, { repo, models -> TranslationClient(repo, models) }, repository = fixture.repository)
+                        .also { owner.put("local-playback", it) }
+                }
+            try {
+                awaitPlayer(model, "player connected") { it.connected }
+                test(model, songs)
+            } finally {
+                withContext(Dispatchers.Main) {
+                    if (model.player.state.value.connected) model.player.clear()
+                    owner.clear()
+                }
+            }
+        }
+    }
+
+    @Test fun hiddenOrUnavailableTracksDoNotShiftAssistantQueueNumbers() =
+        withLocalPlayer { model, local ->
+            withTimeout(5_000) { model.experiences.state.first { it.ready } }
+            // A queue ID can outlive a catalog entry. Use only fixture audio with an unknown online ID.
+            val missing = local[0].copy(id = "netease:9001")
+            withContext(Dispatchers.Main) {
+                model.player.play(listOf(local[0], missing, local[1]))
+                model.player.pause()
+            }
+            awaitPlayer(model, "mixed queue paused") { it.currentIndex == 0 && it.queue.size == 3 && !it.playing }
+            assertHiddenQueueNumbers(model, local[1])
+        }
+
+    private suspend fun assertHiddenQueueNumbers(
+        model: AmiViewModel,
+        second: Song,
+    ) {
+        val original = assistantPlayer(model, "playback_status", JSONObject()).body
+        assertFalse(original.getJSONArray("tracks").getJSONObject(1).getBoolean("available"))
+        val shell = model.experiences.state.value
+        val hide = JSONArray("""[{"op":"hide_source","id":"netease"}]""")
+        assertTrue(model.experiences.edit(ExperiencePage.SHELL, shell.layout.shell, shell.revision, hide, preview = true).ok)
+        try {
+            val jump = JSONObject().put("action", "jump").put("number", 2).put("queueBatchId", original.getString("queueBatchId"))
+            assertEquals("stale_reference", assistantPlayer(model, "queue_control", jump).code)
+            val current = assistantPlayer(model, "playback_status", JSONObject().put("query", second.title)).body
+            assertEquals(2, current.getInt("count"))
+            assertEquals(1, current.getInt("hiddenCount"))
+            assertEquals(2, current.getJSONArray("tracks").getJSONObject(0).getInt("number"))
+            jump.put("queueBatchId", current.getString("queueBatchId"))
+            assertEquals("native_submitted", assistantPlayer(model, "queue_control", jump).code)
+            awaitPlayer(model, "second visible item plays the third media item") { it.currentIndex == 2 && it.id == second.id }
+        } finally {
+            model.experiences.cancelPreview(model.experiences.state.value.revision)
+        }
+    }
+
     @Test fun assistantAndSafPauseSeekAndJumpKeepTheirOwnPayloadAndQueueOrdinals() =
         runBlocking {
             withPlaybackFixture(Fixture(checkReadGrant = { uri -> uri.authority == BridgeFixtureDocumentsProvider.AUTHORITY })) { fixture ->
@@ -602,6 +665,218 @@ class ExperienceOnlineMusicNativeTest {
                 }
             }
         }
+
+    @Test fun filteredQueueActionsKeepThePlayingOccurrenceAndRejectStaleSelections() =
+        withLocalPlayer { model, (a, b) ->
+            withContext(Dispatchers.Main) {
+                model.play(listOf(a, a, b, a))
+                model.player.mode(PlayMode.Loop)
+                model.player.pause()
+            }
+            val original = awaitPlayer(model, "paused queue") { !it.playing && it.currentIndex == 0 && it.queue.size == 4 }
+            val status = assistantPlayer(model, "playback_status", JSONObject().put("query", b.title)).body
+            assertEquals(4, status.getInt("count"))
+            assertEquals(1, status.getInt("matchCount"))
+            assertEquals(3, status.getJSONArray("tracks").getJSONObject(0).getInt("number"))
+            assertFalse(status.toString().contains(b.uri))
+            val next = JSONObject().put("action", "play_next").put("queueBatchId", status.getString("queueBatchId"))
+            assertEquals("invalid_number", assistantPlayer(model, "queue_control", next.put("number", 2)).code)
+            assertEquals("queue_already_current", assistantPlayer(model, "queue_control", next.put("number", 1)).code)
+            assertEquals("native_submitted", assistantPlayer(model, "queue_control", next.put("number", 3)).code)
+            val changed =
+                awaitPlayer(model, "queue reordered without resuming") {
+                    it.queue == listOf(a.id, b.id, a.id, a.id) && it.currentIndex == 0 && !it.playing
+                }
+            assertEquals("stale_reference", assistantPlayer(model, "queue_control", next).code)
+            withContext(Dispatchers.Main) {
+                assertFalse(model.playback.removeFromQueue(original, 1))
+                assertFalse(model.playback.removeFromQueue(changed, 0))
+                assertTrue(model.playback.removeFromQueue(changed, 3))
+            }
+            awaitPlayer(model, "only one occurrence removed") { it.queue == listOf(a.id, b.id, a.id) }
+            assertTrue(
+                model.repository.library.value.songsById
+                    .containsKey(a.id),
+            )
+            val snapshot = assistantPlayer(model, "playback_status", JSONObject().put("query", a.title)).body
+            assertTrue(snapshot.getBoolean("canUndo"))
+            val repeated = snapshot.getJSONArray("tracks")
+            assertEquals(listOf(1, 3), List(repeated.length()) { repeated.getJSONObject(it).getInt("number") })
+            next.put("queueBatchId", snapshot.getString("queueBatchId"))
+            withContext(Dispatchers.Main) {
+                model.player.jump(1)
+                model.player.pause()
+            }
+            awaitPlayer(model, "current changed without a queue edit") { it.currentIndex == 1 && !it.playing }
+            assertEquals("stale_reference", assistantPlayer(model, "queue_control", next).code)
+            val undo = JSONObject().put("queueBatchId", snapshot.getString("queueBatchId")).put("action", "undo")
+            assertEquals("queue_undo_unavailable", assistantPlayer(model, "queue_control", undo).code)
+            assertEquals(listOf(a.id, b.id, a.id), model.player.state.value.queue)
+        }
+
+    @Test fun queueUndoChecksTheSessionAndRestoresOnlyTheRemovedOccurrence() =
+        withLocalPlayer { model, (a, b) ->
+            withContext(Dispatchers.Main) {
+                model.play(listOf(a, b, a, b), 1)
+                model.player.pause()
+            }
+            val original = awaitPlayer(model, "paused before removal") { it.currentIndex == 1 && !it.playing && it.queue.size == 4 }
+            withContext(Dispatchers.Main) { assertTrue(model.playback.removeFromQueue(original, 0)) }
+            val shortened = awaitPlayer(model, "only the first entry removed") { it.currentIndex == 0 && it.queue == listOf(b.id, a.id, b.id) }
+            withContext(Dispatchers.Main) {
+                assertNull(model.playback.undoableQueueRevision(setOf("local")))
+                assertFalse(model.playback.undoQueueChange(shortened.queueRevision, emptySet()) { false })
+                assertFalse(model.playback.undoQueueChange(original.queueRevision, emptySet()) { true })
+            }
+            assertEquals(shortened.queue, model.player.state.value.queue)
+            val status = assistantPlayer(model, "playback_status", JSONObject()).body
+            assertTrue(status.getBoolean("canUndo"))
+            val undo = JSONObject().put("queueBatchId", status.getString("queueBatchId")).put("action", "undo")
+            assertEquals("native_submitted", assistantPlayer(model, "queue_control", undo).code)
+            val restored = awaitPlayer(model, "original paused occurrence restored") { it.queue == original.queue && it.currentIndex == 1 && !it.playing }
+            assertEquals("stale_reference", assistantPlayer(model, "queue_control", undo).code)
+            assertFalse(assistantPlayer(model, "playback_status", JSONObject()).body.getBoolean("canUndo"))
+            withContext(Dispatchers.Main) {
+                assertTrue(model.playback.removeFromQueue(restored, 2))
+                assertTrue(model.playback.undoableQueueRevision(emptySet()) != null)
+                model.setUiActive(false)
+                assertNull(model.playback.undoableQueueRevision(emptySet()))
+            }
+        }
+
+    @Test fun queuePagesShareTreeChecksButRevalidateBeforeRemovalAndUndo() {
+        val root = DocumentsContract.buildTreeDocumentUri("com.longzhousz.ami.test.local-grants", "queue-root")
+        val granted = AtomicBoolean(true)
+        val checks = AtomicInteger()
+        val fixture =
+            Fixture { uri ->
+                if (uri == root) checks.incrementAndGet()
+                uri == root && granted.get()
+            }
+        withLocalPlayer(fixture) { model, (first, second) ->
+            val track = second.copy(sourceUri = localGrantSong(root, "cue").uri)
+            withContext(Dispatchers.IO) {
+                fixture.repository.db.upsert(track)
+                fixture.repository.reload()
+            }
+            withContext(Dispatchers.Main) {
+                model.play(listOf(first) + List(9) { track })
+                model.player.pause()
+            }
+            val original = awaitPlayer(model, "duplicate queue paused") { it.queue.size == 10 && it.currentIndex == 0 && !it.playing }
+            checks.set(0)
+            val currentOnly = JSONObject().put("currentOnly", true)
+            val now = assistantPlayer(model, "playback_status", currentOnly).body
+            assertEquals(first.title, now.getJSONObject("currentTrack").getString("title"))
+            assertFalse(now.has("tracks"))
+            assertEquals(0, checks.get())
+            val invalid = JSONObject().put("queueBatchId", now.getString("queueBatchId")).put("action", "remove").put("number", 2)
+            assertEquals("invalid_number", assistantPlayer(model, "queue_control", invalid).code)
+            assertEquals("invalid_arguments", assistantPlayer(model, "playback_status", currentOnly.put("query", track.title)).code)
+            assertEquals("invalid_arguments", assistantPlayer(model, "playback_status", JSONObject().put("currentOnly", 1)).code)
+            val page = assistantPlayer(model, "playback_status", JSONObject()).body
+            assertEquals(1, checks.get())
+            assertEquals(track.title, page.getJSONArray("tracks").getJSONObject(9).getString("title"))
+            val remove = JSONObject().put("action", "remove").put("number", 10).put("queueBatchId", page.getString("queueBatchId"))
+            granted.set(false)
+            assertEquals("unavailable_object", assistantPlayer(model, "queue_control", remove).code)
+            assertEquals(original.queue, model.player.state.value.queue)
+            val denied = assistantPlayer(model, "playback_status", JSONObject()).body
+            assertFalse(denied.toString().contains(track.title))
+            granted.set(true)
+            remove.put("queueBatchId", denied.getString("queueBatchId"))
+            assertEquals("invalid_number", assistantPlayer(model, "queue_control", remove).code)
+            assertEquals(original.queue, model.player.state.value.queue)
+            val latest = assistantPlayer(model, "playback_status", JSONObject()).body
+            remove.put("queueBatchId", latest.getString("queueBatchId"))
+            assertEquals("native_submitted", assistantPlayer(model, "queue_control", remove).code)
+            val shorter = awaitPlayer(model, "one duplicate removed") { it.queue.size == 9 }
+            granted.set(false)
+            assertFalse(model.playback.undoQueueChange(shorter.queueRevision, emptySet()) { true })
+            granted.set(true)
+            withContext(Dispatchers.IO) { fixture.repository.remove(track) }
+            assertFalse(model.playback.undoQueueChange(shorter.queueRevision, emptySet()) { true })
+            assertEquals(shorter.queue, model.player.state.value.queue)
+        }
+    }
+
+    @Test fun movingIdenticalCopiesAcrossThePlayingItemStillInvalidatesOldNumbers() =
+        withLocalPlayer { model, songs ->
+            val song = songs.first()
+            withContext(Dispatchers.Main) {
+                model.play(List(3) { song }, 1)
+                model.player.mode(PlayMode.Loop)
+                model.player.pause()
+            }
+            val original = awaitPlayer(model, "middle duplicate paused") { it.currentIndex == 1 && it.queue.size == 3 && !it.playing }
+            val page = assistantPlayer(model, "playback_status", JSONObject()).body
+            val next = JSONObject().put("action", "play_next").put("number", 1).put("queueBatchId", page.getString("queueBatchId"))
+            assertEquals("native_submitted", assistantPlayer(model, "queue_control", next).code)
+            val moved = awaitPlayer(model, "duplicate moved after current") { it.currentIndex == 0 && !it.playing }
+            assertEquals(original.queue, moved.queue)
+            assertNotEquals(original.queueRevision, moved.queueRevision)
+            assertEquals("stale_reference", assistantPlayer(model, "queue_control", next).code)
+            assertTrue(model.playback.undoQueueChange(moved.queueRevision, emptySet()) { true })
+            awaitPlayer(model, "same duplicate playing after undo") { it.currentIndex == 1 && it.queue == original.queue && !it.playing }
+        }
+
+    @Test fun assistantRelativeSeekPreservesPauseAndRejectsAnOldTrack() =
+        withLocalPlayer { model, songs ->
+            withContext(Dispatchers.Main) {
+                model.play(songs)
+                model.player.pause()
+            }
+            val paused = awaitPlayer(model, "first item paused") { it.currentIndex == 0 && !it.playing && it.duration > 0 }
+            assertRelativeSeek(model, paused.duration / 2)
+            val page = assistantPlayer(model, "playback_status", JSONObject().put("currentOnly", true)).body
+            val summary = JSONObject().put("durationOnly", true)
+            val incomplete = assistantPlayer(model, "playback_status", summary).body
+            assertEquals(2, incomplete.getInt("count"))
+            assertFalse(incomplete.has("queueBatchId") || incomplete.has("tracks") || incomplete.has("totalMs") || incomplete.has("remainingMs"))
+            assertEquals("invalid_arguments", assistantPlayer(model, "playback_status", summary.put("offset", 1)).code)
+            assertEquals("invalid_arguments", assistantPlayer(model, "playback_status", JSONObject().put("durationOnly", 1)).code)
+            val origin = withContext(Dispatchers.Main) { model.experienceRuntime.context() }
+            withContext(Dispatchers.Main) {
+                model.player.jump(1)
+                model.player.pause()
+            }
+            awaitPlayer(model, "second item paused") { it.currentIndex == 1 && !it.playing }
+            val stale =
+                withContext(Dispatchers.Main) {
+                    val seek = JSONObject().put("action", "seek_relative").put("offsetMs", 500)
+                    model.experienceRuntime.execute("native_8_playback_playback_control", seek, origin)
+                }
+            assertEquals("stale_reference", stale.code)
+            val like = JSONObject().put("batchId", page.getString("queueBatchId")).put("number", page.getInt("currentNumber")).put("liked", true)
+            val oldHeart = withContext(Dispatchers.Main) { model.experienceRuntime.execute("native_8_playback_favorite_set", like, origin) }
+            assertEquals("stale_reference", oldHeart.code)
+            assertTrue(
+                songs.none {
+                    model.repository.library.value.songsById
+                        .getValue(it.id)
+                        .favorite
+                },
+            )
+        }
+
+    private suspend fun assertRelativeSeek(
+        model: AmiViewModel,
+        midpoint: Long,
+    ) {
+        val start = JSONObject().put("action", "seek").put("positionMs", midpoint)
+        assertEquals("native_submitted", assistantPlayer(model, "playback_control", start).code)
+        awaitPlayer(model, "absolute seek before relative jump") { it.position == midpoint }
+        val relative = JSONObject().put("action", "seek_relative")
+        assertEquals("invalid_arguments", assistantPlayer(model, "playback_control", relative.put("offsetMs", 0)).code)
+        assertEquals("invalid_arguments", assistantPlayer(model, "playback_control", relative.put("offsetMs", 1.5)).code)
+        val step = (midpoint / 2).coerceAtLeast(1)
+        val rewind = assistantPlayer(model, "playback_control", relative.put("offsetMs", -step))
+        assertEquals("native_submitted", rewind.code)
+        assertEquals(midpoint - step, rewind.body.getLong("positionMs"))
+        awaitPlayer(model, "rewind preserves pause") { !it.playing && it.position == midpoint - step }
+        assertEquals("native_submitted", assistantPlayer(model, "playback_control", relative.put("offsetMs", step)).code)
+        awaitPlayer(model, "fast forward from the new position") { !it.playing && it.position == midpoint }
+    }
 
     private suspend fun assertPauseAndSeek(
         model: AmiViewModel,
@@ -701,6 +976,7 @@ class ExperienceOnlineMusicNativeTest {
         val jump = JSONObject().put("action", "jump").put("queueBatchId", batch).put("number", 1)
         val start = model.playerSelection.value
         assertEquals("private_fm_queue_locked", assistantPlayer(model, "queue_control", jump).code)
+        assertEquals("private_fm_queue_locked", assistantPlayer(model, "queue_control", jump.put("action", "play_next")).code)
         assertEquals(start, model.playerSelection.value)
         assertEquals(AgentProtocol.STATUS_SUCCESS, bridge("fm-jump", "player.jump", JSONObject().put("index", 0)))
         awaitPlayer(model, "Bridge jump in private FM") { it.currentIndex == 0 }

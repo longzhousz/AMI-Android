@@ -89,5 +89,5 @@ internal class QqMusicSkillsClient(
         return result
     }
 
-    private fun JSONObject.hasErrorCode(name: String): Boolean = !isNull(name) && opt(name).toString().toDoubleOrNull() != 0.0
+    private fun JSONObject.hasErrorCode(name: String): Boolean = !isNull(name) && optDouble(name) != 0.0
 }

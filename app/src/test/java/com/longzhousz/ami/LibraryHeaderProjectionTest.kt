@@ -13,6 +13,7 @@ import com.longzhousz.ami.data.ExperienceStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -74,7 +75,7 @@ class LibraryHeaderProjectionTest {
             assertEquals(reason == null, shellView.displayedInstances.any { it.id == id })
             val page = shellView.describe()
             val detail = inspectExperienceInstance(page, id).body.getJSONObject("instance")
-            val index = page.modelPageInfo(1).getJSONArray("editableInstances")
+            val index = JSONObject(page.modelPageData(1)).getJSONObject("pageData").getJSONArray("editableInstances")
             val entry = (0 until index.length()).map(index::getJSONObject).single { it.getString("id") == id }
             assertTrue(detail.getBoolean("editable"))
             for (node in listOf(detail, entry)) {

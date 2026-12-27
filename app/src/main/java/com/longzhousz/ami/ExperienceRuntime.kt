@@ -182,6 +182,17 @@ internal class ExperienceRuntime(
         _openedAlbum.value = null
     }
 
+    // Native playback does not need a model prompt, a layout description or the user's other music results.
+    override fun playbackContext(command: PlaybackShortcut): ExperienceChatContext {
+        if (pageSession.selectedComponent.value != null) return context()
+        val origin = actionOrigin()
+        val layout = store.state.value.layout
+        val capabilities = harness.playbackCatalog(origin.accountSession).filter { layout.showsSource(it.providerId) }
+        val tools = layoutExperienceTools.filter { it.name == "playback_action" } + capabilities.mapNotNull(HarnessCapability::nativeTool)
+        val local = origin.copy(capabilities = capabilities, tools = tools.associateBy(ExperienceChatTool::name))
+        return if (local.supportsPlayback(command)) checkedContext(local) else context()
+    }
+
     override fun context(): ExperienceChatContext {
         val origin = actionOrigin()
         val snapshot = store.state.value
@@ -196,9 +207,13 @@ internal class ExperienceRuntime(
                 .put("musicSources", capabilities.musicSources())
                 .put("playlists", harness.visiblePlaylists(origin.accountSession))
         val tools = toolsFor(capabilities).associateBy(ExperienceChatTool::name)
+        return checkedContext(origin.copy(info = info, selectedInstanceId = selected, searchBatchId = search?.id, capabilities = capabilities, tools = tools))
+    }
+
+    private fun checkedContext(origin: ExperienceChatContext): ExperienceChatContext {
         if (!isAccountCurrent(origin.accountSession)) throw ExperienceChatFailure(ONLINE_STALE_ACCOUNT)
         if (!assistantPageCurrent(origin)) throw ExperienceChatFailure("stale_page")
-        return origin.copy(info = info, selectedInstanceId = selected, searchBatchId = search?.id, capabilities = capabilities, tools = tools)
+        return origin
     }
 
     override fun hasUnsavedChanges(): Boolean = store.state.value.hasUnsavedChanges
@@ -221,7 +236,9 @@ internal class ExperienceRuntime(
             accountSession = model.cloud.likes.value.session,
             info = JSONObject(),
             playbackRevision = model.player.mediaRevision,
-            lyricLineStart = music.lineAtRequest(),
+            queueRevision = model.player.state.value.queueRevision,
+            lyricTargets = music.targetsAtRequest(),
+            lyricRevision = model.lyrics.value.revision,
             assistantVisit = assistantVisit,
         )
 
@@ -298,11 +315,42 @@ internal class ExperienceRuntime(
             }
 
             else -> {
-                if (!assistantPageCurrent(origin)) return ExperienceChatReceipt("stale_page")
-                harness.executeNative(name, arguments, origin) { assistantPageCurrent(origin) }
+                executeNativeTool(name, arguments, origin)
             }
         }
     }
+
+    private suspend fun executeNativeTool(
+        name: String,
+        arguments: JSONObject,
+        origin: ExperienceChatContext,
+    ): ExperienceChatReceipt {
+        if (!assistantPageCurrent(origin)) return ExperienceChatReceipt("stale_page")
+        val action = arguments.optString("action")
+        val control = name == origin.playbackTool("playback_control")?.name
+        val lyric = (control && action == "seek_lyric") || name == origin.playbackTool("lyric_positions")?.name
+        val seek = (control && (action == "seek" || action == "seek_relative")) || lyric
+
+        // The provider checks the batch again at submission. A successful edit advances the
+        // queue revision and must still pass the harness's post-execution session check.
+        if (origin.needsCurrentQueue(name, arguments) && !hasCurrentQueue(origin)) return ExperienceChatReceipt("stale_reference")
+
+        fun sameSeekTarget() = !seek || (origin.playbackRevision == model.player.mediaRevision && (!lyric || origin.lyricRevision == model.lyrics.value.revision))
+        if (!sameSeekTarget()) return ExperienceChatReceipt("stale_reference")
+        return harness.executeNative(name, arguments, origin) { assistantPageCurrent(origin) && sameSeekTarget() }
+    }
+
+    private fun hasCurrentQueue(origin: ExperienceChatContext) = origin.queueRevision == model.player.state.value.queueRevision && origin.playbackRevision == model.player.mediaRevision
+
+    private fun ExperienceChatContext.needsCurrentQueue(
+        name: String,
+        args: JSONObject,
+    ): Boolean =
+        when (name) {
+            playbackTool("queue_control")?.name -> args.opt("action") == "undo" || args.opt("action") == "remove"
+            playbackTool("favorite_read")?.name, playbackTool("favorite_set")?.name -> args.optString("batchId").startsWith("qb")
+            else -> false
+        }
 
     private suspend fun handleMusicRead(
         name: String,
@@ -417,7 +465,7 @@ internal class ExperienceRuntime(
             val active = projection.displayedInstances.firstOrNull { it.id == component.id }
             val receipt =
                 if (projection.page == page && active == component && active.type == "action_button") {
-                    runMusic(active.binding, origin)
+                    runMusic(active.binding.orEmpty(), origin)
                 } else {
                     ExperienceChatReceipt("stale_page")
                 }
@@ -622,7 +670,7 @@ internal class ExperienceRuntime(
                 .put("neteaseSignedIn", online.direct && online.configured.value)
                 .put("neteaseLikesReady", online.direct && online.configured.value && online.likes.value.ready)
                 .put("currentTrack", model.player.state.value.id != null)
-                .put("currentLyricLine", music.lineAtRequest() != null)
+                .put("currentLyricLine", music.targetsAtRequest()?.current != null)
         return ExperienceChatReceipt("catalog", described.put("availability", available).put("musicSources", origin.capabilities.musicSources()))
     }
 
@@ -718,12 +766,12 @@ internal class ExperienceRuntime(
     }
 
     private suspend fun runMusic(
-        action: String?,
+        action: String,
         origin: ExperienceChatContext,
     ): ExperienceChatReceipt {
         if (!current(origin)) return ExperienceChatReceipt("stale_page")
         return when (action) {
-            REPLAY_CURRENT_LINE -> music.replay(origin.playbackRevision, origin.lyricLineStart)
+            REPLAY_CURRENT_LINE, PREVIOUS_LYRIC_LINE, NEXT_LYRIC_LINE -> music.seekLine(origin, action)
             SHUFFLE_LOCAL_FAVORITES -> music.prepareShuffle { current(origin) }.invoke()
             else -> ExperienceChatReceipt("binding_unavailable")
         }
@@ -937,7 +985,7 @@ internal class ExperiencePageSession(
 
 private val layoutToolNames = setOf("inspect_page", "edit_layout", "manage_experience", "get_capabilities")
 
-private val musicActions = setOf(REPLAY_CURRENT_LINE, SHUFFLE_LOCAL_FAVORITES)
+private val musicActions = setOf(REPLAY_CURRENT_LINE, PREVIOUS_LYRIC_LINE, NEXT_LYRIC_LINE, SHUFFLE_LOCAL_FAVORITES)
 
 private fun invalidArguments() = ExperienceChatReceipt("invalid_arguments")
 

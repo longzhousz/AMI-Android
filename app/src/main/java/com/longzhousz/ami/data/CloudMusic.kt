@@ -128,14 +128,23 @@ class CloudMusic internal constructor(
             }
         }
 
-    val audioQuality = MutableStateFlow<Map<String, AudioQuality>>(emptyMap())
+    private val _audioQuality = MutableStateFlow<Map<String, AudioQuality>>(emptyMap())
+    val audioQuality = _audioQuality.asStateFlow()
 
-    @Synchronized private fun rememberQuality(value: AudioQuality) {
+    @Synchronized private fun rememberQuality(
+        session: Long,
+        value: AudioQuality,
+    ) {
+        if (session != likes.value.session) throw CancellationException("网易云账号已变化")
         val next = audioQuality.value.toMutableMap()
         next.remove(value.id)
         next[value.id] = value
         while (next.size > 4) next.remove(next.keys.first())
-        audioQuality.value = next
+        _audioQuality.value = next
+    }
+
+    @Synchronized private fun clearQuality() {
+        _audioQuality.value = emptyMap()
     }
 
     private val lyricCache = LinkedHashMap<String, SongLyrics>(8, .75f, true)
@@ -312,6 +321,7 @@ class CloudMusic internal constructor(
                     if (likes.value.session != previousSession) {
                         // Credentials already committed. Revoke the old queue even if the login screen closed.
                         withContext(NonCancellable) {
+                            clearQuality()
                             clearQueue()
                             clearPages()
                             configured.value = true
@@ -370,7 +380,7 @@ class CloudMusic internal constructor(
             configured.value = false
             trim()
             clearPages()
-            audioQuality.value = emptyMap()
+            clearQuality()
         }
 
     suspend fun profile(): String = request("status").optString("nickname", "网易云音乐")
@@ -957,7 +967,7 @@ class CloudMusic internal constructor(
         withContext(Dispatchers.IO) {
             bypassCacheId = songId
             if (direct && configured.value) runCatching { audioCache.invalidate(cacheAccount(), songId.removePrefix("netease:")) }
-            synchronized(this@CloudMusic) { audioQuality.value = audioQuality.value - songId }
+            synchronized(this@CloudMusic) { _audioQuality.value = audioQuality.value - songId }
         }
 
     internal fun forgetStream(songId: String) {
@@ -1005,6 +1015,7 @@ class CloudMusic internal constructor(
         val parsed = URI(uri)
         require(parsed.scheme == "ami-cloud" && parsed.host == "song")
         if (direct) {
+            val session = likes.value.session
             val key = id(parsed.path.removePrefix("/"))
             val cached =
                 if (!allowCache || bypassCacheId == "netease:$key") {
@@ -1016,14 +1027,14 @@ class CloudMusic internal constructor(
                 }
             cached?.let { hit ->
                 account.clearFailure(key)
-                rememberQuality(hit.quality)
+                rememberQuality(session, hit.quality)
                 return android.net.Uri
                     .fromFile(hit.file)
                     .toString()
             }
             val song = catalog.value["netease:$key"]
             val audio = account.stream(song?.neteaseId ?: neteaseId(key), song?.duration ?: 0)
-            rememberQuality(AudioQuality("netease:$key", audio.level, audio.codec, audio.bitrate))
+            rememberQuality(session, AudioQuality("netease:$key", audio.level, audio.codec, audio.bitrate))
             return audio.url
         }
         val result = read("stream", JSONObject().put("id", id(parsed.path.removePrefix("/"))), connection())

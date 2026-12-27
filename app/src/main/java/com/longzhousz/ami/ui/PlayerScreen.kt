@@ -3,12 +3,7 @@ package com.longzhousz.ami.ui
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -19,30 +14,22 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.longzhousz.ami.AmiViewModel
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.AudioQuality
 import com.longzhousz.ami.core.LyricLine
 import com.longzhousz.ami.core.Lyrics
 import com.longzhousz.ami.core.Song
-import com.longzhousz.ami.core.durationLabel
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperiencePage
@@ -84,6 +71,8 @@ internal data class PlayerActions(
 
 private val timelineComponents = setOf("play_controls", PlayerLeaf.Timeline.type)
 
+private fun ExperienceLayout.showsPlayerLyrics(projection: ExperiencePlayerProjection?) = projection?.let { it.lyricsIndex >= 0 } ?: (showsPageContent(ExperiencePage.PLAYER) && hasControl("player_lyrics"))
+
 @Composable internal fun PlayerScreen(
     song: Song,
     model: AmiViewModel,
@@ -99,7 +88,6 @@ private val timelineComponents = setOf("play_controls", PlayerLeaf.Timeline.type
 ) {
     val playback by model.player.state.collectAsStateWithLifecycle()
     val lyrics by model.lyrics.collectAsStateWithLifecycle()
-    val qualities by model.cloud.audioQuality.collectAsStateWithLifecycle()
     val likes by model.cloud.likes.collectAsStateWithLifecycle()
     LaunchedEffect(song.isCloudSong(), likes.session) { if (song.isCloudSong()) model.refreshCloudLikes() }
     val matched = lyrics.songId == song.id && lyrics.revision == song.lyricsVersion
@@ -112,11 +100,13 @@ private val timelineComponents = setOf("play_controls", PlayerLeaf.Timeline.type
         )
     val translation = lyrics.translation.takeIf { matched }
     val translating = matched && lyrics.translating
-    val lyricsVisible = customPlayer?.let { it.lyricsIndex >= 0 } ?: layout.hasControl("player_lyrics")
+    val lyricsVisible = layout.showsPlayerLyrics(customPlayer)
     val timelineVisible =
         layout.hasControl("player_timeline") &&
-            customPlayer?.instances?.any { it.renderable && it.component.type in timelineComponents } != false
-    val clock = rememberPlaybackClock(model.player, playback, enabled = lyricsVisible || timelineVisible)
+            (customPlayer?.instances?.any { it.renderable && it.component.type in timelineComponents } ?: layout.showsPageContent(ExperiencePage.PLAYER))
+    val index = playback.currentIndex
+    val findingLyrics = remember(song.id, song.lyricsVersion, index) { mutableStateOf(false) }
+    val clock = rememberPlaybackClock(model.player, playback, enabled = (lyricsVisible || timelineVisible) && !findingLyrics.value)
     val context = androidx.compose.ui.platform.LocalContext.current
     val diagnostics = model.cloud.playbackDiagnostics(song.id)
     PlayerContent(
@@ -129,7 +119,10 @@ private val timelineComponents = setOf("play_controls", PlayerLeaf.Timeline.type
             queue = onQueue,
             lyricFile = onLyricFile,
             favorite = { model.favorite(song) },
-            seek = { if (model.player.state.value.id == song.id) model.act("player.seek") { model.player.seek(it) } },
+            seek = { target ->
+                val live = model.player.state.value
+                if (live.id == song.id && live.currentIndex == index) model.act("player.seek") { model.player.seek(target) }
+            },
             toggle = { model.act("player.toggle") { model.player.toggle() } },
             previous = { model.act("player.previous") { model.player.previous() } },
             next = { model.act("player.next") { model.player.next() } },
@@ -141,12 +134,21 @@ private val timelineComponents = setOf("play_controls", PlayerLeaf.Timeline.type
             canFavorite = !song.isCloudSong() || (model.cloud.direct && likes.ready && song.neteaseId !in likes.pending),
             diagnose = diagnostics?.let { report -> { copyPlaybackDiagnostics(context, report) } },
         ),
-        lyricPosition = { clock.value },
+        lyricPosition = { clock.longValue },
         dragHandle = dragHandle,
         preparedLines = document?.lines,
         lyricsReady = document != null,
-        audioQuality = qualities[song.id],
+        audioQuality = {
+            if (song.isCloudSong()) {
+                model.cloud.audioQuality
+                    .collectAsStateWithLifecycle()
+                    .value[song.id]
+            } else {
+                null
+            }
+        },
         lyricsPage = lyricsPage,
+        findingLyrics = findingLyrics,
         customPlayer = customPlayer,
         onExperienceAction = onExperienceAction,
         onSelectComponent = onSelectComponent,
@@ -176,16 +178,17 @@ internal val PlayerColors =
     dragHandle: Modifier = Modifier,
     preparedLines: List<LyricLine>? = null,
     lyricsReady: Boolean = true,
-    audioQuality: AudioQuality? = null,
+    audioQuality: @Composable () -> AudioQuality? = { null },
     lyricsPage: MutableState<Boolean> = rememberSaveable(song.id) { mutableStateOf(false) },
+    findingLyrics: MutableState<Boolean> = remember(song.id, song.lyricsVersion) { mutableStateOf(false) },
     customPlayer: ExperiencePlayerProjection? = null,
     onExperienceAction: (ExperienceComponent) -> Unit = {},
     onSelectComponent: ((ExperienceComponent) -> Unit)? = null,
     layout: ExperienceLayout = ExperienceLayout(),
 ) {
     var showTranslation by rememberSaveable { mutableStateOf(true) }
-    var pendingSeek by remember(song.id) { mutableStateOf<SeekPreview?>(null) }
-    var seekSerial by remember(song.id) { mutableIntStateOf(0) }
+    var pendingSeek by remember(song.id, playback.currentIndex) { mutableStateOf<SeekPreview?>(null) }
+    var seekSerial by remember(song.id, playback.currentIndex) { mutableIntStateOf(0) }
     val currentPosition by rememberUpdatedState(lyricPosition)
     LaunchedEffect(pendingSeek) {
         pendingSeek?.let { request ->
@@ -200,18 +203,24 @@ internal val PlayerColors =
     }
     val duration = playback.duration.takeIf { it > 0 } ?: song.duration
     val coverVisible = layout.hasControl("player_cover")
-    val lyricsVisible = layout.hasControl("player_lyrics")
+    val lyricsVisible = layout.showsPlayerLyrics(customPlayer)
+    val previewLines = preparedLines.takeIf { lyricsVisible }.orEmpty()
     val translationVisible = layout.hasControl("player_translation")
     MaterialTheme(colorScheme = PlayerColors) {
         val bottomClearance = LocalAssistantClearance.current.bottom
         val bottomEntrySpace = if (bottomClearance > 0.dp) 12.dp + bottomClearance else 0.dp
         GlassBackdropHost(
             Modifier.fillMaxSize().testTag("full-player"),
-            background = { if (layout.hasControl("player_glow")) PlayerBackdrop(song.cover, dark = true) else GlassCanvas() },
+            background = { PlayerBackground(layout, song.cover, findingLyrics.value) },
         ) {
-            val header: @Composable () -> Unit = {
-                PlayerHeader(song, actions, translationVisible && !translation.isNullOrEmpty(), translating, dragHandle, layout) {
-                    PlayerQualityInfo(song, actions.external, audioQuality, playback)
+            val header: @Composable ((() -> Unit)?) -> Unit = { revealLyrics ->
+                val find =
+                    lyricSearchAction(findingLyrics, layout, actions, previewLines, duration, song.cover) { time ->
+                        seek(time)
+                        revealLyrics?.invoke()
+                    }
+                PlayerHeader(song, actions, translationVisible && !translation.isNullOrEmpty(), translating, dragHandle, layout, find) {
+                    PlayerQualityInfo(song, actions.external, audioQuality()?.takeIf { it.id == song.id && playback.error == null }, playback)
                 }
             }
             val lyrics: @Composable () -> Unit = {
@@ -247,6 +256,7 @@ internal val PlayerColors =
                     },
                     onLyrics = onLyrics,
                     position = displayedPosition,
+                    previewLines = previewLines,
                     modifier = Modifier.fillMaxWidth(),
                     playButtonModifier = playButtonModifier,
                     onSelectNative = onSelectComponent.takeIf { customPlayer == null },
@@ -273,6 +283,7 @@ internal val PlayerColors =
                                     actions.copy(seek = seek),
                                     duration,
                                     displayedPosition,
+                                    previewLines,
                                     selection,
                                     select,
                                     showLyrics,
@@ -291,7 +302,7 @@ internal val PlayerColors =
                     }
 
                     !layout.showsPageContent(ExperiencePage.PLAYER) -> {
-                        Box(Modifier.fillMaxWidth().systemBarsPadding()) { header() }
+                        Box(Modifier.fillMaxWidth().systemBarsPadding()) { header(null) }
                     }
 
                     coverVisible && lyricsVisible -> {
@@ -301,13 +312,23 @@ internal val PlayerColors =
                     }
 
                     else -> {
-                        PlayerSingleStage(song, coverVisible, lyricsVisible, header, lyrics) {
+                        PlayerSingleStage(song, coverVisible, lyricsVisible, { header(null) }, lyrics) {
                             controls(lyricsVisible, null, null, null, Modifier)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable private fun PlayerBackground(
+    layout: ExperienceLayout,
+    cover: String?,
+    covered: Boolean,
+) {
+    CompositionLocalProvider(LocalVisualsActive provides (LocalVisualsActive.current && !covered)) {
+        if (layout.hasControl("player_glow")) PlayerBackdrop(cover, dark = true) else GlassCanvas()
     }
 }
 
@@ -351,10 +372,11 @@ internal val PlayerColors =
     translating: Boolean,
     dragHandle: Modifier,
     layout: ExperienceLayout,
+    find: (() -> Unit)?,
     qualityInfo: @Composable () -> Unit,
 ) {
     val menuHeader = qualityInfo.takeIf { layout.hasControl("player_quality") }
-    val hasActions = actions.diagnose != null || translated || (!actions.external && (!song.isCloudSong() || song.manualLyrics))
+    val hasActions = find != null || actions.diagnose != null || translated || (!actions.external && (!song.isCloudSong() || song.manualLyrics))
     val showMore = menuHeader != null || hasActions
     val moreAvailable = showMore || actions.settings != null
     val types =
@@ -378,7 +400,7 @@ internal val PlayerColors =
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 actions.settings?.let { ActionIcon(Icons.Rounded.Tune, stringResource(R.string.common_settings), it, tint = Color.White.copy(alpha = .7f)) }
-                if (showMore) PlayerMoreMenu(song, actions, translated, translating, hasActions, menuHeader)
+                if (showMore) PlayerMoreMenu(song, actions, translated, translating, hasActions, menuHeader, find)
             }
         }
     }
@@ -443,6 +465,7 @@ private fun PlayerHeaderRow(
     translating: Boolean,
     hasActions: Boolean,
     header: (@Composable () -> Unit)?,
+    find: (() -> Unit)?,
 ) {
     var lyricMenu by remember(song.id) { mutableStateOf(false) }
     Box {
@@ -458,6 +481,16 @@ private fun PlayerHeaderRow(
             if (header != null) {
                 header()
                 if (hasActions) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .16f))
+            }
+            if (find != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.player_lyric_find)) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                    onClick = {
+                        lyricMenu = false
+                        find()
+                    },
+                )
             }
             actions.diagnose?.let { copy ->
                 DropdownMenuItem(
@@ -586,6 +619,7 @@ private fun PlayerControls(
     onChooseTranslation: (Boolean) -> Unit,
     onLyrics: (() -> Unit)?,
     position: () -> Long,
+    previewLines: List<LyricLine>,
     modifier: Modifier,
     playButtonModifier: Modifier,
     onSelectNative: ((ExperienceComponent) -> Unit)?,
@@ -638,7 +672,7 @@ private fun PlayerControls(
                         }
 
                         PlayerControlSection.Timeline -> {
-                            PlayerTimeline(song.id, duration, playback.buffering, position, actions.seek, seekEnabled = actions.canSeek)
+                            PlayerTimeline(song.id, duration, playback.buffering, position, actions.seek, seekEnabled = actions.canSeek, previewLines = previewLines, currentIndex = playback.currentIndex)
                         }
 
                         PlayerControlSection.Transport -> {
@@ -979,104 +1013,3 @@ private data class SeekPreview(
     val serial: Int,
     val position: Long,
 )
-
-/** Frame-clock reads stop here: artwork, buttons and the library never observe each tick. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun PlayerTimeline(
-    songId: String,
-    duration: Long,
-    buffering: Boolean,
-    position: () -> Long,
-    onSeek: (Long) -> Unit,
-    modifier: Modifier = Modifier,
-    seekEnabled: Boolean = true,
-) {
-    var seeking by remember(songId) { mutableStateOf<Float?>(null) }
-    val interaction = remember { MutableInteractionSource() }
-    val dragged by interaction.collectIsDraggedAsState()
-    val focused by interaction.collectIsFocusedAsState()
-    var pressed by remember(songId) { mutableStateOf(false) }
-    val motion = LocalAmiMotion.current
-    val pressure = animateFloatAsState(if (motion.enabled && (dragged || pressed)) 1f else 0f, motion.springSpec(.82f, 560f, 890f), label = "seek-lens")
-    val rail = rememberLayerBackdrop()
-    val lensBackdrop = rememberGlassBackdropOver(LocalGlassBackdrop.current, rail)
-    val end = duration.coerceAtLeast(1).toFloat()
-    val displayed = (seeking ?: position().toFloat()).coerceIn(0f, end)
-    val enabled = duration > 0 && seekEnabled
-    val thumbWidth = 40.dp
-    Column {
-        Slider(
-            value = displayed,
-            onValueChange = { seeking = it },
-            onValueChangeFinished = {
-                seeking?.toLong()?.let(onSeek)
-                seeking = null
-            },
-            valueRange = 0f..end,
-            enabled = enabled,
-            interactionSource = interaction,
-            thumb = {
-                Box(Modifier.size(thumbWidth, 48.dp), contentAlignment = Alignment.Center) {
-                    val amount = pressure.value.coerceIn(0f, 1f)
-                    // The distance from a damped follower grows with drag speed and decays
-                    // when the finger pauses. Only the lens changes shape, never the input.
-                    val stretch =
-                        if (dragged && motion.enabled) {
-                            val fraction = displayed / end
-                            val follower by animateFloatAsState(fraction, motion.springSpec(1f, 600f, 900f), label = "seek-motion")
-                            1f + (abs(fraction - follower) * 3f).coerceAtMost(.18f)
-                        } else {
-                            1f
-                        }
-                    CompositionLocalProvider(LocalInsideGlass provides false) {
-                        Box(
-                            Modifier
-                                .requiredSize((16.dp + 24.dp * amount) * stretch, (13.dp + 13.dp * amount) / stretch)
-                                .liquidGlass(CircleShape, backdrop = lensBackdrop, lensMotion = { pressure.value.coerceIn(0f, 1f) })
-                                .background(Color.White.copy(alpha = if (enabled) .82f * (1f - amount) else .28f), CircleShape)
-                                .then(if (focused) Modifier.border(2.dp, Color.White, CircleShape) else Modifier)
-                                .testTag("playback-seek-lens"),
-                        )
-                    }
-                }
-            },
-            track = {
-                // Capture the complete uninterrupted rail. Slider places the thumb above it.
-                Box(Modifier.fillMaxWidth().height(48.dp).layerBackdrop(rail), contentAlignment = Alignment.CenterStart) {
-                    val track = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape)
-                    Box(track.background(Color.White.copy(alpha = if (enabled) .24f else .12f))) {
-                        Box(Modifier.fillMaxWidth(displayed / end).fillMaxHeight().background(Color(0xFF81BDFF).copy(alpha = if (enabled) 1f else .38f)))
-                    }
-                }
-            },
-            modifier =
-                modifier.fillMaxWidth().height(48.dp).testTag("playback-seek").pointerInput(songId, enabled) {
-                    if (!enabled) return@pointerInput
-                    // Material 3 emits a drag interaction only after slop. Observe the initial
-                    // contact without consuming it, so holding a stationary thumb opens it too.
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        pressed = true
-                        try {
-                            do {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                            } while (event.changes.any { it.id == down.id && it.pressed })
-                        } finally {
-                            pressed = false
-                        }
-                    }
-                },
-        )
-        val labelColor = lerp(MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.onSurface, .8f)
-        Row(Modifier.fillMaxWidth()) {
-            Text(durationLabel(displayed.toLong()), fontSize = 11.sp, color = labelColor)
-            Spacer(Modifier.weight(1f))
-            if (buffering) {
-                Text(stringResource(R.string.player_buffering), fontSize = 10.sp, color = labelColor)
-                Spacer(Modifier.weight(1f))
-            }
-            Text(durationLabel(duration), fontSize = 11.sp, color = labelColor)
-        }
-    }
-}
