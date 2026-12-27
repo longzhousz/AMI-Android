@@ -92,3 +92,30 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 4: 双端助手数字、时长和空草稿恢复
+<!-- trellis-session: v=2 fp=fae508f0c447b753 -->
+
+**Date**: 2026-12-27
+**Task**: 双端助手数字、时长和空草稿恢复
+**Branch**: `work`
+
+### Summary
+
+两端共用序号和位置识别。Windows 支持日常时长、可恢复的空草稿和跟随手动操作的助手摘要。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `5f1a9e2` | Understand spoken Chinese ordinals, playback times and listening durations without rewriting titles |
+| `99a54e0` | Recover empty local listening drafts and keep assistant previews in sync with manual edits |
+
+### Testing
+
+- [OK] Android 应用 383 项、共享层两端各 37 项、桌面 99 项。静态检查、窗口自检、万项重复队列和空曲库恢复。
+
+### Status
+
+[OK] **Completed**

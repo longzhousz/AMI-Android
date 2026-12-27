@@ -60,6 +60,45 @@ class AssistantTest {
     }
 
     @Test
+    fun firstLaunchGivesALibraryEntryInsteadOfAnEmptyPlaybackProposal() =
+        withModel {
+            val initial = player.state.value
+            val message = desktopText("buttons.noMusic")
+            assertEquals(message, assistant.command("从我喜欢安排半小时，叫「夜读」"))
+            assertEquals(message, assistant.command("播放这版"))
+            assertNull(assistant.confirmation)
+            assistant.command("放弃听歌草稿")
+            assertNotNull(assistant.confirmation)
+            assistant.confirm()
+            while (assistant.busy) delay(5)
+            assertNull(buttons.state.value.draft)
+            assertEquals(initial, player.state.value)
+        }
+
+    @Test
+    fun spokenMovesAndVolumeRecognizeOnlyCompleteCommands() =
+        withModel {
+            val initial = player.state.value
+            assertEquals(desktopText("queue.outside"), assistant.command("把队列第一万二千首移到第三首"))
+            assertEquals(desktopText("queue.outside"), assistant.command("把队列第一百二首移到第三首"))
+            assertNull(assistant.confirmation)
+            assistant.command("把队列第１２首移到第三首")
+            assertContains(assertNotNull(assistant.confirmation), "第 12 首「Song 11」移到第 3 首")
+            assistant.cancel()
+            assertEquals(initial, player.state.value)
+            assistant.command("音量调到百分之六十")
+            assertEquals(.6f, volume)
+            for (input in listOf("音量调到百分之六十七％", "音量一百一", "音量调到一百零二", "不要把音量设为八十", "音量百分之九十？")) {
+                assistant.command(input)
+                assertEquals(.6f, volume, input)
+            }
+            assistant.command("把音量调到３５％")
+            assertEquals(.35f, volume)
+            assistant.command("音量零")
+            assertEquals(0f, volume)
+        }
+
+    @Test
     fun ordinalMovesRespectConfirmationCurrentSongUndoAndStaleNumbers() =
         withModel {
             val initial = player.state.value

@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.longzhousz.ami.*
 import com.longzhousz.ami.core.*
+import com.longzhousz.ami.core.scenes.SceneDraft
 import com.longzhousz.ami.playback.PlayMode
 import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.playback.playNextDestination
@@ -49,6 +50,8 @@ internal class Assistant(
     private val player get() = model.player
     private val state get() = player.state.value
     private val buttonCommands = ButtonCommands(model, this)
+    private var previewId: String? = null
+    private var proposedRevision: Long? = null
     private var pending: (suspend () -> String)? = null
     private var job: Job? = null
 
@@ -178,6 +181,8 @@ internal class Assistant(
         job = null
         busy = false
         pending = null
+        previewId = null
+        proposedRevision = null
         confirmation = null
         results = null
     }
@@ -204,11 +209,29 @@ internal class Assistant(
         execute(action)
     }
 
+    fun preview(draft: SceneDraft): String {
+        previewId = draft.id
+        return replyFor(draft)
+    }
+
+    fun replyFor(draft: SceneDraft?): String {
+        if (draftPromptExpired(draft)) return desktopText("buttons.noChange")
+        val id = previewId ?: return reply
+        if (draft == null || draft.id != id) return desktopText("buttons.noChange")
+        if (model.buttons.form != null) return desktopText("buttons.editReady")
+        if (draft.tracks.isEmpty()) return draft.emptyHint(model.data)
+        return desktopText("buttons.ready").format(draft.spec.name, draft.tracks.size, durationLabel(draft.totalDurationMs))
+    }
+
+    fun draftPromptExpired(draft: SceneDraft?): Boolean = proposedRevision?.let { draft?.revision != it || model.buttons.form != null } ?: false
+
     fun propose(
         title: String,
         expected: PlaybackState,
+        draftRevision: Long? = null,
         action: suspend () -> String,
     ): String {
+        proposedRevision = draftRevision
         confirmation = title
         pending = {
             if (!sameTrack(expected)) STALE else action()
@@ -598,13 +621,6 @@ internal class Assistant(
             }
         }
         outputCommand(request)?.let { return it }
-        volume.matchEntire(request)?.let {
-            val value = it.groupValues[1].toInt()
-            if (value !in 0..100) return "音量范围是 0 到 100。"
-            model.adjustVolume(value / 100f)
-            return "音量 $value%。"
-        }
-        if (request == "当前音量") return "音量 ${(model.volume * 100).roundToInt()}%。"
         if (request in setOf("收藏这首歌", "收藏当前歌曲")) return favorite(true)
         if (request == "取消收藏这首歌") return favorite(false)
         val lookup = search.matchEntire(request)
@@ -614,6 +630,13 @@ internal class Assistant(
     }
 
     private suspend fun outputCommand(request: String): String? {
+        if (request == "当前音量") return "音量 ${(model.volume * 100).roundToInt()}%。"
+        volume.matchEntire(request)?.let {
+            val number = it.groupValues[1].ifEmpty { it.groupValues[2] }
+            val value = commandNumber(number)?.takeIf { it in 0..100 } ?: return "音量范围是 0 到 100。"
+            model.adjustVolume(value / 100f)
+            return "音量 $value%。"
+        }
         if (request in setOf("静音", "取消静音", "恢复音量")) {
             if (model.options.muted != (request == "静音")) model.toggleMute()
             return desktopText(if (model.options.muted) "audio.silent" else "audio.resumed")
@@ -669,8 +692,7 @@ internal class Assistant(
 
     private suspend fun plan(request: MatchResult): String {
         val (source, length, pin, skip) = request.destructured
-        val minutes = length.toInt()
-        if (minutes !in 1..240) return "时长可以设为 1 到 240 分钟。"
+        val minutes = listeningMinutes(length) ?: return desktopText("buttons.timeRange")
         val library = model.data
         val songs = withContext(Dispatchers.Default) { library.sceneSongs(source) }
 
@@ -680,6 +702,7 @@ internal class Assistant(
         if (pin.isNotEmpty() && pinned.size != 1) return "请指定来源中唯一的必选曲。"
         if (skip.isNotEmpty() && excluded.isEmpty()) return "没有找到要排除的歌曲。"
         if (pinned.any { it in excluded }) return "必选曲和排除曲不能相同。"
+        if (songs.isEmpty()) return library.noSceneTracks(source == "我喜欢" || source == "收藏")
         val tracks = arrange(songs, minutes, pinned, excluded)
         if (tracks.isEmpty()) return "没有找到符合条件且有时长的歌曲。"
         return replace(tracks, library)
@@ -704,8 +727,8 @@ internal class Assistant(
     private companion object {
         val aiPrefix = Regex("""^问\s*AI\s+""", RegexOption.IGNORE_CASE)
         val aiQuestion = Regex("""问\s*AI\s+(.{1,8000})""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-        val volume = Regex("""(?:将|把)?音量\s*(?:设为|调到|调至)?\s*(\d{1,3})%?""")
+        val volume = Regex("""(?:将|把)?音量\s*(?:设为|调到|调至)?\s*(?:百分之\s*($COMMAND_NUMBER)|($COMMAND_NUMBER)\s*[%％]?)""")
         val search = Regex("""(查找|搜一下|搜索|播放)\s*(.{1,100})""")
-        val timed = Regex("""(?:从(我喜欢|收藏|音乐库|曲库|(?:专辑|歌单)「[^」]+」)\s*)?(?:安排|选歌|排歌|听)\s*(\d{1,3})\s*分钟(?:的歌|音乐)?(?:[，, ]*必选「([^」]{1,100})」)?(?:[，, ]*排除「([^」]{1,100})」)?""")
+        val timed = Regex("""(?:从(我喜欢|收藏|音乐库|曲库|(?:专辑|歌单)「[^」]+」)\s*)?(?:安排|选歌|排歌|听)\s*($LISTENING_TIME)(?:的歌|音乐)?(?:[，, ]*必选「([^」]{1,100})」)?(?:[，, ]*排除「([^」]{1,100})」)?""")
     }
 }

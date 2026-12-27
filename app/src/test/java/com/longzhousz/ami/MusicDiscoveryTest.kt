@@ -184,6 +184,17 @@ class MusicDiscoveryTest {
             assertEquals(0, publicReads)
         }
 
+    @Test fun spokenOrdinalsNeverStealLiteralTrackNames() {
+        assertEquals(106, explicitOnlineTrackNumber("播放第一百零六首"))
+        assertEquals(12, explicitOnlineTrackNumber("第１２首"))
+        assertEquals(12000, explicitOnlineTrackNumber("播放第一万二千首"))
+        assertEquals("第一百零六首", explicitNamedTrackRequest("播放《第一百零六首》")?.title)
+        for (input in listOf("播放第一百二首", "播放第１万首", "先不要播放第一百首")) {
+            assertNull(input, explicitOnlineTrackNumber(input))
+            assertNull(input, explicitNamedTrackRequest(input))
+        }
+    }
+
     @Test fun bareTitlesCanStartLikeNavigationOrOrdinalRequests() {
         for ((command, title) in listOf("播放第一天" to "第一天", "播放下一站天后" to "下一站天后", "play The Scientist" to "The Scientist", "play The Next Episode" to "The Next Episode")) {
             val request = requireNotNull(explicitNamedTrackRequest(command)) { command }

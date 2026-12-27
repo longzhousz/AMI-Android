@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.longzhousz.ami.DisplayedLyricTimes
 import com.longzhousz.ami.DisplayedQueue
 import com.longzhousz.ami.core.durationLabel
+import com.longzhousz.ami.core.scenes.SceneState
 
 @Composable
 internal fun ColumnScope.AssistantPanel(model: DesktopModel) {
@@ -171,10 +172,11 @@ private fun ColumnScope.Answer(
         Hint(desktopText("chat.wait"))
         return
     }
+    val scenes by model.buttons.state.collectAsState()
     SelectionContainer {
-        Text(assistant.reply, lineHeight = 24.sp, fontSize = 15.sp)
+        Text(assistant.replyFor(scenes.draft), lineHeight = 24.sp, fontSize = 15.sp)
     }
-    val prompt = assistant.confirmation
+    val prompt = assistant.confirmation.takeUnless { assistant.draftPromptExpired(scenes.draft) }
     if (prompt != null) {
         Column(Modifier.fillMaxWidth().glass().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(prompt, lineHeight = 22.sp, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -184,7 +186,7 @@ private fun ColumnScope.Answer(
             }
         }
     } else {
-        if (model.page == Page.Buttons) ButtonShortcuts(model, turn)
+        if (model.page == Page.Buttons) ButtonShortcuts(model, turn, scenes)
         UndoOption(model, turn)
         TextButton(onClick = { assistant.onTurn(turn) { home() } }) {
             Icon(Icons.Rounded.Widgets, null, Modifier.size(17.dp))
@@ -197,9 +199,9 @@ private fun ColumnScope.Answer(
 private fun ButtonShortcuts(
     model: DesktopModel,
     turn: Long,
+    state: SceneState,
 ) {
     val buttons = model.buttons
-    val state by buttons.state.collectAsState()
     val draft = state.draft ?: return
     if (state.busy || buttons.form != null) return
 
@@ -209,6 +211,17 @@ private fun ButtonShortcuts(
         }
     }
     Label(draft.spec.name + " · " + modeName(draft.spec.mode), color = accent)
+    if (draft.tracks.isEmpty()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Shortcut("buttons.reroll", Icons.Rounded.Refresh) { issue("重新选曲") }
+            Shortcut("buttons.rules", Icons.Rounded.Tune) { issue("修改选歌条件") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Shortcut("buttons.goLibrary", Icons.Rounded.LibraryMusic) { issue("打开音乐库") }
+            Shortcut("buttons.discard", Icons.Rounded.Close) { issue("放弃听歌草稿") }
+        }
+        return
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Shortcut("buttons.reroll", Icons.Rounded.Shuffle) { issue("重新选曲") }
         Shortcut("buttons.current", Icons.Rounded.PlayArrow) { issue("播放这版") }

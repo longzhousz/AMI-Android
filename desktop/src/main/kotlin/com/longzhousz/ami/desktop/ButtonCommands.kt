@@ -1,7 +1,8 @@
 package com.longzhousz.ami.desktop
 
+import com.longzhousz.ami.COMMAND_NUMBER
+import com.longzhousz.ami.commandNumber
 import com.longzhousz.ami.core.Song
-import com.longzhousz.ami.core.durationLabel
 import com.longzhousz.ami.core.scenes.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -53,11 +54,12 @@ internal class ButtonCommands(
             val item =
                 draft.tracks.withIndex().singleOrNull { it.value.title.equals(title, ignoreCase = true) }
                     ?: return desktopText("buttons.choiceMissing")
-            return updateButtons { move(draft.revision, item.index, index.toInt() - 1, it) }
+            val number = commandNumber(index)?.takeIf { it in 1..draft.tracks.size } ?: return desktopText("buttons.draftNumber")
+            return updateButtons { move(draft.revision, item.index, number - 1, it) }
         }
         val next =
             if (minutes.isNotEmpty()) {
-                draft.spec.copy(targetMinutes = minutes.toInt())
+                draft.spec.copy(targetMinutes = listeningMinutes(minutes) ?: return desktopText("buttons.timeRange"))
             } else {
                 if (!buttons.unique(name.trim())) return desktopText("buttons.duplicate")
                 draft.spec.copy(name = name.trim())
@@ -75,7 +77,7 @@ internal class ButtonCommands(
         val library = model.data
         val available = buttons.controller.sources(SceneSource.LOCAL)
         val sources = resolveSources(from, available) ?: return desktopText("buttons.sourceMissing")
-        val spec = SceneSpec(name, sources, minutes.toInt())
+        val spec = SceneSpec(name, sources, listeningMinutes(minutes) ?: return desktopText("buttons.timeRange"))
         spec.problem()?.let { return it }
         val picks =
             withContext(Dispatchers.Default) {
@@ -180,6 +182,12 @@ internal class ButtonCommands(
         command: String,
     ): String {
         if (command == "重新选曲") return updateButtons { reroll(draft.revision, it) }
+        if (command == "修改选歌条件") {
+            model.navigate(Page.Buttons)
+            buttons.openForm()
+            return desktopText("buttons.editReady")
+        }
+        if (draft.tracks.isEmpty() && command != "放弃听歌草稿") return assistant.preview(draft)
         val mode =
             when (command) {
                 "固定保存听歌按钮" -> SceneMode.FIXED
@@ -193,7 +201,7 @@ internal class ButtonCommands(
                 else -> desktopText("buttons.savedConfirm").format(draft.spec.name, modeName(mode))
             }
         val library = model.data
-        return assistant.propose(prompt, playback) {
+        return assistant.propose(prompt, playback, draft.revision) {
             if (!library.sameSources(model.data) || state.draft !== draft || buttons.form != null) {
                 desktopText("buttons.noChange")
             } else {
@@ -217,16 +225,16 @@ internal class ButtonCommands(
         if (success != null) return desktopText(success)
         val draft = state.draft ?: return desktopText("buttons.noDraft")
         model.navigate(Page.Buttons)
-        return desktopText("buttons.ready").format(draft.spec.name, draft.tracks.size, durationLabel(draft.totalDurationMs))
+        return assistant.preview(draft)
     }
 
     private companion object {
         val navigation = setOf("打开听歌按钮", "听歌按钮", "我的听歌按钮", "查看听歌按钮", "新建听歌按钮")
-        val revisionCommand = Regex("""(?:把「([^」]{1,100})」移到第\s*(\d{1,4})\s*首|(?:把时长)?(?:改成|改为)\s*(\d{1,3})\s*分钟|(?:听歌按钮)?改名为「([^」]{1,80})」)""")
-        val createCommand = Regex("""(?:从|用)(.{1,480}?)\s*(?:安排|选歌|排歌|排|听)\s*(\d{1,3})\s*分钟(?:的歌|音乐)?(?:[，, ]*必[选听]「([^」]{1,100})」)?(?:[，, ]*排除「([^」]{1,100})」)?[，, ]*(?:叫|取名|命名为)\s*(.{1,82})""")
+        val revisionCommand = Regex("""(?:把「([^」]{1,100})」移到第\s*($COMMAND_NUMBER)\s*首|(?:把时长)?(?:改成|改为)\s*($LISTENING_TIME)|(?:听歌按钮)?改名为「([^」]{1,80})」)""")
+        val createCommand = Regex("""(?:从|用)(.{1,480}?)\s*(?:安排|选歌|排歌|排|听)\s*($LISTENING_TIME)(?:的歌|音乐)?(?:[，, ]*必[选听]「([^」]{1,100})」)?(?:[，, ]*排除「([^」]{1,100})」)?[，, ]*(?:叫|取名|命名为)\s*(.{1,82})""")
         val sourcePattern = Regex("""\s*(?:(专辑|歌单)「([^」]{1,128})」|我喜欢|本地收藏|收藏)\s*(?:[和、+](?=.)|$)""")
         val savedCommand = Regex("""(播放|编辑|删除)(?:听歌)?按钮\s*「([^」]{1,80})」""")
         val trackCommand = Regex("""(?:在草稿中)?(必选|必听|取消必听|取消必选|排除|取消排除|换掉)\s*「([^」]{1,100})」""")
-        val draftCommands = setOf("重新选曲", "保存听歌按钮", "固定保存听歌按钮", "每次重选保存听歌按钮", "播放这版", "放弃听歌草稿")
+        val draftCommands = setOf("修改选歌条件", "重新选曲", "保存听歌按钮", "固定保存听歌按钮", "每次重选保存听歌按钮", "播放这版", "放弃听歌草稿")
     }
 }

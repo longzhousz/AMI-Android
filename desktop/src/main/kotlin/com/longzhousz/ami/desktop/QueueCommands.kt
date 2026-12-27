@@ -1,14 +1,15 @@
 package com.longzhousz.ami.desktop
 
-import com.longzhousz.ami.chineseTrackNumber
+import com.longzhousz.ami.COMMAND_NUMBER
+import com.longzhousz.ami.commandNumber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private const val NUMBER = """第\s*([0-9]{1,7}|[一二两三四五六七八九十]{1,3})\s*首(?:歌)?"""
+private const val NUMBER = """第\s*($COMMAND_NUMBER)\s*首(?:歌)?"""
 private val queueMove = Regex("""(?:把|将)?\s*(?:播放)?队列的?\s*$NUMBER\s*(?:移到|移至|挪到|调整到)\s*$NUMBER""")
 private val queueAdd = Regex("""(?:把|将)?\s*「([^」]{1,160})」\s*(加入队尾|加到队尾|排到下一首|下一首播放)""")
 
-private fun String.queueIndex() = (toIntOrNull() ?: chineseTrackNumber(this.replace('两', '二')) ?: 0) - 1
+private fun String.queueIndex() = (commandNumber(this) ?: 0) - 1
 
 internal suspend fun DesktopModel.queueCommand(input: String): String? {
     val text = input.replace('“', '「').replace('”', '」')

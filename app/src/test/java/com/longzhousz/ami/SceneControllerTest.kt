@@ -66,6 +66,34 @@ class SceneControllerTest {
         }
     }
 
+    @Test fun retryEmptyDraftOnlyRefreshesLocalMusicAndPreservesItsIdentity() =
+        runBlocking {
+            val music =
+                Music().apply {
+                    local = emptyList()
+                    remote = emptyList()
+                }
+            val holder = SceneController(this, Store(), music)
+
+            fun draft() = requireNotNull(holder.state.value.draft)
+            assertTrue(holder.begin(spec))
+            music.remote = listOf(track("new cloud", online = true))
+            assertTrue(holder.reroll(draft().revision))
+            assertTrue(draft().tracks.isEmpty())
+            assertTrue(holder.cancel())
+            assertTrue(holder.begin(spec.copy(sources = listOf(album))))
+            val before = draft()
+            music.local = listOf(track("new local"))
+            assertTrue(holder.reroll(before.revision))
+            assertEquals(before.id, draft().id)
+            assertEquals(music.local, draft().tracks)
+            music.local = emptyList()
+            assertFalse(holder.reroll(before.revision))
+            assertTrue(holder.reroll(draft().revision))
+            assertEquals("new local", draft().tracks.single().title)
+            assertEquals(0, music.starts)
+        }
+
     @Test fun editsRespectRevisionAndPreviewOrderSurvivesFixedSaveAndRestart() =
         runBlocking {
             val music = Music()

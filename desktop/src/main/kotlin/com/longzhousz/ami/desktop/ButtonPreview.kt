@@ -92,15 +92,32 @@ internal fun ButtonPreview(
             TextButton(onClick = { buttons.discard(draft) }) { Text(desktopText("buttons.discard")) }
             val helper = if (tab == Selection.Sequence) spec.sources.joinToString(" · ") { it.title } else desktopText("buttons.poolHint")
             Text(helper, Modifier.weight(1f), color = subtle, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Action(desktopText("buttons.current"), Icons.Rounded.PlayArrow) { buttons.act(playback = true) { playDraft(draft.revision, it) } }
-            Action(desktopText("buttons.save"), Icons.Rounded.Check, true) {
-                if (buttons.state.value.draft === draft) {
-                    buttons.act {
-                        val success = save(draft.revision, it)
-                        if (success) model.notice = desktopText("buttons.savedNotice")
-                        success
-                    }
-                }
+            if (draft.tracks.isNotEmpty()) {
+                ReadyActions(model, draft)
+            } else if (draft.excluded.isNotEmpty() && tab != Selection.Excluded) {
+                Action(desktopText("buttons.viewExcluded"), Icons.Rounded.RemoveCircleOutline, true) { tab = Selection.Excluded }
+            } else if (tab != Selection.Sequence) {
+                Action(desktopText("buttons.reroll"), Icons.Rounded.Refresh, true) { buttons.act { reroll(draft.revision, it) } }
+            } else {
+                Action(desktopText("buttons.goLibrary"), Icons.Rounded.LibraryMusic, true) { model.navigate(Page.Library) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadyActions(
+    model: DesktopModel,
+    draft: SceneDraft,
+) {
+    val buttons = model.buttons
+    Action(desktopText("buttons.current"), Icons.Rounded.PlayArrow) { buttons.act(playback = true) { playDraft(draft.revision, it) } }
+    Action(desktopText("buttons.save"), Icons.Rounded.Check, true) {
+        if (buttons.state.value.draft === draft) {
+            buttons.act {
+                val success = save(draft.revision, it)
+                if (success) model.notice = desktopText("buttons.savedNotice")
+                success
             }
         }
     }
@@ -120,7 +137,7 @@ private fun CandidateList(
     LaunchedEffect(tab, query) { list.scrollToItem(0) }
     Box(modifier.glass().padding(8.dp)) {
         if (rows.isEmpty()) {
-            Hint(desktopText(if (sequence) "buttons.empty" else "buttons.searchEmpty"), Modifier.align(Alignment.Center))
+            Hint(if (sequence) draft.emptyHint(model.data) else desktopText("buttons.searchEmpty"), Modifier.align(Alignment.Center))
         }
         LazyColumn(Modifier.fillMaxSize().padding(end = 7.dp), state = list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             itemsIndexed(rows, key = { _, song -> song.ref.id }) { index, track ->

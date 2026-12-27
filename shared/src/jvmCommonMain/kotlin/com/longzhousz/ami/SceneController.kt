@@ -408,7 +408,13 @@ class SceneController(
     suspend fun reroll(
         revision: Long,
         guard: () -> Boolean = { true },
-    ): Boolean = change(revision, guard) { regenerate(it) }
+    ): Boolean =
+        change(revision, guard) { old ->
+            // An empty local draft may now have files or favorites. Never refetch a remote playlist on reroll.
+            if (old.tracks.isNotEmpty() || old.spec.sources.any { it.source != SceneSource.LOCAL }) return@change regenerate(old)
+            val refreshed = pool(old.spec) ?: return@change false
+            regenerate(old.copy(candidates = refreshed))
+        }
 
     private suspend fun Attempt.regenerate(old: SceneDraft): Boolean {
         missingTracks(old.tracks.filter { it.ref in old.pinned }, old.candidates)?.let { return reject(it) }

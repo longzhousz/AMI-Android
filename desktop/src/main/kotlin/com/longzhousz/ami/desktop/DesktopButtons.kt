@@ -9,6 +9,20 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
 
+internal fun LibrarySnapshot.noSceneTracks(favoritesOnly: Boolean): String =
+    when {
+        songs.isEmpty() -> desktopText("buttons.noMusic")
+        favoritesOnly && favorites.isEmpty() -> desktopText("buttons.noLikes")
+        else -> desktopText("buttons.noTracks")
+    }
+
+internal fun SceneDraft.emptyHint(library: LibrarySnapshot): String =
+    when {
+        candidates.isEmpty() -> library.noSceneTracks(spec.sources.all { it.kind == SceneSourceKind.FAVORITES })
+        excluded.isNotEmpty() -> desktopText("buttons.filteredOut")
+        else -> desktopText("buttons.empty")
+    }
+
 internal class ButtonForm(
     draft: SceneDraft?,
 ) {
