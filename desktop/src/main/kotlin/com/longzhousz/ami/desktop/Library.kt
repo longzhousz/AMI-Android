@@ -293,9 +293,12 @@ class Library(
     }
 
     fun removeRoot(root: File) {
+        // Scans store the real path. Windows also supplies short (8.3) directory names.
+        // A stored path must remain removable even when the disk is disconnected.
+        val path = roots().firstOrNull { File(it) == root.absoluteFile } ?: root.toPath().toRealPath().toString()
         historyKeys = null
         db.transaction {
-            db.update("DELETE FROM roots WHERE path=?", root.absolutePath)
+            require(db.update("DELETE FROM roots WHERE path=?", path) == 1)
             db.applyLinks()
         }
     }
