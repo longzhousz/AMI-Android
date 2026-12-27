@@ -59,6 +59,9 @@ internal class DesktopModel(
         private set
     var busy by mutableStateOf(false)
         private set
+    private var scanJob: Job? = null
+    private val inspected = MutableStateFlow<Int?>(null)
+    val scanProgress = inspected.asStateFlow()
     var notice by mutableStateOf<String?>(null)
     var dialog by mutableStateOf<Confirmation?>(null)
     var page by mutableStateOf(Page.Library)
@@ -110,10 +113,24 @@ internal class DesktopModel(
             save = ::checkpoint,
         )
     val assistant = Assistant(this, scope)
-    var volume by mutableFloatStateOf(1f)
+    var options by mutableStateOf(DesktopOptions())
         private set
+    val volume: Float get() = options.volume
+    private var saveOptions: Job? = null
+    private var optionsReady = false
+    var outputs by mutableStateOf<List<OutputDevice>>(emptyList())
+        private set
+    private var probing: Job? = null
 
     init {
+        scope.launch {
+            val saved = withContext(writer) { DesktopOptions.read(directory) }
+            if (saveOptions == null) {
+                options = saved
+                player.volume(saved.volume)
+            }
+            optionsReady = true
+        }
         libraryTask {
             val initial = snapshot(includeStats = false)
             player.restore(PlaybackSnapshot(initial.queue, initial.currentIndex, initial.positionMs, initial.repeat, initial.shuffle), initial.songs)
@@ -195,6 +212,11 @@ internal class DesktopModel(
     private fun libraryTask(
         success: String? = null,
         work: Library.(LibrarySnapshot) -> LibrarySnapshot,
+    ) = libraryUpdate(success) { before -> runInterruptible(writer) { store.value.work(before) } }
+
+    private fun libraryUpdate(
+        success: String?,
+        update: suspend CoroutineScope.(LibrarySnapshot) -> LibrarySnapshot,
     ) {
         if (busy || closing || localLikes.isNotEmpty()) {
             notice = "正在更新音乐库，请稍候"
@@ -204,7 +226,7 @@ internal class DesktopModel(
         scope.launch {
             try {
                 val before = data
-                data = runInterruptible(writer) { store.value.work(before) }
+                data = update(before)
                 if (success != null) notice = success
             } finally {
                 busy = false
@@ -243,9 +265,31 @@ internal class DesktopModel(
         panel = target
     }
 
-    fun adjustVolume(value: Float) {
-        volume = value
-        player.volume(value)
+    private fun updateOptions(next: DesktopOptions) {
+        if (next == options || closing) return
+        if (next.volume != volume) player.volume(next.volume)
+        options = next
+        saveOptions?.cancel()
+        saveOptions =
+            scope.launch {
+                delay(350)
+                withContext(writer) { next.write(directory) }
+            }
+    }
+
+    fun adjustVolume(value: Float) = updateOptions(options.withVolume(value))
+
+    fun toggleMute() = updateOptions(options.copy(muted = !options.muted))
+
+    fun refreshDevices() {
+        probing?.cancel()
+        probing = scope.launch { audioDevices() }
+    }
+
+    suspend fun audioDevices(): List<OutputDevice> {
+        val available = runInterruptible(Dispatchers.IO) { OutputDevice.available() }
+        outputs = available
+        return available
     }
 
     private fun reload(
@@ -253,14 +297,62 @@ internal class DesktopModel(
         mutation: Library.() -> Unit,
     ) = libraryTask(success) {
         mutation()
-        val updated = snapshot(includeStats = false)
-        player.reconcile { id -> updated.positions[id]?.let(updated.songs::get) }
-        updated
+        publishedSnapshot()
     }
 
-    fun scan(root: File) = reload("已更新音乐库") { scan(root) }
+    private fun Library.publishedSnapshot(): LibrarySnapshot {
+        val updated = snapshot(includeStats = false)
+        player.reconcile { id -> updated.positions[id]?.let(updated.songs::get) }
+        return updated
+    }
 
-    fun refresh() = reload("已重新扫描") { rescan() }
+    fun scan(root: File) = scanDirectoryTree(root)
+
+    fun refresh() = scanDirectoryTree(null)
+
+    fun cancelScan() {
+        val job = scanJob ?: return
+        job.cancel()
+        notice = desktopText("scan.cancelled")
+    }
+
+    private fun scanDirectoryTree(root: File?) =
+        libraryUpdate(null) { before ->
+            scanJob = coroutineContext.job
+            inspected.value = 0
+            var count = 0
+            val plans =
+                try {
+                    val requests = runInterruptible(writer) { store.value.prepareScan(root) }
+                    // Walking removable drives must not occupy the library writer or delay listening checkpoints.
+                    runInterruptible(Dispatchers.IO) {
+                        requests.map { request ->
+                            request.read {
+                                count++
+                                if (count % 64 == 0) inspected.value = count
+                            }
+                        }
+                    }
+                } finally {
+                    scanJob = null
+                    inspected.value = null
+                }
+            ensureActive()
+            val changed = plans.sumOf { it.changed.size }
+            val removed = plans.sumOf { it.removed.size }
+            if (changed == 0 && removed == 0 && plans.all { it.root.path in before.roots }) {
+                notice = desktopText("scan.same")
+                before
+            } else {
+                val updated =
+                    runInterruptible(writer) {
+                        store.value.commitScans(plans)
+                        store.value.publishedSnapshot()
+                    }
+                notice = desktopText("scan.done").format(changed, removed)
+                updated
+            }
+        }
 
     fun forget(root: File) {
         dialog =
@@ -489,6 +581,13 @@ internal class DesktopModel(
         pending.complete()
         pending.join()
         withContext(writer) {
+            if (optionsReady && saveOptions != null && directory.isDirectory) {
+                try {
+                    options.write(directory)
+                } catch (_: java.io.IOException) {
+                    // Do not let a read-only directory keep the database or audio device open.
+                }
+            }
             if (store.isInitialized()) store.value.close()
             if (cloudStore.isInitialized()) cloud.close()
         }

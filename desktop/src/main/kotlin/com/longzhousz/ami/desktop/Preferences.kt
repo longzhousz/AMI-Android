@@ -90,6 +90,7 @@ internal fun Settings(model: DesktopModel) {
                 Hint("JSON 文件未经加密，可能包含歌词和听歌习惯。备份不含音频、登录凭据或 API Key。")
             }
         }
+        item { AudioPreferences(model) }
         item { ModelPreferences(model) }
         item {
             Section("键盘快捷键", Icons.Rounded.Keyboard) {
@@ -99,14 +100,62 @@ internal fun Settings(model: DesktopModel) {
                         Shortcut("上一首", "Ctrl + ←")
                         Shortcut("下一首", "Ctrl + →")
                         Shortcut("关闭侧栏", "Esc")
+                        Shortcut(desktopText("audio.mute"), "Ctrl + M")
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Shortcut("歌词", "Ctrl + L")
                         Shortcut("播放队列", "Ctrl + Q")
                         Shortcut("AMI 助手", "Ctrl + J")
+                        Shortcut(desktopText("audio.keys"), "Ctrl + ↑ / ↓")
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AudioPreferences(model: DesktopModel) {
+    val device by model.player.device.collectAsState()
+    var expanded by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { model.refreshDevices() }
+    Section(desktopText("audio.output"), Icons.Rounded.Speaker) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .glass()
+                        .clickable {
+                            model.refreshDevices()
+                            expanded = true
+                        }.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Label(device?.title ?: desktopText("audio.default"), Modifier.weight(1f))
+                    Icon(Icons.Rounded.ExpandMore, desktopText("audio.list"))
+                }
+                DropdownMenu(expanded, { expanded = false }) {
+                    for (target in listOf(null) + model.outputs) {
+                        DropdownMenuItem(onClick = {
+                            expanded = false
+                            model.player.switchOutput(target)
+                        }) {
+                            Icon(if (device == target) Icons.Rounded.Check else Icons.Rounded.Speaker, null, tint = if (device == target) accent else subtle)
+                            Spacer(Modifier.width(12.dp))
+                            Label(target?.title ?: desktopText("audio.default"), Modifier.widthIn(max = 360.dp))
+                        }
+                    }
+                    if (model.outputs.isEmpty()) DropdownMenuItem(enabled = false, onClick = {}) { Hint(desktopText("audio.noDevices")) }
+                }
+            }
+            Symbol(Icons.Rounded.Refresh, desktopText("audio.refresh"), action = model::refreshDevices)
+        }
+        Hint(desktopText("audio.session"))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MuteButton(model)
+            Slider(model.volume, model::adjustVolume, Modifier.weight(1f))
+            Label("${(model.volume * 100).roundToInt()}%", Modifier.width(52.dp))
         }
     }
 }

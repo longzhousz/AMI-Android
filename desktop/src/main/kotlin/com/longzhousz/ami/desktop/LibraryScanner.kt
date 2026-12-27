@@ -83,6 +83,13 @@ internal fun loadLyrics(
     }
 }
 
+internal class ScanRequest(
+    val root: File,
+    private val previous: MutableMap<String, String>,
+) {
+    fun read(onFile: () -> Unit = {}): ScanChanges = scanDirectory(root, previous, onFile)
+}
+
 internal data class ScanChanges(
     val root: File,
     val tracks: Int,
@@ -107,9 +114,10 @@ private class AudioEntry(
 }
 
 /** Read attributes and tags before acquiring a write lock. Never follow links or junctions. */
-internal fun scanDirectory(
+private fun scanDirectory(
     root: File,
     previous: MutableMap<String, String>,
+    onFile: () -> Unit,
 ): ScanChanges {
     val rootPath = root.toPath()
     require(root.isDirectory && rootPath.toRealPath() == rootPath) { "音乐目录不可用" }
@@ -138,14 +146,17 @@ internal fun scanDirectory(
             }
         },
     )
-    return MediaFiles(root, files).changes(previous)
+    return MediaFiles(root, files).changes(previous, onFile)
 }
 
 private class MediaFiles(
     private val root: File,
     private val files: Map<Path, DiskFile>,
 ) {
-    fun changes(previous: MutableMap<String, String>): ScanChanges {
+    fun changes(
+        previous: MutableMap<String, String>,
+        onFile: () -> Unit,
+    ): ScanChanges {
         val changed = mutableListOf<Song>()
         val included = mutableSetOf<File>()
         var count = 0
@@ -153,6 +164,7 @@ private class MediaFiles(
             if (!item.file.extension.equals("cue", true)) continue
             checkActive()
             // Only claim the underlying files after validating the entire sheet.
+            onFile()
             val group = readOptional { cue(item.file, previous) } ?: continue
             changed += group.changes
             included += group.media
@@ -163,6 +175,7 @@ private class MediaFiles(
             val file = item.file
             if (file.extension.lowercase() !in audio || file in included) continue
             checkActive()
+            onFile()
             val entry = entry(item)
             if (previous.remove(digest(file.path)) != entry.version) changed += song(entry)
             count++

@@ -41,7 +41,7 @@ class WindowsAudioTest {
     fun fullDeviceStillAllowsPauseSeekAndUnload() {
         val source = PcmSource()
         val sink = Device(available = 1)
-        WindowsAudio(openSource = { source }) { sink }.use { audio ->
+        WindowsAudio(openSource = { source }) { _, _ -> sink }.use { audio ->
             audio.open("sample")
             audio.play()
             assertTrue(sink.probed.await(2, TimeUnit.SECONDS))
@@ -59,7 +59,7 @@ class WindowsAudioTest {
     @Test(timeout = 5_000)
     fun writesWholeFramesWithinCapacityAndWaitsForTheDeviceClock() {
         val sink = Device(available = 3)
-        WindowsAudio(openSource = { PcmSource() }) { sink }.use { audio ->
+        WindowsAudio(openSource = { PcmSource() }) { _, _ -> sink }.use { audio ->
             audio.open("sample")
             audio.play()
             assertTrue(sink.checkingTail.await(2, TimeUnit.SECONDS))
@@ -74,6 +74,46 @@ class WindowsAudioTest {
     }
 
     @Test(timeout = 5_000)
+    fun deviceHandoverUsesTheAudibleCursorAndPreservesPausedState() {
+        val source = PcmSource()
+        val speakers = Device(8)
+        val headphones = Device(0)
+        val third = Device(0)
+        val headset = OutputDevice("耳机")
+        val usb = OutputDevice("USB")
+        WindowsAudio(openSource = { source }) { _, selected ->
+            when (selected) {
+                null -> speakers
+                headset -> headphones
+                usb -> third
+                else -> throw OutputUnavailable()
+            }
+        }.use { audio ->
+            audio.open("sample")
+            audio.play()
+            assertTrue(speakers.checkingTail.await(2, TimeUnit.SECONDS))
+            speakers.played = 2
+            assertFailsWith<OutputUnavailable> { audio.output(OutputDevice("removed")) }
+            assertTrue(audio.isPlaying())
+            assertFalse(speakers.closed)
+            audio.output(headset)
+            assertTrue(speakers.closed)
+            assertTrue(headphones.probed.await(2, TimeUnit.SECONDS))
+            assertTrue(audio.isPlaying())
+            assertEquals(2, source.lastSeek)
+            assertEquals(2, audio.positionMs())
+            audio.pause()
+            audio.output(usb)
+            assertTrue(headphones.closed)
+            assertFalse(audio.isPlaying())
+            assertEquals(2, audio.positionMs())
+            audio.play()
+            assertTrue(third.probed.await(2, TimeUnit.SECONDS))
+        }
+        assertTrue(source.closed && third.closed)
+    }
+
+    @Test(timeout = 5_000)
     fun stalledWritesAndStalledFinalFramesTimeOutAndReleaseTheDevice() {
         for (capacity in listOf(0, 8)) {
             val source = PcmSource()
@@ -83,7 +123,7 @@ class WindowsAudioTest {
                 checks.countDown()
                 if (checks.count == 0L) TimeUnit.SECONDS.toNanos(6) else 0L
             }
-            WindowsAudio({ source }, clock) { sink }.use { audio ->
+            WindowsAudio({ source }, clock) { _, _ -> sink }.use { audio ->
                 audio.open("sample")
                 audio.play()
                 assertTrue(checks.await(2, TimeUnit.SECONDS))
@@ -99,9 +139,11 @@ class WindowsAudioTest {
         override val format = AudioFormat(1_000f, 16, 1, true, false)
         override val durationMs = 4L
         private var sent = false
+        var lastSeek = -1L
         var closed = false
 
         override fun seek(positionMs: Long) {
+            lastSeek = positionMs
             sent = false
         }
 

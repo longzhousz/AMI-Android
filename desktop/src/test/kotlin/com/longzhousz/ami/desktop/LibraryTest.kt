@@ -44,6 +44,46 @@ class LibraryTest {
     }
 
     @Test
+    fun cancellationBeforeCommitAndEmptyRescanDoNotReplaceTheSnapshot() =
+        runBlocking {
+            val original = temporary.newFolder()
+            original.silence()
+            val addition = temporary.newFolder()
+            repeat(12) { addition.silence("new$it") }
+            val home = temporary.newFolder()
+            Library(home).use { it.scan(original) }
+            withContext(Dispatchers.Main) {
+                val model = DesktopModel(home)
+                try {
+                    withTimeout(6000) {
+                        while (model.busy) delay(5)
+                        val before = model.data
+                        model.scan(addition)
+                        assertTrue(model.busy)
+                        model.cancelScan()
+                        while (model.busy) delay(5)
+                        assertSame(before, model.data)
+                        assertEquals(desktopText("scan.cancelled"), model.notice)
+                        assertEquals(null, model.scanProgress.value)
+                        model.refresh()
+                        while (model.busy) delay(5)
+                        assertSame(before, model.data)
+                        model.adjustVolume(.32f)
+                        model.toggleMute()
+                        assertEquals(0f, model.volume)
+                    }
+                } finally {
+                    model.shutdown()
+                }
+            }
+            Library(home).use { assertEquals(1, it.snapshot().roots.size) }
+            val saved = DesktopOptions.read(home)
+            assertTrue(saved.muted)
+            assertEquals(.32f, saved.gain)
+            assertEquals(saved, saved.withVolume(Float.NaN))
+        }
+
+    @Test
     fun rapidHeartsOnlyReplaceTheAffectedSongsAndPersistTheLastIntent() =
         runBlocking {
             val root = temporary.newFolder()

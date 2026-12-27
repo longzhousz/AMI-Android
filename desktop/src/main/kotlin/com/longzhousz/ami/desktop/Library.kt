@@ -203,18 +203,22 @@ class Library(
         return db.stats(keys)
     }
 
-    fun scan(root: File): Int {
+    fun scan(root: File): Int = commitScans(prepareScan(root).map { it.read() })
+
+    fun rescan(): Int = commitScans(prepareScan(null).map { it.read() })
+
+    internal fun prepareScan(root: File?): List<ScanRequest> {
+        val existing = roots()
+        if (root == null) return existing.map { planScan(File(it)) }
         val canonical = root.toPath().toRealPath()
         require(canonical.toFile().isDirectory)
-        require(roots().map { File(it).toPath() }.none { it != canonical && (it.startsWith(canonical) || canonical.startsWith(it)) }) {
+        require(existing.map { File(it).toPath() }.none { it != canonical && (it.startsWith(canonical) || canonical.startsWith(it)) }) {
             "音乐目录不能重叠"
         }
-        return commitScans(listOf(planScan(canonical.toFile())))
+        return listOf(planScan(canonical.toFile()))
     }
 
-    fun rescan(): Int = commitScans(roots().map { planScan(File(it)) })
-
-    private fun planScan(root: File): ScanChanges {
+    private fun planScan(root: File): ScanRequest {
         val stamps = mutableMapOf<String, String>()
         db.prepareStatement("SELECT id,scan_stamp FROM songs WHERE root=?").use { query ->
             query.setString(1, root.path)
@@ -222,10 +226,10 @@ class Library(
                 while (rows.next()) stamps[rows.getString(1)] = rows.getString(2)
             }
         }
-        return scanDirectory(root, stamps)
+        return ScanRequest(root, stamps)
     }
 
-    private fun commitScans(plans: List<ScanChanges>): Int =
+    internal fun commitScans(plans: List<ScanChanges>): Int =
         db.transaction {
             for (plan in plans) {
                 checkActive()

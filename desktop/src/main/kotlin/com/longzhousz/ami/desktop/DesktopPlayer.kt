@@ -20,6 +20,8 @@ internal class DesktopPlayer(
     private val scope = CoroutineScope(SupervisorJob() + thread)
     private val mutable = MutableStateFlow(PlaybackState(connected = true))
     override val state = mutable.asStateFlow()
+    private val selectedDevice = MutableStateFlow<OutputDevice?>(null)
+    val device = selectedDevice.asStateFlow()
     private val tracks = MutableStateFlow<List<Song>>(emptyList())
     val queue = tracks.asStateFlow()
     private val current get() = mutable.value
@@ -50,6 +52,9 @@ internal class DesktopPlayer(
             block()
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: OutputUnavailable) {
+            currentCoroutineContext().ensureActive()
+            fail(desktopText("audio.unavailable"))
         } catch (_: LinkageError) {
             currentCoroutineContext().ensureActive()
             fail("请安装 Windows 媒体功能包后重试")
@@ -186,7 +191,11 @@ internal class DesktopPlayer(
                     val path = withContext(Dispatchers.IO) { resolve(song) }
                     ensureActive()
                     if (ticket != generation) return@safely
-                    val audio = engine ?: createEngine().also { engine = it }
+                    val audio =
+                        engine ?: createEngine().also {
+                            engine = it
+                            it.output(selectedDevice.value)
+                        }
                     audio.open(path, song.end)
                     audio.setVolume(gain)
                     val duration = song.end?.minus(song.start) ?: (audio.durationMs() - song.start).takeIf { it > 0 } ?: song.duration
@@ -279,6 +288,18 @@ internal class DesktopPlayer(
         mutable.value = current.copy(position = position, advancing = false)
         checkpoint()
     }
+
+    fun switchOutput(device: OutputDevice?) =
+        command {
+            try {
+                engine?.output(device)
+                selectedDevice.value = device
+                if (loaded) mutable.value = current.copy(error = null)
+            } catch (_: OutputUnavailable) {
+                // The previous device still owns playback, so don't tear down the decoder.
+                mutable.value = current.copy(error = desktopText("audio.unavailable"))
+            }
+        }
 
     fun volume(value: Float) =
         command {

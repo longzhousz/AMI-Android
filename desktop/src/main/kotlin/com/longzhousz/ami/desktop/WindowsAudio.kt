@@ -6,9 +6,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import javax.sound.sampled.AudioFormat
-import javax.sound.sampled.AudioSystem
-import javax.sound.sampled.LineUnavailableException
-import javax.sound.sampled.SourceDataLine
 
 internal interface AudioEngine : AutoCloseable {
     fun open(
@@ -26,6 +23,8 @@ internal interface AudioEngine : AutoCloseable {
 
     fun setVolume(volume: Float)
 
+    fun output(device: OutputDevice?)
+
     fun positionMs(): Long
 
     fun durationMs(): Long
@@ -39,10 +38,11 @@ internal interface AudioEngine : AutoCloseable {
 internal class WindowsAudio(
     private val openSource: (String) -> WindowsAudioSource = { WindowsAudioDecoder.open(it) },
     private val nanoTime: () -> Long = System::nanoTime,
-    private val createOutput: (AudioFormat) -> WindowsAudioOutput = ::Speaker,
+    private val createOutput: (AudioFormat, OutputDevice?) -> WindowsAudioOutput = ::Speaker,
 ) : AudioEngine {
     private val worker = Executors.newSingleThreadScheduledExecutor { Thread(it, "AMI Windows audio").apply { isDaemon = true } }
     private var decoder: WindowsAudioSource? = null
+    private var selected: OutputDevice? = null
     private var output: WindowsAudioOutput? = null
     private var pending: Future<*>? = null
     private var data = byteArrayOf()
@@ -72,7 +72,7 @@ internal class WindowsAudio(
             val source = checkNotNull(decoder) { "尚未打开音频文件" }
             if (pending != null) return@call
             if (finished) moveTo(0)
-            val sink = output ?: createOutput(source.format).also { output = it }
+            val sink = output ?: createOutput(source.format, selected).also { output = it }
             sink.start()
             enqueue()
         }
@@ -92,11 +92,43 @@ internal class WindowsAudio(
 
     override fun setVolume(volume: Float) = call { this.volume = volume.coerceIn(0f, 1f) }
 
-    override fun positionMs(): Long =
+    override fun positionMs(): Long = call { position() }
+
+    private fun position(): Long {
+        val rate = decoder?.format?.frameRate?.toLong() ?: return 0L
+        val frames = ((output?.frames ?: 0L) - firstFrame).coerceIn(0L, written)
+        return startMs + frames * 1000 / rate
+    }
+
+    // Open the new device first. A failed selection leaves the original stream running.
+    // On success discard only unplayed PCM and seek the same decoder to the hardware cursor.
+    override fun output(device: OutputDevice?) =
         call {
-            val rate = decoder?.format?.frameRate?.toLong() ?: return@call 0L
-            val frames = ((output?.frames ?: 0L) - firstFrame).coerceIn(0L, written)
-            startMs + frames * 1000 / rate
+            val current = output
+            if (current == null) {
+                selected = device
+                return@call
+            }
+            val replacement = createOutput(checkNotNull(decoder).format, device)
+            val resume = pending != null
+            try {
+                if (resume) replacement.start()
+                stopWriting()
+                val cursor = position()
+                if (!finished) {
+                    moveTo(cursor)
+                } else {
+                    startMs = cursor
+                    written = 0
+                }
+                firstFrame = replacement.frames
+                output = replacement
+                selected = device
+                current.close()
+                if (resume) enqueue()
+            } finally {
+                if (output !== replacement) replacement.close()
+            }
         }
 
     override fun durationMs(): Long = call { decoder?.durationMs ?: 0L }
@@ -274,38 +306,4 @@ internal interface WindowsAudioOutput : AutoCloseable {
         offset: Int,
         size: Int,
     )
-}
-
-private class Speaker(
-    format: AudioFormat,
-) : WindowsAudioOutput {
-    private val line: SourceDataLine =
-        try {
-            AudioSystem.getSourceDataLine(format).apply {
-                open(format, format.frameSize * (format.frameRate.toInt() / 8))
-            }
-        } catch (error: LineUnavailableException) {
-            throw IllegalStateException("无法打开 Windows 音频输出设备", error)
-        } catch (error: IllegalArgumentException) {
-            throw IllegalStateException("没有可用的音频输出设备，或设备不支持此音频格式", error)
-        }
-
-    override val frames: Long get() = line.longFramePosition
-    override val availableBytes: Int get() = line.available()
-
-    override fun start() = line.start()
-
-    override fun stop() = line.stop()
-
-    override fun flush() = line.flush()
-
-    override fun write(
-        data: ByteArray,
-        offset: Int,
-        size: Int,
-    ) {
-        check(line.write(data, offset, size) == size) { "音频输出中断" }
-    }
-
-    override fun close() = line.close()
 }

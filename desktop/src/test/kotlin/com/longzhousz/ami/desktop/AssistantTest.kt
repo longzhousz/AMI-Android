@@ -86,6 +86,13 @@ class AssistantTest {
         withModel {
             assistant.command("音量 35%")
             assertEquals(.35f, volume)
+            assertContains(assistant.command("静音"), "静音")
+            assertEquals(0f, volume)
+            assistant.command("恢复音量")
+            assertEquals(.35f, volume)
+            assistant.command("输出切换到 系统默认")
+            assertNotNull(assistant.confirmation)
+            assistant.cancel()
             assistant.command("音量 200%")
             assertEquals(.35f, volume)
             assertContains(assistant.command("从我喜欢安排 30 分钟，必选「示例曲」"), "必选曲")

@@ -327,6 +327,8 @@ class DesktopPlayerTest {
 
         override fun ended() = finished
 
+        override fun output(device: OutputDevice?) = Unit
+
         override fun setVolume(volume: Float) {
             gain = volume
         }

@@ -17,7 +17,7 @@ internal fun checkWindowsAudio() {
             AudioSystem.write(it, AudioFileFormat.Type.WAVE, path.toFile())
         }
         val output = SilentOutput()
-        WindowsAudio { pcm ->
+        WindowsAudio { pcm, _ ->
             check(pcm.matches(format))
             output
         }.use { audio ->

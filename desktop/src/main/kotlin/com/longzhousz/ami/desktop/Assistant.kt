@@ -11,7 +11,7 @@ import com.longzhousz.ami.playback.playNextDestination
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 
-private const val HELP = "试试「播放队列」「把队列第三首排到下一首」「歌词找 晚风」「从我喜欢安排 30 分钟」「音量 60%」或「打开我的聆听」。只有「问 AI …」会把问题发给模型。"
+private const val HELP = "试试「播放队列」「把队列第三首排到下一首」「歌词找 晚风」「从我喜欢安排 30 分钟」「音量 60%」「输出设备」或「打开我的聆听」。只有「问 AI …」会把问题发给模型。"
 private const val NO_TRACK = "请先选择一首歌。"
 private const val STALE = "播放内容已经变化，请重新下达指令。"
 private const val PAGE_SIZE = 8
@@ -356,6 +356,19 @@ internal class Assistant(
             model.show(Panel.Lyrics)
             return ""
         }
+        if (request == "停止扫描") {
+            if (model.scanProgress.value == null) return desktopText("scan.none")
+            model.cancelScan()
+            return desktopText("scan.cancelled")
+        }
+        if (request == "重扫音乐库") {
+            if (model.data.roots.isEmpty() || model.busy) return desktopText("scan.notReady")
+            return propose(desktopText("scan.confirm"), state) {
+                model.refresh()
+                desktopText("scan.requested")
+            }
+        }
+        outputCommand(request)?.let { return it }
         volume.matchEntire(request)?.let {
             val value = it.groupValues[1].toInt()
             if (value !in 0..100) return "音量范围是 0 到 100。"
@@ -369,6 +382,25 @@ internal class Assistant(
         if (lookup != null) return findLocal(lookup.groupValues[2].trim(), lookup.groupValues[1] == "播放")
         val scene = timed.matchEntire(request) ?: return HELP
         return plan(scene)
+    }
+
+    private suspend fun outputCommand(request: String): String? {
+        if (request in setOf("静音", "取消静音", "恢复音量")) {
+            if (model.options.muted != (request == "静音")) model.toggleMute()
+            return desktopText(if (model.options.muted) "audio.silent" else "audio.resumed")
+        }
+        if (request in setOf("输出设备", "当前输出设备", "音频输出")) {
+            val current = player.device.value?.title ?: desktopText("audio.default")
+            val names = model.audioDevices().joinToString("\n") { it.title }
+            return listOf(desktopText("audio.current") + " · " + current, names, desktopText("audio.help")).filter { it.isNotEmpty() }.joinToString("\n")
+        }
+        if (!request.startsWith("输出切换到")) return null
+        val label = request.removePrefix("输出切换到").trim()
+        val next = if (label == desktopText("audio.default")) null else model.audioDevices().singleOrNull { it.title == label } ?: return desktopText("audio.missing")
+        return propose(desktopText("audio.prompt") + "「$label」", state) {
+            player.switchOutput(next)
+            desktopText("audio.request")
+        }
     }
 
     private suspend fun findLocal(
