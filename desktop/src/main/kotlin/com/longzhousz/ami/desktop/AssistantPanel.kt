@@ -139,8 +139,10 @@ private fun UndoOption(
     model: DesktopModel,
     turn: Long,
 ) {
-    val playback = controlState(model.player.state.collectAsState())
-    if (playback.queue.isNotEmpty() && model.player.canUndo) {
+    if (model.player.undoable
+            .collectAsState()
+            .value != null
+    ) {
         Action(desktopText("chat.undo"), Icons.AutoMirrored.Rounded.Undo) {
             model.assistant.onTurn(turn) { send("撤销队列操作") }
         }

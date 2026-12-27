@@ -49,7 +49,7 @@ internal fun Song.sceneRef(): SceneTrackRef {
     return SceneTrackRef(SceneSource.LOCAL, id + "." + digest(recording))
 }
 
-private fun Song.readable(): Boolean {
+internal fun Song.readable(): Boolean {
     if (neteaseId != null || id.startsWith("netease:")) return false
     val file = File(uri)
     return file.isAbsolute && file.isFile && file.canRead()

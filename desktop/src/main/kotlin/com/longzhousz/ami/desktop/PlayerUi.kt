@@ -3,7 +3,6 @@ package com.longzhousz.ami.desktop
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.*
@@ -27,7 +26,6 @@ import androidx.compose.ui.unit.sp
 import com.longzhousz.ami.core.*
 import com.longzhousz.ami.playback.PlayMode
 import com.longzhousz.ami.playback.PlaybackState
-import com.longzhousz.ami.playback.playNextDestination
 import kotlinx.coroutines.*
 
 // A 200 ms hardware tick affects the time display and active word only.
@@ -151,55 +149,9 @@ internal fun PanelBody(
         }
         Divider(Modifier.padding(vertical = 10.dp), color = edge)
         when (showing) {
-            Panel.Queue -> Queue(model)
+            Panel.Queue -> QueuePanel(model)
             Panel.Assistant -> AssistantPanel(model)
             Panel.Lyrics -> LyricsView(model, Modifier.fillMaxWidth().weight(1f), large = false)
-        }
-    }
-}
-
-@Composable
-private fun Queue(model: DesktopModel) {
-    val player = model.player
-    val state = controlState(player.state.collectAsState())
-    val queue by player.queue.collectAsState()
-    val list = rememberLazyListState()
-    if (queue.isEmpty()) {
-        Hint("从音乐库播放歌曲后，可在此调整曲序。")
-        return
-    }
-    LaunchedEffect(state.currentIndex) {
-        list.scrollToItem((state.currentIndex ?: 0).coerceIn(queue.indices))
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Hint("${queue.size} 首", Modifier.weight(1f))
-        TextButton(enabled = player.canUndo, onClick = { player.undoEdit(state.queueRevision) }) { Text("撤销调整") }
-    }
-    LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        itemsIndexed(queue) { index, song ->
-            val selected = state.currentIndex == index
-            val revision = state.queueRevision
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (selected) tile else Color.Transparent)
-                    .clickable { player.jumpAt(index, revision) }
-                    .padding(7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Label((index + 1).toString(), Modifier.width(32.dp), if (selected) accent else subtle)
-                TrackTitle(song, Modifier.weight(1f))
-                if (!selected) {
-                    val expected = state
-                    if (expected.playNextDestination(index) != null) {
-                        Symbol(Icons.Rounded.PlaylistPlay, "下一首播放") { player.edit(index, true, expected) }
-                    }
-                    Symbol(Icons.Rounded.RemoveCircleOutline, "移出队列") { player.edit(index, false, expected) }
-                } else {
-                    Icon(Icons.Rounded.GraphicEq, "当前项", tint = accent)
-                }
-            }
         }
     }
 }

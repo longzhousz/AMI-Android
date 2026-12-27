@@ -42,9 +42,9 @@ internal class DesktopPlayer(
     private var clock: Job? = null
     private var order = intArrayOf()
 
-    @Volatile
-    private var undo: Pair<List<Song>, Int>? = null
-    val canUndo: Boolean get() = undo != null
+    private val inverse = MutableStateFlow<QueueChange?>(null)
+    val undoable = inverse.asStateFlow()
+    val canUndo: Boolean get() = inverse.value != null
     private var gain = 1f
     private var elapsed = 0L
     private var generation = 0L
@@ -204,7 +204,7 @@ internal class DesktopPlayer(
     ) {
         val song = queue.value.getOrNull(at) ?: return
         stopEngine()
-        undo = null
+        inverse.value = null
         val ticket = generation
         mutable.value =
             current.copy(
@@ -402,28 +402,53 @@ internal class DesktopPlayer(
         next: Boolean,
         expected: PlaybackState,
     ) = command {
-        if (expected.queueRevision != current.queueRevision || expected.currentIndex != index || at == index || at !in current.queue.indices) return@command
+        if (!expected.sameSelection(current)) return@command
+        val song = queue.value.getOrNull(at) ?: return@command
         val destination = if (next) current.playNextDestination(at) ?: return@command else null
-        if (destination == at) return@command
-        val row = queue.value.toMutableList()
-        val song = row.removeAt(at)
-        var active = if (at < index) index - 1 else index
-        if (destination != null) {
-            row.add(destination, song)
-            if (destination <= active) active++
+        applyEdit(QueueChange(song, at, destination))
+    }
+
+    fun move(
+        from: Int,
+        to: Int,
+        expected: PlaybackState,
+    ) = command {
+        if (!expected.sameSelection(current)) return@command
+        val song = queue.value.getOrNull(from) ?: return@command
+        applyEdit(QueueChange(song, from, to))
+    }
+
+    suspend fun enqueue(
+        song: Song,
+        next: Boolean,
+        expected: PlaybackState,
+    ): String? =
+        withContext(thread) {
+            if (closing.get() || clearing || !expected.sameSelection(current)) return@withContext desktopText("queue.changed")
+            current.enqueueProblem(song, next)?.let { return@withContext it }
+            if (queue.value.any { it.neteaseId != null }) return@withContext desktopText("queue.local")
+            applyEdit(QueueChange(song, null, if (next) index + 1 else queue.value.size))
+            null
         }
-        undo = queue.value to index
-        assign(row, active, current.position)
-        checkpoint()
+
+    private fun applyEdit(
+        change: QueueChange,
+        undoing: Boolean = false,
+    ) {
+        val edited = change.applyTo(queue.value, index, undoing && !loaded && !current.buffering) ?: return
+        inverse.value = if (undoing) null else change.inverse()
+        if (edited.songs.isEmpty()) {
+            resetQueue()
+            save(current, 0)
+        } else {
+            assign(edited.songs, edited.index, current.position)
+            checkpoint()
+        }
     }
 
     fun undoEdit(expectedRevision: Long = current.queueRevision) =
         command {
-            if (expectedRevision != current.queueRevision) return@command
-            val before = undo ?: return@command
-            undo = null
-            assign(before.first, before.second, current.position)
-            checkpoint()
+            if (expectedRevision == current.queueRevision) inverse.value?.let { applyEdit(it, undoing = true) }
         }
 
     // Reconcile against the latest completed scan. Keep duplicate occurrences and online rows,
@@ -431,7 +456,7 @@ internal class DesktopPlayer(
     fun reconcile(lookup: (String) -> Song?) =
         command {
             fun resolveTrack(song: Song): Song? = if (song.neteaseId != null) song else lookup(song.id)
-            if (undo?.first?.any { resolveTrack(it) != it } == true) undo = null
+            if (inverse.value?.song?.let { resolveTrack(it) != it } == true) inverse.value = null
             val original = queue.value
             val active = original.getOrNull(index) ?: return@command
             if (original.all { resolveTrack(it) == it }) return@command
@@ -439,7 +464,7 @@ internal class DesktopPlayer(
             val keep = selected != null && selected.uri == active.uri && selected.start == active.start && selected.end == active.end
             val before = original.subList(0, index).count { resolveTrack(it) != null }
             val remaining = original.mapNotNull(::resolveTrack)
-            undo = null
+            inverse.value = null
             if (!keep) {
                 finishTrack()
                 stopEngine()
@@ -457,8 +482,8 @@ internal class DesktopPlayer(
     private fun resetQueue() {
         tracks.value = emptyList()
         order = intArrayOf()
-        undo = null
-        mutable.value = PlaybackState(connected = true, queueRevision = current.queueRevision + 1)
+        inverse.value = null
+        mutable.value = PlaybackState(connected = true, queueRevision = current.queueRevision + 1, shuffle = current.shuffle, repeat = current.repeat)
     }
 
     suspend fun clear() = clearQueue(cloudOnly = false)
@@ -473,8 +498,8 @@ internal class DesktopPlayer(
                     finishTrack()
                     stopEngine()
                     resetQueue()
-                } else if (undo?.first?.any { it.neteaseId != null } == true) {
-                    undo = null
+                } else if (inverse.value?.song?.neteaseId != null) {
+                    inverse.value = null
                 }
                 // A local track already selected after a cloud request must continue playing.
                 loads.children

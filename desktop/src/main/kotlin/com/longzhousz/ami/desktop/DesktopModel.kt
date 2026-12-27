@@ -574,6 +574,48 @@ internal class DesktopModel(
         }
     }
 
+    private suspend fun availableLocal(song: Song): Boolean {
+        val readable = runInterruptible(Dispatchers.IO) { song.readable() }
+        return readable && sourcesReady && data.positions[song.id]?.let(data.songs::getOrNull) == song
+    }
+
+    fun undoFromPanel(revision: Long) {
+        scope.launch { undoQueue(revision)?.let { notice = it } }
+    }
+
+    suspend fun undoQueue(revision: Long): String? {
+        val change = player.undoable.value ?: return desktopText("queue.changed")
+        if (change.from == null) {
+            val available = if (change.song.neteaseId == null) availableLocal(change.song) else cloudUser != null
+            if (!available) return desktopText("queue.unavailable")
+        }
+        if (closing || player.state.value.queueRevision != revision || player.undoable.value !== change) return desktopText("queue.changed")
+        player.undoEdit(revision)
+        return null
+    }
+
+    fun addFromMenu(
+        song: Song,
+        next: Boolean,
+        expected: PlaybackState,
+    ) {
+        scope.launch { notice = queueSong(song, next, expected) }
+    }
+
+    suspend fun queueSong(
+        song: Song,
+        next: Boolean,
+        expected: PlaybackState,
+    ): String {
+        if (!availableLocal(song)) return desktopText("queue.unavailable")
+        player.enqueue(song, next, expected)?.let { return it }
+        return when {
+            expected.queue.isEmpty() -> desktopText("queue.first")
+            next -> desktopText("queue.nextDone")
+            else -> desktopText("queue.endDone")
+        }
+    }
+
     fun saveList(
         name: String,
         ids: List<String>,
