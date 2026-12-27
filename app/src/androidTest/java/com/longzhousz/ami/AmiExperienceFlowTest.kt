@@ -801,7 +801,7 @@ class AmiExperienceFlowTest {
                     )
                 }
                 send(model, "这首歌是什么音质？")
-                compose.onNodeWithText("本地文件\nWAV").assertIsDisplayed()
+                compose.onNodeWithText("本地文件\nWAV").awaitReplyDisplayed()
                 assertEquals(
                     "WAV",
                     model.experienceChat.state.value.messages
@@ -810,7 +810,7 @@ class AmiExperienceFlowTest {
                 )
                 assertFalse(model.player.state.value.playing)
                 send(model, "给这首歌加红心")
-                compose.onNodeWithText("这首歌已加红心").assertIsDisplayed()
+                compose.onNodeWithText("这首歌已加红心").awaitReplyDisplayed()
                 assertTrue(
                     model.repository.library.value.songsById
                         .getValue(songs[0].id)
@@ -824,7 +824,7 @@ class AmiExperienceFlowTest {
                         .code,
                 )
                 send(model, "取消这首歌的红心")
-                compose.onNodeWithText("这首歌未加红心").assertIsDisplayed()
+                compose.onNodeWithText("这首歌未加红心").awaitReplyDisplayed()
                 assertFalse(
                     model.repository.library.value.songsById
                         .getValue(songs[0].id)
@@ -832,7 +832,7 @@ class AmiExperienceFlowTest {
                 )
                 assertFalse(model.player.state.value.playing)
                 send(model, "队列下一页")
-                compose.onNodeWithText("请先查看或搜索播放队列").assertIsDisplayed()
+                compose.onNodeWithText("请先查看或搜索播放队列").awaitReplyDisplayed()
                 send(model, "定位到0:20")
                 compose.waitUntil(10_000) { model.player.state.value.position == 20_000L }
                 send(model, "后退五秒")
@@ -849,7 +849,7 @@ class AmiExperienceFlowTest {
                 )
                 send(model, "切换到列表循环")
                 send(model, "队列还剩多久？")
-                compose.onNodeWithText("队列总时长\n4:00\n距队尾约 3:45").assertIsDisplayed()
+                compose.onNodeWithText("队列总时长\n4:00\n距队尾约 3:45").awaitReplyDisplayed()
                 assertFalse(model.player.state.value.playing)
                 compose.waitUntil(10_000) { model.lyrics.value.document != null && model.lyrics.value.songId == songs[0].id }
                 send(model, "在歌词里找「s」")
@@ -861,7 +861,7 @@ class AmiExperienceFlowTest {
                 )
                 assertEquals(15_000L, model.player.state.value.position)
                 send(model, "跳到第三次出现的歌词「s」")
-                compose.onNodeWithText("没有找到指定的这一次，请先查找歌词位置").assertIsDisplayed()
+                compose.onNodeWithText("没有找到指定的这一次，请先查找歌词位置").awaitReplyDisplayed()
                 assertEquals(15_000L, model.player.state.value.position)
                 send(model, "在歌词里找「s」")
                 compose
@@ -887,18 +887,18 @@ class AmiExperienceFlowTest {
                         .run { position == 200L && !playing }
                 }
                 send(model, "上一句")
-                compose.onNodeWithText("前面没有带时间的歌词了").assertIsDisplayed()
+                compose.onNodeWithText("前面没有带时间的歌词了").awaitReplyDisplayed()
                 send(model, "下一句")
                 compose.waitUntil(10_000) {
                     model.player.state.value
                         .run { position == 1000L && !playing }
                 }
                 send(model, "下一句")
-                compose.onNodeWithText("后面没有带时间的歌词了").assertIsDisplayed()
+                compose.onNodeWithText("后面没有带时间的歌词了").awaitReplyDisplayed()
                 send(model, "在队列里找《Agent fixture 0》")
                 compose
                     .onNodeWithTag("assistant-queue-1")
-                    .assertIsDisplayed()
+                    .awaitReplyDisplayed()
                     .assertIsSelected()
                     .assertTextContains("1. ${songs[0].title}")
                     .assertTextContains("${songs[0].artist} · ${songs[0].album}")
@@ -946,7 +946,7 @@ class AmiExperienceFlowTest {
                 }
                 openAssistant(model, ExperiencePage.LIBRARY)
                 send(model, "在歌词里找「Repeat」")
-                compose.onNodeWithTag("assistant-lyric-1").assertIsDisplayed()
+                compose.onNodeWithTag("assistant-lyric-1").awaitReplyDisplayed()
                 compose.onNodeWithText("查看新消息").assertDoesNotExist()
                 compose.onNodeWithText("歌词下一页").performScrollTo().performClick()
                 compose.waitUntil(10_000) { !model.experienceChat.state.value.running }
@@ -989,7 +989,7 @@ class AmiExperienceFlowTest {
                 }
                 compose.waitUntil(10_000) { model.player.state.value.currentIndex == 10 && !model.player.state.value.playing }
                 send(model, "查看播放队列")
-                compose.onNodeWithText("这一页的歌曲暂不可用").assertIsDisplayed()
+                compose.onNodeWithText("这一页的歌曲暂不可用").awaitReplyDisplayed()
                 compose.onNodeWithText("队列下一页").performScrollTo().performClick()
                 compose.waitUntil(10_000) { !model.experienceChat.state.value.running }
                 compose.onNodeWithText("队列上一页").assertExists()
@@ -2906,6 +2906,12 @@ class AmiExperienceFlowTest {
         onNodeWithTag("experience-panel-handle").performClick()
         // The visit stays active until dismissal settles so a reverse drag can keep it open.
         waitUntil(5_000) { onAllNodesWithTag("experience-panel").fetchSemanticsNodes().isEmpty() }
+    }
+
+    private fun SemanticsNodeInteraction.awaitReplyDisplayed(): SemanticsNodeInteraction {
+        // The reply can finish before the IME resize and the history list's next layout.
+        compose.waitUntil(5_000) { isDisplayed() }
+        return assertIsDisplayed()
     }
 
     private fun send(
