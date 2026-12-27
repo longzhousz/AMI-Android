@@ -1,3 +1,4 @@
+param([switch]$PackageOnly)
 $ErrorActionPreference = "Stop"
 $dist = Resolve-Path "desktop/build/compose/binaries/main"
 $msi = @(Get-ChildItem "$dist/msi/*.msi")
@@ -28,28 +29,31 @@ function Invoke-Installer([string]$mode, [IO.FileInfo]$package) {
         throw "Windows Installer $mode $($package.Name) returned $($result.ExitCode)"
     }
 }
-Invoke-AmiSelfTest "$dist/app/AMI/AMI.exe"
-$previous = Get-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'previous.msi')
-Invoke-Installer '/i' $previous
-$remove = $previous
-try {
-    $data = New-Item -ItemType Directory -Force "$env:LOCALAPPDATA/longzhousz/AMI"
-    $marker = Join-Path $data "upgrade-$([guid]::NewGuid()).txt"
-    'preserve' | Set-Content $marker -Encoding ascii
-    Invoke-Installer '/i' $msi[0]
-    $remove = $msi[0]
-    $installed = @("$env:LOCALAPPDATA/AMI/AMI.exe", "$env:LOCALAPPDATA/Programs/AMI/AMI.exe", "$env:ProgramFiles/AMI/AMI.exe") |
-        Where-Object { Test-Path $_ } | Select-Object -First 1
-    if (!$installed) { throw "Installed AMI launcher not found" }
-    $config = Join-Path (Split-Path $installed) 'app/AMI.cfg'
-    if (!(Select-String -Path $config -Pattern "jpackage.app-version=$version" -SimpleMatch -Quiet)) { throw "MSI upgrade did not replace the runtime" }
-    Invoke-AmiSelfTest $installed
-} finally {
-    Invoke-Installer '/x' $remove
+if ($msi[0].Length -eq 0 -or !(Test-Path -PathType Leaf "$dist/app/AMI/AMI.exe")) { throw "Incomplete Windows package" }
+if (!$PackageOnly) {
+    Invoke-AmiSelfTest "$dist/app/AMI/AMI.exe"
+    $previous = Get-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'previous.msi')
+    Invoke-Installer '/i' $previous
+    $remove = $previous
+    try {
+        $data = New-Item -ItemType Directory -Force "$env:LOCALAPPDATA/longzhousz/AMI"
+        $marker = Join-Path $data "upgrade-$([guid]::NewGuid()).txt"
+        'preserve' | Set-Content $marker -Encoding ascii
+        Invoke-Installer '/i' $msi[0]
+        $remove = $msi[0]
+        $installed = @("$env:LOCALAPPDATA/AMI/AMI.exe", "$env:LOCALAPPDATA/Programs/AMI/AMI.exe", "$env:ProgramFiles/AMI/AMI.exe") |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (!$installed) { throw "Installed AMI launcher not found" }
+        $config = Join-Path (Split-Path $installed) 'app/AMI.cfg'
+        if (!(Select-String -Path $config -Pattern "jpackage.app-version=$version" -SimpleMatch -Quiet)) { throw "MSI upgrade did not replace the runtime" }
+        Invoke-AmiSelfTest $installed
+    } finally {
+        Invoke-Installer '/x' $remove
+    }
+    if ((Get-Content $marker) -ne 'preserve') { throw "User data was removed" }
+    Remove-Item $marker
+    if (Test-Path $installed) { throw "Launcher remained after uninstall" }
 }
-if ((Get-Content $marker) -ne 'preserve') { throw "User data was removed" }
-Remove-Item $marker
-if (Test-Path $installed) { throw "Launcher remained after uninstall" }
 Copy-Item $msi[0] "$out/$name.msi"
 [IO.Compression.ZipFile]::CreateFromDirectory("$dist/app/AMI", "$out/$name.zip", [IO.Compression.CompressionLevel]::Optimal, $true)
 Get-ChildItem "$out/$name.*" | Sort-Object Name | ForEach-Object {

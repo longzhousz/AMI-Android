@@ -3,12 +3,14 @@ on:
   push:
     branches: [main]
     tags: ['windows-v*']
-    paths: ['desktop/**', 'shared/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', '.editorconfig', 'config/**', 'gradlew*', '.github/workflows/windows.yml', '.github/scripts/windows-smoke.ps1']
+    paths: ['desktop/**', 'shared/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', '.editorconfig', 'config/**', 'gradlew*', '.github/workflows/windows.yml', '.github/scripts/windows-smoke.ps1', '.github/scripts/pr_checks.py']
   pull_request:
-    paths: ['desktop/**', 'shared/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', '.editorconfig', 'config/**', 'gradlew*', '.github/workflows/windows.yml', '.github/scripts/windows-smoke.ps1']
+    paths: ['desktop/**', 'shared/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', '.editorconfig', 'config/**', 'gradlew*', '.github/workflows/windows.yml', '.github/scripts/windows-smoke.ps1', '.github/scripts/pr_checks.py']
   workflow_dispatch:
 permissions:
+  actions: read
   contents: read
+  pull-requests: read
 concurrency:
   group: windows-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -20,9 +22,16 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v5
+      - name: ${{ github.event_name == 'pull_request' && format('Checkout PR {0} into {1} at {2}', github.event.number, github.base_ref, github.sha) || 'Checkout source' }}
+        uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - name: Verify the merged PR and its tested tree
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python .github/scripts/pr_checks.py windows
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -47,17 +56,19 @@ jobs:
           }
           jpackage --version
       - name: Shared and desktop tests
+        if: ${{ steps.pr.outputs.reuse != 'true' }}
         run: .\gradlew.bat spotlessCheck detekt :shared:desktopTest :desktop:test
       - name: Build an earlier MSI version for an in-place upgrade test
+        if: ${{ steps.pr.outputs.reuse != 'true' }}
         run: |
           .\gradlew.bat '-PamiWindowsVersion=0.0.1' :desktop:packageMsi
           if ($LASTEXITCODE) { throw "Could not create upgrade test fixture" }
           Move-Item "desktop/build/compose/binaries/main/msi/AMI-0.0.1.msi" "$env:RUNNER_TEMP/previous.msi"
       - name: Build a self-contained x64 distribution
         run: .\gradlew.bat :desktop:createDistributable :desktop:packageMsi
-      - name: Test installed runtime and audio, archive and checksum
+      - name: ${{ steps.pr.outputs.reuse == 'true' && 'Archive and checksum' || 'Test installed runtime and audio, archive and checksum' }}
         timeout-minutes: 6
-        run: .\.github\scripts\windows-smoke.ps1
+        run: .\.github\scripts\windows-smoke.ps1 ${{ steps.pr.outputs.reuse == 'true' && '-PackageOnly' || '' }}
       - uses: actions/upload-artifact@v4
         with:
           name: AMI-Windows-x64
