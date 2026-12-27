@@ -77,6 +77,30 @@ class AssistantTest {
         }
 
     @Test
+    fun floatingCommandsReuseTheExistingPlayerAndKeepAPathBackToTheMainWindow() =
+        withModel {
+            val track = player.state.value.id
+            assistant.command("打开桌面歌词")
+            assertTrue(desktopLyrics)
+            assistant.command("放大桌面歌词")
+            assertEquals(30, options.captionSize)
+            assistant.command("单行桌面歌词")
+            assertFalse(options.secondLine)
+            assistant.command("取消迷你窗口置顶")
+            assertFalse(options.pinned)
+            assistant.command("迷你播放器")
+            assertTrue(mini)
+            assertNull(panel)
+            show(Panel.Assistant)
+            assertFalse(mini)
+            assertTrue(desktopLyrics)
+            assistant.command("关闭桌面歌词")
+            assertFalse(lyricsLocked || desktopLyrics)
+            assertEquals(track, player.state.value.id)
+            assertFalse(player.state.value.playing)
+        }
+
+    @Test
     fun closingPanelCancelsPendingConfirmationAndPageLookup() =
         withModel {
             val welcome = assistant.reply

@@ -11,7 +11,7 @@ import com.longzhousz.ami.playback.playNextDestination
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 
-private const val HELP = "试试「播放队列」「把队列第三首排到下一首」「歌词找 晚风」「从我喜欢安排 30 分钟」「打开播放页」「音量 60%」「输出设备」或「打开我的聆听」。只有「问 AI …」会把问题发给模型。"
+private const val HELP = "试试「播放队列」「把队列第三首排到下一首」「歌词找 晚风」「从我喜欢安排 30 分钟」「打开播放页」「桌面歌词」「迷你播放器」「音量 60%」「输出设备」或「打开我的聆听」。只有「问 AI …」会把问题发给模型。"
 private const val NO_TRACK = "请先选择一首歌。"
 private const val STALE = "播放内容已经变化，请重新下达指令。"
 private const val PAGE_SIZE = 8
@@ -126,6 +126,7 @@ internal class Assistant(
                 return desktopText("player.closed")
             }
         }
+        windowCommand(request)?.let { return it }
         tableCommand(request)?.let { return it }
         val shortcut = parsePlaybackShortcut(input, previous)
         return when (shortcut) {
@@ -142,6 +143,65 @@ internal class Assistant(
             is PlaybackShortcut.Page -> turnPage(previous, shortcut)
             null -> local(input)
         }
+    }
+
+    private fun windowCommand(request: String): String? {
+        when (request) {
+            "迷你播放器", "打开迷你播放器", "切换到迷你播放器" -> {
+                model.showMini(true)
+            }
+
+            "打开桌面歌词", "桌面歌词", "显示桌面歌词" -> {
+                model.showDesktopLyrics(true)
+            }
+
+            "关闭桌面歌词", "隐藏桌面歌词" -> {
+                model.showDesktopLyrics(false)
+            }
+
+            "锁定桌面歌词" -> {
+                if (!canLockLyrics()) return desktopText("floating.noLock")
+                model.showDesktopLyrics(true)
+                model.lockLyrics(true)
+            }
+
+            "解锁桌面歌词" -> {
+                model.lockLyrics(false)
+            }
+
+            "放大桌面歌词" -> {
+                model.lyricSize(2)
+            }
+
+            "缩小桌面歌词" -> {
+                model.lyricSize(-2)
+            }
+
+            "双行桌面歌词" -> {
+                model.secondLine(true)
+            }
+
+            "单行桌面歌词" -> {
+                model.secondLine(false)
+            }
+
+            "迷你窗口置顶" -> {
+                model.pinMini(true)
+            }
+
+            "取消迷你窗口置顶" -> {
+                model.pinMini(false)
+            }
+
+            "找回悬浮窗" -> {
+                model.resetWindows()
+            }
+
+            else -> {
+                return null
+            }
+        }
+        return desktopText("floating.done")
     }
 
     private fun tableCommand(request: String): String? {
