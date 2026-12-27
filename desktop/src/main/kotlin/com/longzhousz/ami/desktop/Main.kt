@@ -164,6 +164,7 @@ private fun DesktopModel.handleKey(event: KeyEvent): Boolean {
         event.key == Key.Escape && immersive -> showPlayer(false)
         event.isCtrlPressed && event.key == Key.P -> showPlayer(!immersive)
         event.isCtrlPressed && event.key == Key.F -> focusSearch()
+        event.isCtrlPressed && event.key == Key.K -> locateSong()
         event.isCtrlPressed && event.key == Key.DirectionRight -> player.next()
         event.isCtrlPressed && event.key == Key.DirectionLeft -> player.previous()
         event.isCtrlPressed && event.key == Key.Spacebar -> player.toggle()

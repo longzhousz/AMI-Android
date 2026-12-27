@@ -101,6 +101,7 @@ internal fun Settings(model: DesktopModel) {
                         Shortcut("下一首", "Ctrl + →")
                         Shortcut(desktopText("player.closeKey"), "Esc")
                         Shortcut(desktopText("player.title"), "Ctrl + P")
+                        Shortcut(desktopText("table.locate"), "Ctrl + K")
                         Shortcut(desktopText("audio.mute"), "Ctrl + M")
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {

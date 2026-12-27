@@ -126,6 +126,7 @@ internal class Assistant(
                 return desktopText("player.closed")
             }
         }
+        tableCommand(request)?.let { return it }
         val shortcut = parsePlaybackShortcut(input, previous)
         return when (shortcut) {
             PlaybackShortcut.Help -> HELP
@@ -141,6 +142,22 @@ internal class Assistant(
             is PlaybackShortcut.Page -> turnPage(previous, shortcut)
             null -> local(input)
         }
+    }
+
+    private fun tableCommand(request: String): String? {
+        if (request == "定位当前歌曲" || request == "定位当前曲目") {
+            if (state.id == null) return NO_TRACK
+            model.locateSong()
+            return ""
+        }
+        if (request == "恢复音乐库顺序") {
+            model.navigate(Page.Library)
+            return desktopText("table.sorted")
+        }
+        val field = TrackField.entries.firstOrNull { request == "音乐库按" + desktopText(it.label) + "排序" } ?: return null
+        model.navigate(Page.Library)
+        model.sortTracks(TrackOrder(field))
+        return desktopText("table.sorted")
     }
 
     private fun currentSong(): Song? = state.currentIndex?.let { player.queue.value.getOrNull(it) }?.takeIf { it.id == state.id }

@@ -2,6 +2,8 @@ package com.longzhousz.ami.desktop
 
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -20,6 +22,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,7 +77,9 @@ internal fun Collection(
         value = withContext(Dispatchers.Default) { selectTracks(library.songs, query) }
     }
     val groups by produceState(emptyMap<String, List<Song>>(), page, library, all) {
-        value = withContext(Dispatchers.Default) { groupTracks(page, library, all) }
+        if (page != Page.Library && page != Page.Likes) {
+            value = withContext(Dispatchers.Default) { groupTracks(page, library, all) }
+        }
     }
     val group = if (page == Page.Lists) model.playlist else selected
     val songs =
@@ -121,9 +126,10 @@ internal fun Collection(
                         }
                     Hint(text, Modifier.padding(16.dp))
                 } else {
-                    CollectionTools(model, songs) { naming = songs.map { it.id } }
-                    Spacer(Modifier.height(16.dp))
-                    SongList(model, songs, Modifier.weight(1f))
+                    val rows = sortedTracks(songs, model.order)
+                    CollectionTools(model, rows) { naming = rows.map { it.id } }
+                    Spacer(Modifier.height(7.dp))
+                    SongList(model, rows, Modifier.weight(1f), libraryPage = page)
                 }
             }
         }
@@ -237,6 +243,7 @@ private fun CollectionTools(
         Action("播放全部", Icons.Rounded.PlayArrow, true) { model.player.play(songs) }
         Action("按时长排歌", Icons.Rounded.Schedule) { scene = true }
         Symbol(Icons.Rounded.PlaylistAdd, "保存为歌单", action = save)
+        if (model.active != null) Symbol(Icons.Rounded.MyLocation, desktopText("table.locate"), action = model::locateSong)
         Spacer(Modifier.weight(1f))
         Hint("${songs.size} 首  ·  " + durationLabel(remember(songs) { songs.sumOf { it.duration } }))
     }
@@ -294,41 +301,96 @@ internal fun SongList(
     model: DesktopModel,
     songs: List<Song>,
     modifier: Modifier = Modifier,
+    libraryPage: Page? = null,
 ) {
     val current = model.active?.id
+    val playing = controlState(model.player.state.collectAsState()).playing
     var naming by remember { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
-    LaunchedEffect(songs.firstOrNull()?.id) { list.scrollToItem(0) }
-    if (naming != null) NameList(model, listOfNotNull(naming)) { naming = null }
-    Box(modifier.fillMaxWidth()) {
-        LazyColumn(Modifier.fillMaxSize().padding(end = 10.dp), state = list, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            itemsIndexed(songs) { index, song ->
-                val selected = current == song.id
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) tile else Color.Transparent)
-                        .clickable { model.player.play(songs, index) }
-                        .padding(10.dp, 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Label((index + 1).toString(), Modifier.width(42.dp), color = subtle)
-                    Artwork(song, Modifier.size(44.dp), 8.dp)
-                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Label(song.title, color = if (selected) accent else Color.White, bold = true)
-                        Label(song.artist, color = subtle)
-                    }
-                    Label(song.album, Modifier.weight(.68f).padding(end = 6.dp), subtle)
-                    Label(durationLabel(song.duration), Modifier.width(59.dp), subtle)
-                    Heart(model, song)
-                    if (song.neteaseId == null) {
-                        SongMenu(model, song) { naming = song.id }
-                    }
-                }
+    val locate = model.locateId?.takeIf { libraryPage == Page.Library }
+    val order = model.order
+    LaunchedEffect(songs.firstOrNull()?.id, order, locate, if (locate != null) songs.size else 0) {
+        if (locate != null) {
+            val index = model.data.positions[locate] ?: return@LaunchedEffect
+            if (songs.size == model.data.songs.size && songs.getOrNull(index)?.id == locate) {
+                list.scrollToItem((index - 1).coerceAtLeast(0))
+                model.located(locate)
             }
         }
-        VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
+    }
+    LaunchedEffect(order, model.query) {
+        if (locate == null) list.scrollToItem(0)
+    }
+    if (naming != null) NameList(model, listOfNotNull(naming)) { naming = null }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val wide = maxWidth >= 572.dp
+        Column {
+            if (libraryPage != null) TableHead(model, wide)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(Modifier.fillMaxSize().padding(end = 10.dp), state = list, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    itemsIndexed(songs) { index, song ->
+                        val selected = current == song.id
+                        val source = remember { MutableInteractionSource() }
+                        val hover by source.collectIsHoveredAsState()
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) tile else Color.Transparent)
+                                .clickable(interactionSource = source, indication = LocalIndication.current) { model.player.play(songs, index) }
+                                .padding(10.dp, 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TrackNumber(index, hover, selected, playing) {
+                                if (selected) model.player.toggle() else model.player.play(songs, index)
+                            }
+                            Artwork(song, Modifier.size(44.dp), 8.dp)
+                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                Label(song.title, color = if (selected) accent else Color.White, bold = true)
+                                Label(song.artist, color = subtle)
+                            }
+                            if (wide) Label(song.album, Modifier.weight(.68f).padding(horizontal = 7.dp), subtle)
+                            Label(durationLabel(song.duration), Modifier.width(70.dp).padding(start = 7.dp), subtle)
+                            Heart(model, song)
+                            if (song.neteaseId == null) SongMenu(model, song) { naming = song.id }
+                        }
+                    }
+                }
+                VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackNumber(
+    index: Int,
+    hover: Boolean,
+    selected: Boolean,
+    playing: Boolean,
+    action: () -> Unit,
+) {
+    Box(Modifier.width(42.dp)) {
+        if (hover || selected) {
+            val pause = selected && playing
+            Icon(
+                when {
+                    !hover -> Icons.Rounded.GraphicEq
+                    pause -> Icons.Rounded.Pause
+                    else -> Icons.Rounded.PlayArrow
+                },
+                desktopText(if (pause) "player.pause" else "player.play"),
+                Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = action)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .padding(2.dp),
+                if (selected) accent else Color.White,
+            )
+        } else {
+            Label((index + 1).toString(), Modifier.padding(start = 5.dp), color = subtle)
+        }
     }
 }
 

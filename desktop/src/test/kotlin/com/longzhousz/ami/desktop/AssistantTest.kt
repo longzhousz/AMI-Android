@@ -63,6 +63,20 @@ class AssistantTest {
         }
 
     @Test
+    fun displayCommandsNeverSortThePlayingQueue() =
+        withModel {
+            val queue = player.state.value.queue
+            assistant.command("音乐库按时长排序")
+            assertEquals(TrackOrder(TrackField.Duration), order)
+            assertEquals(Page.Library, page)
+            assertEquals(queue, player.state.value.queue)
+            assistant.command("恢复音乐库顺序")
+            assertNull(order)
+            assistant.command("定位当前歌曲")
+            assertEquals(Panel.Queue, panel)
+        }
+
+    @Test
     fun closingPanelCancelsPendingConfirmationAndPageLookup() =
         withModel {
             val welcome = assistant.reply

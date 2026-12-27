@@ -70,6 +70,10 @@ internal class DesktopModel(
         private set
     var searchRequested by mutableStateOf(false)
         private set
+    var order by mutableStateOf<TrackOrder?>(null)
+        private set
+    var locateId by mutableStateOf<String?>(null)
+        private set
     var query by mutableStateOf("")
     var playlist by mutableStateOf<String?>(null)
     var immersive by mutableStateOf(false)
@@ -258,6 +262,28 @@ internal class DesktopModel(
             }
     }
 
+    fun sortTracks(next: TrackOrder?) {
+        order = next
+        locateId = null
+    }
+
+    fun locateSong() {
+        val id = player.state.value.id
+        if (id == null) {
+            notice = desktopText("player.choose")
+        } else if (id !in data.positions) {
+            show(Panel.Queue)
+        } else {
+            navigate(Page.Library)
+            show(null)
+            locateId = id
+        }
+    }
+
+    fun located(id: String) {
+        if (locateId == id) locateId = null
+    }
+
     fun focusSearch() {
         show(null)
         immersive = false
@@ -280,6 +306,7 @@ internal class DesktopModel(
     }
 
     fun navigate(target: Page) {
+        sortTracks(null)
         searchRequested = false
         immersive = false
         if (page == Page.Online && target != Page.Online) cancelCloud()

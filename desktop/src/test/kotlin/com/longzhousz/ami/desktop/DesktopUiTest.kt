@@ -56,6 +56,23 @@ class DesktopUiTest {
     }
 
     @Test
+    fun displaySortingIsStableReversibleAndDoesNotChangePlaylistOccurrences() {
+        val a = Song("a", "a", title = "Sun", folder = "", album = "A", duration = 2400, artist = "Z")
+        val b = a.copy(id = "b", title = "Moon", album = "B", duration = 1500, artist = "N")
+        val c = a.copy(id = "c", title = "Stars", artist = "C")
+        val tracks = listOf(a, b, c, a)
+        val byTime = null.cycle(TrackField.Duration)
+        assertEquals(listOf(b, a, c, a), byTime?.apply(tracks))
+        val descending = byTime.cycle(TrackField.Duration)
+        assertEquals(listOf(a, c, a, b), descending?.apply(tracks))
+        assertNull(descending.cycle(TrackField.Duration))
+        assertEquals(listOf(b, c, a, a), descending.cycle(TrackField.Title)?.apply(tracks))
+        assertEquals(listOf(c, b, a, a), TrackOrder(TrackField.Artist).apply(tracks))
+        assertEquals(listOf(a, c, a, b), TrackOrder(TrackField.Album).apply(tracks))
+        assertEquals(listOf(a, b, c, a), tracks)
+    }
+
+    @Test
     fun thumbnailsShareCueImagesInvalidateOnScanAndDoNotRetainOnlineMetadata() {
         val cache = ThumbnailCache(2)
         val song = Song("id", "source", folder = "", title = "test", lyricsVersion = "v1")
