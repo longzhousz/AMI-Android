@@ -22,6 +22,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
@@ -53,7 +55,10 @@ internal suspend fun queueLength(songs: List<Song>): String? {
 }
 
 @Composable
-internal fun ColumnScope.QueuePanel(model: DesktopModel) {
+internal fun ColumnScope.QueuePanel(
+    model: DesktopModel,
+    overlay: PanelFocus? = null,
+) {
     val player = model.player
     val playback = player.playback.collectAsState()
     val controls by remember(playback) {
@@ -63,6 +68,10 @@ internal fun ColumnScope.QueuePanel(model: DesktopModel) {
         }
     }
     val (state, queue) = controls
+    val search = remember { FocusRequester() }
+    LaunchedEffect(overlay, queue.isEmpty()) {
+        if (overlay != null) (if (queue.isEmpty()) overlay.close else search).requestFocus()
+    }
     if (queue.isEmpty()) {
         Hint(desktopText("queue.none"))
         return
@@ -86,7 +95,7 @@ internal fun ColumnScope.QueuePanel(model: DesktopModel) {
         val at = if (term.isEmpty()) ((state.currentIndex ?: 0) - 1).coerceAtLeast(0) else 0
         list.scrollToItem(at)
     }
-    Search(query, { query = it }, desktopText("queue.find"), Modifier.fillMaxWidth())
+    Search(query, { query = it }, desktopText("queue.find"), Modifier.fillMaxWidth().focusRequester(search))
     Row(verticalAlignment = Alignment.CenterVertically) {
         val summary =
             when {

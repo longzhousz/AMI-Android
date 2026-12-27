@@ -1,12 +1,26 @@
 package com.longzhousz.ami.desktop
 
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.Button
 import androidx.compose.material.MaterialTheme
+import androidx.compose.material.Text
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import com.longzhousz.ami.core.PlaybackSnapshot
@@ -23,6 +37,65 @@ class QueuePanelTest {
     @get:Rule val temporary = TemporaryFolder()
 
     private val river = Song("river", "silent.wav", folder = "", title = "River", duration = 12_000)
+
+    @Test
+    fun overlayFocusWrapsBothWaysAndReturnsToTheOriginalControl() =
+        runBlocking(Dispatchers.Main) {
+            val model = DesktopModel(temporary.newFolder())
+            val origin = FocusRequester()
+            val overlay = PanelFocus()
+            val scene =
+                ImageComposeScene(640, 430) {
+                    val focus = LocalFocusManager.current
+                    val panel = model.panel
+                    val background = rememberPanelReturn(model, panel != null)
+                    MaterialTheme {
+                        Row(Modifier.onPreviewKeyEvent { overlay.tab(it, focus) }) {
+                            Box(Modifier.focusRequester(background).focusGroup()) {
+                                Button({}, Modifier.focusRequester(origin)) { Text("曲库") }
+                            }
+                            if (panel != null) PanelBody(model, panel, Modifier, overlay)
+                        }
+                    }
+                }
+            try {
+                withTimeout(15_000) {
+                    while (model.busy) delay(10)
+                    model.player.restore(PlaybackSnapshot(listOf(river.id), 0), listOf(river))
+                    model.player.state.first { it.queue.size == 1 }
+                    scene.frame()
+                    assertTrue(origin.requestFocus())
+                    val start = scene.focused().id
+                    model.show(Panel.Queue)
+                    do {
+                        delay(8)
+                        scene.frame()
+                    } while (scene.nodes().none { it.config.getOrNull(SemanticsProperties.Focused) == true && it.config.contains(SemanticsActions.SetText) })
+                    val search = scene.focused().id
+                    val close = scene.tab(reverse = true)
+                    val last = scene.tab(reverse = true)
+                    assertEquals(4, setOf(start, search, close, last).size)
+                    assertEquals(close, scene.tab(reverse = false))
+                    assertEquals(search, scene.tab(reverse = false))
+                    model.show(null)
+                    scene.frame()
+                    assertEquals(start, scene.focused().id)
+                }
+            } finally {
+                scene.close()
+                model.shutdown()
+            }
+        }
+
+    private fun ImageComposeScene.focused() = nodes().single { it.config.getOrNull(SemanticsProperties.Focused) == true }
+
+    @OptIn(InternalComposeUiApi::class)
+    private fun ImageComposeScene.tab(reverse: Boolean): Int {
+        sendKeyEvent(KeyEvent(Key.Tab, KeyEventType.KeyDown, isShiftPressed = reverse))
+        sendKeyEvent(KeyEvent(Key.Tab, KeyEventType.KeyUp, isShiftPressed = reverse))
+        frame()
+        return focused().id
+    }
 
     @Test
     fun visibleQueueLengthIncludesEachOccurrenceAndAvoidsIncorrectPartialTotals() =

@@ -1,9 +1,6 @@
 package com.longzhousz.ami.ui
 
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.rememberTransition
-import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -153,6 +150,29 @@ private fun Modifier.triggerFade(
     }
 }
 
+/** A keyboard can arrive halfway through a touch reveal. Show its focused row immediately. */
+@Composable
+private fun menuProgress(
+    expanded: Boolean,
+    keyboard: Boolean,
+    measured: Boolean,
+): State<Float> {
+    val motion = LocalAmiMotion.current
+    val progress = remember { Animatable(0f, visibilityThreshold = .01f) }
+    LaunchedEffect(expanded, keyboard, motion, measured) {
+        val target = if (expanded) 1f else 0f
+        val duration = if (expanded) motion.millis(360, 250) else motion.millis(280, 200)
+        if (duration == 0 || (expanded && keyboard)) {
+            progress.snapTo(target)
+        } else if (measured && progress.value != target) {
+            // A critically damped step reaches 99% at t = 6.64 / sqrt(stiffness).
+            val frequency = 6640f / duration
+            progress.animateTo(target, spring(dampingRatio = 1f, stiffness = frequency * frequency))
+        }
+    }
+    return progress.asState()
+}
+
 @Composable
 internal fun GlassDropdownMenu(
     expanded: Boolean,
@@ -163,27 +183,15 @@ internal fun GlassDropdownMenu(
     trigger: @Composable () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    val state = remember { MutableTransitionState(false) }
-    state.targetState = expanded
-    val transition = rememberTransition(state, label = "glass-menu")
-    val motion = LocalAmiMotion.current
-    val progress =
-        transition.animateFloat(transitionSpec = {
-            val duration = if (targetState) motion.millis(360, 250) else motion.millis(280, 200)
-            if (duration == 0) {
-                snap()
-            } else {
-                // A critically damped step reaches 99% at t = 6.64 / sqrt(stiffness).
-                val frequency = 6640f / duration
-                spring(dampingRatio = 1f, stiffness = frequency * frequency, visibilityThreshold = .01f)
-            }
-        }, label = "menu-outline") { if (it) 1f else 0f }
-    val visible = expanded || state.currentState || !state.isIdle
-    var anchor by remember(visible) { mutableStateOf<IntRect?>(null) }
-    val anchorFocus = remember { FocusRequester() }
     val input = LocalInputModeManager.current
     val parentWindow = LocalWindowInfo.current
     var keyboardFocus by remember { mutableStateOf(false) }
+    val measured = remember { mutableStateOf(false) }
+    val progress = menuProgress(expanded, expanded && (keyboardFocus || input.inputMode == InputMode.Keyboard), measured.value)
+    val hasSurface by remember(progress) { derivedStateOf { progress.value > 0f } }
+    val visible = expanded || hasSurface
+    var anchor by remember(visible) { mutableStateOf<IntRect?>(null) }
+    val anchorFocus = remember { FocusRequester() }
     var contextTouch by remember { mutableStateOf<IntOffset?>(null) }
     val locate = if (visible) Modifier.onGloballyPositioned { anchor = it.screenBounds() } else Modifier
     val dismiss = { if (expanded) onDismissRequest() }
@@ -214,7 +222,7 @@ internal fun GlassDropdownMenu(
             properties = PopupProperties(focusable = true, usePlatformDefaultWidth = false),
         ) {
             CompositionLocalProvider(LocalLayoutDirection provides direction) {
-                MenuWindow(source, expanded, progress, kind, dismiss, onReopen, { keyboardFocus = true }, modifier, content)
+                MenuWindow(source, expanded, progress, kind, dismiss, onReopen, { keyboardFocus = true }, modifier, measured, content)
             }
         }
     } else if (keyboardFocus) {
@@ -237,6 +245,7 @@ private fun MenuWindow(
     reopen: (() -> Unit)?,
     onKeyboardInput: () -> Unit,
     modifier: Modifier,
+    measured: MutableState<Boolean>,
     content: @Composable () -> Unit,
 ) {
     val safe = WindowInsets.safeDrawing.union(WindowInsets.ime)
@@ -268,6 +277,12 @@ private fun MenuWindow(
             val room = maxOf(available.height - anchor.bottom, anchor.top) - gapPx
             val maxMenuHeight = with(density) { room.coerceIn(minOf(96.dp.roundToPx(), available.height), available.height).toDp() }
             if (menuSize != IntSize.Zero) {
+                // Attaching a Popup and locating its safe area may take several Android frames.
+                // Keep the trigger visible until the glass can actually draw its first frame.
+                DisposableEffect(measured) {
+                    measured.value = true
+                    onDispose { measured.value = false }
+                }
                 MenuGlass(placement, progress, kind)
             }
             MenuItems(placement, progress, kind, expanded, dismiss, onKeyboardInput, modifier, maxMenuHeight, { menuSize = it }, content)
@@ -341,7 +356,6 @@ private fun Modifier.revealMenuSurface(
     placement: GlassMenuPlacement,
     kind: GlassMenuKind,
     progress: State<Float>,
-    dismiss: State<() -> Unit>,
     rowVisibleAt: (Int) -> Boolean,
 ): Modifier {
     val selector = kind == GlassMenuKind.Select
@@ -357,17 +371,13 @@ private fun Modifier.revealMenuSurface(
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val point = IntOffset(down.position.x.roundToInt(), down.position.y.roundToInt()) + placement.menu.topLeft
-            val outside = !placement.frame(progress.value, selector).contains(point)
-            if (outside || !rowVisibleAt(down.position.y.roundToInt())) {
-                var tap = outside && !down.isConsumed
+            // This layout occupies the final bounds. True outside taps reach the backdrop.
+            if (!placement.frame(progress.value, selector).contains(point) || !rowVisibleAt(down.position.y.roundToInt())) {
                 down.consume()
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val change = event.changes.first()
-                    if (change.isConsumed || event.changes.size > 1 || (change.position - down.position).getDistance() > viewConfiguration.touchSlop) tap = false
                     event.changes.forEach { it.consume() }
                 } while (event.changes.any { it.pressed })
-                if (tap) dismiss.value()
             }
         }
     }
@@ -396,7 +406,6 @@ private fun MenuItems(
     // Store the measured rows, including variable-height / wrapped labels, in content coordinates.
     val rowsByY = remember { mutableListOf<IntRange>() }
     val padding = with(LocalDensity.current) { 8.dp.roundToPx() }
-    val latestDismiss = rememberUpdatedState(dismiss)
     CompositionLocalProvider(LocalInsideGlass provides true) {
         ReadableGlassContent {
             Layout(
@@ -408,13 +417,13 @@ private fun MenuItems(
                         .onSizeChanged(measured)
                         .width(IntrinsicSize.Max)
                         .heightIn(max = maxHeight)
-                        .revealMenuSurface(placement, kind, progress, latestDismiss) { y ->
+                        .revealMenuSurface(placement, kind, progress) { y ->
                             val row = rowsByY.firstOrNull { (y + scroll.value - padding) in it }
                             if (row == null) {
                                 false
                             } else {
                                 val center = (row.first + row.last + 1) / 2 + padding - scroll.value
-                                menuRowOpacity(progress.value, center, placement) > 0f
+                                menuRowOpacity(progress.value, center, placement) >= .5f
                             }
                         }.then(if (expanded) Modifier else Modifier.clearAndSetSemantics {})
                         .onPreviewKeyEvent { event ->

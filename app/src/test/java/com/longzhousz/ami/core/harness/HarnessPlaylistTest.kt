@@ -6,6 +6,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
@@ -77,7 +78,7 @@ class HarnessPlaylistTest {
         }
 
     @Test fun timeoutAfterApplyReconcilesWithoutRepeatingTheMutation() =
-        runBlocking {
+        runTest {
             val provider = PlaylistFixture()
             val kernel = HarnessKernel(listOf(provider.registration))
             val context = context("create")
@@ -119,7 +120,7 @@ class HarnessPlaylistTest {
         }
 
     @Test fun timeoutBeforeApplyOnlyRetriesOnceProviderProvesNothingChanged() =
-        runBlocking {
+        runTest {
             val provider = PlaylistFixture()
             val kernel = HarnessKernel(listOf(provider.registration))
             val context = context("create")

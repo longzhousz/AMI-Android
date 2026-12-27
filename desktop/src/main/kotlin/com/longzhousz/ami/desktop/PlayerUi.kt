@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -137,8 +138,10 @@ internal fun PanelBody(
     model: DesktopModel,
     showing: Panel,
     modifier: Modifier,
+    overlay: PanelFocus?,
 ) {
-    Column(modifier.padding(14.dp)) {
+    Column(modifier.padding(14.dp).then(overlay?.group() ?: Modifier)) {
+        overlay?.Start()
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(showing.title, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
             if (showing == Panel.Assistant && !model.assistant.welcome) {
@@ -147,13 +150,25 @@ internal fun PanelBody(
                     model.assistant.onTurn(turn) { home() }
                 }
             }
-            Symbol(Icons.Rounded.Close, "关闭") { if (model.panel == showing) model.show(null) }
+            Box(if (overlay == null) Modifier else Modifier.focusRequester(overlay.close)) {
+                Symbol(Icons.Rounded.Close, "关闭") { if (model.panel == showing) model.show(null) }
+            }
         }
         Divider(Modifier.padding(vertical = 10.dp), color = edge)
         when (showing) {
-            Panel.Queue -> QueuePanel(model)
-            Panel.Assistant -> AssistantPanel(model)
-            Panel.Lyrics -> LyricsView(model, Modifier.fillMaxWidth().weight(1f), large = false)
+            Panel.Queue -> {
+                QueuePanel(model, overlay)
+            }
+
+            Panel.Assistant -> {
+                AssistantPanel(model)
+            }
+
+            Panel.Lyrics -> {
+                LaunchedEffect(overlay) { overlay?.close?.requestFocus() }
+                LyricsView(model, Modifier.fillMaxWidth().weight(1f), large = false)
+            }
         }
+        overlay?.End()
     }
 }
