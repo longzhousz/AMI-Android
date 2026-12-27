@@ -278,6 +278,10 @@ internal class DesktopPlayer(
         target: PlaybackState,
     ) = command {
         if (index < 0 || target.id != current.id || target.queueRevision != current.queueRevision || target.currentIndex != index || current.buffering) return@command
+        seekNow(ms)
+    }
+
+    private fun seekNow(ms: Long) {
         val position = clamp(ms, current.duration)
         if (loaded) {
             engine?.let {
@@ -309,13 +313,26 @@ internal class DesktopPlayer(
 
     override fun next() = command { advance(1) }
 
-    override fun previous() =
+    override fun previous() = command { previousNow() }
+
+    private fun previousNow() {
+        if (current.position > 3000) {
+            finishTrack()
+            select(index, 0)
+        } else {
+            advance(-1)
+        }
+    }
+
+    internal fun systemCommand(request: MediaRequest) =
         command {
-            if (current.position > 3000) {
-                finishTrack()
-                select(index, 0)
-            } else {
-                advance(-1)
+            if (index < 0 || request.track.index != index || request.track.revision != current.queueRevision) return@command
+            when (request.command) {
+                MediaCommand.Play -> resumeNow()
+                MediaCommand.Pause -> pauseNow()
+                MediaCommand.Previous -> previousNow()
+                MediaCommand.Next -> advance(1)
+                MediaCommand.Seek -> if (!current.buffering && current.duration > 0) seekNow(request.position)
             }
         }
 

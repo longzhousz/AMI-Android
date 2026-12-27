@@ -25,6 +25,7 @@ private fun WindowAnchor.json() = JSONObject().put("x", x).put("y", y)
 internal data class DesktopOptions(
     val gain: Float = 1f,
     val muted: Boolean = false,
+    val systemMedia: Boolean = true,
     val pinned: Boolean = true,
     val captionSize: Int = 28,
     val secondLine: Boolean = true,
@@ -48,6 +49,7 @@ internal data class DesktopOptions(
                 JSONObject()
                     .put("gain", gain)
                     .put("muted", muted)
+                    .put("systemMedia", systemMedia)
                     .put("pinned", pinned)
                     .put("captionSize", captionSize)
                     .put("secondLine", secondLine)
@@ -71,6 +73,7 @@ internal data class DesktopOptions(
                 DesktopOptions(
                     gain = json.optDouble("gain").toFloat().takeIf { it > 0f && it <= 1f } ?: 1f,
                     muted = json.optBoolean("muted"),
+                    systemMedia = json.optBoolean("systemMedia", true),
                     pinned = json.optBoolean("pinned", true),
                     captionSize = json.optInt("captionSize", 28).coerceIn(18, 40),
                     secondLine = json.optBoolean("secondLine", true),

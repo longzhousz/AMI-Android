@@ -134,7 +134,9 @@ internal class DesktopModel(
         private set
     val volume: Float get() = options.volume
     private var saveOptions: Job? = null
-    private var optionsReady = false
+    private var optionsReady by mutableStateOf(false)
+    private val mediaStatus = MutableStateFlow(MediaAvailability.Idle)
+    val systemMedia = mediaStatus.asStateFlow()
     var outputs by mutableStateOf<List<OutputDevice>>(emptyList())
         private set
     private var probing: Job? = null
@@ -268,6 +270,18 @@ internal class DesktopModel(
                 val totals = runInterruptible(writer) { store.value.stats(current.songs) }
                 if (page == Page.Stats && current.positions === data.positions) data = data.copy(stats = totals)
             }
+    }
+
+    fun systemControls(visible: Boolean) = updateOptions(options.copy(systemMedia = visible))
+
+    fun attachMedia(window: com.sun.jna.Pointer) {
+        scope.launch {
+            try {
+                serveMedia(window, player, snapshotFlow { optionsReady && options.systemMedia }) { mediaStatus.value = it }
+            } finally {
+                mediaStatus.value = MediaAvailability.Idle
+            }
+        }
     }
 
     fun resetWindows() {
