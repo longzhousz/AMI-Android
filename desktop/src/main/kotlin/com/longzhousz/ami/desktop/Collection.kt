@@ -1,0 +1,392 @@
+package com.longzhousz.ami.desktop
+
+import androidx.compose.animation.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.longzhousz.ami.core.*
+import com.longzhousz.ami.playback.PlayMode
+import kotlinx.coroutines.*
+
+private fun groupTitle(
+    page: Page,
+    songs: List<Song>,
+    group: String,
+) = if (page == Page.Albums) songs.firstOrNull()?.album ?: group else group
+
+private fun groupTracks(
+    page: Page,
+    library: LibrarySnapshot,
+    all: List<Song>,
+): Map<String, List<Song>> =
+    when (page) {
+        Page.Albums -> {
+            albumsOf(all).associate { it.key to it.songs }
+        }
+
+        Page.Artists -> {
+            all.groupBy { it.artist }
+        }
+
+        Page.Lists -> {
+            val index = all.associateBy { it.id }
+            library.playlists.mapValues { (_, ids) -> ids.mapNotNull(index::get) }
+        }
+
+        else -> {
+            emptyMap()
+        }
+    }
+
+@Composable
+internal fun Collection(
+    model: DesktopModel,
+    page: Page,
+) {
+    val library = model.data
+    var selected by remember(page, model.query) { mutableStateOf<String?>(null) }
+    var naming by remember { mutableStateOf<List<String>?>(null) }
+    val all by produceState(emptyList<Song>(), library.songs, model.query) {
+        val query = model.query
+        value = withContext(Dispatchers.Default) { selectTracks(library.songs, query) }
+    }
+    val groups by produceState(emptyMap<String, List<Song>>(), page, library, all) {
+        value = withContext(Dispatchers.Default) { groupTracks(page, library, all) }
+    }
+    val group = if (page == Page.Lists) model.playlist else selected
+    val songs =
+        when (page) {
+            Page.Likes -> remember(all, library.favorites) { all.filter { it.id in library.favorites } }
+            Page.Library -> all
+            else -> groups[group]
+        }
+    if (naming != null) NameList(model, naming.orEmpty()) { naming = null }
+    Column(Modifier.fillMaxSize()) {
+        if (page == Page.Lists && group == null) {
+            Action("新建歌单", Icons.Rounded.Add, true) { naming = emptyList() }
+            Spacer(Modifier.height(14.dp))
+        }
+        when {
+            library.songs.isEmpty() && page != Page.Lists -> {
+                EmptyLibrary(model)
+            }
+
+            songs == null -> {
+                GroupGrid(page, groups, Modifier.weight(1f)) {
+                    if (page == Page.Lists) model.playlist = it else selected = it
+                }
+            }
+
+            else -> {
+                if (group != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Symbol(Icons.Rounded.ArrowBack, "返回") {
+                            selected = null
+                            model.playlist = null
+                        }
+                        Label(groupTitle(page, songs, group), Modifier.weight(1f), bold = true)
+                        if (page == Page.Lists) Symbol(Icons.Rounded.DeleteOutline, "删除歌单") { model.deleteList(group) }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+                if (songs.isEmpty()) {
+                    val text =
+                        when {
+                            model.query.isNotEmpty() -> "没有匹配结果，试试其他关键词。"
+                            page == Page.Likes -> "点击歌曲旁的爱心，把喜欢的音乐留在这里。"
+                            else -> "歌单中还没有可播放的歌曲。用歌曲右侧的更多菜单添加。"
+                        }
+                    Hint(text, Modifier.padding(16.dp))
+                } else {
+                    CollectionTools(model, songs) { naming = songs.map { it.id } }
+                    Spacer(Modifier.height(16.dp))
+                    SongList(model, songs, Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupGrid(
+    page: Page,
+    groups: Map<String, List<Song>>,
+    modifier: Modifier,
+    open: (String) -> Unit,
+) {
+    if (groups.isEmpty()) {
+        Hint(if (page == Page.Lists) "尚未创建歌单" else "没有匹配的音乐")
+        return
+    }
+    LazyVerticalGrid(GridCells.Adaptive(150.dp), modifier, verticalArrangement = Arrangement.spacedBy(18.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        items(groups.keys.toList(), key = { it }) { key ->
+            val songs = groups.getValue(key)
+            val first = songs.firstOrNull()
+            Column(Modifier.clip(RoundedCornerShape(16.dp)).clickable { open(key) }) {
+                Artwork(first, Modifier.fillMaxWidth().aspectRatio(1f), 14.dp)
+                Spacer(Modifier.height(8.dp))
+                Label(if (page == Page.Albums) first?.album.orEmpty() else key, bold = true)
+                Label(if (page == Page.Albums) first?.artist.orEmpty() else "${songs.size} 首", color = subtle)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyLibrary(model: DesktopModel) {
+    val frame = LocalFrame.current
+    BoxWithConstraints(Modifier.fillMaxSize().glass(RoundedCornerShape(28.dp))) {
+        val width = maxWidth
+        Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF293C5C), Color(0xFF272239), Color(0xFF7B4549))))) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawRect(
+                    Brush.radialGradient(
+                        listOf(Color(0x9CE97758), Color.Transparent),
+                        Offset(size.width * .85f, size.height * .4f),
+                        size.width * .55f,
+                    ),
+                )
+            }
+            Box(Modifier.align(Alignment.CenterEnd).offset(x = width * .13f).size(width * .62f)) {
+                Record(Modifier.fillMaxSize())
+            }
+        }
+        Column(
+            Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = if (width > 760.dp) 52.dp else 28.dp)
+                .fillMaxWidth(.53f)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Text("AMI   /   MUSIC", color = accent, letterSpacing = 3.sp, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(20.dp))
+            Text("从喜欢的\n音乐开始", fontSize = if (width > 780.dp) 48.sp else 36.sp, fontWeight = FontWeight.Bold, lineHeight = 57.sp)
+            Spacer(Modifier.height(14.dp))
+            Text("选择一个音乐目录，或把文件夹拖到窗口里。", color = Color(0xFFDCE4F3), fontSize = 15.sp, lineHeight = 24.sp)
+            Spacer(Modifier.height(28.dp))
+            Action("添加音乐目录", Icons.Rounded.FolderOpen, true) { chooseFolder(frame, model) }
+            TextButton(onClick = { model.navigate(Page.Online) }) { Text("从网易云音乐收听  →", color = Color.White) }
+        }
+    }
+}
+
+@Composable
+private fun Record(modifier: Modifier) {
+    Canvas(modifier) {
+        val r = size.minDimension / 2
+        drawCircle(Color(0x44000000), r, center + Offset(0f, 20.dp.toPx()))
+        val colors = listOf(Color(0xFF11141F), Color(0xFF1F232F), Color(0xFF454856), Color(0xFF191C29), Color(0xFF11141F))
+        drawCircle(Brush.sweepGradient(colors + colors.drop(1), center), r)
+        repeat(74) { i ->
+            drawCircle(Color.White.copy(if (i % 11 == 0) .14f else .058f), r * (.34f + i * .0086f), style = Stroke(r * .003f))
+        }
+        drawCircle(Brush.linearGradient(listOf(Color(0xFFFFBC82), Color(0xFFF45D5D))), r * .32f)
+        drawCircle(Color.White.copy(.65f), r * .287f, style = Stroke(r * .003f))
+        drawCircle(Color(0xFF202438), r * .035f)
+    }
+}
+
+@Composable
+internal fun Artwork(
+    song: Song?,
+    modifier: Modifier,
+    radius: Dp = 10.dp,
+) {
+    val bitmap = coverFor(song, thumbnail = radius < 12.dp)?.image
+    val seed = (song?.album ?: song?.id).hashCode().mod(360).toFloat()
+    Box(
+        modifier.clip(RoundedCornerShape(radius)).background(Brush.linearGradient(listOf(Color.hsl(seed, .38f, .54f), Color.hsl((seed + 54f) % 360f, .46f, .25f)))),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bitmap == null) {
+            Icon(Icons.Rounded.Album, null, Modifier.fillMaxSize(.57f), Color.White.copy(.78f))
+        } else {
+            Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        }
+    }
+}
+
+@Composable
+private fun CollectionTools(
+    model: DesktopModel,
+    songs: List<Song>,
+    save: () -> Unit,
+) {
+    var scene by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Action("播放全部", Icons.Rounded.PlayArrow, true) { model.player.play(songs) }
+        Action("按时长排歌", Icons.Rounded.Schedule) { scene = true }
+        Symbol(Icons.Rounded.PlaylistAdd, "保存为歌单", action = save)
+        Spacer(Modifier.weight(1f))
+        Hint("${songs.size} 首  ·  " + durationLabel(remember(songs) { songs.sumOf { it.duration } }))
+    }
+    if (scene) MixPicker(model, songs) { scene = false }
+}
+
+@Composable
+private fun MixPicker(
+    model: DesktopModel,
+    songs: List<Song>,
+    close: () -> Unit,
+) {
+    var minutes by remember { mutableStateOf("30") }
+    val pinned = remember { mutableStateMapOf<String, Boolean>() }
+    AlertDialog(onDismissRequest = close, title = { Text("按时长排歌") }, text = {
+        Column(Modifier.width(440.dp)) {
+            OutlinedTextField(minutes, { minutes = it.filter(Char::isDigit).take(3) }, label = { Text("目标时长（1–240 分钟）") }, singleLine = true)
+            Hint("点按歌曲可在必选、排除和自动选择之间切换。必选曲会完整保留。", Modifier.padding(vertical = 14.dp))
+            LazyColumn(Modifier.heightIn(max = 260.dp)) {
+                items(songs) { song ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                when (pinned[song.id]) {
+                                    null -> pinned[song.id] = true
+                                    true -> pinned[song.id] = false
+                                    else -> pinned.remove(song.id)
+                                }
+                            }.padding(vertical = 8.dp),
+                    ) {
+                        Label(song.title + " · " + song.artist, Modifier.weight(1f))
+                        Label(
+                            when (pinned[song.id]) {
+                                true -> "必选"
+                                false -> "排除"
+                                else -> "自动"
+                            },
+                            color = if (song.id in pinned) accent else subtle,
+                        )
+                    }
+                }
+            }
+        }
+    }, confirmButton = {
+        TextButton(enabled = (minutes.toIntOrNull() ?: 0) in 1..240, onClick = {
+            model.scene(songs, minutes.toInt(), pinned.filterValues { it }.keys, pinned.filterValues { !it }.keys)
+            close()
+        }) { Text("排歌并播放") }
+    }, dismissButton = { TextButton(onClick = close) { Text("取消") } })
+}
+
+@Composable
+internal fun SongList(
+    model: DesktopModel,
+    songs: List<Song>,
+    modifier: Modifier = Modifier,
+) {
+    val current = model.active?.id
+    var naming by remember { mutableStateOf<String?>(null) }
+    val list = rememberLazyListState()
+    LaunchedEffect(songs.firstOrNull()?.id) { list.scrollToItem(0) }
+    if (naming != null) NameList(model, listOfNotNull(naming)) { naming = null }
+    Box(modifier.fillMaxWidth()) {
+        LazyColumn(Modifier.fillMaxSize().padding(end = 10.dp), state = list, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            itemsIndexed(songs) { index, song ->
+                val selected = current == song.id
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) tile else Color.Transparent)
+                        .clickable { model.player.play(songs, index) }
+                        .padding(10.dp, 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Label((index + 1).toString(), Modifier.width(42.dp), color = subtle)
+                    Artwork(song, Modifier.size(44.dp), 8.dp)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Label(song.title, color = if (selected) accent else Color.White, bold = true)
+                        Label(song.artist, color = subtle)
+                    }
+                    Label(song.album, Modifier.weight(.68f).padding(end = 6.dp), subtle)
+                    Label(durationLabel(song.duration), Modifier.width(59.dp), subtle)
+                    Heart(model, song)
+                    if (song.neteaseId == null) {
+                        SongMenu(model, song) { naming = song.id }
+                    }
+                }
+            }
+        }
+        VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
+    }
+}
+
+@Composable
+internal fun Heart(
+    model: DesktopModel,
+    song: Song,
+) {
+    val liked = model.liked(song)
+    Symbol(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "取消喜欢" else "喜欢", liked) { model.favorite(song, !liked) }
+}
+
+@Composable
+private fun SongMenu(
+    model: DesktopModel,
+    song: Song,
+    create: () -> Unit,
+) {
+    var expanded by remember(song.id) { mutableStateOf(false) }
+    Box {
+        Symbol(Icons.Rounded.MoreHoriz, "更多") { expanded = true }
+        DropdownMenu(expanded, { expanded = false }) {
+            DropdownMenuItem(onClick = {
+                expanded = false
+                create()
+            }) { Text("新建歌单并添加") }
+            model.data.playlists.forEach { (name, ids) ->
+                val exists = song.id in ids
+                DropdownMenuItem(onClick = {
+                    expanded = false
+                    val update = if (exists) ids - song.id else ids + song.id
+                    if (exists) {
+                        model.dialog = Confirmation("移出歌单", "将「${song.title}」从「$name」移除？") { model.saveList(name, update) }
+                    } else {
+                        model.saveList(name, update)
+                    }
+                }) { Label(if (exists) "从「$name」移除" else "添加到「$name」") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NameList(
+    model: DesktopModel,
+    ids: List<String>,
+    close: () -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = close, title = { Text("新建歌单") }, text = {
+        OutlinedTextField(name, { name = it.take(80) }, isError = name.trim() in model.data.playlists, singleLine = true, label = { Text("歌单名称") })
+    }, confirmButton = {
+        TextButton(enabled = name.isNotBlank() && name.trim() !in model.data.playlists, onClick = {
+            model.saveList(name, ids)
+            close()
+        }) { Text("保存") }
+    }, dismissButton = { TextButton(onClick = close) { Text("取消") } })
+}

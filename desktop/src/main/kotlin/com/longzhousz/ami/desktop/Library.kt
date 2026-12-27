@@ -1,0 +1,472 @@
+package com.longzhousz.ami.desktop
+
+import com.longzhousz.ami.core.LyricLine
+import com.longzhousz.ami.core.NeteaseLyrics
+import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.TranslationModels
+import com.longzhousz.ami.core.digest
+import com.longzhousz.ami.core.listeningTrack
+import org.json.JSONArray
+import java.io.File
+import java.sql.Connection
+import java.sql.DriverManager
+import java.sql.ResultSet
+import java.time.Instant
+import java.time.ZoneId
+import java.util.UUID
+
+data class LibrarySnapshot(
+    val songs: List<Song> = emptyList(),
+    val roots: List<String> = emptyList(),
+    val favorites: Set<String> = emptySet(),
+    val playlists: Map<String, List<String>> = emptyMap(),
+    val queue: List<String> = emptyList(),
+    val currentId: String? = null,
+    val positionMs: Long = 0,
+    val stats: Map<String, Long> = emptyMap(),
+    val currentIndex: Int = -1,
+    val repeat: Int = 2,
+    val shuffle: Boolean = false,
+)
+
+internal fun Connection.update(
+    sql: String,
+    vararg args: Any?,
+): Int =
+    prepareStatement(sql).use { statement ->
+        args.forEachIndexed { index, value -> statement.setObject(index + 1, value) }
+        statement.executeUpdate()
+    }
+
+internal fun <T> Connection.rows(
+    sql: String,
+    vararg args: Any?,
+    map: (ResultSet) -> T,
+): List<T> =
+    prepareStatement(sql).use { statement ->
+        args.forEachIndexed { index, value -> statement.setObject(index + 1, value) }
+        statement.executeQuery().use { result ->
+            buildList { while (result.next()) add(map(result)) }
+        }
+    }
+
+internal fun Connection.strings(
+    sql: String,
+    vararg args: Any?,
+) = rows(sql, *args) { it.getString(1) }
+
+@Suppress("TooGenericExceptionCaught") // Roll back on cancellation and every SQL or decoding failure, then rethrow.
+internal inline fun <T> Connection.transaction(body: () -> T): T {
+    autoCommit = false
+    try {
+        val result = body()
+        checkActive()
+        commit()
+        return result
+    } catch (failure: Throwable) {
+        rollback()
+        throw failure
+    } finally {
+        autoCommit = true
+    }
+}
+
+private fun ResultSet.song() =
+    Song(
+        id = getString("id"),
+        uri = getString("uri"),
+        sourceUri = getString("source"),
+        folder = getString("folder"),
+        title = getString("title"),
+        artist = getString("artist"),
+        album = getString("album"),
+        albumArtist = getString("album_artist"),
+        track = getInt("track"),
+        disc = getInt("disc"),
+        duration = getLong("duration"),
+        format = getString("format"),
+        cover = getString("cover"),
+        lyricsSource = getString("lyrics_source"),
+        start = getLong("start"),
+        end = getLong("end").takeUnless { wasNull() },
+        importedAt = getLong("imported_at"),
+        releaseYear = getInt("release_year").takeUnless { wasNull() },
+        favorite = getBoolean("favorite"),
+        order = getInt("user_order").takeUnless { wasNull() },
+        lyricsAvailable = getBoolean("has_lyrics"),
+    )
+
+private const val READ_SONGS =
+    "SELECT s.*,l.favorite,l.user_order,(s.lyrics_source<>'' OR COALESCE(l.original,'')<>'') AS has_lyrics " +
+        "FROM songs s LEFT JOIN bindings b ON b.song_id=s.id LEFT JOIN backup_song_links l USING(reference)"
+
+/** The desktop state holder owns one connection and serializes calls on its IO dispatcher. */
+class Library(
+    val directory: File,
+) : AutoCloseable {
+    private val db: Connection
+    private var lastQueue: List<String>? = null
+
+    init {
+        require(directory.isDirectory || directory.mkdirs())
+        db = DriverManager.getConnection("jdbc:sqlite:" + File(directory, "library.sqlite3").absolutePath)
+        var opened = false
+        try {
+            db.update("PRAGMA foreign_keys=ON")
+            db.transaction {
+                when (db.rows("PRAGMA user_version") { it.getInt(1) }.single()) {
+                    0 -> createTables()
+                    1 -> Unit
+                    else -> error("曲库版本过高，请更新 AMI")
+                }
+            }
+            opened = true
+        } finally {
+            if (!opened) db.close()
+        }
+    }
+
+    private fun createTables() {
+        db.update("CREATE TABLE roots(path TEXT PRIMARY KEY)")
+        db.update(
+            """CREATE TABLE songs(
+                id TEXT PRIMARY KEY,uri TEXT,source TEXT,folder TEXT,title TEXT,artist TEXT,album TEXT,album_artist TEXT,
+                track INTEGER,disc INTEGER,duration INTEGER,format TEXT,cover TEXT,lyrics_source TEXT,start INTEGER,end INTEGER,
+                imported_at INTEGER,release_year INTEGER,root TEXT REFERENCES roots(path) ON DELETE CASCADE,fingerprint TEXT NOT NULL)""",
+        )
+        db.update("CREATE INDEX songs_root ON songs(root)")
+        db.update("CREATE INDEX songs_match ON songs(fingerprint)")
+        db.update("CREATE TABLE bindings(reference TEXT PRIMARY KEY,song_id TEXT UNIQUE NOT NULL)")
+        db.update("CREATE TABLE android_preferences(name TEXT PRIMARY KEY,value TEXT NOT NULL)")
+        db.update("CREATE TABLE queue(position INTEGER PRIMARY KEY,song_id TEXT NOT NULL)")
+        db.update("CREATE TABLE player(singleton INTEGER PRIMARY KEY,current_index INTEGER NOT NULL,position_ms INTEGER NOT NULL,repeat_mode INTEGER NOT NULL,shuffle INTEGER NOT NULL)")
+        db.createPortableTables(staging = false)
+        db.update("INSERT INTO listening_origins VALUES(1,?)", UUID.randomUUID().toString())
+        db.update("INSERT INTO listening_status VALUES(1,0)")
+        db.update("PRAGMA user_version=1")
+    }
+
+    private fun roots() = db.strings("SELECT path FROM roots ORDER BY path")
+
+    fun snapshot(): LibrarySnapshot {
+        val songs = db.rows("$READ_SONGS ORDER BY s.folder,s.album,COALESCE(l.user_order,2147483647),s.disc,s.track,s.title,s.id") { it.song() }
+        val ids = songs.mapTo(hashSetOf()) { it.id }
+        val player =
+            db
+                .rows("SELECT current_index,position_ms,repeat_mode,shuffle FROM player") {
+                    Checkpoint(it.getInt(1), it.getLong(2), it.getInt(3), it.getBoolean(4))
+                }.singleOrNull()
+        val queue = db.strings("SELECT song_id FROM queue ORDER BY position")
+        val current = player?.let { queue.getOrNull(it.index) }?.takeIf { it in ids }
+        return LibrarySnapshot(
+            songs = songs,
+            roots = roots(),
+            favorites = songs.filter { it.favorite }.mapTo(linkedSetOf()) { it.id },
+            playlists = playlists(),
+            queue = queue.filter { it in ids },
+            currentId = current,
+            currentIndex = if (current != null) queue.subList(0, player.index).count { it in ids } else -1,
+            positionMs = if (current != null) player.position else 0,
+            repeat = player?.repeat ?: 2,
+            shuffle = player?.shuffle ?: false,
+            stats = db.stats(songs),
+        )
+    }
+
+    fun scan(root: File): Int {
+        val canonical = root.toPath().toRealPath()
+        require(canonical.toFile().isDirectory)
+        require(roots().map { File(it).toPath() }.none { it != canonical && (it.startsWith(canonical) || canonical.startsWith(it)) }) {
+            "音乐目录不能重叠"
+        }
+        return db.transaction {
+            db.update("INSERT OR IGNORE INTO roots VALUES(?)", canonical.toString())
+            replaceSongs(canonical.toFile()).also { db.applyLinks() }
+        }
+    }
+
+    fun rescan(): Int =
+        db.transaction {
+            val count = roots().sumOf { replaceSongs(File(it)) }
+            db.applyLinks()
+            count
+        }
+
+    private fun replaceSongs(root: File): Int {
+        require(root.isDirectory && root.toPath().toRealPath() == root.toPath()) { "音乐目录不可用" }
+        db.update("DELETE FROM songs WHERE root=?", root.path)
+        return db.prepareStatement("INSERT INTO songs VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").use { insert ->
+            scanDirectory(root) { song ->
+                with(song) {
+                    val values =
+                        listOf(
+                            id,
+                            uri,
+                            sourceUri,
+                            folder,
+                            title,
+                            artist,
+                            album,
+                            albumArtist,
+                            track,
+                            disc,
+                            duration,
+                            format,
+                            cover,
+                            lyricsSource,
+                            start,
+                            end,
+                            importedAt,
+                            releaseYear,
+                            root.path,
+                            fingerprint(),
+                        )
+                    values.forEachIndexed { index, value -> insert.setObject(index + 1, value) }
+                    insert.executeUpdate()
+                }
+            }
+        }
+    }
+
+    fun removeRoot(root: File) {
+        db.update("DELETE FROM roots WHERE path=?", root.absolutePath)
+    }
+
+    fun setFavorite(
+        id: String,
+        favorite: Boolean,
+    ) {
+        db.transaction {
+            val reference = db.captureLink(id)
+            db.update("UPDATE backup_song_links SET favorite=? WHERE reference=?", if (favorite) 1 else 0, reference)
+        }
+    }
+
+    private fun playlists(): Map<String, List<String>> {
+        val result = linkedMapOf<String, MutableList<String>>()
+        db
+            .rows(
+                "SELECT p.playlist_name,COALESCE(s.id,'pending:'||i.reference) FROM local_playlists p " +
+                    "LEFT JOIN local_playlist_items i USING(playlist_id) LEFT JOIN bindings b USING(reference) " +
+                    "LEFT JOIN songs s ON s.id=b.song_id WHERE p.deleted=0 ORDER BY p.rowid,i.position",
+            ) { it.getString(1) to it.getString(2) }
+            .forEach { (name, song) ->
+                val ids = result.getOrPut(name) { mutableListOf() }
+                if (song != null) ids.add(song)
+            }
+        return result
+    }
+
+    fun savePlaylist(
+        name: String,
+        ids: List<String>,
+    ) {
+        val clean = name.trim()
+        require(clean.length in 1..80 && clean.none(Char::isISOControl))
+        require(ids.size <= 1000 && ids.distinct().size == ids.size)
+        db.transaction {
+            val id =
+                db.strings("SELECT playlist_id FROM local_playlists WHERE playlist_name=? AND deleted=0", clean).singleOrNull()
+                    ?: UUID.randomUUID().toString().also { db.update("INSERT INTO local_playlists VALUES(?,?,0)", it, clean) }
+            val pending = db.strings("SELECT reference FROM local_playlist_items WHERE playlist_id=?", id).toSet()
+            db.update("DELETE FROM local_playlist_items WHERE playlist_id=?", id)
+            ids.forEachIndexed { index, song ->
+                val reference =
+                    if (song.startsWith("pending:")) {
+                        song.removePrefix("pending:").also { require(it in pending) }
+                    } else {
+                        db.captureLink(song)
+                    }
+                db.update("INSERT INTO local_playlist_items VALUES(?,?,?)", id, reference, index)
+            }
+        }
+    }
+
+    fun deletePlaylist(name: String) {
+        db.transaction {
+            db.update("DELETE FROM local_playlist_items WHERE playlist_id IN (SELECT playlist_id FROM local_playlists WHERE playlist_name=? AND deleted=0)", name)
+            db.update("UPDATE local_playlists SET deleted=1,playlist_name='' WHERE playlist_name=? AND deleted=0", name)
+        }
+    }
+
+    private data class Checkpoint(
+        val index: Int,
+        val position: Long,
+        val repeat: Int,
+        val shuffle: Boolean,
+    )
+
+    fun checkpoint(
+        queue: List<String>,
+        currentId: String?,
+        positionMs: Long,
+        currentIndex: Int = -1,
+        repeat: Int = 2,
+        shuffle: Boolean = false,
+    ) {
+        val index =
+            when {
+                currentId == null -> -1
+                queue.getOrNull(currentIndex) == currentId -> currentIndex
+                else -> queue.indexOf(currentId)
+            }
+        val changed = queue != lastQueue
+        db.transaction {
+            if (changed) {
+                db.update("DELETE FROM queue")
+                db.prepareStatement("INSERT INTO queue VALUES(?,?)").use { statement ->
+                    queue.forEachIndexed { i, song ->
+                        statement.setInt(1, i)
+                        statement.setString(2, song)
+                        statement.executeUpdate()
+                    }
+                }
+            }
+            db.update("INSERT OR REPLACE INTO player VALUES(1,?,?,?,?)", index, positionMs.coerceAtLeast(0), repeat, if (shuffle) 1 else 0)
+        }
+        if (changed) lastQueue = queue.toList()
+    }
+
+    fun recordListening(
+        id: String,
+        millis: Long,
+    ) {
+        if (millis <= 0) return
+        val song = db.rows("$READ_SONGS WHERE s.id=?", id) { it.song() }.singleOrNull() ?: return
+        recordListening(song, millis)
+    }
+
+    /** Online playback records only the credit fields and portable key. No URL or session is stored. */
+    fun recordListening(
+        song: Song,
+        millis: Long,
+    ) {
+        if (millis > 0) db.transaction { db.record(song, millis) }
+    }
+
+    fun lyrics(song: Song): List<LyricLine> {
+        val manual = db.strings("SELECT original FROM backup_song_links JOIN bindings USING(reference) WHERE song_id=?", song.id).singleOrNull()
+        return loadLyrics(song, manual)
+    }
+
+    fun cover(song: Song) = loadCover(song)
+
+    fun cachedTranslation(
+        song: Song,
+        lines: List<LyricLine>,
+        model: String,
+    ): List<String>? {
+        if (lines.isEmpty()) return null
+        val link =
+            db
+                .rows("SELECT aliases,translated FROM backup_song_links JOIN bindings USING(reference) WHERE song_id=?", song.id) {
+                    it.getString(1) to it.getString(2)
+                }.singleOrNull()
+        NeteaseLyrics.translations(lines, link?.second.orEmpty())?.let { return it }
+        val identities = (listOf(song.id) + link?.first?.let(::aliasList).orEmpty()).distinct()
+        val compatible =
+            when (model) {
+                TranslationModels.FLASH_ALIAS -> listOf(model, TranslationModels.AUTO_FLASH, "deepseek-v4-flash", "deepseek-chat", "deepseek-reasoner")
+                "deepseek-v4-pro" -> listOf(model, TranslationModels.AUTO_PRO)
+                else -> listOf(model)
+            }
+        for (id in identities) {
+            for (selection in compatible) {
+                val key = translationKey(id, lines, selection)
+                val body = db.strings("SELECT body FROM translations WHERE cache_key=?", key).singleOrNull() ?: continue
+                val translated = JSONArray(body)
+                if (translated.length() == lines.size) return List(lines.size) { translated.getString(it) }
+            }
+        }
+        return null
+    }
+
+    fun saveTranslation(
+        song: Song,
+        lines: List<LyricLine>,
+        model: String,
+        translated: List<String>,
+    ) {
+        require(lines.size in 1..3000 && translated.size == lines.size && translated.none { it.isBlank() })
+        val body = JSONArray(translated).toString()
+        require(body.length <= 2_000_000)
+        db.update("INSERT OR REPLACE INTO translations VALUES(?,?)", translationKey(song.id, lines, model), body)
+    }
+
+    private fun translationKey(
+        id: String,
+        lines: List<LyricLine>,
+        model: String,
+    ): String {
+        val text = lines.joinToString { it.time.toString() + ":" + it.text }
+        return digest("$id|$text|$model|" + DesktopAi.STYLE + "|zh-CN|android-lyrics-v1")
+    }
+
+    fun exportBackup(file: File) {
+        db.exportPersonal(file)
+    }
+
+    fun importBackup(file: File) {
+        db.transaction { db.importPersonal(file) }
+    }
+
+    override fun close() = db.close()
+}
+
+private fun Connection.stats(songs: List<Song>): Map<String, Long> {
+    val ids = songs.associate { "local:" + digest(it.id) to it.id }.toMutableMap()
+    rows(
+        "SELECT l.aliases,b.song_id FROM backup_song_links l JOIN bindings b USING(reference) JOIN songs s ON b.song_id=s.id",
+    ) { it.getString(1) to it.getString(2) }.forEach { (aliases, id) ->
+        for (alias in aliasList(aliases)) ids.putIfAbsent("local:" + digest(alias), id)
+    }
+    val totals = mutableMapOf<String, Long>()
+    rows("SELECT t.music_key,SUM(s.millis) FROM listening_song_day s JOIN listening_tracks t ON t.id=s.track GROUP BY s.track") {
+        it.getString(1) to it.getLong(2)
+    }.forEach { (key, millis) ->
+        val song = ids[key] ?: key
+        totals[song] = totals.getOrDefault(song, 0L) + millis
+    }
+    return totals
+}
+
+private fun Connection.record(
+    song: Song,
+    millis: Long,
+) {
+    require(millis <= 100_000_000)
+    val track = song.listeningTrack()
+    val zone = ZoneId.systemDefault()
+    val end = Instant.now()
+    var cursor = end.minusMillis(millis)
+    val first = cursor.atZone(zone).toLocalDate().toEpochDay()
+    update(
+        "INSERT OR IGNORE INTO listening_tracks(music_key,title,artist_key,artist,album_key,album,first_day) VALUES(?,?,?,?,?,?,?)",
+        track.key,
+        track.title,
+        track.artistKey,
+        track.artist,
+        track.albumKey,
+        track.album,
+        first,
+    )
+    val id = rows("SELECT id FROM listening_tracks WHERE music_key=?", track.key) { it.getLong(1) }.single()
+    while (cursor < end) {
+        val local = cursor.atZone(zone)
+        val until =
+            minOf(
+                end,
+                local
+                    .withMinute(0)
+                    .withSecond(0)
+                    .withNano(0)
+                    .plusHours(1)
+                    .toInstant(),
+            )
+        val elapsed = until.toEpochMilli() - cursor.toEpochMilli()
+        val day = local.toLocalDate().toEpochDay()
+        update("INSERT INTO listening_song_day VALUES(?,?,1,?) ON CONFLICT DO UPDATE SET millis=millis+excluded.millis", day, id, elapsed)
+        update("INSERT INTO listening_hour VALUES(?,?,1,?) ON CONFLICT DO UPDATE SET millis=millis+excluded.millis", day, local.hour, elapsed)
+        cursor = until
+    }
+}

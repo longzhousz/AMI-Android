@@ -1,6 +1,10 @@
 plugins {
     id("com.android.application") version "9.4.1" apply false
-    id("org.jetbrains.kotlin.plugin.compose") version "2.2.21" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false
+    id("com.android.kotlin.multiplatform.library") version "9.4.1" apply false
+    id("org.jetbrains.kotlin.multiplatform") version "2.5.0" apply false
+    id("org.jetbrains.kotlin.jvm") version "2.5.0" apply false
+    id("org.jetbrains.compose") version "1.13.0" apply false
     id("com.diffplug.spotless") version "8.11.0"
     id("io.gitlab.arturbosch.detekt") version "1.23.8"
 }
@@ -17,11 +21,11 @@ val kotlinStyle =
 
 spotless {
     kotlin {
-        target("app/src/**/*.kt")
+        target("app/src/**/*.kt", "shared/src/**/*.kt", "desktop/src/**/*.kt")
         ktlint("1.8.0").editorConfigOverride(kotlinStyle)
     }
     kotlinGradle {
-        target("*.gradle.kts", "app/*.gradle.kts")
+        target("*.gradle.kts", "app/*.gradle.kts", "shared/*.gradle.kts", "desktop/*.gradle.kts")
         ktlint("1.8.0").editorConfigOverride(kotlinStyle)
     }
 }
@@ -29,7 +33,7 @@ spotless {
 detekt {
     toolVersion = "1.23.8"
     buildUponDefaultConfig = false
-    source.setFrom("app/src/main/java")
+    source.setFrom("app/src/main/java", "shared/src/commonMain/kotlin", "shared/src/jvmCommonMain/kotlin", "desktop/src/main/kotlin")
     config.setFrom("config/detekt.yml")
     baseline = file("config/detekt-baseline.xml")
 }

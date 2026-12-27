@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "AMI Android"
-include(":app")
+rootProject.name = "AMI"
+include(":app", ":shared", ":desktop")

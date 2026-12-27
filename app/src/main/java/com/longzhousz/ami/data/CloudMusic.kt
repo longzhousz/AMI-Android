@@ -50,7 +50,10 @@ class CloudMusic internal constructor(
 ) {
     constructor(context: Context, direct: Boolean = com.longzhousz.ami.BuildConfig.BUILD_TYPE != "cloudPreview") : this(context, direct, NeteaseTransport())
 
-    private val account = NeteaseAccount(context, web)
+    private val account =
+        NeteaseAccount(SecretStore(context, "netease-account"), web, SystemClock::elapsedRealtime) { audio ->
+            android.util.Log.i("AmiAudio", "source=netease level=${audio.level ?: "unknown"} codec=${audio.codec} bitrate=${audio.bitrate ?: 0}")
+        }
     private val playlistEdits = MutableSharedFlow<NeteasePlaylistEdit>()
     internal val playlistChanges = playlistEdits.asSharedFlow()
     internal val neteasePlaylists by lazy {
@@ -392,7 +395,7 @@ class CloudMusic internal constructor(
         request("playlists", JSONObject().put("fullCatalog", true.takeIf { fullCatalog }), expectedSession = session).getJSONArray("playlists").let { rows ->
             require(fullCatalog || rows.length() <= 1001)
             (0 until rows.length()).map { rows.getJSONObject(it) }.map { row ->
-                CloudPlaylist(id(row.getString("id")), row.getString("title").take(200), picture(row), row.optInt("count"), row.optString("kind"))
+                CloudPlaylist(id(row.getString("id")), row.getString("title").take(200), cloudPicture(row), row.optInt("count"), row.optString("kind"))
             }
         }
 
@@ -415,7 +418,7 @@ class CloudMusic internal constructor(
         CloudPlaylist(
             id(row.getString("id")),
             row.getString("title").take(200),
-            picture(row),
+            cloudPicture(row),
             row.optInt("count"),
             "album",
             row.optString("artist").take(200),
@@ -666,26 +669,7 @@ class CloudMusic internal constructor(
 
     private fun id(raw: String): String = raw.uppercase(java.util.Locale.ROOT).also { require(it.matches(Regex("[A-F0-9]{32}")) || (direct && it.matches(Regex("[1-9][0-9]{0,19}")))) { "歌曲或歌单标识无效" } }
 
-    private fun picture(row: JSONObject) = row.optString("cover").takeIf { it.isNotBlank() && it != "null" }?.let { cloudMediaUrl(it, true) }
-
-    private fun track(row: JSONObject): CloudTrack {
-        val original = row.getString("originalId")
-        require(original.matches(Regex("[0-9]{1,20}")))
-        return CloudTrack(
-            id(row.getString("id")),
-            original,
-            row.getString("title").take(200),
-            row.getString("artist").take(200),
-            row.getString("album").take(200),
-            row.getLong("duration").coerceIn(0, 86_400_000),
-            picture(row),
-            row.optBoolean("available"),
-            row.optString("primaryArtistId").takeIf { it.matches(Regex("[1-9][0-9]{0,19}")) },
-            row.optString("primaryArtistName").takeIf { it.isNotBlank() && it != "null" }?.take(200),
-            row.optString("albumId").takeIf { it.matches(Regex("[1-9][0-9]{0,19}")) },
-            row.optInt("releaseYear").takeIf { it in 1000..9999 },
-        )
-    }
+    private fun track(row: JSONObject): CloudTrack = cloudTrack(row, ::id)
 
     internal suspend fun preparePlayback(
         tracks: List<CloudTrack>,

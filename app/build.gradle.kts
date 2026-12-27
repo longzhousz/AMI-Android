@@ -130,6 +130,7 @@ androidComponents {
 }
 
 dependencies {
+    implementation(project(":shared"))
     if (assistantAdk) {
         add("assistantTestImplementation", "com.google.adk:google-adk-kotlin-core-android:1.6.0") {
             // Android supplies XmlPullParser. The AMI adapter uses only native tools.

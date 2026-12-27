@@ -1,7 +1,5 @@
 package com.longzhousz.ami.core
 
-import kotlinx.collections.immutable.PersistentSet
-import kotlinx.collections.immutable.persistentSetOf
 import java.net.URI
 import java.util.Locale
 
@@ -28,18 +26,6 @@ data class CloudConnection(
             return CloudConnection("${uri.scheme}://${uri.rawAuthority}", token)
         }
     }
-}
-
-data class CloudPlaylist(
-    val id: String,
-    val title: String,
-    val cover: String?,
-    val count: Int,
-    val kind: String = "",
-    val artist: String = "",
-    val playlistRevision: Long = 0,
-) {
-    val key get() = "$kind:$id"
 }
 
 data class CloudLibrary(
@@ -153,41 +139,6 @@ data class AudioQuality(
     }
 }
 
-data class CloudTrack(
-    val id: String,
-    val originalId: String,
-    val title: String,
-    val artist: String,
-    val album: String,
-    val duration: Long,
-    val cover: String?,
-    val available: Boolean,
-    val primaryArtistId: String? = null,
-    val primaryArtistName: String? = null,
-    val albumId: String? = null,
-    val releaseYear: Int? = null,
-) {
-    fun song() =
-        Song(
-            id = "netease:$id",
-            uri = "ami-cloud://song/$id",
-            folder = "netease-online",
-            title = title,
-            artist = artist,
-            album = album,
-            duration = duration,
-            cover = cover,
-            format = "网易云 · 在线",
-            neteaseId = originalId,
-            lyricsAvailable = true,
-            lyricsVersion = "cloud:$id",
-            primaryArtistId = primaryArtistId,
-            primaryArtistName = primaryArtistName,
-            albumId = albumId,
-            releaseYear = releaseYear,
-        )
-}
-
 data class CloudAlbumSummary(
     val count: Int,
     val duration: Long?,
@@ -198,13 +149,6 @@ data class CloudTracks(
     val nextOffset: Int,
     val more: Boolean,
     val albumSummary: CloudAlbumSummary? = null,
-)
-
-data class CloudLikes(
-    val ids: PersistentSet<String> = persistentSetOf(),
-    val ready: Boolean = false,
-    val pending: PersistentSet<String> = persistentSetOf(),
-    val session: Long = 0,
 )
 
 /** Patch only the cached favorites prefix; the playback queue and other collections keep their order. */
@@ -226,21 +170,4 @@ internal fun CloudTracks.withLike(
                 }
         ).coerceIn(0, 20000)
     return CloudTracks(next, offset, more && next.size < 20000)
-}
-
-fun Song.isCloudSong() = id.startsWith("netease:") && uri.startsWith("ami-cloud://song/")
-
-/** Only official NetEase CDN URLs returned by the authenticated local bridge reach media loaders. */
-fun cloudMediaUrl(
-    raw: String,
-    artwork: Boolean = false,
-): String {
-    val uri = URI(raw)
-    val host = uri.host?.lowercase(Locale.ROOT) ?: error("网易云音频地址无效")
-    require(
-        uri.scheme in setOf("https", "http") && uri.userInfo == null && uri.port in setOf(-1, 443) &&
-            if (artwork) host.matches(Regex("p[0-9]+\\.music\\.126\\.net")) else host.endsWith(".music.126.net"),
-    ) { "网易云媒体地址无效" }
-    require(raw.length <= 8192)
-    return URI("https://$host${uri.rawPath}${uri.rawQuery?.let { "?$it" }.orEmpty()}").toASCIIString()
 }

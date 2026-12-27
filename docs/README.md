@@ -4,6 +4,7 @@
 
 | 需要了解什么 | 文档 |
 | --- | --- |
+| Windows 预览、双端工程和打包 | [Windows 与共享模块](WINDOWS.md) |
 | 备份、换机、合并规则与格式边界 | [备份恢复](DATA_BACKUP.md) |
 | Agent 交换协议、权限、动作与确认取消 | [Agent Bridge](AGENT_BRIDGE.md) |
 | 应用内 AI 对话、自定义曲库与播放页、命名体验 | [AMI 助手](USER_GUIDE.md#ami-助手与我的体验) |

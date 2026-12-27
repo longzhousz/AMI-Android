@@ -2,54 +2,6 @@ package com.longzhousz.ami.core.harness
 
 import org.json.JSONArray
 
-internal data class PlaylistSummary(
-    val id: String,
-    val name: String,
-    val count: Int,
-)
-
-internal data class PlaylistDetails(
-    val playlist: PlaylistSummary,
-    val tracks: List<MusicCandidate>,
-    val trackIds: List<String> = tracks.map { it.target.id },
-)
-
-internal sealed interface PlaylistChange {
-    data class Create(
-        val name: String,
-    ) : PlaylistChange
-
-    sealed interface Existing : PlaylistChange {
-        val id: String
-    }
-
-    data class Rename(
-        override val id: String,
-        val name: String,
-    ) : Existing
-
-    data class Add(
-        override val id: String,
-        val trackId: String,
-    ) : Existing
-
-    data class Remove(
-        override val id: String,
-        val trackId: String,
-    ) : Existing
-
-    data class Reorder(
-        override val id: String,
-        val trackIds: List<String>,
-        val expectedCurrentTrackIds: List<String>? = null,
-    ) : Existing
-
-    data class Delete(
-        override val id: String,
-        val expected: PlaylistSummary? = null,
-    ) : Existing
-}
-
 internal interface PlaylistGateway {
     suspend fun list(context: HarnessContext): HarnessResult<List<PlaylistSummary>>
 
@@ -131,14 +83,11 @@ private fun PlaylistChange.valid(): Boolean {
         is PlaylistChange.Reorder -> {
             trackIds.size in 1..PlaylistOperations.MAX_TRACKS &&
                 trackIds.none(String::isBlank) && trackIds.distinct().size == trackIds.size &&
-                (
-                    expectedCurrentTrackIds == null ||
-                        (expectedCurrentTrackIds.size == trackIds.size && expectedCurrentTrackIds.toSet() == trackIds.toSet())
-                )
+                expectedCurrentTrackIds?.let { it.size == trackIds.size && it.toSet() == trackIds.toSet() } != false
         }
 
         is PlaylistChange.Delete -> {
-            expected == null || expected.id == id
+            expected?.id?.let { it == id } != false
         }
     }
 }

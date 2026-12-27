@@ -2,9 +2,9 @@
 
 # AMI · Agent Music Interface
 
-**AMI 是一款以「AMI 助手」为核心的 Android 音乐应用。** 你用自然语言说想做什么，助手可以替你查曲库、控制播放、整理歌单，甚至调整播放器界面。它能从你刚才选中的歌曲、正在看的页面或上一轮的查询结果接着做事。完成一次操作后，对话里能看到结果，播放器里也能看到实际发生的变化。
+**AMI 是一款以「AMI 助手」为核心的 Android 和 Windows 音乐应用。** 你用自然语言说想做什么，助手可以替你查曲库、控制播放、整理歌单，甚至调整播放器界面。它能从你刚才选中的歌曲、正在看的页面或上一轮的查询结果接着做事。完成一次操作后，对话里能看到结果，播放器里也能看到实际发生的变化。
 
-**[下载 Android 版](https://github.com/longzhousz/AMI-Android/releases/latest)** · [使用指南](docs/USER_GUIDE.md) · [English](#english)
+**[下载 Android 版](https://github.com/longzhousz/AMI-Android/releases/latest)** · [Windows 预览](docs/WINDOWS.md) · [使用指南](docs/USER_GUIDE.md) · [English](#english)
 
 适用于 Android 13 及以上，无广告，无需 root 或连接电脑。在「设置 → AMI 助手」打开「显示助手按钮」，即可从曲库、专辑、播放页或设置进入同一段对话。联网对话使用你选择的模型和密钥，助手与歌词翻译可以分别选型。[模型与助手设置](docs/USER_GUIDE.md#ami-助手与我的体验)
 
@@ -67,9 +67,9 @@ flowchart TD
 
 ## English
 
-**AMI (Agent Music Interface) is an Android music app built around the AMI Assistant.** Tell it what you want to do in everyday language. It can search your library, control playback, organize playlists and change the player layout on your behalf. It can refer to the recording you just picked, the page you're looking at or a result from an earlier turn. Its actions change the library and player you use by hand.
+**AMI (Agent Music Interface) is a music app for Android and Windows built around the AMI Assistant.** Tell it what you want to do in everyday language. It can search your library, control playback, organize playlists and change the player layout on your behalf. It can refer to the recording you just picked, the page you're looking at or a result from an earlier turn. Its actions change the library and player you use by hand.
 
-**[Download for Android](https://github.com/longzhousz/AMI-Android/releases/latest)** · Android 13 or newer · Ad-free · No root or desktop companion required. Enable the assistant button in Settings. Online conversations use your chosen provider and API key. Chat and lyric translation can use different models.
+**[Download for Android](https://github.com/longzhousz/AMI-Android/releases/latest)** · [Windows preview](docs/WINDOWS.md) · Android 13 or newer · Ad-free · No root or desktop companion required. Enable the assistant button in Settings. Online conversations use your chosen provider and API key. Chat and lyric translation can use different models.
 
 ### Why build around an assistant?
 

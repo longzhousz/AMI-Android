@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'app/**'
+      - 'shared/**'
       - 'gradle/**'
       - '*.gradle.kts'
       - 'gradle.properties'

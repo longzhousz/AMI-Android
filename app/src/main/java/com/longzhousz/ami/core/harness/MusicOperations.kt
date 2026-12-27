@@ -107,15 +107,6 @@ internal data class MusicSearchPage(
     val incomplete: Boolean = false,
 )
 
-internal data class MusicCandidate(
-    val target: HarnessObject,
-    val title: String,
-    val artist: String,
-    val album: String,
-    val available: Boolean,
-    val native: Any? = null,
-)
-
 internal data class MusicSelection(
     val tracks: List<MusicCandidate>,
     val index: Int,

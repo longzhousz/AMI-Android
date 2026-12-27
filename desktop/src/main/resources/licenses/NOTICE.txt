@@ -1,0 +1,10 @@
+AMI Windows
+Third-party notices and corresponding source links:
+https://github.com/longzhousz/AMI-Android/blob/main/docs/THIRD_PARTY_NOTICES.md
+
+jaudiotagger 3.0.1 is an unmodified separate library under LGPL 2.1 or later.
+You may replace it with a compatible version, and reverse engineer the application for debugging modifications to this library.
+https://repo.maven.apache.org/maven2/net/jthink/jaudiotagger/3.0.1/jaudiotagger-3.0.1-sources.jar
+
+Kotlin, JetBrains Compose Multiplatform, Skiko, kotlinx.coroutines, Gson, ZXing, SQLite JDBC and JNA (Apache option) are licensed under Apache 2.0.
+See the corresponding JAR files and the runtime legal directory for additional notices.

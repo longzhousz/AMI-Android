@@ -27,13 +27,6 @@ internal data class HarnessScope(
     val account: Long,
 )
 
-internal data class HarnessObject(
-    val providerId: String,
-    val type: String,
-    val id: String,
-    val account: Long,
-)
-
 internal enum class HarnessEffect { Read, Playback, Write }
 
 internal data class HarnessModelTool(

@@ -16,60 +16,11 @@ import com.longzhousz.ami.data.OnlineQueueSelection
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-enum class PlayMode(
-    val label: String,
-    val repeat: Int,
-    val shuffle: Boolean = false,
-) {
-    Loop("列表循环", Player.REPEAT_MODE_ALL),
-    One("单曲循环", Player.REPEAT_MODE_ONE),
-    Shuffle("随机播放", Player.REPEAT_MODE_ALL, true),
-    ;
-
-    companion object {
-        fun from(
-            shuffle: Boolean,
-            repeat: Int,
-        ): PlayMode =
-            when {
-                repeat == Player.REPEAT_MODE_ONE -> One
-                shuffle -> Shuffle
-                repeat == Player.REPEAT_MODE_ALL -> Loop
-                else -> Loop
-            }
-    }
-}
-
-data class PlaybackState(
-    val connected: Boolean = false,
-    val id: String? = null,
-    val playing: Boolean = false,
-    val position: Long = 0,
-    val duration: Long = 0,
-    val buffering: Boolean = false,
-    val shuffle: Boolean = false,
-    val repeat: Int = Player.REPEAT_MODE_ALL,
-    val queue: List<String> = emptyList(),
-    val error: String? = null,
-    val advancing: Boolean = false,
-    val nextId: String? = null,
-    val currentIndex: Int? = null,
-    val queueRevision: Long = 0L,
-)
-
-/** Media3 destinations are final indices. Removing an earlier row shifts the current item left. */
-internal fun PlaybackState.playNextDestination(index: Int): Int? {
-    val current = currentIndex ?: return null
-    if (!connected || shuffle || repeat != Player.REPEAT_MODE_ALL || current !in queue.indices || index !in queue.indices || index == current) return null
-    if (current == queue.lastIndex && index == 0) return index
-    return if (index < current) current else current + 1
-}
-
 class PlayerConnection(
     private val context: Context,
-) {
+) : PlaybackPort {
     private val _state = MutableStateFlow(PlaybackState())
-    val state = _state.asStateFlow()
+    override val state = _state.asStateFlow()
     private val future = MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync()
     private var controller: MediaController? = null
     private val cloud get() = (context.applicationContext as AmiApplication).repository.cloud
@@ -153,9 +104,9 @@ class PlayerConnection(
             )
     }
 
-    fun play(
+    override fun play(
         songs: List<Song>,
-        index: Int = 0,
+        index: Int,
     ) = playQueue(songs, index, null)
 
     internal fun playFromLyric(
@@ -236,17 +187,17 @@ class PlayerConnection(
             song.mediaItem()
         }
 
-    fun toggle() {
+    override fun toggle() {
         controller?.let {
             if (it.playWhenReady && it.playbackState != Player.STATE_ENDED && it.playerError == null) it.pause() else resume()
         }
     }
 
-    fun pause() {
+    override fun pause() {
         controller?.pause()
     }
 
-    fun resume() {
+    override fun resume() {
         controller?.let {
             if (it.playbackState == Player.STATE_ENDED) it.seekToDefaultPosition()
             if (it.playbackState == Player.STATE_IDLE) it.prepare()
@@ -254,15 +205,15 @@ class PlayerConnection(
         }
     }
 
-    fun next() {
+    override fun next() {
         controller?.seekToNextMediaItem()
     }
 
-    fun previous() {
+    override fun previous() {
         controller?.let { if (it.currentPosition > 3000) it.seekTo(0) else it.seekToPreviousMediaItem() }
     }
 
-    fun seek(ms: Long) {
+    override fun seek(ms: Long) {
         controller?.seekTo(ms.coerceAtLeast(0))
     }
 
@@ -286,19 +237,19 @@ class PlayerConnection(
 
     // Only player events publish structural state. Visible progress/lyrics read the controller's
     // locally interpolated clock; advancing time must not rebuild the queue or the library UI.
-    fun currentPosition(expectedId: String? = state.value.id): Long =
+    override fun currentPosition(expectedId: String?): Long =
         controller?.let {
             if (it.currentMediaItem?.mediaId == expectedId) it.currentPosition.coerceAtLeast(0) else 0L
         } ?: state.value.position.takeIf { state.value.id == expectedId } ?: 0L
 
-    fun mode(mode: PlayMode) {
+    override fun mode(mode: PlayMode) {
         controller?.let {
             it.repeatMode = mode.repeat
             it.shuffleModeEnabled = mode.shuffle
         }
     }
 
-    fun jump(index: Int) {
+    override fun jump(index: Int) {
         controller?.let {
             it.seekTo(index, 0)
             it.play()

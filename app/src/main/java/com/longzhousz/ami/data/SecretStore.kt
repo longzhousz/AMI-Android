@@ -15,7 +15,7 @@ import javax.crypto.spec.GCMParameterSpec
 class SecretStore(
     context: Context,
     name: String = "deepseek",
-) {
+) : AccountSecret {
     private val file = AtomicFile(File(context.noBackupFilesDir, "$name.enc"))
     private val alias = "ami.$name.v1"
 
@@ -34,7 +34,7 @@ class SecretStore(
             }.generateKey()
     }
 
-    @Synchronized fun save(value: String) {
+    @Synchronized override fun save(value: String) {
         if (value.isBlank()) {
             file.delete()
             return
@@ -52,7 +52,7 @@ class SecretStore(
         }
     }
 
-    @Synchronized fun read(): String? {
+    @Synchronized override fun read(): String? {
         if (!file.baseFile.exists()) return null
         return file.openRead().use {
             val length = it.read()
@@ -66,5 +66,5 @@ class SecretStore(
         }
     }
 
-    fun configured() = file.baseFile.exists()
+    override fun configured() = file.baseFile.exists()
 }
