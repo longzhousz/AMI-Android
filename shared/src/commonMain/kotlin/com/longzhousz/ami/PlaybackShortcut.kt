@@ -118,7 +118,7 @@ data class DisplayedLyricTimes(
 private val prefix = Regex("""^(?:请帮我|帮我|请|麻烦|please\s+)\s*""")
 private val queueFilter = Regex("""^(?:在|从)?(?:当前)?(?:播放)?队列(?:里|中)?\s*(?:搜索|搜一下|查找|找一下|找|搜)\s*(.+)$""")
 private const val QUEUE_NAME = """(?:当前)?(?:播放)?队列(?:里|中)?"""
-private const val ORDINAL = """第\s*([0-9]{1,7}|[一二两三四五六七八九十]{1,3})\s*"""
+private const val ORDINAL = """第\s*($COMMAND_NUMBER)\s*"""
 private const val TRACK_NUMBER = """${ORDINAL}首(?:歌)?"""
 private val queuePick = Regex("""(?:播放|切到|跳到|听|放|播)?\s*(?:刚才的?|刚刚的?)?\s*$TRACK_NUMBER""")
 private val lyricPick = Regex("""(?:跳到|定位到|重听)?\s*$ORDINAL(?:处|次)""")
@@ -131,10 +131,12 @@ private val queueActions =
         Regex("""从$QUEUE_NAME\s*移除\s*$TRACK_NUMBER""") to "remove",
         Regex("""(?:把|将)?\s*$QUEUE_ORDINAL\s*移除""") to "remove",
     )
-private val seekTime = Regex("""^(?:跳到|定位到|快进到|seek to)\s*([0-9]{1,5})[:：]([0-5][0-9])$""")
-private val seekBy = Regex("""^(快进|前进|快退|后退|回退|倒退)\s*([0-9]{1,5}|[一二两三四五六七八九十]{1,3}|半)\s*(秒钟?|分钟?)$""")
+private val seekTime = Regex("""^(?:跳到|定位到|快进到|seek to)\s*([0-9０-９]{1,5})[:：]([0-5０-５][0-9０-９])$""")
+private val seekAmount = Regex("""(跳到|定位到|快进到|快进|前进|快退|后退|回退|倒退)\s*(.+)""")
+private val singleTimeUnit = Regex("""($COMMAND_NUMBER|半)\s*(秒钟?|分钟?)""")
+private val minutesAndSeconds = Regex("""($COMMAND_NUMBER)\s*分钟?\s*(?:半|($COMMAND_NUMBER)\s*秒钟?)""")
 private val lyricLookup = Regex("""^(?:在)?(?:当前|本曲)?歌词(?:里|中)?\s*(?:搜索|查找|找一下|找|搜)\s*(.+)$""")
-private val lyricJump = Regex("""^(?:跳到|定位到)\s*(?:第\s*([0-9]{1,7}|[一二两三四五六七八九十]{1,3})\s*(?:处|次)(?:出现的)?)?\s*(?:歌词|唱到|唱)\s*(.+?)(?:的地方|那句)?$""")
+private val lyricJump = Regex("""^(?:跳到|定位到)\s*(?:$ORDINAL(?:处|次)(?:出现的)?)?\s*(?:歌词|唱到|唱)\s*(.+?)(?:的地方|那句)?$""")
 private val queueQualifiers = listOf("，", "。", "然后", "接着", "并播放", "并且", "先别", "不要")
 private val searchQuotes = mapOf('「' to '」', '“' to '”', '《' to '》', '"' to '"')
 
@@ -198,11 +200,31 @@ private fun parseSeekRequest(text: String): PlaybackShortcut.Control? {
     seekTime.matchEntire(text)?.destructured?.let { (minutes, seconds) ->
         return PlaybackShortcut.Control("seek", positionMs = (minutes.toLong() * 60 + seconds.toLong()) * 1000)
     }
-    val (direction, amount, unit) = seekBy.matchEntire(text)?.destructured ?: return null
-    val scale = if (unit.startsWith('分')) 60_000L else 1000L
-    val distance = if (amount == "半") scale / 2 else (positiveNumber(amount) ?: return null) * scale
-    val offset = if (direction == "快进" || direction == "前进") distance else -distance
+    val (direction, amount) = seekAmount.matchEntire(text)?.destructured ?: return null
+    val time = spokenTimeMs(amount) ?: return null
+    if (direction.endsWith("到")) return PlaybackShortcut.Control("seek", positionMs = time)
+    if (time == 0L) return null
+    val offset = if (direction == "快进" || direction == "前进") time else -time
     return PlaybackShortcut.Control("seek_relative", offsetMs = offset)
+}
+
+private fun spokenTimeMs(text: String): Long? {
+    singleTimeUnit.matchEntire(text)?.let {
+        val (amount, unit) = it.destructured
+        val scale = if (unit.startsWith('分')) 60_000L else 1000L
+        if (amount == "半") return scale / 2
+        val value = commandNumber(amount)?.takeIf { number -> number <= 99_999 } ?: return null
+        return value * scale
+    }
+    val (minutes, seconds) = minutesAndSeconds.matchEntire(text)?.destructured ?: return null
+    val whole = commandNumber(minutes)?.takeIf { it <= 99_999 } ?: return null
+    val remainder =
+        when {
+            seconds.isEmpty() -> 30
+            seconds.length == 2 && seconds.first() in "零〇" && seconds.last() in "一二两三四五六七八九" -> commandNumber(seconds.takeLast(1))
+            else -> commandNumber(seconds)?.takeIf { it < 60 }
+        } ?: return null
+    return (whole * 60L + remainder) * 1000
 }
 
 private fun parseQueueRequest(text: String): PlaybackShortcut? {
@@ -242,16 +264,4 @@ private fun parseLyricRequest(text: String): PlaybackShortcut.Lyric? {
     return PlaybackShortcut.Lyric(term, if (ordinal.isEmpty()) 1 else positiveNumber(ordinal) ?: return null)
 }
 
-private fun positiveNumber(text: String): Int? = (text.toIntOrNull() ?: chineseTrackNumber(text.replace('两', '二')))?.takeIf { it > 0 }
-
-private const val CHINESE_DIGITS = "零一二三四五六七八九"
-
-fun chineseTrackNumber(number: String): Int? {
-    val parts = number.split('十', limit = 2)
-    if (parts.size == 1) return trackDigit(number)
-    val tens = if (parts[0].isEmpty()) 1 else trackDigit(parts[0]) ?: return null
-    val units = if (parts[1].isEmpty()) 0 else trackDigit(parts[1]) ?: return null
-    return tens * 10 + units
-}
-
-private fun trackDigit(text: String): Int? = text.singleOrNull()?.let { CHINESE_DIGITS.indexOf(it).takeIf { digit -> digit >= 0 } }
+private fun positiveNumber(text: String): Int? = commandNumber(text)?.takeIf { it > 0 }

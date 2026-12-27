@@ -7,9 +7,9 @@ private val chineseTrackRequest =
     Regex(
         """^(?:(?:请|麻烦|可以|帮我|那就|那|就)\s*){0,3}(?:给我\s*)?(?:播放|放|播|我想听|听)\s*(?:一下\s*)?""" +
             """(?:(?:刚才|刚刚|上次|最新|最早|前面)\s*)?(?:(?:这|那|上一)?(?:一)?批(?:结果)?(?:里|中)?(?:的)?|结果|的)?\s*""" +
-            """第\s*([0-9]{1,4}|[一二两三四五六七八九十]{1,3})\s*(?:首|项|个|条)(?:[，,]?\s*只播一次)?[。.!！?？\s吧吗]*$""",
+            """第\s*($COMMAND_NUMBER)\s*(?:首|项|个|条)(?:[，,]?\s*只播一次)?[。.!！?？\s吧吗]*$""",
     )
-private val chineseTrackSelection = Regex("""^第\s*([0-9]{1,4}|[一二两三四五六七八九十]{1,3})\s*(?:首|项|个|条)[。.!！\s]*$""")
+private val chineseTrackSelection = Regex("""^第\s*($COMMAND_NUMBER)\s*(?:首|项|个|条)[。.!！\s]*$""")
 private val englishTrackRequest =
     Regex(
         """^(?:please\s+)?play\s+(?:the\s+)?([0-9]{1,4}|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)""" +
@@ -26,7 +26,7 @@ private val lyricLookupRequest = Regex("""^(?:(?:请|帮我|请帮我)\s*)?在?(
 internal fun explicitOnlineTrackNumber(input: String): Int? {
     if (input.length > 128) return null
     (chineseTrackRequest.matchEntire(input) ?: chineseTrackSelection.matchEntire(input))?.groupValues?.get(1)?.let { number ->
-        return number.toIntOrNull() ?: chineseTrackNumber(number.replace('两', '二'))
+        return commandNumber(number)
     }
     val ordinal =
         englishTrackRequest
@@ -78,7 +78,7 @@ private val englishNamedPlay = Regex("""^(?:please\s+)?play\s+(.+?)(?:\s+by\s+(.
 private val queueReference = Regex("""^(?:当前)?(?:播放)?队列(?:里|中|的|第|$)|^(?:(?:the|my) )?queue\b|\b(?:in|from) (?:the |my )?queue\b""", RegexOption.IGNORE_CASE)
 private val chinesePlaybackReference =
     Regex(
-        """(?:(?:刚才|刚刚|现在|当前)(?:播放|选中)?的?)?(?:[上下这那]一?(?:首(?:歌曲?)?|曲|个|条)|第\s*[0-9零一二两三四五六七八九十百千]+\s*(?:首|项|个|条)(?:歌曲?)?|歌曲?|音乐|曲目)(?:吧|一下)?""" +
+        """(?:(?:刚才|刚刚|现在|当前)(?:播放|选中)?的?)?(?:[上下这那]一?(?:首(?:歌曲?)?|曲|个|条)|第\s*[0-9０-９零〇一二两三四五六七八九十百千万]+\s*(?:首|项|个|条)(?:歌曲?)?|歌曲?|音乐|曲目)(?:吧|一下)?""" +
             """|(?:刚才|刚刚|现在|当前)的?|(?:我的|本地)?收藏(?:的)?(?:歌曲?|音乐|歌单)?""",
     )
 private val englishPlaybackReference =
