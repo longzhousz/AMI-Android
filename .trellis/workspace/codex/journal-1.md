@@ -66,3 +66,29 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 3: Windows 播放队列编辑
+<!-- trellis-session: v=2 fp=cf3b78fac526f2ce -->
+
+**Date**: 2026-12-27
+**Task**: Windows 播放队列编辑
+**Branch**: `work`
+
+### Summary
+
+歌曲菜单、队列与助手支持插入、筛选、拖动和撤销。按出现位置保留同一首歌的不同条目和已加载的播放进度。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `529fded` | Edit and search the Windows playback queue by occurrence without interrupting playback |
+
+### Testing
+
+- [OK] 桌面 92 项、共享桌面 33 项。静态检查、离屏 Compose 交互测试和独立窗口自检通过。
+
+### Status
+
+[OK] **Completed**
