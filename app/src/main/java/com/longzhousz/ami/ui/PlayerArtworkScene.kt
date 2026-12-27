@@ -168,7 +168,7 @@ internal fun BoxWithConstraintsScope.playerArtworkSide(): Dp {
                         .semantics { contentDescription = if (lyricsMode) "展开专辑封面" else "收起封面，查看歌词" }
                         .testTag("player-cover"),
                 ) {
-                    Cover(song.cover, song.album, Modifier.fillMaxSize().playerCoverTarget(), animateChanges = true)
+                    Cover(song, Modifier.fillMaxSize().playerCoverTarget(), animateChanges = true)
                 }
             }
         }

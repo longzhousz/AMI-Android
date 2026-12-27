@@ -85,7 +85,9 @@ class InterfaceTest {
         navigation.performClick()
         val list = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex) and hasAnyAncestor(hasTestTag("settings-home")))
         val bar = navigation.fetchSemanticsNode().boundsInRoot
-        assertTrue(list.fetchSemanticsNode().boundsInRoot.bottom >= bar.bottom)
+        val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        assertEquals(screen.bottom, list.fetchSemanticsNode().boundsInRoot.bottom, 1f)
+        assertTrue(screen.bottom >= bar.bottom)
         list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
         val more = compose.onNodeWithText("更多设置").assertIsDisplayed()
         assertTrue(more.fetchSemanticsNode().boundsInRoot.bottom < bar.top)

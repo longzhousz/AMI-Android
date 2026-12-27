@@ -76,7 +76,7 @@ private fun ListeningStory(report: ListeningReport) {
         }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         key(track.key) {
-            Cover(track.cover, track.title, Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).clearAndSetSemantics {})
+            Cover(track.cover, track.title, Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).clearAndSetSemantics {}, sleeveKey = "recording:${track.key}")
         }
         Text(story, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
     }

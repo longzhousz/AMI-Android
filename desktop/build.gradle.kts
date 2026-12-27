@@ -6,7 +6,10 @@ plugins {
     id("org.jetbrains.compose")
 }
 
-kotlin { jvmToolchain(21) }
+kotlin {
+    jvmToolchain(21)
+    sourceSets.named("main") { kotlin.srcDir(rootProject.file("shared/src/composeMain/kotlin")) }
+}
 
 dependencies {
     implementation(project(":shared"))

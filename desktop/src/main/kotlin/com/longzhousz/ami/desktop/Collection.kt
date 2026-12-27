@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.longzhousz.ami.artwork.AlbumSleeve
 import com.longzhousz.ami.core.*
 import com.longzhousz.ami.playback.PlayMode
 import com.longzhousz.ami.playback.PlaybackState
@@ -230,7 +231,7 @@ internal fun Artwork(
     val shape = RoundedCornerShape(radius)
     Box(modifier.clip(shape).border(1.dp, edge, shape)) {
         if (bitmap == null) {
-            Box(Modifier.fillMaxSize().sleeve(song))
+            AlbumSleeve(remember(song) { song?.sleeveKey()?.hashCode() ?: 0 }, Modifier.fillMaxSize())
         } else {
             Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }

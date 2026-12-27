@@ -33,6 +33,7 @@ import com.longzhousz.ami.core.CloudLibraryState
 import com.longzhousz.ami.core.CloudPlaylist
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
+import com.longzhousz.ami.core.sleeveKey
 import com.longzhousz.ami.data.CloudMusic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -307,6 +308,7 @@ private fun LazyGridScope.localExperienceShelf(
             album.title,
             album.artist.ifBlank { stringResource(R.string.online_collection_album) },
             album.cover,
+            sleeveKey = album.sleeveKey(),
             enabled = active,
             onClick = { onAlbum(album) },
             modifier = Modifier.testTag("$instance:album:${album.key}"),
@@ -343,6 +345,7 @@ private fun LazyGridScope.neteaseExperienceShelf(
             album.title,
             album.artist.ifBlank { stringResource(R.string.online_collection_album) },
             album.cover,
+            sleeveKey = album.sleeveKey(),
             enabled = active,
             onClick = { onAlbum(album) },
             modifier = Modifier.testTag("$instance:album:${album.key}"),

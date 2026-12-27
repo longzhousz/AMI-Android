@@ -195,7 +195,7 @@ import kotlinx.coroutines.launch
                                     }.padding(vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Cover(playlist.cover, playlist.title, Modifier.size(62.dp))
+                                Cover(playlist.cover, playlist.title, Modifier.size(62.dp), sleeveKey = playlist.sleeveKey())
                                 Spacer(Modifier.width(14.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(playlist.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
@@ -230,7 +230,7 @@ import kotlinx.coroutines.launch
                                     }.padding(vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Cover(track.cover, track.album, Modifier.size(50.dp))
+                                Cover(track.cover, track.album, Modifier.size(50.dp), sleeveKey = track.sleeveKey())
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f).alpha(if (track.available) 1f else .55f)) {
                                     Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)

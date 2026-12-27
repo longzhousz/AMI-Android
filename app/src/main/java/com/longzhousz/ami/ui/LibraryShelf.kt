@@ -105,6 +105,7 @@ import com.longzhousz.ami.core.OnlineAlbumOrder
     title: String,
     subtitle: String,
     cover: String?,
+    sleeveKey: String,
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -124,7 +125,7 @@ import com.longzhousz.ami.core.OnlineAlbumOrder
             .then(modifier)
             .clickable(enabled = enabled, onClick = onClick),
     ) {
-        Cover(cover, title, Modifier.fillMaxWidth().aspectRatio(1f).then(coverModifier))
+        Cover(cover, title, Modifier.fillMaxWidth().aspectRatio(1f).then(coverModifier), sleeveKey = sleeveKey)
         Column(
             Modifier
                 .fillMaxWidth()

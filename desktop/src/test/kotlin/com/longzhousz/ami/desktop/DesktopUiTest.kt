@@ -1,8 +1,15 @@
 package com.longzhousz.ami.desktop
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.*
 import com.longzhousz.ami.core.LyricWord
 import com.longzhousz.ami.core.Song
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.Surface
 import kotlin.test.*
 
@@ -52,6 +59,51 @@ class DesktopUiTest {
             }
         }
     }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun aMissingAlbumKeepsItsSleeveAcrossTracksWithoutTintingRealArtwork() =
+        runBlocking(Dispatchers.Main) {
+            val first = Song("a", "file:a", folder = "Music/CD 1", title = "A", album = "Night")
+            val second = first.copy(id = "b", title = "B", album = " NIGHT ", folder = "Music/Disc 2")
+            val other = second.copy(folder = "Day")
+            val art =
+                Surface.makeRasterN32Premul(16, 16).use { surface ->
+                    surface.canvas.clear(Color.Red.toArgb())
+                    surface.makeImageSnapshot().use { it.toComposeImageBitmap() }
+                }
+
+            fun samples(
+                song: Song,
+                side: Int,
+                image: ImageBitmap? = null,
+            ): List<Color> {
+                val scene =
+                    ImageComposeScene(side, side, coroutineContext = Dispatchers.Main) {
+                        CompositionLocalProvider(LocalCover provides Cover(song.id, image, null)) {
+                            Artwork(song, Modifier.fillMaxSize())
+                        }
+                    }
+                try {
+                    return scene.render(System.nanoTime()).use { frame ->
+                        val pixels = frame.toComposeImageBitmap().toPixelMap()
+                        List(256) { index ->
+                            pixels[side * (index % 16 + 2) / 19, side * (index / 16 + 2) / 19]
+                        }
+                    }
+                } finally {
+                    scene.close()
+                }
+            }
+            for (side in listOf(44, 176)) {
+                val sleeve = samples(first, side)
+                sleeve.forEach(::assertNeutral)
+                assertEquals(sleeve, samples(second, side))
+                assertTrue(sleeve.maxOf { it.red } - sleeve.minOf { it.red } > .35f)
+                assertTrue(sleeve.zip(samples(other, side)) { a, b -> kotlin.math.abs(a.red - b.red) }.average() > .03)
+                assertTrue(samples(first, side, art).all { it == Color.Red })
+            }
+        }
 
     private fun assertNeutral(color: Color) {
         assertEquals(color.red, color.green, 1f / 255f)

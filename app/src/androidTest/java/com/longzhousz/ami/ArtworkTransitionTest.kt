@@ -2,11 +2,15 @@ package com.longzhousz.ami
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
+import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -25,7 +29,9 @@ import coil.decode.ImageSource
 import coil.fetch.Fetcher
 import coil.fetch.SourceResult
 import coil.imageLoader
+import coil.intercept.Interceptor
 import coil.request.Options
+import coil.request.SuccessResult
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.ui.AmiTheme
@@ -47,6 +53,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.File
+import kotlin.math.abs
 
 @RunWith(AndroidJUnit4::class)
 class ArtworkTransitionTest {
@@ -172,6 +179,93 @@ class ArtworkTransitionTest {
             2f,
         )
         compose.onAllNodesWithTag("player-cover").assertCountEquals(1)
+    }
+
+    private fun coverFrame(tag: String) = compose.onNodeWithTag(tag).captureToImage().asAndroidBitmap()
+
+    private fun sleeveTones(tag: String): List<Int> {
+        val bitmap = coverFrame(tag)
+        return List(400) { i ->
+            val pixel = bitmap.getPixel((2 * (i % 20) + 1) * bitmap.width / 40, (2 * (i / 20) + 1) * bitmap.height / 40)
+            assertTrue("Generated artwork must stay neutral", abs(Color.red(pixel) - Color.green(pixel)) <= 2 && abs(Color.red(pixel) - Color.blue(pixel)) <= 2)
+            Color.red(pixel)
+        }
+    }
+
+    private fun difference(
+        a: List<Int>,
+        b: List<Int>,
+    ) = a.zip(b) { left, right -> abs(left - right) }.average()
+
+    @Test fun smallSleevesUseAlbumIdentityAndKeepContrastAtListSize() {
+        compose.setContent {
+            Row {
+                Cover(null, "晚风", Modifier.size(44.dp).testTag("album"), sleeveKey = "album-a")
+                Cover(null, "回声", Modifier.size(44.dp).testTag("song"), sleeveKey = "album-a")
+                Cover(null, "晚风", Modifier.size(44.dp).testTag("other"), sleeveKey = "album-b")
+            }
+        }
+        compose.onNodeWithContentDescription("《回声》占位封面").assertIsDisplayed()
+        screenshot("sleeve-list")
+        val album = sleeveTones("album")
+        val values = album.sorted()
+        assertTrue("Small sleeves need visible detail beyond the center dot", values[359] - values[40] > 45)
+        assertTrue("A song must match its album", difference(album, sleeveTones("song")) < 3)
+        assertTrue("Same-title albums must remain distinct", difference(album, sleeveTones("other")) > 8)
+    }
+
+    @Test fun coldCoverShowsTheSleeveThenPaintsTransparentArtworkExactlyOnce() {
+        val original = context.imageLoader
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val art = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        val ink = Paint().apply { color = Color.RED }
+        Canvas(art).apply {
+            drawRect(64f, 0f, 96f, 96f, ink)
+            ink.alpha = 128
+            drawRect(32f, 0f, 64f, 96f, ink)
+        }
+        val loader =
+            ImageLoader
+                .Builder(context)
+                .components {
+                    add(
+                        Interceptor { chain ->
+                            entered.complete(Unit)
+                            release.await()
+                            SuccessResult(BitmapDrawable(context.resources, art), chain.request, DataSource.DISK)
+                        },
+                    )
+                }.build()
+        var path by mutableStateOf<String?>(null)
+        var visible by mutableStateOf(true)
+        Coil.setImageLoader(loader)
+        try {
+            compose.setContent {
+                if (visible) {
+                    Box(Modifier.size(144.dp).background(androidx.compose.ui.graphics.Color.Black).testTag("cold")) {
+                        Cover(path, "晚风", Modifier.size(144.dp), sleeveKey = "album-a")
+                    }
+                }
+            }
+            val missing = sleeveTones("cold")
+            compose.runOnIdle { path = "qa-cold-cover.png" }
+            compose.waitUntil(10000) { entered.isCompleted }
+            screenshot("sleeve-cold")
+            assertTrue("Loading must keep the full sleeve", difference(missing, sleeveTones("cold")) < 3)
+            release.complete(Unit)
+            compose.waitUntil(10000) { coverFrame("cold").run { getPixel(width * 5 / 6, height / 2) == Color.RED } }
+            screenshot("sleeve-loaded")
+            val frame = coverFrame("cold")
+            assertEquals("Clear pixels must reveal the background", Color.BLACK, frame.getPixel(frame.width / 6, frame.height / 2))
+            val half = frame.getPixel(frame.width / 2, frame.height / 2)
+            assertEquals("Two coats of half-red would produce 192", 128.0, Color.red(half).toDouble(), 5.0)
+        } finally {
+            release.complete(Unit)
+            compose.runOnIdle { visible = false }
+            Coil.setImageLoader(original)
+            loader.shutdown()
+        }
     }
 
     @Test fun slowArtworkKeepsTheLastDecodedImageAndLateResultsCannotReplaceANewerCover() {

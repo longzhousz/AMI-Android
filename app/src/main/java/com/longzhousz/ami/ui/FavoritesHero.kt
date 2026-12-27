@@ -23,23 +23,25 @@ import com.longzhousz.ami.R
 import com.longzhousz.ami.core.CloudTrack
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.ExperienceComponent
+import com.longzhousz.ami.core.sleeveKey
 
 /** A single orderly mosaic, fading into the page. Only the already-loaded prefix is requested. */
 @Composable internal fun FavoritesHero(
     tracks: List<CloudTrack>,
     showHeading: Boolean = true,
 ) {
-    FavoritesArtwork(tracks.map { FavoriteCover(it.id.toString(), it.cover, it.title) }, showHeading)
+    FavoritesArtwork(tracks.map { FavoriteCover(it.id, it.cover, it.title, it.sleeveKey()) }, showHeading)
 }
 
 @Composable internal fun LocalFavoriteArtwork(songs: List<Song>) {
-    FavoritesArtwork(songs.take(30).map { FavoriteCover(it.id, it.cover, it.title) }, false)
+    FavoritesArtwork(songs.take(30).map { FavoriteCover(it.id, it.cover, it.title, it.sleeveKey()) }, false)
 }
 
 private data class FavoriteCover(
     val id: String,
     val cover: String?,
     val title: String,
+    val sleeveKey: String,
 )
 
 @Composable
@@ -75,7 +77,7 @@ private fun FavoritesArtwork(
                 ) {
                     tracks.chunked(columns).forEach { row ->
                         Row {
-                            row.forEach { track -> Cover(track.cover, track.title, Modifier.size(edge).testTag("favorite-wall-${track.id}")) }
+                            row.forEach { track -> Cover(track.cover, track.title, Modifier.size(edge).testTag("favorite-wall-${track.id}"), sleeveKey = track.sleeveKey) }
                         }
                     }
                 }

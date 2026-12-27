@@ -51,9 +51,14 @@ internal expect fun albumTitleComparator(): Comparator<String>
 private val albumWhitespace = Regex("\\s+")
 private val discFolder = Regex("(?i)/((cd|disc|disk)\\s*\\d+)$")
 
-fun albumsOf(songs: List<Song>): List<Album> {
-    fun norm(s: String) = s.trim().replace(albumWhitespace, " ").lowercase()
+internal fun normalizedAlbumText(value: String): String = value.trim().replace(albumWhitespace, " ").lowercase()
 
+internal fun Song.localAlbumKey(): String {
+    val artist = if (albumArtist.isNotBlank()) "artist:${normalizedAlbumText(albumArtist)}" else "folder:${folder.replace(discFolder, "")}"
+    return "${normalizedAlbumText(album)}::$artist"
+}
+
+fun albumsOf(songs: List<Song>): List<Album> {
     // Imports often deliver adjacent tracks from one folder. Reuse just the last raw key.
     var last: Song? = null
     var groupKey = ""
@@ -61,8 +66,7 @@ fun albumsOf(songs: List<Song>): List<Album> {
         songs.groupBy { song ->
             val before = last
             if (before == null || before.album != song.album || before.albumArtist != song.albumArtist || before.folder != song.folder) {
-                val artist = if (song.albumArtist.isNotBlank()) "artist:${norm(song.albumArtist)}" else "folder:${song.folder.replace(discFolder, "")}"
-                groupKey = "${norm(song.album)}::$artist"
+                groupKey = song.localAlbumKey()
                 last = song
             }
             groupKey
