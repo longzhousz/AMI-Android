@@ -8,11 +8,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -89,6 +91,32 @@ class TrackHeadingTest {
         assertTrue(titleLayout().isLineEllipsized(0))
     }
 
+    @Test fun headingUsesTheThumbnailSpaceUntilLyricsOpenInEitherDirection() {
+        var direction by mutableStateOf(LayoutDirection.Ltr)
+        compose.setContent {
+            AmiTheme("dark") {
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                    PlayerContent(song, PlaybackState(duration = 90_000), null, false, PlayerActions())
+                }
+            }
+        }
+        val heading = compose.onNodeWithTag("player-track-heading")
+        for (layout in listOf(LayoutDirection.Ltr, LayoutDirection.Rtl)) {
+            compose.runOnIdle { direction = layout }
+            val wide = heading.fetchSemanticsNode().boundsInRoot
+            compose.onNodeWithContentDescription("切换到歌词").performClick()
+            val compact = heading.fetchSemanticsNode().boundsInRoot
+            assertEquals(with(compose.density) { 60.dp.toPx() }, wide.width - compact.width, 2f)
+            if (layout == LayoutDirection.Ltr) {
+                assertEquals(wide.right, compact.right, 2f)
+            } else {
+                assertEquals(wide.left, compact.left, 2f)
+            }
+            compose.onNodeWithContentDescription("切换到封面").performClick()
+            assertEquals(wide.width, heading.fetchSemanticsNode().boundsInRoot.width, 2f)
+        }
+    }
+
     @Test fun largeFontAndVeryLongTitleLeaveTransportControlsAccessible() {
         compose.setContent {
             val density = LocalDensity.current
@@ -103,6 +131,13 @@ class TrackHeadingTest {
         compose.onNodeWithTag("player-track-heading").performClick()
         val layout = titleLayout()
         assertTrue(layout.lineCount > 5)
+        val visible =
+            compose
+                .onNodeWithTag("player-track-title", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot.height
+        val last = layout.getLineForVerticalPosition(visible - 1f)
+        assertEquals("The viewport should end on a complete title line", layout.getLineBottom(last), visible, 2f)
         assertFalse(layout.isLineEllipsized(layout.lineCount - 1))
         compose.onNodeWithContentDescription("播放").assertIsDisplayed()
         compose.onNodeWithContentDescription("播放队列").assertIsDisplayed()

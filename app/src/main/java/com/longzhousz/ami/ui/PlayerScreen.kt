@@ -14,8 +14,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -43,6 +43,7 @@ import com.longzhousz.ami.playback.PlaybackState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 internal data class PlayerActions(
     val close: () -> Unit = {},
@@ -736,6 +737,20 @@ private fun nativePlayerSelection(
     )
 }
 
+/** The shared cover always needs its final 48 dp anchor, even when the title uses that space. */
+@Composable
+private fun TitleInset(
+    progress: State<Float>?,
+    thumbnail: @Composable () -> Unit,
+) {
+    Layout(content = thumbnail) { children, constraints ->
+        val anchor = children.single().measure(constraints)
+        val reserved = anchor.width + 12.dp.roundToPx()
+        val width = (reserved * (progress?.value ?: 1f)).roundToInt().coerceIn(constraints.minWidth, constraints.maxWidth)
+        layout(width, anchor.height) { anchor.placeRelative(0, 0) }
+    }
+}
+
 @Composable
 private fun PlayerTrackHeader(
     song: Song,
@@ -752,8 +767,12 @@ private fun PlayerTrackHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (thumbnail != null) {
-            Box(thumbnail)
-            if ("player_title" in types) Spacer(Modifier.width(12.dp)) else Spacer(Modifier.weight(1f))
+            if ("player_title" in types) {
+                TitleInset(artworkProgress) { Box(thumbnail) }
+            } else {
+                Box(thumbnail)
+                Spacer(Modifier.weight(1f))
+            }
         }
         types.forEach { type ->
             key(type) {
@@ -761,9 +780,7 @@ private fun PlayerTrackHeader(
                     "player_title" -> {
                         AnimatedContent(
                             song.title to song.artist,
-                            Modifier.weight(1f).graphicsLayer {
-                                translationX = -60.dp.toPx() * (1f - (artworkProgress?.value ?: 1f))
-                            },
+                            Modifier.weight(1f),
                             transitionSpec = { motion.track() },
                             label = "player-track",
                         ) { track ->

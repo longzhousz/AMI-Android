@@ -18,6 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -71,6 +72,9 @@ internal fun ExpandableHeading(
         var expanded by rememberSaveable { mutableStateOf(false) }
         var truncated by remember { mutableStateOf(false) }
         val scroll = rememberScrollState()
+        val density = LocalDensity.current
+        val limit = with(density) { 160.dp.roundToPx() }
+        var viewport by remember(density, style) { mutableIntStateOf(limit) }
         val toggle =
             if (enabled && (truncated || expanded)) {
                 Modifier
@@ -88,13 +92,26 @@ internal fun ExpandableHeading(
                 Modifier
                     .fillMaxWidth()
                     .animateContentSize(tween(LocalAmiMotion.current.millis(230, 150)), Alignment.TopStart)
-                    .heightIn(max = 160.dp)
+                    .heightIn(max = with(density) { viewport.toDp() })
                     .verticalScroll(scroll, enabled = expanded)
                     .then(titleModifier),
                 style = style,
                 maxLines = if (expanded) Int.MAX_VALUE else 1,
                 overflow = TextOverflow.Ellipsis,
-                onTextLayout = { if (!expanded) truncated = it.hasVisualOverflow },
+                onTextLayout = { text ->
+                    if (expanded) {
+                        // Use actual line bounds, including fallback fonts and system text scaling.
+                        val last = text.getLineForVerticalPosition(limit.toFloat())
+                        val full = if (last > 0 && text.getLineBottom(last) > limit) last - 1 else last
+                        viewport =
+                            kotlin.math
+                                .ceil(text.getLineBottom(full))
+                                .toInt()
+                                .coerceIn(1, limit)
+                    } else {
+                        truncated = text.hasVisualOverflow
+                    }
+                },
             )
             supportingContent()
         }

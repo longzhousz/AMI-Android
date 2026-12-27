@@ -11,6 +11,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import com.longzhousz.ami.core.LyricLine
 
+private const val UPCOMING_WORD_ALPHA = .60f
+
 /** The existing visible clock invalidates drawing only; words never remeasure every frame. */
 @Composable internal fun WordLyricText(
     line: LyricLine,
@@ -42,7 +44,7 @@ import com.longzhousz.ami.core.LyricLine
                     // A single alpha mask preserves antialiasing, wrapping and bidirectional shaping.
                     // Only the active original line uses this layer; translations remain ordinary text.
                     drawContext.canvas.saveLayer(Rect(0f, 0f, size.width, size.height), mask)
-                    drawRect(Color.White.copy(alpha = .36f))
+                    drawRect(Color.White.copy(alpha = UPCOMING_WORD_ALPHA))
                     paths.forEach { (word, path) ->
                         val progress =
                             if (word.end == word.start) {
@@ -50,7 +52,7 @@ import com.longzhousz.ami.core.LyricLine
                             } else {
                                 ((now - word.start).toDouble() / (word.end - word.start)).toFloat().coerceIn(0f, 1f)
                             }
-                        if (progress > 0f) drawPath(path, Color.White.copy(alpha = .36f + .64f * progress), blendMode = BlendMode.Src)
+                        if (progress > 0f) drawPath(path, Color.White.copy(alpha = UPCOMING_WORD_ALPHA + (1f - UPCOMING_WORD_ALPHA) * progress), blendMode = BlendMode.Src)
                     }
                     drawContext.canvas.restore()
                 }
