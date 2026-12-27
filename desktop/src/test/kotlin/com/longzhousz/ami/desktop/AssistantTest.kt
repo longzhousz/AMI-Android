@@ -42,6 +42,23 @@ class AssistantTest {
     }
 
     @Test
+    fun handoffCommandOffersTheDialogWithoutChangingPlayback() =
+        withModel {
+            val before = player.state.value
+            assertEquals(desktopText("handoff.about"), assistant.command("请打开接力播放"))
+            assertNotNull(handoff)
+            assertEquals(before, player.state.value)
+            closeHandoff()
+            assertNull(handoff)
+            val code = "AMI1-4NCE-DX34-SSGF-0063-000M-21EC"
+            assertEquals(desktopText("handoff.about"), assistant.command("问 AI $code"))
+            assertEquals(code, handoff?.code)
+            assertEquals(desktopText("handoff.title"), assistant.question)
+            closeHandoff()
+            assertEquals(before, player.state.value)
+        }
+
+    @Test
     fun assistantOpensAndClosesStudioWithoutChangingPlaybackAndSearchReturnsToLibrary() =
         withModel {
             while (active == null) delay(5)

@@ -8,6 +8,8 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.longzhousz.ami.AmiApplication
+import com.longzhousz.ami.core.HandoffAction
+import com.longzhousz.ami.core.HandoffPlan
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.data.ONLINE_QUEUE_TRACK_LIMIT
@@ -108,6 +110,29 @@ class PlayerConnection(
         songs: List<Song>,
         index: Int,
     ) = playQueue(songs, index, null)
+
+    internal fun acceptHandoff(
+        plan: HandoffPlan,
+        beforePlay: () -> Unit,
+    ): Boolean {
+        val c = controller ?: return false
+        val now = state.value
+        if (!canStartPlayback() || !queueMatches(now.queue) || !plan.current(now, plan.song)) return false
+        if (plan.action == HandoffAction.Start || plan.action == HandoffAction.Replace) {
+            beforePlay()
+            playQueue(listOf(plan.song), 0, null, initialPositionMs = plan.positionMs)
+            return true
+        }
+        if (!c.isCommandAvailable(Player.COMMAND_SEEK_TO_MEDIA_ITEM)) return false
+        val item = plan.song.mediaItem()
+        if (plan.action == HandoffAction.Select && !c.getMediaItemAt(plan.index).matchesQueueItem(item)) return false
+        beforePlay()
+        if (plan.action == HandoffAction.Append) c.addMediaItem(item)
+        c.seekTo(plan.index, plan.positionMs)
+        if (c.playbackState == Player.STATE_IDLE || c.playerError != null) c.prepare()
+        c.play()
+        return true
+    }
 
     internal fun playFromLyric(
         song: Song,

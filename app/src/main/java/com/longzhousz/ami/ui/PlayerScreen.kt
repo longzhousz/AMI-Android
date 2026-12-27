@@ -67,6 +67,7 @@ internal data class PlayerActions(
     val canToggle: Boolean = true,
     val canFavorite: Boolean = true,
     val diagnose: (() -> Unit)? = null,
+    val handoff: (() -> Unit)? = null,
 )
 
 private val timelineComponents = setOf("play_controls", PlayerLeaf.Timeline.type)
@@ -116,6 +117,7 @@ private fun ExperienceLayout.showsPlayerLyrics(projection: ExperiencePlayerProje
         translating,
         PlayerActions(
             close = onClose,
+            handoff = model::openHandoff,
             queue = onQueue,
             lyricFile = onLyricFile,
             favorite = { model.favorite(song) },
@@ -376,7 +378,7 @@ internal val PlayerColors =
     qualityInfo: @Composable () -> Unit,
 ) {
     val menuHeader = qualityInfo.takeIf { layout.hasControl("player_quality") }
-    val hasActions = find != null || actions.diagnose != null || translated || (!actions.external && (!song.isCloudSong() || song.manualLyrics))
+    val hasActions = actions.handoff != null || find != null || actions.diagnose != null || translated || (!actions.external && (!song.isCloudSong() || song.manualLyrics))
     val showMore = menuHeader != null || hasActions
     val moreAvailable = showMore || actions.settings != null
     val types =
@@ -489,6 +491,16 @@ private fun PlayerHeaderRow(
                     onClick = {
                         lyricMenu = false
                         find()
+                    },
+                )
+            }
+            actions.handoff?.let { open ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.handoff_title)) },
+                    leadingIcon = { Icon(Icons.Rounded.Devices, null) },
+                    onClick = {
+                        lyricMenu = false
+                        open()
                     },
                 )
             }

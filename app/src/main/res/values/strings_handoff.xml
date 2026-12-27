@@ -1,0 +1,27 @@
+<resources>
+    <string name="handoff_title">接力播放</string>
+    <string name="handoff_send">发送</string>
+    <string name="handoff_receive">接收</string>
+    <string name="handoff_about">两台设备都要先收录这首本地歌曲。只传递曲目标识和进度，原设备会保持当前播放状态。</string>
+    <string name="handoff_none">请先选择一首有时长的本地歌曲。在线歌曲暂不支持接力。</string>
+    <string name="handoff_code">接力码</string>
+    <string name="handoff_refresh">刷新进度</string>
+    <string name="handoff_copy">复制接力码</string>
+    <string name="handoff_copied">已复制</string>
+    <string name="handoff_copy_failed">复制失败，请手动选中接力码。</string>
+    <string name="handoff_input">粘贴或输入接力码</string>
+    <string name="handoff_match">查找歌曲</string>
+    <string name="handoff_searching">正在匹配本地曲库…</string>
+    <string name="handoff_invalid">接力码格式或校验不正确，请检查后再试。</string>
+    <string name="handoff_missing">没有匹配的本地歌曲。请先收录同一首歌，核对歌名、艺人和时长。</string>
+    <string name="handoff_ambiguous">有多首歌同时符合条件，无法确定录音版本。请核对本地曲库。</string>
+    <string name="handoff_stale">曲库或播放状态已变化，或播放器尚未就绪。请重新查找。</string>
+    <string name="handoff_privacy">仅在本机匹配，不会自动读取剪贴板。接力码未加密，请只发给可信设备。</string>
+    <string name="handoff_start">将从 %1$s 开始播放。</string>
+    <string name="handoff_select">将在当前队列中定位到这首歌，从 %1$s 继续。</string>
+    <string name="handoff_append">将这首歌追加到本地队尾，从 %1$s 继续。</string>
+    <string name="handoff_replace">将替换当前在线队列，只播放这首本地歌曲，从 %1$s 继续。</string>
+    <string name="handoff_play">确认并播放</string>
+    <string name="handoff_close">关闭</string>
+    <string name="handoff_time">进度 %1$s</string>
+</resources>

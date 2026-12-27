@@ -8,6 +8,9 @@ import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.longzhousz.ami.core.CloudTrack
+import com.longzhousz.ami.core.HandoffPlan
+import com.longzhousz.ami.core.HandoffRequest
+import com.longzhousz.ami.core.LibrarySnapshot
 import com.longzhousz.ami.core.ModelProvider
 import com.longzhousz.ami.core.MotionTempo
 import com.longzhousz.ami.core.Song
@@ -107,6 +110,31 @@ class AmiViewModel internal constructor(
                     .run { requestRevision.takeUnless { updatingKey } }
             },
         )
+    private val handoff = MutableStateFlow<HandoffRequest?>(null)
+    internal val handoffDialog = handoff.asStateFlow()
+
+    internal fun openHandoff() = receiveHandoff(null)
+
+    internal fun receiveHandoff(request: HandoffRequest?) {
+        repository.load()
+        handoff.value = request ?: HandoffRequest()
+    }
+
+    internal fun closeHandoff() {
+        handoff.value = null
+    }
+
+    internal fun acceptHandoff(
+        plan: HandoffPlan,
+        library: LibrarySnapshot,
+    ): Boolean {
+        if (handoff.value == null || repository.library.value !== library || !plan.current(player.state.value, library.songsById[plan.song.id])) return false
+        return playback
+            .tryAction("player.play") {
+                player.acceptHandoff(plan, ::prepareLocalPlayback)
+            }.also { if (it) closeHandoff() }
+    }
+
     val player get() = playback.player
     val playerSelection get() = playback.playerSelection
     val lyrics get() = playback.lyrics

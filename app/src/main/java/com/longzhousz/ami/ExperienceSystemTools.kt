@@ -1,6 +1,7 @@
 package com.longzhousz.ami
 
 import android.text.format.Formatter
+import com.longzhousz.ami.core.HandoffRequest
 import com.longzhousz.ami.core.ListeningPeriod
 import com.longzhousz.ami.core.ListeningScale
 import com.longzhousz.ami.core.experience.hasOnlyExperienceFields
@@ -24,6 +25,7 @@ internal enum class ExperienceSystemDestination(
     Login("login"),
     Import("import"),
     BackupRestore("backup_restore"),
+    Handoff("handoff"),
     Update("update"),
 }
 
@@ -32,6 +34,7 @@ internal data class ExperienceSystemLaunch(
     val session: Long,
     val assistantVisit: Long,
     private val requestId: UUID = UUID.randomUUID(),
+    val handoff: HandoffRequest? = null,
 )
 
 internal class ExperienceSystemTools(
@@ -57,7 +60,7 @@ internal class ExperienceSystemTools(
             SYSTEM_TOOL,
             "操作 AMI 的歌词、统计、导入、缓存与系统页面。stats_week 查询本周；translate_current 处理本轮发出时的歌曲；" +
                 "scan_library 重扫已授权目录；cancel_scan 停止扫描。cache_preview 预估本地孤立缓存，cache_apply 使用实际返回的 preview，等待用户确认。" +
-                "open_native 带 destination，分别打开设置中的账号页 login、导入授权 import、选择备份 backup_restore 或安装更新入口 update。" +
+                "open_native 带 destination，分别打开设置中的账号页 login、导入授权 import、选择备份 backup_restore 、接力播放 handoff 或安装更新入口 update。接力只能打开本机窗口，不读取接力码，不自动播放。" +
                 "只按本轮明确意图执行；文件选择和登录由用户完成。",
             JSONObject()
                 .put("type", "object")
@@ -229,7 +232,7 @@ internal class ExperienceSystemTools(
         if (destination == ExperienceSystemDestination.BackupRestore && (model.library.backupBusy.value || repository.importState.value.running)) {
             return ExperienceChatReceipt("system_navigation_unavailable")
         }
-        requested.value = ExperienceSystemLaunch(destination, origin.accountSession, origin.assistantVisit)
+        requested.value = ExperienceSystemLaunch(destination, origin.accountSession, origin.assistantVisit, handoff = origin.handoff)
         return ExperienceChatReceipt(
             "system_navigation_requested",
             JSONObject().put("destination", destination.id),

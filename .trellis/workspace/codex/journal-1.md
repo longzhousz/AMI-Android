@@ -1,0 +1,41 @@
+# Journal - codex (Part 1)
+
+> AI development session journal
+> Started: 2026-12-27
+
+---
+
+
+
+## Session 1: Windows 播放和双端接力
+<!-- trellis-session: v=2 fp=8f52d9346ea2e94c -->
+
+**Date**: 2026-12-27
+**Task**: Windows 播放和双端接力
+**Branch**: `work`
+
+### Summary
+
+实现增量扫描、播放页、独立窗口、Windows 系统媒体控制和 Android 及 Windows 本机接力。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `b6ccc7b` | Rescan only changed Windows tracks and preserve local edits and playback across refreshes |
+| `6859e97` | Switch Windows audio outputs, remember volume and support cancellable library scans |
+| `13672c3` | Resolve alternate Windows directory names when removing library roots |
+| `b47ab96` | Add a cover-lit Windows player with draggable navigation, synchronized lyrics and guarded scrubbing |
+| `8d77ce4` | Keep desktop sorting local to the view and locate the current track from keyboard or assistant |
+| `af3a514` | Add independent mini player and desktop captions with Windows click-through controls |
+| `762b77f` | Connect Windows system media controls to the existing Kotlin player |
+| `ff324bf` | Disambiguate WinRT media projections from the Windows ABI namespace |
+| `f8e4aa7` | Continue local playback between Android and Windows with reviewed handoff codes |
+
+### Testing
+
+- [OK] Android 应用 381 项，双端共享各 33 项，桌面 59 项，桥接 7 项。设备检查由 Actions 执行。
+
+### Status
+
+[OK] **Completed**

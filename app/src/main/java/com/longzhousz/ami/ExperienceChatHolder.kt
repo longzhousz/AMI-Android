@@ -1,6 +1,8 @@
 package com.longzhousz.ami
 
 import androidx.annotation.MainThread
+import com.longzhousz.ami.core.Handoff
+import com.longzhousz.ami.core.HandoffRequest
 import com.longzhousz.ami.core.LyricTargets
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.harness.HarnessCapability
@@ -118,6 +120,7 @@ internal data class ExperienceChatContext(
     val trackSelection: ChatTrackSelection? = null,
     val lyricRevision: String? = null,
     val queueRevision: Long = 0L,
+    val handoff: HandoffRequest? = null,
 )
 
 internal data class ExperienceChatTool(
@@ -298,14 +301,16 @@ internal class ExperienceChatHolder(
         val generation = requestGeneration() ?: return
         if (_state.value.running || confirmation != null || !scope.isActive) return
         if (source != null && !canReply(source)) return
-        val input = text.trim()
-        if (input.isEmpty()) return
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val handoff = Handoff.request(trimmed)
+        val input = if (handoff != null && handoff.code.isNotEmpty()) "接力播放" else trimmed
         if (input.length > MAX_USER_CHARS) {
             appendUser(input.take(MAX_USER_CHARS))
             status(ExperienceChatCode.INPUT_TOO_LONG)
             return
         }
-        val turn = captureTurn(input, generation) ?: return
+        val turn = captureTurn(input, generation, handoff) ?: return
         if (source != null && !source.allowsPlaybackReply(turn.shortcut, turn.origin)) {
             // Ignore actions the row never offered. Appending a status would discard its queue batch.
             if (source.displayedLyrics?.isCurrent(turn.origin) == false) status("stale_song")
@@ -463,10 +468,14 @@ internal class ExperienceChatHolder(
     private fun captureTurn(
         input: String,
         generation: Long,
+        handoff: HandoffRequest?,
     ): Turn? {
         val code =
             try {
                 val chat = _state.value
+                if (handoff != null) {
+                    return Turn(input, visibleContext(host.context()).copy(trackSelection = null, handoff = handoff), generation, modelConnection())
+                }
                 val shortcut = parsePlaybackShortcut(input, chat.previousPlaybackPage())
                 val origin = visibleContext(if (shortcut == null) host.context() else host.playbackContext(shortcut))
                 // Local commands keep pending song attachments for the next request.
@@ -520,11 +529,35 @@ internal class ExperienceChatHolder(
             val named = turn.namedTrack
             val shortcut = turn.shortcut
             when {
-                turn.createSelectedPlaylist -> createSelectedPlaylists(turn)
-                turn.attachmentNumber != null -> playAttachment(turn, turn.attachmentNumber)
-                shortcut != null -> runPlaybackShortcut(turn, shortcut)
-                named != null -> playNamedTrack(turn, named)
-                else -> runtime.run(exchange(turn, loadKey(turn)))
+                turn.origin.handoff != null -> {
+                    checkTurn(turn)
+                    val tool = turn.tools[SYSTEM_TOOL]
+                    if (tool != null) {
+                        runMutation(turn, tool, JSONObject().put("operation", "open_native").put("destination", ExperienceSystemDestination.Handoff.id))
+                    } else {
+                        publishReceipt(turn, SYSTEM_TOOL, ExperienceChatReceipt("system_navigation_unavailable"))
+                    }
+                }
+
+                turn.createSelectedPlaylist -> {
+                    createSelectedPlaylists(turn)
+                }
+
+                turn.attachmentNumber != null -> {
+                    playAttachment(turn, turn.attachmentNumber)
+                }
+
+                shortcut != null -> {
+                    runPlaybackShortcut(turn, shortcut)
+                }
+
+                named != null -> {
+                    playNamedTrack(turn, named)
+                }
+
+                else -> {
+                    runtime.run(exchange(turn, loadKey(turn)))
+                }
             }
         } catch (cancelled: CancellationException) {
             if (cancelled is UserStoppedChat && turn.receipts.isEmpty() && turn.generation == requestGeneration()) status("chat_cancelled")

@@ -166,7 +166,7 @@ private fun SignIn(model: DesktopModel) {
             horizontalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             when {
-                url != null -> LoginQr(url)
+                url != null -> LocalQr(url, "网易云登录二维码", Modifier.size(196.dp))
                 model.cloudBusy -> Box(Modifier.size(124.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 else -> Icon(Icons.Rounded.CloudQueue, null, Modifier.background(tile, CircleShape).padding(24.dp).size(54.dp), tint = accent)
             }
@@ -194,10 +194,14 @@ private fun SignIn(model: DesktopModel) {
 }
 
 @Composable
-private fun LoginQr(url: String) {
+internal fun LocalQr(
+    text: String,
+    description: String,
+    modifier: Modifier,
+) {
     // Encode locally. Preserve the white margin and draw each module at an integer pixel size.
-    val matrix = remember(url) { QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 0, 0) }
-    Canvas(Modifier.size(196.dp).background(Color.White, RoundedCornerShape(14.dp)).semantics { contentDescription = "网易云登录二维码" }) {
+    val matrix = remember(text) { QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0) }
+    Canvas(modifier.background(Color.White, RoundedCornerShape(14.dp)).semantics { contentDescription = description }) {
         val unit = floor(size.minDimension / matrix.width)
         val inset = floor((size.minDimension - unit * matrix.width) / 2)
         for (y in 0 until matrix.height) {

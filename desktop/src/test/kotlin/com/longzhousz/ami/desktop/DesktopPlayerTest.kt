@@ -1,5 +1,7 @@
 package com.longzhousz.ami.desktop
 
+import com.longzhousz.ami.core.Handoff
+import com.longzhousz.ami.core.HandoffPlan
 import com.longzhousz.ami.core.PlaybackSnapshot
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.playback.PlayMode
@@ -26,6 +28,39 @@ class DesktopPlayerTest {
         }, { engine })
 
     private suspend fun DesktopPlayer.waitFor(predicate: (PlaybackState) -> Boolean) = withTimeout(5_000) { state.first(predicate) }
+
+    @Test
+    fun handoffPreservesLocalQueueAndSeeksWithinTheReceivingCueOnlyAfterConsent() =
+        runBlocking {
+            val player = player()
+            try {
+                val cue = local.copy(start = 30_000, end = 40_000)
+                val code = assertNotNull(Handoff.code(local, 4_500L))
+                player.play(listOf(other))
+                val first = player.waitFor { it.playing }
+                val append = assertIs<HandoffPlan>(Handoff.match(code, listOf(other, cue), first))
+                assertEquals(listOf(other.uri), engine.opens)
+                player.acceptHandoff(append)
+                val resumed = player.waitFor { it.playing && it.id == cue.id }
+                assertEquals(listOf(other.id, cue.id), resumed.queue)
+                assertEquals(1, resumed.currentIndex)
+                assertEquals(4_500L, resumed.position)
+                assertEquals(34_500L, engine.cursor)
+                player.acceptHandoff(append)
+                val rejected = player.waitFor { it.error == desktopText("handoff.stale") }
+                assertTrue(rejected.playing)
+                assertEquals(resumed.queue, rejected.queue)
+                assertEquals(listOf(other.uri, cue.uri), engine.opens)
+                val again = assertIs<HandoffPlan>(Handoff.match(assertNotNull(Handoff.code(local, 7_800)), listOf(cue), rejected))
+                player.acceptHandoff(again)
+                val jumped = player.waitFor { it.playing && it.position == 7_800L }
+                assertEquals(resumed.queueRevision, jumped.queueRevision)
+                assertEquals(37_800L, engine.cursor)
+                assertNull(jumped.error)
+            } finally {
+                player.shutdown()
+            }
+        }
 
     @Test
     fun cueUsesFilePositionsButReportsRelativeTimeAndExcludesSeeksFromListening() =

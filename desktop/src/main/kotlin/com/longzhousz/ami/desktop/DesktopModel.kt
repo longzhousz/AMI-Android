@@ -64,6 +64,8 @@ internal class DesktopModel(
     val scanProgress = inspected.asStateFlow()
     var notice by mutableStateOf<String?>(null)
     var dialog by mutableStateOf<Confirmation?>(null)
+    var handoff by mutableStateOf<HandoffRequest?>(null)
+        private set
     var page by mutableStateOf(Page.Library)
         private set
     var panel by mutableStateOf<Panel?>(null)
@@ -379,6 +381,25 @@ internal class DesktopModel(
                 if (cloudUser != null) loadLists()
             }
         }
+    }
+
+    fun openHandoff() = receiveHandoff(HandoffRequest())
+
+    fun receiveHandoff(request: HandoffRequest) {
+        if (mini) showMini(false)
+        handoff = request
+    }
+
+    fun closeHandoff() {
+        handoff = null
+    }
+
+    fun acceptHandoff(plan: HandoffPlan): Boolean {
+        val local = data.positions[plan.song.id]?.let { data.songs.getOrNull(it) }
+        if (closing || handoff == null || !plan.current(player.state.value, local)) return false
+        player.acceptHandoff(plan)
+        closeHandoff()
+        return true
     }
 
     fun show(target: Panel?) {

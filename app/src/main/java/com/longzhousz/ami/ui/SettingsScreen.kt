@@ -259,6 +259,7 @@ internal fun SettingsScreen(
                                     dialog = "cache"
                                 }
                             })
+                            SettingRow(Icons.Rounded.Devices, stringResource(R.string.handoff_title), model::openHandoff)
                             SettingRow(Icons.Rounded.SaveAlt, stringResource(R.string.backup_title), {
                                 if (!backupBusy && !importState.running) dialog = "backup"
                             })

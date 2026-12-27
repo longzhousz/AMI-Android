@@ -40,6 +40,7 @@ internal fun Studio(model: DesktopModel) {
                         desktopText(if (lyricsOnly) "player.art" else "player.switch"),
                     ) { lyricsOnly = !lyricsOnly }
                 }
+                Symbol(Icons.Rounded.Devices, desktopText("handoff.shortcut"), action = model::openHandoff)
                 Action(desktopText("player.assistant"), Icons.Rounded.AutoAwesome, model.panel == Panel.Assistant) {
                     model.show(Panel.Assistant.takeUnless { model.panel == it })
                 }

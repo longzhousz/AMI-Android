@@ -82,6 +82,12 @@ internal fun Settings(model: DesktopModel) {
             }
         }
         item {
+            Section(desktopText("handoff.title"), Icons.Rounded.Devices) {
+                Hint(desktopText("handoff.about"))
+                Action(desktopText("handoff.shortcut"), Icons.Rounded.SwapHoriz, onClick = model::openHandoff)
+            }
+        }
+        item {
             Section("备份与恢复", Icons.Rounded.SwapHoriz) {
                 Hint("与 Android 交换本地收藏、歌单、聆听记录和译文。导入后，请添加存有原音乐的目录。")
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -113,6 +119,7 @@ internal fun Settings(model: DesktopModel) {
                         Shortcut(desktopText("floating.lyrics"), "Ctrl + D")
                         if (canLockLyrics()) Shortcut(desktopText("floating.lockKey"), "Ctrl + Shift + D")
                         Shortcut("播放队列", "Ctrl + Q")
+                        Shortcut(desktopText("handoff.title"), "Ctrl + H")
                         Shortcut("AMI 助手", "Ctrl + J")
                         Shortcut(desktopText("audio.keys"), "Ctrl + ↑ / ↓")
                     }

@@ -53,6 +53,48 @@ class ExperienceChatHolderTest {
         return checkNotNull(HarnessCapability("playback", "AMI", key).nativeTool())
     }
 
+    @Test fun handoffOpensTheLocalDialogWithoutLoadingAKeyOrStartingPlayback() =
+        runBlocking {
+            val calls = mutableListOf<JSONObject>()
+            val received = mutableListOf<String?>()
+            val host =
+                object : TestHost({ name, args, origin ->
+                    assertEquals(SYSTEM_TOOL, name)
+                    calls += args
+                    received += origin.handoff?.code
+                    ExperienceChatReceipt("system_navigation_requested")
+                }) {
+                    override val tools = listOf(ExperienceChatTool(SYSTEM_TOOL, "System actions", JSONObject().put("type", "object"), mutation = true))
+                }
+            val holder = ExperienceChatHolder(this, ScriptedClient(), { error("local command") }, host)
+            holder.send("请打开接力播放")
+            holder.awaitIdle()
+            assertEquals("open_native", calls.single().getString("operation"))
+            assertEquals("handoff", calls.single().getString("destination"))
+            assertEquals(2, calls.single().length())
+            assertEquals(
+                "system_navigation_requested",
+                holder.state.value.messages
+                    .last()
+                    .code,
+            )
+            val code = "AMI1-4NCE-DX34-SSGF-0063-000M-21EC"
+            holder.send("帮我接力 $code")
+            holder.awaitIdle()
+            assertEquals(listOf("", code), received)
+            assertTrue(calls.none { it.toString().contains("4NCE") })
+            assertTrue(
+                holder.state.value.messages
+                    .none { it.text.contains("4NCE") },
+            )
+            assertEquals(
+                "接力播放",
+                holder.state.value.messages
+                    .last { it.kind == ExperienceChatMessageKind.USER }
+                    .text,
+            )
+        }
+
     @Test fun previewBlocksNativePlaybackAndQueueWritesEvenWhenTheModelInsists() =
         runBlocking {
             val writes = mutableListOf<String>()
