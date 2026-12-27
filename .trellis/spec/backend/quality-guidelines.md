@@ -1,6 +1,6 @@
 # Quality Guidelines
 
-> 适用范围：`app/` 单模块的后续实现与检查。本文件需在任务的 `implement.jsonl` / `check.jsonl` 中显式登记后才会注入子代理；未登记时由 `trellis-before-dev` / `trellis-check` 按需读取。
+> 适用范围：Android、Windows 与共享代码的实现和检查。本文件需在任务的 `implement.jsonl` / `check.jsonl` 中显式登记后才会注入子代理；未登记时由 `trellis-before-dev` / `trellis-check` 按需读取。
 > 摘要：本文件把 [协作约定](../../../AGENTS.md)、[开发约束](../../../docs/ENGINEERING.md) 与 [本地导入/在线数据边界](../../../docs/LOCAL_IMPORT_CLOUD_MAP.md) 里分散的质量规则收拢为可执行条目；只记录仓库现有做法，不描述理想架构。
 > 必读：改界面前读 [界面设计规范](../../../docs/UI_DESIGN.md)；构建、测试与真机边界读 [本地开发](../../../docs/LOCAL_DEVELOPMENT.md)；长期取舍读 [产品约束](../../../docs/PRODUCT_CONSTRAINTS.md)。
 > 分层细节：数据库 schema／迁移／事务读 [数据库规范](./database-guidelines.md)，错误码与取消传播读 [错误处理](./error-handling.md)，日志与诊断边界读 [日志规范](./logging-guidelines.md)；本文件不重复它们的全文。
@@ -13,7 +13,7 @@
 
 ## Architecture And Dependencies
 
-- 保持单模块与现有 Kotlin / Compose / Media3、手写 SQLite、网络封装：`settings.gradle.kts:16` 只 `include(":app")`；拆模块、引入 DI 框架、换数据库或网络库都要有任务明确收益，否则只会增加迁移面。
+- 单仓库维护 Android `:app`、Kotlin Multiplatform `:shared` 和 Compose Desktop `:desktop`。见 [Windows 与共享模块](../../../docs/WINDOWS.md)。业务契约只依赖共享层，客户端分别组装平台适配。
 - 依赖手工装配而非容器：`AmiApplication.kt:27` 用 `lazy` 持有 `LibraryRepository`；`AmiViewModel.kt:16-20` 通过构造参数注入 `TranslationClient` 工厂与 `TranslationModelCatalog` 工厂，公开构造器只绑定真实实现。
 - 按职责落位：`core/` 放模型、协议与纯计算（如 `core/NeteaseWeb.kt:20` 的 Cookie 规范化），`data/` 放磁盘、数据库与 HTTP（`data/NeteaseTransport.kt:21`），`playback/` 放 Media3 服务，`ui/` 只放 Compose；新代码放进已有层，不新建“通用”层。
 - 依赖方向保持现有边界：`data/` 不 import `ui/`；`ui/` 不得新增直接持有 `LibraryDatabase`、调用 `WorkManager` 或直接写 `SharedPreferences` 的代码（既有 `SettingsScreen` 经 `model.repository` 只读 `repo.db`、调用 `repo.scan()`/`repo.forgetRoot()` 是已记录例外，见[目录结构](./directory-structure.md)的 Dependency Direction）；`core/` 不出现 `Context`／`Uri`／`android.*`。`core/LibrarySnapshot.kt` 的 `androidx.compose.runtime.Immutable` 是现存模型注解，不是新增 Android 依赖的理由。

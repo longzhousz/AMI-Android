@@ -1,0 +1,47 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+
+plugins {
+    id("org.jetbrains.kotlin.jvm")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.compose")
+}
+
+kotlin { jvmToolchain(21) }
+
+dependencies {
+    implementation(project(":shared"))
+    implementation("org.jetbrains.compose.ui:ui:1.13.0")
+    implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
+    implementation("org.jetbrains.compose.material:material:1.13.0")
+    implementation("org.jetbrains.compose.material:material-icons-extended:1.7.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
+    implementation("org.xerial:sqlite-jdbc:3.50.3.0")
+    implementation("org.json:json:20250517")
+    implementation("com.google.zxing:core:3.5.4")
+    implementation("net.jthink:jaudiotagger:3.0.1")
+    implementation("com.google.code.gson:gson:2.13.2")
+    implementation("net.java.dev.jna:jna:5.17.0")
+    implementation("net.java.dev.jna:jna-platform:5.17.0")
+    testImplementation(kotlin("test-junit"))
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+}
+
+compose.desktop {
+    application {
+        mainClass = "com.longzhousz.ami.desktop.MainKt"
+        nativeDistributions {
+            targetFormats(TargetFormat.Msi)
+            packageName = "AMI"
+            packageVersion = "0.1.0"
+            vendor = "longzhousz"
+            modules("java.sql", "java.naming", "java.net.http", "jdk.crypto.ec", "jdk.charsets", "jdk.unsupported", "jdk.localedata")
+            windows {
+                iconFile.set(project.file("ami.ico"))
+                upgradeUuid = "15b45bb0-55b4-4bfc-947e-5711a416e3ea"
+                perUserInstall = true
+                menu = true
+                shortcut = true
+            }
+        }
+    }
+}

@@ -1,0 +1,282 @@
+package com.longzhousz.ami.desktop
+
+import com.longzhousz.ami.core.PlaybackSnapshot
+import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.playback.PlayMode
+import com.longzhousz.ami.playback.PlaybackState
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.test.*
+
+class DesktopPlayerTest {
+    private val local = Song(id = "a", uri = "album.wav", folder = "", title = "A", duration = 10_000)
+    private val other = local.copy(id = "b", title = "B", uri = "other.wav")
+    private val cloud = local.copy(id = "netease:1", neteaseId = "1")
+    private val engine = FakeAudio()
+    private val elapsed = AtomicLong()
+    private val saves = CopyOnWriteArrayList<PlaybackState>()
+
+    private fun player(resolve: suspend (Song) -> String = { it.uri }) =
+        DesktopPlayer(resolve, { state, delta ->
+            elapsed.addAndGet(delta)
+            saves.add(state)
+        }, { engine })
+
+    private suspend fun DesktopPlayer.waitFor(predicate: (PlaybackState) -> Boolean) = withTimeout(5_000) { state.first(predicate) }
+
+    @Test
+    fun cueUsesFilePositionsButReportsRelativeTimeAndExcludesSeeksFromListening() =
+        runBlocking {
+            val player = player()
+            try {
+                val cue = local.copy(start = 20_000, end = 30_000)
+                player.volume(0.4f)
+                player.play(listOf(cue))
+                val state = player.waitFor { it.playing }
+                assertEquals(10_000, state.duration)
+                assertEquals(20_000, engine.cursor)
+                assertEquals(30_000, engine.end)
+                assertEquals(0.4f, engine.gain)
+                engine.cursor = 21_245
+                player.pause()
+                player.waitFor { !it.playing && it.position == 1_245L }
+                player.seek(7_000)
+                player.waitFor { it.position == 7_000L }
+                assertEquals(27_000, engine.cursor)
+                player.resume()
+                player.waitFor { it.playing }
+                engine.cursor = 27_750
+                player.toggle()
+                player.waitFor { !it.playing && it.position == 7_750L }
+                player.seek(Long.MAX_VALUE)
+                player.waitFor { it.position == 9_999L }
+                assertEquals(29_999, engine.cursor)
+                assertEquals(0L, player.currentPosition(other.id))
+                assertEquals(9_999L, player.currentPosition(cue.id))
+                assertEquals(listOf(cue.uri), engine.opens)
+            } finally {
+                player.shutdown()
+            }
+            assertTrue(engine.closed)
+            assertEquals(1_995, elapsed.get())
+            assertEquals(9_999, saves.last().position)
+        }
+
+    @Test
+    fun restorePreservesOccurrenceAndRepeatOneOnlyAppliesToAutomaticAdvance() =
+        runBlocking {
+            val player = player()
+            try {
+                player.restore(PlaybackSnapshot(listOf("missing", "a", "b", "a"), 3, 15_000, repeat = 1), listOf(local, other))
+                val restored = player.waitFor { it.currentIndex != null }
+                assertFalse(restored.playing)
+                assertTrue(engine.opens.isEmpty())
+                assertEquals(2, restored.currentIndex)
+                assertEquals(9_999, restored.position)
+                assertEquals(PlayMode.One.repeat, restored.repeat)
+                player.resume()
+                player.waitFor { it.playing }
+                assertEquals(9_999, engine.cursor)
+                engine.finished = true
+                player.waitFor { it.playing && it.position == 0L && it.currentIndex == 2 }
+                assertEquals(2, engine.opens.size)
+                player.next()
+                player.waitFor { it.playing && it.currentIndex == 0 }
+                assertEquals(3, engine.opens.size)
+            } finally {
+                player.shutdown()
+            }
+        }
+
+    @Test
+    fun queueEditsKeepActiveDuplicateAndRejectStaleJumpEditAndUndo() =
+        runBlocking {
+            val player = player()
+            try {
+                player.play(listOf(local, other, local, other), 2)
+                val before = player.waitFor { it.playing }
+                player.edit(1, true, before)
+                val after = player.waitFor { it.queueRevision != before.queueRevision }
+                assertEquals(listOf("a", "a", "b", "b"), after.queue)
+                assertEquals(1, after.currentIndex)
+                assertTrue(player.canUndo)
+                player.jumpAt(3, before.queueRevision)
+                player.edit(0, false, before)
+                player.undoEdit(before.queueRevision)
+                player.mode(PlayMode.One)
+                val stable = player.waitFor { it.repeat == PlayMode.One.repeat }
+                assertEquals(after.queueRevision, stable.queueRevision)
+                assertEquals(1, stable.currentIndex)
+                player.undoEdit(stable.queueRevision)
+                val restored = player.waitFor { it.queueRevision != stable.queueRevision }
+                assertEquals(before.queue, restored.queue)
+                assertEquals(2, restored.currentIndex)
+                assertFalse(player.canUndo)
+                assertEquals(1, engine.opens.size)
+            } finally {
+                player.shutdown()
+            }
+        }
+
+    @Test
+    fun logoutWaitsForReplacedDownloadsAndIgnoresStaleIoFailures() =
+        runBlocking {
+            val request = SlowDownload()
+            val player = player { if (it == cloud) request.load() else it.uri }
+            try {
+                player.play(listOf(cloud))
+                request.awaitStart()
+                player.play(listOf(local))
+                player.waitFor { it.playing && it.id == local.id }
+                request.awaitCancellation()
+                val logout = async { player.clearCloud() }
+                assertNull(withTimeoutOrNull(150) { logout.await() })
+                request.release.complete(Unit)
+                withTimeout(5_000) { logout.await() }
+                assertTrue(player.state.value.playing)
+                assertNull(player.state.value.error)
+                assertEquals(listOf(local.uri), engine.opens)
+            } finally {
+                request.release.complete(Unit)
+                player.shutdown()
+            }
+        }
+
+    @Test
+    fun clearJoinsDownloadCleanup() = checkCleanup(shutdown = false)
+
+    @Test
+    fun shutdownJoinsDownloadCleanup() = checkCleanup(shutdown = true)
+
+    private fun checkCleanup(shutdown: Boolean) =
+        runBlocking {
+            val request = SlowDownload()
+            val player = player { if (it == cloud) request.load() else it.uri }
+            try {
+                player.play(listOf(local, cloud))
+                player.waitFor { it.playing }
+                player.next()
+                request.awaitStart()
+                val stopping = async { if (shutdown) player.shutdown() else player.clear() }
+                request.awaitCancellation()
+                assertFalse(stopping.isCompleted)
+                request.release.complete(Unit)
+                withTimeout(5_000) { stopping.await() }
+                if (!shutdown) {
+                    assertTrue(
+                        player.state.value.queue
+                            .isEmpty(),
+                    )
+                }
+                assertEquals(listOf(local.uri), engine.opens)
+            } finally {
+                request.release.complete(Unit)
+                player.shutdown()
+            }
+            assertTrue(engine.closed)
+        }
+
+    @Test
+    fun missingComponentOrBrokenFileReportsSafeFailureAndAllowsRetry() =
+        runBlocking {
+            val player =
+                player {
+                    when (it) {
+                        other -> throw UnsatisfiedLinkError("private path")
+                        cloud -> error("secret token")
+                        else -> it.uri
+                    }
+                }
+            try {
+                player.play(listOf(other))
+                val missing = player.waitFor { it.error != null }
+                assertTrue(missing.error!!.contains("媒体功能包"))
+                player.play(listOf(cloud))
+                val broken = player.waitFor { it.id == cloud.id && it.error != null }
+                assertFalse(broken.error!!.contains("token"))
+                assertFalse(broken.buffering)
+                player.play(listOf(local))
+                assertNull(player.waitFor { it.playing }.error)
+            } finally {
+                player.shutdown()
+            }
+        }
+
+    private class SlowDownload {
+        private val started = CompletableDeferred<Unit>()
+        private val cancelled = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+
+        suspend fun awaitStart() = withTimeout(5_000) { started.await() }
+
+        suspend fun awaitCancellation() = withTimeout(5_000) { cancelled.await() }
+
+        suspend fun load(): Nothing {
+            started.complete(Unit)
+            try {
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                cancelled.complete(Unit)
+                withContext(NonCancellable) { release.await() }
+                error("late network failure")
+            }
+        }
+    }
+
+    private class FakeAudio : AudioEngine {
+        val opens = CopyOnWriteArrayList<String>()
+        var end: Long? = null
+        var gain = 1f
+        var closed = false
+        private var playing = false
+
+        @Volatile
+        var cursor = 0L
+
+        @Volatile
+        var finished = false
+
+        override fun open(
+            path: String,
+            endMs: Long?,
+        ) {
+            opens.add(path)
+            cursor = 0L
+            end = endMs
+            finished = false
+        }
+
+        override fun play() {
+            playing = true
+        }
+
+        override fun pause() {
+            playing = false
+        }
+
+        override fun seek(positionMs: Long) {
+            cursor = positionMs
+        }
+
+        override fun positionMs() = cursor
+
+        override fun durationMs() = 10_000L
+
+        override fun isPlaying() = playing && !finished
+
+        override fun ended() = finished
+
+        override fun setVolume(volume: Float) {
+            gain = volume
+        }
+
+        override fun unload() = pause()
+
+        override fun close() {
+            closed = true
+        }
+    }
+}

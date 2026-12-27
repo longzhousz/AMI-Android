@@ -1,5 +1,6 @@
 # AMI 当前交接
 
+双端迁移已接入 Kotlin Multiplatform。Android 保持原有构建变体。桌面端在 Windows Actions 编译和打包，开发、回归入口及功能边界见 [Windows 与共享模块](WINDOWS.md)。
 当前公开版为 **[AMI 0.6.6](https://github.com/longzhousz/AMI-Android/releases/tag/android-v0.6.6) / versionCode 60**，包名 `com.longzhousz.ami.music`，最低 Android 13。同签名的 0.6.x 可直接覆盖安装；从旧公开版 0.4.4 迁移时，请在旧应用导出备份，在新应用导入并重新授权音乐目录。[备份与恢复](DATA_BACKUP.md)助手独立测试线最近一次交付为 **0.5.15-test / 73**。
 
 ## 当前方向

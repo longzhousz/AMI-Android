@@ -1,5 +1,6 @@
 # 状态、检查与诊断
 
+Android 与 Windows 共用 `:shared`，两端分别由 `:app` 和 `:desktop` 组装。见 [Windows 与共享模块](WINDOWS.md)。以下持有者和原生回归说明适用于 Android。
 ## 状态边界
 
 `AmiViewModel` 保留页面使用的协调入口与工厂兼容，内部由三个持有者分工：

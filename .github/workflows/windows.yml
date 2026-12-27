@@ -1,0 +1,67 @@
+name: Windows
+on:
+  push:
+    branches: [main]
+    tags: ['windows-v*']
+    paths: ['desktop/**', 'shared/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', '.editorconfig', 'config/**', 'gradlew*', '.github/workflows/windows.yml', '.github/scripts/windows-smoke.ps1']
+  pull_request:
+    paths: ['desktop/**', 'shared/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', '.editorconfig', 'config/**', 'gradlew*', '.github/workflows/windows.yml', '.github/scripts/windows-smoke.ps1']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  desktop:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare Android target and WiX 3 for jpackage
+        run: |
+          & "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" 'platforms;android-37.0' 'build-tools;36.0.0'
+          if ($LASTEXITCODE) { throw "Android SDK unavailable" }
+          if (!$env:WIX -or !(Test-Path "$env:WIX\bin\candle.exe")) {
+            choco install wixtoolset --version=3.14.1 -y --no-progress
+            if ($LASTEXITCODE) { throw "WiX unavailable" }
+            $env:WIX = "${env:ProgramFiles(x86)}\WiX Toolset v3.14"
+          }
+          foreach ($tool in 'candle','light') {
+            if (!(Test-Path "$env:WIX\bin\$tool.exe")) { throw "Missing WiX $tool" }
+          }
+          "$env:WIX\bin" >> $env:GITHUB_PATH
+          if (!(Test-Path "$env:SystemRoot\System32\mfreadwrite.dll")) {
+            Install-WindowsFeature Server-Media-Foundation -ErrorAction Stop
+            if (!(Test-Path "$env:SystemRoot\System32\mfreadwrite.dll")) { throw "Media Foundation unavailable" }
+          }
+          jpackage --version
+      - name: Shared and desktop tests
+        run: .\gradlew.bat spotlessCheck detekt :shared:desktopTest :desktop:test
+      - name: Build a self-contained x64 distribution
+        run: .\gradlew.bat :desktop:createDistributable :desktop:packageMsi
+      - name: Test installed runtime and audio, archive and checksum
+        run: .\.github\scripts\windows-smoke.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AMI-Windows-x64
+          path: desktop/build/verified/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: Windows-reports
+          path: |
+            desktop/build/reports/tests/
+            shared/build/reports/tests/
+            build/reports/detekt/

@@ -242,12 +242,12 @@ class LibraryDatabase(
                     .firstNotNullOfOrNull { songLyrics(it).takeIf { doc -> doc.original.isNotBlank() } }
             }
         if (exact != null) return exact
-        if (song.neteaseId != null) {
-            val exists = db.rawQuery("SELECT 1 FROM netease_lyrics WHERE music_id=? AND has_original=1", arrayOf(song.neteaseId)).use { it.moveToFirst() }
+        song.neteaseId?.let { musicId ->
+            val exists = db.rawQuery("SELECT 1 FROM netease_lyrics WHERE music_id=? AND has_original=1", arrayOf(musicId)).use { it.moveToFirst() }
             if (exists) {
                 fun text(column: String) =
                     db.compileStatement("SELECT $column FROM netease_lyrics WHERE music_id=?").use {
-                        it.bindString(1, song.neteaseId)
+                        it.bindString(1, musicId)
                         it.simpleQueryForString()
                     }
                 return SongLyrics(text("original"), text("translated"), "phone:${song.id}")

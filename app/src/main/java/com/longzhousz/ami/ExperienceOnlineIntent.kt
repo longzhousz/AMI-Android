@@ -17,7 +17,6 @@ private val englishTrackRequest =
         RegexOption.IGNORE_CASE,
     )
 private val englishTrackOrdinals = listOf("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
-private const val CHINESE_DIGITS = "零一二三四五六七八九"
 private val readOnlyPhrases = listOf("先看看", "先给我看", "先让我看", "先列出", "仅展示", "只展示", "只看看", "先别放", "不要播放", "不播放", "别播放")
 
 private val searchOnlyRequest = Regex("""^(?:(?:请|帮我|请帮我)\s*)?(?:搜索|查找|找一下|找歌|找专辑|搜一下|只查|只搜|search\b|find\b|look up\b)""", RegexOption.IGNORE_CASE)
@@ -37,16 +36,6 @@ internal fun explicitOnlineTrackNumber(input: String): Int? {
             ?.lowercase() ?: return null
     return ordinal.toIntOrNull() ?: (englishTrackOrdinals.indexOf(ordinal) + 1).takeIf { it > 0 }
 }
-
-internal fun chineseTrackNumber(number: String): Int? {
-    val parts = number.split('十', limit = 2)
-    if (parts.size == 1) return trackDigit(number)
-    val tens = if (parts[0].isEmpty()) 1 else trackDigit(parts[0]) ?: return null
-    val units = if (parts[1].isEmpty()) 0 else trackDigit(parts[1]) ?: return null
-    return tens * 10 + units
-}
-
-private fun trackDigit(text: String): Int? = text.singleOrNull()?.let { CHINESE_DIGITS.indexOf(it).takeIf { digit -> digit >= 0 } }
 
 internal fun requestsReadOnlyPreview(input: String): Boolean =
     readOnlyPhrases.any(input::contains) || searchOnlyRequest.containsMatchIn(input) ||

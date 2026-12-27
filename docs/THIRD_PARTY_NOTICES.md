@@ -35,3 +35,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
+
+## Windows 客户端
+
+- Kotlin、Compose Multiplatform、Skiko、kotlinx.coroutines、Gson、ZXing 及 SQLite JDBC 采用 Apache 2.0。原组件的 NOTICE 和许可文件保留在随应用分发的 JAR 中。SQLite 引擎属于公有领域。
+- [JNA](https://github.com/java-native-access/jna) 使用 Apache 2.0 选项。Windows 系统提供 Media Foundation 和 DPAPI。
+- [jaudiotagger](https://central.sonatype.com/artifact/net.jthink/jaudiotagger/3.0.1) 使用 LGPL 2.1 或后续版本。AMI 以独立 JAR 动态加载，未修改该库，允许替换为兼容版本及为调试对该库的修改所需的逆向工程。[相应源码](https://repo.maven.apache.org/maven2/net/jthink/jaudiotagger/3.0.1/jaudiotagger-3.0.1-sources.jar)。
+- [JSON-java](https://github.com/stleary/JSON-java) 使用其随附许可。精简 OpenJDK 运行时保留 legal 目录。
+
+Windows 客户端 JAR 内的 licenses 目录随包保留 AMI、Apache 2.0 及 LGPL 2.1 许可文本。

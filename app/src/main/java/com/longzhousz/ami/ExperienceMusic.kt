@@ -14,9 +14,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-internal const val REPLAY_CURRENT_LINE = "replay_current_line"
-internal const val PREVIOUS_LYRIC_LINE = "previous_lyric_line"
-internal const val NEXT_LYRIC_LINE = "next_lyric_line"
 internal const val SHUFFLE_LOCAL_FAVORITES = "shuffle_local_favorites"
 
 /** Resolves action references against AMI's live playback and library owners. */

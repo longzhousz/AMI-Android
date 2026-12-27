@@ -1,0 +1,355 @@
+package com.longzhousz.ami.desktop
+
+import com.longzhousz.ami.core.Song
+import org.json.JSONObject
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFails
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class LibraryTest {
+    @get:Rule
+    val temporary = TemporaryFolder()
+
+    /** A two-second PCM silence fixture, no files copied from the developer's music library. */
+    private fun File.silence(name: String = "sample"): File {
+        val buffer = ByteBuffer.allocate(32044).order(ByteOrder.LITTLE_ENDIAN)
+        buffer
+            .put("RIFF".toByteArray())
+            .putInt(32036)
+            .put("WAVEfmt ".toByteArray())
+            .putInt(16)
+        buffer
+            .putShort(1)
+            .putShort(1)
+            .putInt(8000)
+            .putInt(16000)
+            .putShort(2)
+            .putShort(16)
+        buffer.put("data".toByteArray()).putInt(32000)
+        return resolve("$name.wav").apply { writeBytes(buffer.array()) }
+    }
+
+    @Test
+    fun cueClipsReplaceSourceAndUseRelativeLrcPositions() {
+        val root = temporary.newFolder("测试")
+        val wav = root.silence()
+        root.resolve("sample.lrc").writeText("[00:00.12]开始\n[00:01.33]结束")
+        val artwork = byteArrayOf(1, 2, 3)
+        root.resolve("folder.png").writeBytes(artwork)
+        root.resolve("album.cue").writeText(
+            """
+            PERFORMER "演奏者"
+            TITLE "测试专辑"
+            FILE "sample.wav" WAVE
+              TRACK 01 AUDIO
+                TITLE "上"
+                INDEX 01 00:00:00
+              TRACK 02 AUDIO
+                TITLE "下"
+                INDEX 01 00:01:00
+            """.trimIndent(),
+        )
+        Library(temporary.newFolder()).use { library ->
+            assertEquals(2, library.scan(root))
+            val (first, second) = library.snapshot().songs
+            assertEquals(wav.canonicalFile, File(first.uri).canonicalFile)
+            assertEquals("测试专辑", first.album)
+            assertEquals("演奏者", second.artist)
+            assertEquals(1_000L, first.end)
+            assertEquals(1_000L, second.start)
+            assertEquals(1_000L, second.duration)
+            assertEquals("开始", library.lyrics(first).single().text)
+            assertEquals(330L, library.lyrics(second).single().time)
+            assertContentEquals(artwork, library.cover(first))
+            assertEquals(2, library.rescan())
+            assertEquals(listOf(first.id, second.id), library.snapshot().songs.map { it.id })
+        }
+    }
+
+    @Test
+    fun missingRootRollsBackRescanAndRemovalLeavesMediaIntact() {
+        val db = temporary.newFolder()
+        val music = temporary.newFolder()
+        val second = temporary.newFolder()
+        val file = music.silence()
+        Library(db).use { library ->
+            library.scan(music)
+            library.scan(second)
+            assertFails { library.scan(music.resolve("sub").apply { mkdir() }) }
+            val id =
+                library
+                    .snapshot()
+                    .songs
+                    .single()
+                    .id
+            library.setFavorite(id, true)
+            library.savePlaylist("常听", listOf(id))
+            assertFails { library.savePlaylist("常听", listOf(id, "missing")) }
+            library.checkpoint(listOf(id, id), id, 5, 1)
+            library.checkpoint(listOf(id, id), id, 123, 1, repeat = 1, shuffle = true)
+            library.recordListening(id, 121)
+            library.recordListening(id, 800)
+            second.delete()
+            music.silence("new")
+            assertFails { library.rescan() }
+        }
+        Library(db).use { library ->
+            val snapshot = library.snapshot()
+            val id = snapshot.songs.single().id
+            assertTrue(snapshot.songs.single().favorite)
+            assertEquals(listOf(id), snapshot.playlists.getValue("常听"))
+            assertEquals(id, snapshot.currentId)
+            assertEquals(1, snapshot.currentIndex)
+            assertEquals(123L, snapshot.positionMs)
+            assertEquals(1, snapshot.repeat)
+            assertTrue(snapshot.shuffle)
+            assertEquals(921L, snapshot.stats[id])
+            library.removeRoot(music.canonicalFile)
+            assertTrue(file.isFile)
+            assertTrue(library.snapshot().songs.isEmpty())
+            assertTrue(
+                library
+                    .snapshot()
+                    .playlists
+                    .getValue("常听")
+                    .single()
+                    .startsWith("pending:"),
+            )
+            library.scan(music)
+            assertEquals(setOf(id), library.snapshot().favorites)
+        }
+    }
+
+    @Test
+    fun backupMergesDifferentInstallsAndPreservesLocalChangesOnReplay() {
+        val music = temporary.newFolder()
+        music.silence()
+        val backup = temporary.newFile("ami.json")
+        val merged = temporary.newFile("merged.json")
+        val original = temporary.newFolder()
+        Library(original).use { library ->
+            library.scan(music)
+            val id =
+                library
+                    .snapshot()
+                    .songs
+                    .single()
+                    .id
+            library.savePlaylist("通勤", listOf(id))
+            library.setFavorite(id, true)
+            library.recordListening(id, 700)
+            library.checkpoint(listOf(id), id, 211)
+            library.exportBackup(backup)
+        }
+        val raw = backup.readText()
+        assertFalse(raw.contains(music.name))
+        assertFalse(raw.contains("queue"))
+        assertFalse(raw.contains("sample.wav"))
+        val doc = JSONObject(raw)
+        assertEquals("ami.personal", doc.getString("format"))
+        assertEquals(2, doc.getInt("version"))
+        assertEquals(10, doc.getJSONObject("tables").length())
+        val destination = temporary.newFolder()
+        destination.silence()
+        Library(temporary.newFolder()).use { library ->
+            library.importBackup(backup)
+            assertTrue(library.snapshot().songs.isEmpty())
+            assertTrue(library.snapshot().queue.isEmpty())
+            library.scan(destination)
+            val id =
+                library
+                    .snapshot()
+                    .songs
+                    .single()
+                    .id
+            assertEquals(setOf(id), library.snapshot().favorites)
+            assertEquals(listOf(id), library.snapshot().playlists["通勤"])
+            library.setFavorite(id, false)
+            library.deletePlaylist("通勤")
+            library.recordListening(id, 300)
+            library.importBackup(backup)
+            val state = library.snapshot()
+            assertEquals(1_000L, state.stats[id])
+            assertTrue(state.playlists.isEmpty())
+            assertTrue(state.favorites.isEmpty())
+            library.exportBackup(merged)
+        }
+        Library(original).use { library ->
+            library.importBackup(merged)
+            library.importBackup(merged)
+            assertEquals(
+                1_000L,
+                library
+                    .snapshot()
+                    .stats.values
+                    .sum(),
+            )
+            assertTrue(library.snapshot().favorites.isNotEmpty())
+        }
+    }
+
+    @Test
+    fun rejectsUnsafeFieldsAndMismatchedCountersWithoutPartialRecovery() {
+        val file = temporary.newFile("data.json")
+        val music = temporary.newFolder()
+        music.silence()
+        Library(temporary.newFolder()).use { origin ->
+            origin.scan(music)
+            origin.recordListening(
+                origin
+                    .snapshot()
+                    .songs
+                    .single()
+                    .id,
+                4_000L,
+            )
+            origin.exportBackup(file)
+        }
+        val raw = file.readText()
+        Library(temporary.newFolder()).use { library ->
+            for (bad in listOf(
+                raw.replace("\"settings\":{}", "\"settings\":{\"apiKey\":\"invalid\"}"),
+                raw.replace("\"settings\":{}", "\"settings\":{\"style\":\"Authorization: Bearer invalid\"}"),
+                raw.replaceFirst("\"sample\"", "\"C:/Users/test/private.wav\""),
+                raw.replaceFirst("\"sample\"", "\"content://external/document/private\""),
+                raw.replace("\"tables\":{", "\"tables\":{\"roots\":[[\"C:/private\"]],"),
+                raw.replace("\"version\":2", "\"version\":2,\"version\":4"),
+                raw.replace("\"version\":2", "\"version\":5"),
+                raw.replaceFirst(",4000]", ",9000]"),
+                raw.dropLast(2),
+            )) {
+                file.writeText(bad)
+                assertFails { library.importBackup(file) }
+                assertTrue(library.snapshot().stats.isEmpty())
+            }
+            val android = JSONObject(raw)
+            android.put("version", 4).getJSONObject("settings").put("motionTempo", "quick")
+            file.writeText(android.toString())
+            library.importBackup(file)
+            android.put("version", 1).put("settings", JSONObject())
+            android.getJSONObject("tables").apply {
+                remove("local_playlists")
+                remove("local_playlist_items")
+            }
+            file.writeText(android.toString())
+            library.importBackup(file)
+            assertEquals(
+                4_000L,
+                library
+                    .snapshot()
+                    .stats.values
+                    .sum(),
+            )
+        }
+    }
+
+    @Test
+    fun androidV4FixtureRestoresAllTenTablesAndReexportsTheSameWireValues() {
+        // Hand-authored against PersonalDataBackup's column order. Deliberately not a desktop export.
+        val source = temporary.newFile("android.json")
+        val destination = temporary.newFile("back.json")
+        val reference = "a53fa4b7f862d0539561283767d6b96c480248ec11fd2c953575b56ae2cc7dc7"
+        val fingerprint = "8110ed4269a17c5e908c57f2733b7aa6a9c835beaf0857047b6355b301534814"
+        val list = "12cf52cd-0e0a-4dd9-95b6-4a435d79fd96"
+        source.writeText(
+            """
+            {"format":"ami.personal","version":4,"settings":{"motionTempo":"quick","theme":"dark","modelProvider":"deepseek"},
+            "tables":{
+              "listening_origins":[[20,"6ee071df-5433-4362-ba10-5af6c901d67e"]],
+              "listening_tracks":[[33,"local:227b6ac625c9fdb222326d7c17ddbcdf3768f80a2a481b118fe6a575d7fa38a3","sample","artist:example","未知艺人","album:unknown","未知专辑",null,20460]],
+              "listening_song_day":[[20460,33,20,14000]],
+              "listening_hour":[[20460,21,20,14000]],
+              "listening_status":[[1,0]],
+              "backup_song_links":[["$reference","$fingerprint","sample","未知艺人","未知专辑",2000,0,null,0,1,1,2,"[00:00.10]测试","示例译文","sample.lrc","[\"$reference\"]"]],
+              "translations":[["$reference","[\"示例翻译\"]"]],
+              "netease_lyrics":[["101","[00:01]测试","","示例"]],
+              "local_playlists":[["$list","曲集",0]],
+              "local_playlist_items":[["$list","$reference",0]]
+            }}
+            """.trimIndent(),
+        )
+        val music = temporary.newFolder()
+        music.silence()
+        Library(temporary.newFolder()).use { library ->
+            library.importBackup(source)
+            library.scan(music)
+            val state = library.snapshot()
+            val song = state.songs.single()
+            assertTrue(song.favorite)
+            assertEquals(2, song.order)
+            assertEquals(14_000L, state.stats[song.id])
+            assertEquals(listOf(song.id), state.playlists["曲集"])
+            assertEquals("测试", library.lyrics(song).single().text)
+            library.exportBackup(destination)
+        }
+        val before = JSONObject(source.readText())
+        val after = JSONObject(destination.readText())
+        assertEquals(4, after.getInt("version"))
+        assertTrue(before.getJSONObject("settings").similar(after.getJSONObject("settings")))
+        val wire = after.getJSONObject("tables")
+        val original = before.getJSONObject("tables")
+        assertEquals(original.keySet(), wire.keySet())
+        for (name in listOf("local_playlists", "local_playlist_items", "netease_lyrics", "translations", "listening_status")) {
+            assertTrue(original.getJSONArray(name).similar(wire.getJSONArray(name)))
+        }
+        val link = wire.getJSONArray("backup_song_links").getJSONArray(0)
+        for (i in 0..14) assertEquals(original.getJSONArray("backup_song_links").getJSONArray(0).get(i), link.get(i))
+        assertEquals(16, link.length())
+        val daily = wire.getJSONArray("listening_song_day").getJSONArray(0)
+        val hourly = wire.getJSONArray("listening_hour").getJSONArray(0)
+        assertEquals(14_000L, daily.getLong(3))
+        assertEquals(hourly.getLong(2), daily.getLong(2))
+        assertEquals(hourly.getLong(3), daily.getLong(3))
+        assertEquals(wire.getJSONArray("listening_tracks").getJSONArray(0).getLong(0), daily.getLong(1))
+        assertTrue(daily.getLong(2) != 1L)
+    }
+
+    @Test
+    fun onlineHistoryRecordsNoAccountOrAudioUrlAndCacheFollowsLyrics() {
+        val song = Song(id = "netease:104", neteaseId = "104", uri = "https://invalid.example/secret", folder = "private", title = "示例")
+        val file = temporary.newFile("online.json")
+        val lines =
+            listOf(
+                com.longzhousz.ami.core
+                    .LyricLine(0, "示例"),
+            )
+        Library(temporary.newFolder()).use { library ->
+            library.recordListening(song, 321L)
+            assertEquals(321L, library.snapshot().stats[song.id])
+            library.saveTranslation(song, lines, "deepseek-flash", listOf("译文"))
+            assertEquals(listOf("译文"), library.cachedTranslation(song, lines, "deepseek-flash"))
+            assertEquals(null, library.cachedTranslation(song, lines, "deepseek-v4-pro"))
+            assertEquals(null, library.cachedTranslation(song, listOf(lines.single().copy(text = "更新")), "deepseek-flash"))
+            library.exportBackup(file)
+        }
+        val text = file.readText()
+        assertTrue(text.contains(song.id))
+        assertFalse(text.contains("private"))
+        assertFalse(text.contains("invalid.example"))
+        assertFalse(text.contains("secret"))
+    }
+
+    @Test
+    fun cueCannotReferenceAnUnselectedDirectoryOrSymbolicLink() {
+        val outside = temporary.newFolder().silence()
+        val root = temporary.newFolder()
+        root.resolve("external.cue").writeText("FILE \"" + outside.path + "\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00")
+        // Windows machines without Developer Mode can restrict symlink creation.
+        if (!System.getProperty("os.name").startsWith("Windows")) {
+            Files.createSymbolicLink(root.resolve("outside.wav").toPath(), outside.toPath())
+        }
+        Library(temporary.newFolder()).use { library ->
+            assertEquals(0, library.scan(root))
+            assertTrue(library.snapshot().songs.isEmpty())
+        }
+    }
+}

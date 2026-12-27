@@ -20,7 +20,6 @@
     <ID>CyclomaticComplexMethod:NcmDecoder.kt$NcmDecoder$fun decode( input: InputStream, output: OutputStream, headerOnly: Boolean = false, checkCancelled: () -&gt; Unit = {}, ): Header</ID>
     <ID>CyclomaticComplexMethod:NeteaseAccount.kt$NeteaseAccount$fun stream( id: String, duration: Long, ): NeteaseAudio</ID>
     <ID>CyclomaticComplexMethod:NeteaseAccount.kt$NeteaseAccount$suspend fun request( path: String, data: JSONObject, ): JSONObject</ID>
-    <ID>CyclomaticComplexMethod:NeteaseAudio.kt$internal fun bestNeteaseAudio( id: String, duration: Long, request: (String) -&gt; JSONObject, ): NeteaseAudio</ID>
     <ID>CyclomaticComplexMethod:NeteaseMetadata.kt$NeteaseMetadata$private fun id3( input: InputStream, version: Int, ): String?</ID>
     <ID>CyclomaticComplexMethod:NeteaseTransport.kt$NeteaseTransport$private fun read( http: HttpURLConnection, data: JSONObject, cookie: String, clientPath: String? = null, desktop: Boolean = false, ): JSONObject</ID>
     <ID>CyclomaticComplexMethod:OnlineAudioCache.kt$OnlineAudioCache$@Synchronized fun cleanup( now: Long, incoming: Long = 0, diskIncoming: Long = incoming, active: () -&gt; Boolean = { true }, ): Boolean</ID>

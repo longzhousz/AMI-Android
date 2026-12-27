@@ -6,12 +6,10 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.media.MediaMetadataRetriever
 import com.longzhousz.ami.core.AudioQuality
-import com.longzhousz.ami.core.cloudMediaUrl
 import kotlinx.coroutines.CancellationException
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
-import java.security.MessageDigest
 import java.util.UUID
 
 /** Complete, disposable copies only. Imported music and its database never enter this store. */
@@ -224,36 +222,8 @@ internal class OnlineAudioCache(
         check(room) { "Cache budget" }
         val part = File(dir, UUID.randomUUID().toString() + ".part")
         synchronized(this) { downloading = part }
-        var connection: HttpURLConnection? = null
         try {
-            val http = open(cloudMediaUrl(audio.url)).also { connection = it }
-            http.instanceFollowRedirects = false
-            http.connectTimeout = 7000
-            http.readTimeout = 15000
-            http.setRequestProperty("Accept-Encoding", "identity")
-            require(http.responseCode == 200)
-            require(http.contentLengthLong == -1L || http.contentLengthLong == audio.bytes)
-            val digest = MessageDigest.getInstance("MD5")
-            val started = android.os.SystemClock.elapsedRealtime()
-            var size = 0L
-            http.inputStream.use { input ->
-                part.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        checkActive()
-                        check(android.os.SystemClock.elapsedRealtime() - started < 180_000)
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        size += count
-                        require(size <= audio.bytes)
-                        output.write(buffer, 0, count)
-                        digest.update(buffer, 0, count)
-                    }
-                    output.fd.sync()
-                }
-            }
-            require(size == audio.bytes)
-            if (audio.md5 != null) require(digest.digest().joinToString("") { "%02x".format(it) } == audio.md5)
+            val size = audio.downloadTo(part, open, android.os.SystemClock::elapsedRealtime, ::checkActive)
             val media = MediaMetadataRetriever()
             try {
                 media.setDataSource(part.path)
@@ -280,7 +250,6 @@ internal class OnlineAudioCache(
                 if (writableDatabase.update("audio", values, "id=? AND file IS NULL", arrayOf(candidate.id)) != 1) File(dir, name).delete()
             }
         } finally {
-            connection?.disconnect()
             part.delete()
             synchronized(this) { if (downloading == part) downloading = null }
         }

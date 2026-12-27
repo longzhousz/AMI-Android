@@ -1,0 +1,448 @@
+package com.longzhousz.ami.desktop
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.longzhousz.ami.*
+import com.longzhousz.ami.core.*
+import com.longzhousz.ami.playback.PlayMode
+import com.longzhousz.ami.playback.PlaybackState
+import com.longzhousz.ami.playback.playNextDestination
+import kotlinx.coroutines.*
+import kotlin.math.roundToInt
+
+private const val HELP = "试试「播放队列」「把队列第三首排到下一首」「歌词找 晚风」「从我喜欢安排 30 分钟」「音量 60%」或「打开我的聆听」。只有「问 AI …」会把问题发给模型。"
+private const val NO_TRACK = "请先选择一首歌。"
+private const val STALE = "播放内容已经变化，请重新下达指令。"
+private const val PAGE_SIZE = 8
+
+/** Commands and numbered replies stay local. The AI receives only an explicitly submitted question. */
+internal class Assistant(
+    private val model: DesktopModel,
+    private val scope: CoroutineScope,
+) {
+    var reply by mutableStateOf(HELP)
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var confirmation by mutableStateOf<String?>(null)
+        private set
+
+    private val player get() = model.player
+    private val state get() = player.state.value
+    private var pending: (() -> String)? = null
+    private var page: PlaybackPage? = null
+    private var job: Job? = null
+    private var generation = 0L
+
+    fun send(text: String) {
+        val input = text.trim()
+        if (input.isEmpty()) return
+        val previous = page
+        reset()
+        val turn = generation
+        busy = true
+        job =
+            scope.launch {
+                try {
+                    val result = respond(input, previous)
+                    if (generation == turn) reply = result
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: IllegalArgumentException) {
+                    if (generation == turn) reply = "请检查输入内容后重试。"
+                } catch (_: IllegalStateException) {
+                    if (generation == turn) reply = "暂时无法完成，请检查设置和账号。"
+                } catch (_: java.io.IOException) {
+                    if (generation == turn) reply = "请求失败，请检查网络后重试。"
+                } finally {
+                    if (generation == turn) busy = false
+                }
+            }
+    }
+
+    private fun reset() {
+        generation++
+        job?.cancel()
+        job = null
+        busy = false
+        pending = null
+        confirmation = null
+        page = null
+    }
+
+    fun cancel() {
+        reset()
+        reply = "已取消。"
+    }
+
+    fun close() {
+        reset()
+        reply = HELP
+    }
+
+    fun confirm() {
+        val action = pending ?: return
+        reset()
+        reply = action()
+    }
+
+    private fun propose(
+        title: String,
+        expected: PlaybackState,
+        action: () -> String,
+    ): String {
+        confirmation = title
+        pending = {
+            if (!sameTrack(expected)) STALE else action()
+        }
+        return "请确认这次操作。"
+    }
+
+    private fun sameTrack(expected: PlaybackState): Boolean {
+        val actual = state
+        return actual.queueRevision == expected.queueRevision && actual.currentIndex == expected.currentIndex && actual.id == expected.id
+    }
+
+    private suspend fun respond(
+        input: String,
+        previous: PlaybackPage?,
+    ): String {
+        val question = aiQuestion.matchEntire(input)?.groupValues?.get(1)
+        if (question != null) {
+            if (!model.hasKey) return "请先在设置中配置模型密钥。"
+            return model.ask(question)
+        }
+        val shortcut = parsePlaybackShortcut(input, previous)
+        return when (shortcut) {
+            PlaybackShortcut.Help -> HELP
+            PlaybackShortcut.UndoQueue -> undo()
+            is PlaybackShortcut.Current -> describe(shortcut)
+            is PlaybackShortcut.Control -> control(shortcut)
+            is PlaybackShortcut.Favorite -> favorite(shortcut.liked)
+            is PlaybackShortcut.Line -> line(shortcut)
+            is PlaybackShortcut.Lyric -> lyricSearch(shortcut.query, shortcut.occurrence)
+            is PlaybackShortcut.Queue -> queueSearch(shortcut.query)
+            is PlaybackShortcut.Select -> select(shortcut.number, shortcut.action)
+            is PlaybackShortcut.Pick -> pick(shortcut.page, shortcut.number)
+            is PlaybackShortcut.Page -> turnPage(previous, shortcut)
+            null -> local(input)
+        }
+    }
+
+    private fun currentSong(): Song? = state.currentIndex?.let { player.queue.value.getOrNull(it) }?.takeIf { it.id == state.id }
+
+    private suspend fun describe(target: PlaybackShortcut.Current): String {
+        val song = currentSong() ?: return NO_TRACK
+        val now = state
+        return when (target) {
+            PlaybackShortcut.Current.Progress -> {
+                "${song.title} · ${song.artist}\n${durationLabel(now.position)} / ${durationLabel(now.duration)}"
+            }
+
+            PlaybackShortcut.Current.Quality -> {
+                song.format.ifBlank { "没有可用的音质信息。" }
+            }
+
+            PlaybackShortcut.Current.QueueTime -> {
+                val tracks = player.queue.value
+                val timing =
+                    withContext(Dispatchers.Default) {
+                        val byId = tracks.associateBy(Song::id)
+                        QueueRows(now.queue, null).timing(now.currentIndex, byId::get)
+                    } ?: return "部分歌曲缺少时长。"
+                val remaining = timing.remainingMs(now.position) ?: return STALE
+                "总时长 ${queueTimeLabel(timing.totalMs)}，按队列顺序还剩 ${queueTimeLabel(remaining)}。"
+            }
+        }
+    }
+
+    private fun control(cmd: PlaybackShortcut.Control): String {
+        val now = state
+        if (now.id == null) return NO_TRACK
+        when (cmd.action) {
+            "pause" -> {
+                player.pause()
+            }
+
+            "resume" -> {
+                player.resume()
+            }
+
+            "previous" -> {
+                player.previous()
+            }
+
+            "next" -> {
+                player.next()
+            }
+
+            "mode" -> {
+                player.mode(
+                    when (cmd.mode) {
+                        "one" -> PlayMode.One
+                        "shuffle" -> PlayMode.Shuffle
+                        else -> PlayMode.Loop
+                    },
+                )
+            }
+
+            "seek" -> {
+                return seek(cmd.positionMs)
+            }
+
+            "seek_relative" -> {
+                return seek(relativeSeekTarget(now.position, now.duration, cmd.offsetMs ?: 0))
+            }
+
+            else -> {
+                return HELP
+            }
+        }
+        return "已发送播放指令。"
+    }
+
+    private fun seek(position: Long?): String {
+        if (position == null || position !in 0 until state.duration || state.buffering) return "现在无法跳到这个位置。"
+        player.seek(position)
+        return "跳至 ${durationLabel(position)}。"
+    }
+
+    private fun line(command: PlaybackShortcut.Line): String {
+        if (model.active?.id != state.id) return STALE
+        val hit = lyricTargets(model.lyrics, state.position, state.duration) ?: return "当前没有可定位的歌词。"
+        return seek(
+            when (command) {
+                PlaybackShortcut.Line.Previous -> hit.previous
+                PlaybackShortcut.Line.Replay -> hit.current
+                PlaybackShortcut.Line.Next -> hit.next
+            },
+        )
+    }
+
+    private fun favorite(liked: Boolean?): String {
+        val now = state
+        val song = currentSong() ?: return NO_TRACK
+        val before = model.liked(song)
+        if (liked == null || liked == before) return if (before) "已在我喜欢中。" else "还没有收藏。"
+        val action = if (liked) "收藏" else "取消收藏"
+        return propose("$action「${song.title}」", now) {
+            if (model.busy || model.liked(song) != before) {
+                "收藏状态有变，请重新检查。"
+            } else {
+                model.favorite(song, liked)
+                "已提交$action。"
+            }
+        }
+    }
+
+    private fun undo(): String {
+        val now = state
+        if (!player.canUndo) return "没有可撤销的队列操作。"
+        return propose("撤销上次队列调整", now) {
+            player.undoEdit(now.queueRevision)
+            "已请求撤销队列调整。"
+        }
+    }
+
+    private fun select(
+        number: Int,
+        action: String,
+        batch: String? = null,
+    ): String {
+        val now = state
+        if (batch != null && batch != now.queueRevision.toString()) return STALE
+        val index = number - 1
+        val song = player.queue.value.getOrNull(index) ?: return "队列里没有这一首。"
+        if (song.id != now.queue.getOrNull(index)) return STALE
+        if (action == "jump") {
+            player.jumpAt(index, now.queueRevision)
+            return "切到「${song.title}」。"
+        }
+        val next = action == "play_next"
+        if (index == now.currentIndex) return "不能移动或移除正在播放的歌曲。"
+        if (next && now.playNextDestination(index) == null) return "请先切换到列表循环。"
+        if (next && now.playNextDestination(index) == index) return "这首歌已经排在下一首。"
+        val title = if (next) "把「${song.title}」排到下一首" else "从队列移除第${number}首「${song.title}」"
+        return propose(title, now) {
+            if (next && state.playNextDestination(index) == null) {
+                STALE
+            } else {
+                player.edit(index, next, now)
+                "已提交调整，可说「撤销队列操作」。"
+            }
+        }
+    }
+
+    private suspend fun queueSearch(
+        term: String,
+        offset: Int = 0,
+    ): String {
+        val now = state
+        val tracks = player.queue.value
+        val matches =
+            withContext(Dispatchers.Default) {
+                searchQueue(tracks.size, term, offset, PAGE_SIZE) { tracks[it].searchDocument() }
+            }
+        if (!sameTrack(now)) return STALE
+        val rows = matches.indices.map { QueueReplyTrack(it + 1, tracks[it].title, it == now.currentIndex, tracks[it].artist) }
+        if (rows.isEmpty()) return if (term.isBlank()) "播放队列为空。" else "队列中没有匹配的歌曲。"
+        val next = matches.nextOffset.takeIf { it < matches.count }
+        page = DisplayedQueue(now.queueRevision.toString(), rows, term, previousOffset(offset), next)
+        return rows.joinToString("\n") { it.displayText() } + if (next != null) "\n说「下一页」继续查看。" else ""
+    }
+
+    private suspend fun lyricSearch(
+        term: String,
+        occurrence: Int? = null,
+        offset: Int = 0,
+    ): String {
+        val now = state
+        val lines = model.lyrics
+        if (model.active?.id != now.id || lines.isEmpty()) return "暂无可搜索的歌词。"
+        val result =
+            withContext(Dispatchers.Default) {
+                findLyricPositions(lines, term, now.duration, occurrence?.minus(1) ?: offset, if (occurrence == null) PAGE_SIZE else 1)
+            }
+        if (!sameTrack(now) || model.lyrics !== lines) return STALE
+        if (result.hits.isEmpty()) return "没找到这个歌词位置。"
+        if (occurrence != null) return seek(result.hits.first().timeMs)
+        val times = result.hits.map { it.timeMs }
+        val next = (offset + times.size).takeIf { it < result.count }
+        val displayed = DisplayedLyricTimes(term, times, now.queueRevision, lyricKey(), offset, previousOffset(offset), next)
+        page = displayed
+        return times.indices.joinToString("\n") { displayed.label(it) } + if (next != null) "\n说「下一页」继续查看。" else ""
+    }
+
+    private fun previousOffset(offset: Int) = (offset - PAGE_SIZE).takeIf { it >= 0 }
+
+    private fun lyricKey() = "${state.currentIndex}:${state.id}:${model.active?.lyricsVersion}"
+
+    private fun valid(displayed: PlaybackPage) =
+        when (displayed) {
+            is DisplayedQueue -> displayed.batchId == state.queueRevision.toString()
+            is DisplayedLyricTimes -> displayed.playbackRevision == state.queueRevision && displayed.lyricRevision == lyricKey()
+        }
+
+    private suspend fun turnPage(
+        previous: PlaybackPage?,
+        cmd: PlaybackShortcut.Page,
+    ): String {
+        if (previous == null || cmd.lyrics != (previous is DisplayedLyricTimes)) return "请先搜索歌词或查看队列。"
+        if (!valid(previous)) return STALE
+        val offset = previous.offsetFor(cmd) ?: return "这一页已经到头了。".also { page = previous }
+        return if (cmd.lyrics) lyricSearch(previous.query, offset = offset) else queueSearch(previous.query, offset)
+    }
+
+    private fun pick(
+        displayed: PlaybackPage,
+        number: Int,
+    ): String {
+        if (!valid(displayed)) return STALE
+        return when (displayed) {
+            is DisplayedQueue -> if (displayed.tracks.any { it.number == number }) select(number, "jump", displayed.batchId) else "请使用当前页显示的队列序号。"
+            is DisplayedLyricTimes -> if (displayed.shows(number)) seek(displayed.positions[number - displayed.offset - 1]) else "请使用这一页的歌词序号。"
+        }
+    }
+
+    private suspend fun local(input: String): String {
+        val request = input.removePrefix("请").trim()
+        val title = request.removePrefix("打开").removePrefix("切到").trim()
+        Page.entries.firstOrNull { it.title == title }?.let {
+            model.navigate(it)
+            return "已打开${it.title}。"
+        }
+        if (title == "歌词") {
+            model.show(Panel.Lyrics)
+            return ""
+        }
+        volume.matchEntire(request)?.let {
+            val value = it.groupValues[1].toInt()
+            if (value !in 0..100) return "音量范围是 0 到 100。"
+            model.adjustVolume(value / 100f)
+            return "音量 $value%。"
+        }
+        if (request == "当前音量") return "音量 ${(model.volume * 100).roundToInt()}%。"
+        if (request in setOf("收藏这首歌", "收藏当前歌曲")) return favorite(true)
+        if (request == "取消收藏这首歌") return favorite(false)
+        val lookup = search.matchEntire(request)
+        if (lookup != null) return findLocal(lookup.groupValues[2].trim(), lookup.groupValues[1] == "播放")
+        val scene = timed.matchEntire(request) ?: return HELP
+        return plan(scene)
+    }
+
+    private suspend fun findLocal(
+        term: String,
+        play: Boolean,
+    ): String {
+        if (term.isBlank()) return HELP
+        val library = model.data
+        val matches = withContext(Dispatchers.Default) { selectTracks(library.songs, term) }
+        if (library !== model.data) return "曲库已更新，请重新查找。"
+        if (matches.isEmpty()) return "本地音乐库没有找到「$term」。"
+        if (play && matches.size == 1) return replace(matches, library)
+        model.navigate(Page.Library)
+        model.query = term
+        return "找到 ${matches.size} 首，已在音乐库中显示。"
+    }
+
+    private fun LibrarySnapshot.sceneSongs(source: String): List<Song> =
+        when {
+            source == "我喜欢" || source == "收藏" -> {
+                songs.filter { it.id in favorites }
+            }
+
+            source.startsWith("专辑") -> {
+                songs.filter { it.album == source.drop(2).trim('「', '」') }
+            }
+
+            source.startsWith("歌单") -> {
+                val songsById = songs.associateBy { it.id }
+                playlists[source.drop(2).trim('「', '」')]?.mapNotNull(songsById::get).orEmpty()
+            }
+
+            else -> {
+                songs
+            }
+        }
+
+    private suspend fun plan(request: MatchResult): String {
+        val (source, length, pin, skip) = request.destructured
+        val minutes = length.toInt()
+        if (minutes !in 1..240) return "时长可以设为 1 到 240 分钟。"
+        val library = model.data
+        val songs = withContext(Dispatchers.Default) { library.sceneSongs(source) }
+
+        fun matching(title: String) = songs.filter { it.title.equals(title, ignoreCase = true) && it.duration > 0 }.mapTo(mutableSetOf(), Song::id)
+        val pinned = if (pin.isEmpty()) emptySet() else matching(pin)
+        val excluded = if (skip.isEmpty()) emptySet() else matching(skip)
+        if (pin.isNotEmpty() && pinned.size != 1) return "请指定来源中唯一的必选曲。"
+        if (skip.isNotEmpty() && excluded.isEmpty()) return "没有找到要排除的歌曲。"
+        if (pinned.any { it in excluded }) return "必选曲和排除曲不能相同。"
+        val tracks = arrange(songs, minutes, pinned, excluded)
+        if (tracks.isEmpty()) return "没有找到符合条件且有时长的歌曲。"
+        return replace(tracks, library)
+    }
+
+    private fun replace(
+        tracks: List<Song>,
+        library: LibrarySnapshot,
+    ): String {
+        val summary = if (tracks.size == 1) "「${tracks.single().title}」" else "${tracks.size} 首歌，约 ${queueTimeLabel(tracks.sumOf { it.duration })}"
+        return propose("替换队列并播放$summary", state) {
+            if (model.data !== library) {
+                "音乐库已更新，请重新选择。"
+            } else {
+                player.play(tracks)
+                "已请求播放$summary。"
+            }
+        }
+    }
+
+    private companion object {
+        val aiQuestion = Regex("""问\s*AI\s+(.{1,8000})""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val volume = Regex("""(?:将|把)?音量\s*(?:设为|调到|调至)?\s*(\d{1,3})%?""")
+        val search = Regex("""(查找|搜一下|搜索|播放)\s*(.{1,100})""")
+        val timed = Regex("""(?:从(我喜欢|收藏|音乐库|曲库|(?:专辑|歌单)「[^」]+」)\s*)?(?:安排|选歌|排歌|听)\s*(\d{1,3})\s*分钟(?:的歌|音乐)?(?:[，, ]*必选「([^」]{1,100})」)?(?:[，, ]*排除「([^」]{1,100})」)?""")
+    }
+}
