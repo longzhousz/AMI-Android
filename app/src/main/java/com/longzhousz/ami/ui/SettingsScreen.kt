@@ -51,6 +51,8 @@ import com.longzhousz.ami.data.LibraryRepository
 import com.longzhousz.ami.data.ManualUpdateCheck
 import com.longzhousz.ami.data.OnlineAudioCache
 import com.longzhousz.ami.data.TranslationClient
+import com.longzhousz.ami.motion.ActionState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -624,8 +626,9 @@ private fun CredentialDialog(
     introduction: @Composable (saving: Boolean) -> Unit,
 ) {
     var key by remember { mutableStateOf("") }
-    var saving by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
+    var state by remember { mutableStateOf(ActionState.Idle) }
+    var removing by remember { mutableStateOf(false) }
+    val saving = state.merged
     var focused by remember { mutableStateOf(false) }
     val dismiss = {
         key = ""
@@ -633,12 +636,25 @@ private fun CredentialDialog(
     }
     val scope = rememberCoroutineScope()
     val save: (String) -> Unit = { value ->
-        if (!saving) {
-            saving = true
-            failed = false
+        // Read current state here, even for two callbacks from the same rendered frame.
+        if (!state.merged) {
+            removing = value.isEmpty()
+            state = ActionState.Pending
             scope.launch {
-                if (persist(value)) dismiss() else failed = true
-                saving = false
+                val saved =
+                    try {
+                        persist(value)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        false
+                    }
+                if (saved) {
+                    state = ActionState.Success
+                    dismiss()
+                } else {
+                    state = ActionState.Retry
+                }
             }
         }
     }
@@ -646,54 +662,86 @@ private fun CredentialDialog(
         dismiss = { if (!saving) dismiss() },
         title = title,
         editing = focused,
-        confirmButton = { TextButton({ save(key) }, enabled = !saving && key.isNotBlank()) { Text(stringResource(R.string.experience_key_save)) } },
+        confirmButton = {
+            GlassActionButton(
+                stringResource(R.string.experience_key_save),
+                "保存中",
+                if (removing) ActionState.Idle else state,
+                enabled = key.isNotBlank() && !saving,
+                retry = "重新保存",
+            ) { save(key) }
+        },
         dismissButton = { TextButton(dismiss, enabled = !saving) { Text(stringResource(R.string.common_cancel)) } },
     ) { compact ->
-        val keyboard = LocalSoftwareKeyboardController.current
-        val focus = LocalFocusManager.current
         val scroll = rememberScrollState()
         Column(if (compact) Modifier else Modifier.heightIn(max = 440.dp).verticalScroll(scroll)) {
             if (!compact) introduction(saving)
-            OutlinedTextField(
+            CredentialField(
                 key,
-                {
-                    if (it.length <= maxLength) {
-                        key = it
-                        failed = false
-                    }
-                },
-                Modifier
-                    .testTag(fieldTag)
-                    .fillMaxWidth()
-                    .padding(top = if (compact) 0.dp else 12.dp)
-                    .onFocusChanged { focused = it.isFocused }
-                    .then(if (compact) Modifier.semantics { contentDescription = "$title 密钥" } else Modifier),
-                label = if (compact) null else ({ Text(label) }),
-                enabled = !saving,
-                isError = failed,
-                supportingText = if (failed && !compact) ({ Text(failureMessage) }) else null,
-                shape = GlassFieldShape,
-                colors = glassFieldColors(),
-                trailingIcon = {
-                    GlassFieldClearButton(key.isNotEmpty() && !saving, "清空输入的密钥") {
-                        key = ""
-                        failed = false
-                    }
-                },
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Done),
-                keyboardActions =
-                    KeyboardActions(onDone = {
-                        keyboard?.hide()
-                        focus.clearFocus()
-                    }),
-                singleLine = true,
-            )
+                title,
+                label,
+                fieldTag,
+                compact,
+                saving,
+                error = failureMessage.takeIf { state == ActionState.Retry },
+                onFocus = { focused = it },
+            ) {
+                if (!state.merged && it.length <= maxLength) {
+                    key = it
+                    state = ActionState.Idle
+                }
+            }
             if (!compact && savedKey) {
-                TextButton({ save("") }, enabled = !saving) { Text(stringResource(R.string.experience_key_remove)) }
+                TextButton({ save("") }, enabled = !saving) { Text(if (removing && saving) "删除中" else stringResource(R.string.experience_key_remove)) }
             }
         }
     }
+}
+
+@Composable
+private fun CredentialField(
+    key: String,
+    title: String,
+    label: String,
+    fieldTag: String,
+    compact: Boolean,
+    saving: Boolean,
+    error: String?,
+    onFocus: (Boolean) -> Unit,
+    edit: (String) -> Unit,
+) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    val failed = error != null
+    OutlinedTextField(
+        key,
+        edit,
+        Modifier
+            .testTag(fieldTag)
+            .fillMaxWidth()
+            .padding(top = if (compact) 0.dp else 12.dp)
+            .onFocusChanged { onFocus(it.isFocused) }
+            .then(if (compact) Modifier.semantics { contentDescription = "$title 密钥" } else Modifier),
+        label = if (compact) null else ({ Text(label) }),
+        enabled = !saving,
+        isError = failed,
+        supportingText = if (error != null && !compact) ({ Text(error) }) else null,
+        shape = GlassFieldShape,
+        colors = glassFieldColors(),
+        trailingIcon = {
+            GlassFieldClearButton(key.isNotEmpty() && !saving, "清空输入的密钥") {
+                edit("")
+            }
+        },
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Done),
+        keyboardActions =
+            KeyboardActions(onDone = {
+                keyboard?.hide()
+                focus.clearFocus()
+            }),
+        singleLine = true,
+    )
 }
 
 @Composable private fun AgentDialog(

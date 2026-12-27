@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
+import com.longzhousz.ami.motion.ActionState
 import com.longzhousz.ami.ui.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -100,6 +101,56 @@ class LiquidGlassTest {
             }
         }
         return total.toDouble() / count.coerceAtLeast(1)
+    }
+
+    @Test fun actionDropJoinsWithoutShiftingTheTargetAndSeparatesForRetry() {
+        var state by mutableStateOf(ActionState.Idle)
+        var motion by mutableStateOf(true)
+        compose.setContent {
+            AmiTheme("dark") {
+                CompositionLocalProvider(LocalMotionEnabled provides motion) {
+                    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                        GlassActionButton("保存设置", "保存中", state) { state = ActionState.Pending }
+                    }
+                }
+            }
+        }
+        val button = compose.onNodeWithText("保存设置")
+        val original = button.fetchSemanticsNode()
+
+        fun neck(name: String): Float {
+            val bounds = button.fetchSemanticsNode()
+            assertEquals(original.id, bounds.id)
+            assertEquals(original.boundsInRoot, bounds.boundsInRoot)
+            val image = capture("glass-action-$name", button.captureToImage().asAndroidBitmap())
+            // Midpoint of the 9 dp gap just before the 48 dp circle.
+            val x = image.width - (image.height * 52.5f / 48f).roundToInt()
+            val bright = (0 until image.height).count { android.graphics.Color.red(image.getPixel(x, it)) > 180 }
+            return bright.toFloat() / image.height
+        }
+
+        assertTrue(neck("idle") < .05f)
+        compose.mainClock.autoAdvance = false
+        try {
+            button.performClick()
+            compose.mainClock.advanceTimeBy(144)
+            neck("joining")
+            compose.mainClock.advanceTimeBy(900)
+            button.assertIsNotEnabled()
+            assertTrue(neck("waiting") > .90f)
+            compose.runOnIdle { state = ActionState.Retry }
+            compose.mainClock.advanceTimeBy(1100)
+            button.assertIsEnabled()
+            assertTrue(neck("retry") < .05f)
+            compose.runOnIdle {
+                motion = false
+                state = ActionState.Success
+            }
+            compose.mainClock.advanceTimeBy(64)
+            assertTrue(neck("saved") > .90f)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
     }
 
     @Test fun draggingAButtonMovesOnlyThePaintAndCancelsOutsideItsOriginalBounds() {

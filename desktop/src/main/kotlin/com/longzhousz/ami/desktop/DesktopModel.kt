@@ -46,8 +46,11 @@ internal fun selectTracks(
     return songs.filter { query.matches(it.searchDocument()) }
 }
 
+internal enum class ModelUpdate { Save, Remove }
+
 internal class DesktopModel(
     private val directory: File,
+    aiFactory: () -> DesktopAi = { DesktopAi(directory) },
 ) {
     private val handler = CoroutineExceptionHandler { _, _ -> notice = "操作未完成，请检查文件、网络或账号权限" }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + handler)
@@ -55,7 +58,7 @@ internal class DesktopModel(
     private val store = lazy { Library(directory) }
     private val cloudStore = lazy { CloudMusic(directory.toPath()) }
     private val cloud by cloudStore
-    private val ai by lazy { DesktopAi(directory) }
+    private val ai by lazy(aiFactory)
     var data by mutableStateOf(LibrarySnapshot(), referentialEqualityPolicy())
         private set
     var busy by mutableStateOf(false)
@@ -96,6 +99,8 @@ internal class DesktopModel(
     var translation by mutableStateOf<List<String>?>(null)
         private set
     var translating by mutableStateOf(false)
+        private set
+    var modelUpdate by mutableStateOf<ModelUpdate?>(null)
         private set
     var hasKey by mutableStateOf(false)
         private set
@@ -657,16 +662,34 @@ internal class DesktopModel(
     fun configure(
         key: String?,
         model: String,
+        finished: (Boolean) -> Unit = {},
     ) {
+        if (modelUpdate != null) return
+        val removing = key == ""
+        // Take the slot before launching. A second press may arrive before Compose redraws.
+        modelUpdate = if (removing) ModelUpdate.Remove else ModelUpdate.Save
         scope.launch {
-            hasKey =
-                withContext(writer) {
-                    if (key != null) ai.setKey(key)
-                    ai.model = model
-                    ai.hasKey()
-                }
-            selectModel(model)
-            notice = "模型设置已保存"
+            var saved = false
+            try {
+                val (configured, selected, complete) =
+                    withContext(writer) {
+                        val success = ai.configure(key, model)
+                        // The key store and model file can succeed independently.
+                        Triple(ai.hasKey(), ai.model, success)
+                    }
+                hasKey = configured
+                selectModel(selected)
+                saved = complete
+                notice =
+                    when {
+                        !complete -> if (removing) "密钥删除失败，请重试" else "设置未能全部保存，请检查密钥与目录权限"
+                        removing -> "密钥已删除"
+                        else -> "模型设置已保存"
+                    }
+            } finally {
+                modelUpdate = null
+                if (isActive) finished(saved)
+            }
         }
     }
 

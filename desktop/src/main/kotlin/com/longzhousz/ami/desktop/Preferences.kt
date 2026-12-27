@@ -24,6 +24,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.motion.ActionState
 import com.sun.jna.Platform
 import java.io.File
 import kotlin.math.roundToInt
@@ -233,44 +234,108 @@ private fun Shortcut(
     }
 }
 
+private fun keyHint(
+    key: String,
+    result: ActionState,
+    configured: Boolean,
+) = when {
+    key.length > 512 -> "密钥不能超过 512 个字符。"
+    !DesktopAi.validKey(key) -> "请检查密钥里的空格或中文字符。"
+    result == ActionState.Retry -> "未能保存全部设置，已保留输入。请检查目录权限后重试。"
+    configured -> "密钥已加密保存，留空可保留原密钥。"
+    else -> "密钥由 Windows 当前用户加密保存。"
+}
+
 @Composable
-private fun ModelPreferences(model: DesktopModel) {
-    var key by remember { mutableStateOf("") }
-    var selected by remember(model.aiModel) { mutableStateOf(model.aiModel) }
+private fun ModelOptions(
+    selected: String,
+    select: (String) -> Unit,
+) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (name in DesktopAi.models) {
+            val active = selected == name
+            Action(name, if (active) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, active) {
+                if (!active) select(name)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ModelPreferences(model: DesktopModel) {
+    var key by remember(model) { mutableStateOf("") }
+    var selection by remember(model) { mutableStateOf<String?>(null) }
+    var revision by remember(model) { mutableIntStateOf(0) }
+    var result by remember(model) { mutableStateOf(ActionState.Idle) }
+    val selected = selection ?: model.aiModel
+    val valid = DesktopAi.validKey(key)
+
+    fun edited() {
+        revision++
+        result = ActionState.Idle
+    }
+
+    fun submit(remove: Boolean = false) {
+        val sent = revision
+        model.configure(if (remove) "" else key.ifBlank { null }, if (remove) model.aiModel else selected) { saved ->
+            if (revision == sent) {
+                if (saved) key = ""
+                if (!remove && saved) selection = null
+                result =
+                    when {
+                        remove -> ActionState.Idle
+                        saved -> ActionState.Success
+                        else -> ActionState.Retry
+                    }
+            } else if (saved) {
+                model.notice = "刚才的操作已完成，当前修改尚未保存"
+            }
+        }
+    }
+
     Section("DeepSeek", Icons.Rounded.AutoAwesome) {
         Hint("问答和歌词翻译共用一个模型。仅在你主动使用时发送问题或歌词，可能产生 API 费用。本地播放无需密钥。")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (name in DesktopAi.models) {
-                val active = selected == name
-                Action(name, if (active) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, active) {
-                    selected = name
-                }
-            }
+        ModelOptions(selected) {
+            selection = it
+            edited()
         }
         OutlinedTextField(
             value = key,
-            onValueChange = { key = it.trim().take(512) },
+            onValueChange = {
+                val next = it.trim()
+                if (key != next) {
+                    key = next
+                    edited()
+                }
+            },
+            isError = !valid,
             modifier = Modifier.fillMaxWidth(),
-            label = { Text(if (model.hasKey) "已保存 API Key，留空保留原密钥" else "API Key") },
+            label = { Text("API Key") },
             visualTransformation = PasswordVisualTransformation(),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             leadingIcon = { Icon(Icons.Rounded.Lock, null, tint = subtle) },
         )
-        Hint("密钥由 Windows 当前用户加密保存。")
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Action("保存设置", Icons.Rounded.Save, true) {
-                model.configure(key.takeIf { it.isNotBlank() }, selected)
-                key = ""
-            }
+        Hint(keyHint(key, result, model.hasKey))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            val update = model.modelUpdate
+            DropAction(
+                "保存设置",
+                "保存中",
+                if (update == ModelUpdate.Save) ActionState.Pending else result,
+                enabled = valid && update != ModelUpdate.Remove,
+                retry = "重新保存",
+            ) { submit() }
             AnimatedVisibility(model.hasKey) {
-                Action("删除密钥", Icons.Rounded.DeleteOutline) {
-                    model.dialog =
-                        Confirmation("删除密钥", "删除后，模型问答和新翻译将暂停。已保存的译文会保留。") {
-                            key = ""
-                            model.configure("", model.aiModel)
-                        }
-                }
+                TextButton(
+                    onClick = {
+                        model.dialog =
+                            Confirmation("删除密钥", "删除后，模型问答和新翻译将暂停。已保存的译文会保留。") {
+                                submit(remove = true)
+                            }
+                    },
+                    enabled = update == null,
+                ) { Text(if (update == ModelUpdate.Remove) "删除中" else "删除密钥") }
             }
         }
     }
