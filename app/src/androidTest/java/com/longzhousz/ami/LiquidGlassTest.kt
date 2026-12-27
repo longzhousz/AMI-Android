@@ -99,6 +99,64 @@ class LiquidGlassTest {
         return total.toDouble() / count.coerceAtLeast(1)
     }
 
+    @Test fun holdingTheActivePageRaisesTheLensWithoutChangingTheHitTarget() {
+        val tabs = listOf(AppNavigationTab.LIBRARY, AppNavigationTab.SETTINGS, AppNavigationTab.FAVORITES)
+        val events = mutableListOf<Int>()
+        compose.setContent {
+            AmiTheme("dark") {
+                CompositionLocalProvider(LocalMotionEnabled provides true) {
+                    GlassBackdropHost(Modifier.fillMaxSize()) {
+                        Box(
+                            Modifier
+                                .align(Alignment.Center)
+                                .fillMaxWidth()
+                                .height(110.dp)
+                                .testTag("sample"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AppNavigation(tabs, AppNavigationTab.SETTINGS.ordinal, { events += it }, { events += it })
+                        }
+                    }
+                }
+            }
+        }
+        val tab = compose.onNodeWithContentDescription("设置")
+        val lens = compose.onNodeWithTag("app-navigation-lens", useUnmergedTree = true)
+
+        fun frame(name: String) = capture(name, compose.onNodeWithTag("sample").captureToImage().asAndroidBitmap())
+
+        val rest = tab.fetchSemanticsNode().boundsInRoot
+        val before = frame("glass-navigation-idle")
+        lens.assertDoesNotExist()
+        compose.mainClock.autoAdvance = false
+        try {
+            tab.performTouchInput { down(center) }
+            compose.mainClock.advanceTimeBy(450)
+            val held = lens.fetchSemanticsNode().boundsInRoot
+            assertEquals(rest.center.x, held.center.x, 2f)
+            assertEquals(rest.center.y, held.center.y, 2f)
+            assertTrue(held.width > rest.width * 1.08f)
+            assertTrue(held.height > rest.height * 1.08f)
+            assertEquals(rest, tab.fetchSemanticsNode().boundsInRoot)
+            val raised = frame("glass-navigation-held")
+            assertTrue("The raised lens must visibly change the rail", difference(before, raised) > 1)
+            tab.performTouchInput { moveTo(Offset(width * 3f, center.y)) }
+            compose.mainClock.advanceTimeBy(180)
+            val end = compose.onNodeWithContentDescription("我喜欢").fetchSemanticsNode().boundsInRoot
+            val pulled = lens.fetchSemanticsNode().boundsInRoot
+            assertTrue(pulled.center.x > end.center.x)
+            assertTrue(pulled.center.x - end.center.x < end.width * .15f)
+            frame("glass-navigation-pulled")
+            tab.performTouchInput { cancel() }
+            compose.mainClock.advanceTimeBy(1200)
+            lens.assertDoesNotExist()
+            tab.assertIsSelected()
+            compose.runOnIdle { assertTrue(events.isEmpty()) }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
     @Test fun floatingLensBendsTheBackdropAtBothEdgesAndKeepsTheMiddleAligned() {
         var role by mutableStateOf(ExperienceSurfaceRole.Plain)
         compose.setContent {

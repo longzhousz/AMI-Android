@@ -106,6 +106,7 @@ internal fun AppNavigation(
                 },
                 modifier = Modifier.testTag("app-navigation"),
                 verticalPadding = 4.dp,
+                navigation = true,
                 lensTag = "app-navigation-lens",
                 onDragStart = { previousTap = null },
             ) { keyboard ->
