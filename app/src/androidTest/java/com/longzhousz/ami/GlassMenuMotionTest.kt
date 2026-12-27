@@ -46,18 +46,29 @@ class GlassMenuMotionTest {
         val menu = Menu()
         compose.setContent {
             AmiTheme(theme) {
-                Box(Modifier.fillMaxSize().padding(16.dp)) {
-                    GlassDropdownMenu(
-                        menu.expanded,
-                        { menu.expanded = false },
-                        trigger = { TextButton({ menu.expanded = true }) { Text("排序") } },
-                    ) {
-                        menu.input = LocalInputModeManager.current
-                        repeat(4) { index ->
-                            DropdownMenuItem({ Text("顺序 $index") }, {
-                                menu.selected = index
-                                menu.expanded = false
-                            })
+                // A previous keyboard test can leave Android in keyboard mode. Only the
+                // trigger starts in touch mode. The popup still handles real key events.
+                val device = LocalInputModeManager.current
+                val touch =
+                    remember(device) {
+                        object : InputModeManager by device {
+                            override val inputMode = InputMode.Touch
+                        }
+                    }
+                CompositionLocalProvider(LocalInputModeManager provides touch, LocalMotionEnabled provides true) {
+                    Box(Modifier.fillMaxSize().padding(16.dp)) {
+                        GlassDropdownMenu(
+                            menu.expanded,
+                            { menu.expanded = false },
+                            trigger = { TextButton({ menu.expanded = true }) { Text("排序") } },
+                        ) {
+                            menu.input = LocalInputModeManager.current
+                            repeat(4) { index ->
+                                DropdownMenuItem({ Text("顺序 $index") }, {
+                                    menu.selected = index
+                                    menu.expanded = false
+                                })
+                            }
                         }
                     }
                 }
@@ -68,14 +79,17 @@ class GlassMenuMotionTest {
 
     private fun startReveal() {
         compose.onNodeWithText("排序").performTouchInput { click() }
-        // Android places the anchor and the Popup on separate layout passes. Give each
-        // frame a layout pass before measuring time from the first actual glass frame.
+        // Window attachment, measurement and animation run on separate frames. Stop at
+        // the first frame taller than the trigger, independently of the host frame rate.
         val panels = compose.onAllNodesWithTag("glass-menu-panel", useUnmergedTree = true)
+        val panel = compose.onNodeWithTag("glass-menu-panel", useUnmergedTree = true)
         compose.waitUntil(timeoutMillis = 5_000) {
             compose.mainClock.advanceTimeByFrame()
-            panels.fetchSemanticsNodes().isNotEmpty()
+            panels.fetchSemanticsNodes().isNotEmpty() && panel.getUnclippedBoundsInRoot().let { it.bottom - it.top > 56.dp }
         }
-        compose.mainClock.advanceTimeBy(80)
+        val body = panel.getUnclippedBoundsInRoot()
+        val last = compose.onNodeWithText("顺序 3").getUnclippedBoundsInRoot()
+        assertTrue("Expected a partial reveal. Panel $body, final row $last", body.bottom < last.top)
     }
 
     @Test fun pressingAnUnrevealedRowDoesNotSelectItOrDismissTheMenu() {
@@ -85,7 +99,6 @@ class GlassMenuMotionTest {
         compose.mainClock.autoAdvance = false
         try {
             startReveal()
-            assertTrue(panel.getUnclippedBoundsInRoot().bottom < last.getUnclippedBoundsInRoot().top)
             last.performTouchInput { click() }
             compose.runOnIdle {
                 assertTrue(menu.expanded)
@@ -115,7 +128,6 @@ class GlassMenuMotionTest {
             val first = compose.onNodeWithText("顺序 0")
             val last = compose.onNodeWithText("顺序 3")
             val panel = compose.onNodeWithTag("glass-menu-panel", useUnmergedTree = true)
-            assertTrue(panel.getUnclippedBoundsInRoot().bottom < last.getUnclippedBoundsInRoot().bottom)
             compose.runOnIdle { menu.input.requestInputMode(InputMode.Keyboard) }
             first.performSemanticsAction(SemanticsActions.RequestFocus)
             first.performKeyInput { pressKey(Key.MoveEnd) }
