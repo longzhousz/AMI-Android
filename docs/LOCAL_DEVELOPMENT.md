@@ -102,11 +102,13 @@ Release 签名仍使用 `AMI_KEYSTORE_PATH`、`AMI_KEYSTORE_PASSWORD`、`AMI_KEY
 
 发布用的 MusicPreview 沿用原始 `debug.keystore`。它位于执行 Gradle 的机器上。临时 Cloud 每次先从 Secure File 恢复到构建用户的 `~/.android/debug.keystore`，权限设为 `600`。原证书的 SHA-256 指纹为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。
 
-确认原密钥可用后运行 `./gradlew assembleMusicPreview`，再用 `apksigner verify --print-certs app/build/outputs/apk/musicPreview/app-musicPreview.apk` 核对 APK 的证书指纹。
+交付新包统一使用下面的签名工作流。本地复现某次构建时，先确认原密钥可用，再按该次工作流摘要传入两个版本参数，例如 `./gradlew assembleMusicPreview -PamiMusicVersionName=0.6.13 -PamiMusicVersionCode=67`。完成后用 `apksigner verify --print-certs app/build/outputs/apk/musicPreview/app-musicPreview.apk` 核对 APK 的证书指纹。省略两个参数的本地和 CI 检查构建沿用源码默认版本，不用于交付。
 
 每次合并或推送到 `main` 时，GitHub Actions 自动运行 **Signed MusicPreview**，包括仅修改桌面端或文档的提交。一次推送包含多个提交时，构建该次推送的最后一个提交。也可从 `main` 手动运行。签名作业使用 `music-preview-signing` 环境的加密 Secret `AMI_MUSIC_PREVIEW_KEYSTORE_B64`，部署分支应限制为 `main`。密钥仅在签名作业中恢复。无需从 GitHub 导出签名文件到开发机。
 
-交付前核对工作流的提交号和运行结果。工作流会检查密钥及 APK 的证书、包名 `com.longzhousz.ami.music`，并在运行摘要中记录提交号和 APK 的 SHA-256。下载 `AMI-Android-signed-music-preview` 构建产物，解压后在同一目录执行 `sha256sum -c SHA256SUMS.txt`。日常打包不会自动递增版本或公开 Release。
+每次新建签名运行，`versionName` 的补丁号和 `versionCode` 随工作流运行号一起递增。第 33 次为 `0.6.12`（66），第 34 次为 `0.6.13`（67）。即使提交相同，也要用 **Run workflow** 新建运行。**Re-run jobs** 会复用旧编号，因此在签名前停止。失败或取消的运行可能导致跳号。调整主次版本或重建工作流时，先用最后一次交付的版本核对并更新编号基准。
+
+交付前核对工作流的提交号和运行结果。工作流会检查密钥及 APK 的证书、包名 `com.longzhousz.ami.music` 和两个版本字段，并在运行摘要中记录版本、提交号和 APK 的 SHA-256。下载 `AMI-Android-signed-music-preview` 构建产物，解压后在同一目录执行 `sha256sum -c SHA256SUMS.txt`。日常打包不会公开 Release。正式发布使用签名包实际版本名对应的 `android-vX.Y.Z` 标签。
 
 **正式发布前**，在版本号和源码确定后，针对同一提交运行完整的 `Android` 工作流。可在 Actions 选择 `main` 并保留所有输入默认值，或运行 `gh workflow run android.yml --ref main`。核对运行对应的提交、两项 `Device coverage`、优化包启动检查和原签名验签都通过后，再公开 Release。日常核心检查或只测设备的结果不能替代这次验证。
 

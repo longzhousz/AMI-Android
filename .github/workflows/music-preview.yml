@@ -11,6 +11,24 @@ jobs:
     runs-on: ubuntu-latest
     environment: music-preview-signing
     steps:
+      - name: Assign a new MusicPreview version
+        shell: bash
+        run: |
+          # Re-running jobs reuses the original run number, even for an old commit.
+          if (( GITHUB_RUN_ATTEMPT != 1 )); then
+            echo '::error::Use Run workflow on main to build a new version instead of re-running jobs.'
+            exit 1
+          fi
+          # The last fixed-version build (run 33) shipped as 0.6.12 (66).
+          offset=$((GITHUB_RUN_NUMBER - 33))
+          if (( offset < 1 || 66 + offset > 2100000000 )); then
+            echo '::error::Check the MusicPreview version baseline before signing.'
+            exit 1
+          fi
+          {
+            echo "AMI_MUSIC_VERSION_NAME=0.6.$((12 + offset))"
+            echo "AMI_MUSIC_VERSION_CODE=$((66 + offset))"
+          } >> "$GITHUB_ENV"
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -39,7 +57,9 @@ jobs:
       - name: Build MusicPreview with the restored key
         run: |
           env -u ANDROID_PREFS_ROOT -u ANDROID_SDK_HOME \
-            ANDROID_USER_HOME="$HOME/.android" ./gradlew assembleMusicPreview
+            ANDROID_USER_HOME="$HOME/.android" ./gradlew assembleMusicPreview \
+            -PamiMusicVersionName="$AMI_MUSIC_VERSION_NAME" \
+            -PamiMusicVersionCode="$AMI_MUSIC_VERSION_CODE"
       - name: Verify the APK identity and record its checksum
         shell: bash
         working-directory: app/build/outputs/apk/musicPreview
@@ -47,10 +67,10 @@ jobs:
           apk=app-musicPreview.apk
           bash "$GITHUB_WORKSPACE/.github/scripts/android-verify-music-preview-signature.sh" "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" |
-            grep "^package: name='com[.]longzhousz[.]ami[.]music' "
+            grep -F "package: name='com.longzhousz.ami.music' versionCode='$AMI_MUSIC_VERSION_CODE' versionName='$AMI_MUSIC_VERSION_NAME' "
           sha256sum "$apk" > SHA256SUMS.txt
           {
-            echo "MusicPreview · $GITHUB_SHA"
+            echo "MusicPreview $AMI_MUSIC_VERSION_NAME ($AMI_MUSIC_VERSION_CODE) · $GITHUB_SHA"
             echo
             sed 's/^/    /' SHA256SUMS.txt
           } >> "$GITHUB_STEP_SUMMARY"
