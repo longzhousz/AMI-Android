@@ -3,15 +3,21 @@ package com.longzhousz.ami
 import android.app.Application
 import android.content.ComponentName
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.WindowInsets
+import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.core.graphics.ColorUtils
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -30,7 +36,7 @@ import java.util.concurrent.atomic.AtomicLong
 /** Synthetic publisher in the test UID; no NetEase account, audio stream, or real phone is used. */
 @RunWith(AndroidJUnit4::class)
 class PhoneFollowTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val app get() = context.applicationContext as Application
     private lateinit var owner: MediaSession
@@ -139,11 +145,25 @@ class PhoneFollowTest {
 
     private fun screenshot(name: String) {
         compose.waitForIdle()
+        val statusHeight =
+            compose.runOnIdle {
+                val window = compose.activity.window
+                val view = window.decorView
+                val bars = WindowCompat.getInsetsController(window, view)
+                assertFalse(bars.isAppearanceLightStatusBars)
+                assertFalse(bars.isAppearanceLightNavigationBars)
+                view.rootWindowInsets.getInsets(WindowInsets.Type.statusBars()).top
+            }
         // Capture the displayed frame without waiting on PixelCopy during the lyrics transition.
         val bitmap = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
         try {
             val file = File(context.filesDir, "qa/$name.png").apply { parentFile!!.mkdirs() }
             file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            if (statusHeight > 0) {
+                val background = bitmap.getPixel(bitmap.width / 2, statusHeight / 2)
+                val ratio = ColorUtils.calculateContrast(Color.WHITE, background)
+                assertTrue("White status icons need a dark player background in $name (contrast $ratio)", ratio >= 4.5)
+            }
         } finally {
             bitmap.recycle()
         }
@@ -199,8 +219,12 @@ class PhoneFollowTest {
                 model =
                     it
             }
-        compose.runOnIdle { vm.start() }
-        compose.setContent { PhonePlayerBody(vm, true, {}, {}, {}, {}) }
+        compose.runOnIdle {
+            // Match PhonePlayerActivity so screenshots include the actual backdrop under system icons.
+            compose.activity.enableEdgeToEdge()
+            vm.start()
+        }
+        compose.setContent { PhonePlayerBody(vm, true, {}, {}, {}, {}, preference = "light") }
         compose.waitUntil(15000) { compose.onAllNodesWithContentDescription("切换到歌词").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("切换到歌词").performClick()
         compose.waitUntil(15000) { compose.onAllNodesWithText("第二句甲").fetchSemanticsNodes().isNotEmpty() }

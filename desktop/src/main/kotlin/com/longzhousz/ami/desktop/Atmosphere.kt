@@ -1,19 +1,17 @@
 package com.longzhousz.ami.desktop
 
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -28,7 +26,6 @@ import org.jetbrains.skia.Gradient
 import org.jetbrains.skia.ImageFilter
 import org.jetbrains.skia.InversionMode
 import org.jetbrains.skia.Rect
-import org.jetbrains.skia.RuntimeEffect
 import org.jetbrains.skia.RuntimeShaderBuilder
 import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Surface
@@ -40,99 +37,67 @@ import org.jetbrains.skia.Shader as SkShader
 private const val WIDTH = 304
 private const val HEIGHT = 192
 
+// The window and its glass must sample the same fade, including during rapid track changes.
+private class Lighting(
+    val current: ImageBitmap,
+    val previous: ImageBitmap? = null,
+) {
+    val reveal = Animatable(if (previous == null) 1f else 0f)
+
+    val dominant: ImageBitmap get() = if (previous != null && reveal.value < .5f) previous else current
+}
+
 private class Backdrop(
-    val bitmap: ImageBitmap,
+    val light: Lighting,
     val size: IntSize,
 )
 
 private val LocalBackdrop = compositionLocalOf<Backdrop?> { null }
 
-// The lens samples the window's actual, already blurred album backdrop. Only its curved
-// rim refracts, so glyphs drawn afterwards are never blurred, shifted or duplicated.
-private const val LENS = """
-    uniform shader scene;
-    uniform float2 bitmapScale;
-    uniform float2 origin;
-    uniform float2 halfSize;
-    uniform float radius;
-    uniform float density;
-    uniform float strength;
-    half4 main(float2 point) {
-        float2 p = point - halfSize;
-        float2 q = abs(p) - halfSize + radius;
-        float2 v = max(q, float2(0));
-        float distance = max(0.0, radius - length(v) - min(0.0, max(q.x, q.y)));
-        float2 normal = length(v) > 0.001 ? sign(p)*v/length(v) :
-            (q.x > q.y ? float2(sign(p.x),0) : float2(0,sign(p.y)));
-        float rim = 1.0-smoothstep(0.0, min(radius, 12.0*density), distance);
-        float2 delta = normal*rim*(10.0 + 8.0*strength)*density;
-        float2 uv = point + origin;
-        // Sample all channels together so neutral contours stay neutral during motion.
-        half3 tone = scene.eval((uv - delta)*bitmapScale).rgb;
-        float light = dot(normal, float2(-0.58, -0.81));
-        float glint = (1.0-smoothstep(0.0, 1.35*density, distance))*(0.09 + 0.45*pow(abs(light), 3.0));
-        float slope = 0.5 - 0.28*p.y/halfSize.y - 0.18*p.x/halfSize.x;
-        float wash = (0.055 + strength*0.125)*(0.45 + slope);
-        tone = mix(tone, half3(1.0), wash);
-        tone += glint + rim*(0.036*light + 0.032*strength);
-        return half4(tone, 1.0);
-    }
-"""
-
-@Suppress("TooGenericExceptionCaught") // Skia reports shader compilation failures as java.lang.RuntimeException from JNI.
-internal val lensEffect by lazy {
-    try {
-        RuntimeEffect.makeForShader(LENS)
-    } catch (_: RuntimeException) {
-        // An older or restricted renderer may reject runtime effects. Keep controls usable.
-        null
-    }
-}
-
 private fun Backdrop.material(
+    bitmap: ImageBitmap,
     origin: Offset,
     width: Float,
     height: Float,
     radius: Float,
     density: Float,
-    highlight: Boolean,
 ): Brush {
-    val effect = lensEffect ?: return SolidColor(if (highlight) raisedPanel else panel)
+    val effect = lensEffect ?: return SolidColor(panel)
     val sampler = bitmap.asSkiaBitmap().makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR)
     return sampler.use {
         RuntimeShaderBuilder(effect).use { builder ->
             builder.child("scene", it)
-            builder.uniform("bitmapScale", WIDTH.toFloat() / size.width, HEIGHT.toFloat() / size.height)
+            builder.uniform("scale", WIDTH.toFloat() / size.width, HEIGHT.toFloat() / size.height)
             builder.uniform("origin", origin.x, origin.y)
-            builder.uniform("halfSize", width / 2, height / 2)
-            builder.uniform("radius", minOf(radius, width / 2, height / 2))
-            builder.uniform("density", density)
-            builder.uniform("strength", if (highlight) 1f else 0f)
+            builder.configureLens(GlassFinish.Rail, width, height, radius, density)
             ShaderBrush(builder.makeShader().asComposeShader())
         }
     }
 }
 
 @Composable
-internal fun Modifier.lens(
-    radius: Dp = 24.dp,
-    highlight: Boolean = false,
-): Modifier {
+internal fun Modifier.lens(radius: Dp = 24.dp): Modifier {
     val backdrop = LocalBackdrop.current
     val shape = RoundedCornerShape(radius)
-    if (backdrop == null || backdrop.size == IntSize.Zero) return background(if (highlight) raisedPanel else panel, shape).glass(shape)
+    if (backdrop == null || backdrop.size == IntSize.Zero) return background(panel, shape).glass(shape)
     var offset by remember { mutableStateOf(Offset.Zero) }
     return onGloballyPositioned { offset = it.positionInRoot() }
         .clip(shape)
         .drawWithCache {
-            val brush =
+            fun brush(bitmap: ImageBitmap): Brush =
                 if (size.minDimension > 0f) {
-                    backdrop.material(offset, size.width, size.height, radius.toPx(), density, highlight)
+                    backdrop.material(bitmap, offset, size.width, size.height, radius.toPx(), density)
                 } else {
                     SolidColor(ink)
                 }
-            onDrawBehind { drawRect(brush) }
-        }.border(1.dp, Brush.linearGradient(listOf(Color.White.copy(.19f), Color.Transparent, Color.White.copy(.12f))), shape)
+            val light = backdrop.light
+            val start = light.previous?.let(::brush)
+            val target = brush(light.current)
+            onDrawBehind {
+                start?.let { drawRect(it) }
+                drawRect(target, alpha = light.reveal.value)
+            }
+        }
 }
 
 // Only one small background is rendered for each cover. No full-window readback or timer.
@@ -141,7 +106,7 @@ internal fun makeBackdrop(
     vivid: Boolean,
 ): ImageBitmap {
     val tone = gray(64 + (40 * (cover?.tint?.luminance() ?: .5f)).toInt())
-    val amount = if (vivid) .35f else .23f
+    val amount = if (vivid) .55f else .405f
     val width = WIDTH.toFloat()
     val height = HEIGHT.toFloat()
     return Surface.makeRasterN32Premul(WIDTH, HEIGHT).use { surface ->
@@ -179,9 +144,9 @@ internal fun makeBackdrop(
                 }
             }
         }
-        wash(tone.copy(alpha = amount), .11f, .11f, .92f)
+        wash(tone.copy(alpha = amount), .08f, .12f, .82f)
         wash(subtle.copy(.11f), .72f, -.22f, .87f)
-        wash(accent.copy(.13f), .96f, .98f, .66f)
+        wash(accent.copy(.17f), .95f, .97f, .72f)
         wash(tone.copy(alpha = amount * .57f), .32f, 1.2f, .68f)
         SkPaint().use { paint ->
             paint.color = Color.Black.copy(.32f).toArgb()
@@ -197,15 +162,29 @@ internal fun Atmosphere(
     content: @Composable () -> Unit,
 ) {
     val cover = LocalCover.current
-    val bitmap by produceState<ImageBitmap?>(null, cover, vivid) {
-        value = withContext(Dispatchers.Default) { makeBackdrop(cover, vivid) }
+    val light by produceState<Lighting?>(null, cover, vivid) {
+        val target = withContext(Dispatchers.Default) { makeBackdrop(cover, vivid) }
+        val previous = value?.dominant
+        if (previous != null) {
+            val transition = Lighting(target, previous)
+            value = transition
+            transition.reveal.animateTo(1f, tween(550))
+        }
+        // Release the outgoing texture and its brushes as soon as the fade settles.
+        value = Lighting(target)
     }
     var size by remember { mutableStateOf(IntSize.Zero) }
     Box(Modifier.fillMaxSize().onSizeChanged { size = it }.background(ink)) {
-        Crossfade(bitmap, Modifier.matchParentSize(), animationSpec = tween(550)) {
-            if (it != null) Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+        val behind = remember(light, size) { light?.let { Backdrop(it, size) } }
+        if (behind != null) {
+            Spacer(
+                Modifier.matchParentSize().drawBehind {
+                    val stage = behind.light
+                    stage.previous?.let { drawImage(it, dstSize = behind.size) }
+                    drawImage(stage.current, dstSize = behind.size, alpha = stage.reveal.value)
+                },
+            )
         }
-        val behind = remember(bitmap, size) { bitmap?.let { Backdrop(it, size) } }
         CompositionLocalProvider(LocalBackdrop provides behind, content = content)
     }
 }

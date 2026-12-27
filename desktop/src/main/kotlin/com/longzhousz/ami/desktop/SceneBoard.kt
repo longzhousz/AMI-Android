@@ -139,7 +139,7 @@ private fun SavedButton(
     Column(
         Modifier
             .fillMaxWidth()
-            .lens()
+            .glass()
             .background(Brush.horizontalGradient(listOf(first?.sleeveTint()?.copy(.16f) ?: tile, Color.Transparent)))
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClickLabel = desktopText("buttons.play"), onClick = ::play)

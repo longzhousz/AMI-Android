@@ -47,6 +47,7 @@ class DesktopUiTest {
                 val glass = Color.White.copy(.095f).compositeOver(brightest)
                 assertReadable(subtle, tile.compositeOver(glass))
                 assertReadable(pendingLyric, glass)
+                assertReadable(remainingTrack.compositeOver(glass), glass, minimum = 3f)
                 assertEquals(original, art.toPixelMap()[0, 0])
             }
         }
@@ -60,11 +61,12 @@ class DesktopUiTest {
     private fun assertReadable(
         foreground: Color,
         background: Color,
+        minimum: Float = 4.5f,
     ) {
         val light = maxOf(foreground.luminance(), background.luminance())
         val dark = minOf(foreground.luminance(), background.luminance())
         val ratio = (light + .05f) / (dark + .05f)
-        assertTrue(ratio >= 4.5f, "$foreground on $background has contrast $ratio")
+        assertTrue(ratio >= minimum, "$foreground on $background has contrast $ratio")
     }
 
     @Test
@@ -104,6 +106,20 @@ class DesktopUiTest {
         assertEquals(.5f, scrubPosition(110f, 220, 10f))
         assertEquals(1f, scrubPosition(248f, 220, 10f))
         assertTrue(scrubPosition(0f, 0, 10f).isFinite())
+    }
+
+    @Test
+    fun pickingUpTheEdgeOfThePillDoesNotJumpOrCommitUntilDragged() {
+        // The 86 dp volume slider has 66 dp of travel. Press 7 dp to the right of its center.
+        val grab = SliderGrab(50f, 86, 10f, .5f, 8.7f)
+        assertNull(grab.position(50f))
+        assertNull(grab.position(50.2f))
+        assertEquals(.75f, grab.position(66.5f))
+        assertEquals(.5f, grab.position(50f))
+        assertEquals(0f, grab.position(-1f))
+        assertEquals(1f, grab.position(91f))
+        assertEquals(.25f, SliderGrab(26.5f, 86, 10f, .5f, 8.7f).position(26.5f))
+        assertNull(SliderGrab(10f, 20, 10f, .5f, 8.7f).position(3f))
     }
 
     @Test

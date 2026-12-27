@@ -1,7 +1,6 @@
 package com.longzhousz.ami.ui
 
 import android.app.Activity
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -153,7 +152,7 @@ private val Type =
                     isAppearanceLightNavigationBars = !dark && !navigationBarImmersive
                 }
                 // Keep the window geometry/background stable while the player hands back to its bar.
-                if (Build.VERSION.SDK_INT >= 29) activity.window.isNavigationBarContrastEnforced = false
+                activity.window.isNavigationBarContrastEnforced = false
             }
         }
     }

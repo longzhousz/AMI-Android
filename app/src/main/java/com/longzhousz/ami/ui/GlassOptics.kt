@@ -19,7 +19,6 @@ uniform float2 halfSize;
 uniform float2 origin;
 uniform float4 radii;
 uniform float bevel;
-uniform float displacement;
 uniform float hairline;
 uniform float dark;
 uniform float frosted;
@@ -43,9 +42,10 @@ half4 main(float2 position) {
     float2 axis = q.x > q.y ? float2(1, 0) : float2(0, 1);
     float2 normal = sign(p) * (arc > 0.001 ? corner / max(arc, 0.001) : axis);
 
-    // Bend the scene strongly at grazing angles and leave the interior undistorted.
-    float slope = max(1.0 - depth / bevel, 0.0);
-    float2 bend = normal * (displacement * slope * slope * slope);
+    // With a smoothstep profile the peak slope is 1.5. A depth of 0.54 bevels
+    // keeps the sample coordinate increasing, even at 1.12x magnification.
+    float edge = 1.0 - smoothstep(0.0, bevel, depth);
+    float2 bend = normal * (bevel * 0.54 * edge);
     float2 sampleAt = origin + halfSize + p / (1.0 + 0.12 * motion) - bend;
     // A single sample keeps black-and-white edges neutral even while the lens moves.
     half3 scene = sceneAt(sampleAt);
@@ -53,12 +53,15 @@ half4 main(float2 position) {
     float glare = mix(1.0 - luma, luma, dark);
     half3 body = mix(scene, tint.rgb, mix(tintRange.x, tintRange.y, smoothstep(0.12, 0.88, glare)));
 
-    // A thin reflection follows the surface normal around corners, under the foreground.
-    float facing = dot(normal, float2(-0.6, -0.8));
+    // A strong top reflection and a softer return light travel around the contour.
+    float2 light = normalize(float2(-0.60 + 0.92 * motion, -0.80));
+    float facing = dot(normal, light);
     float rim = 1.0 - smoothstep(0.0, hairline, depth);
-    float specular = 0.12 + 0.56 * max(facing, 0.0);
-    body = mix(body, half3(1.0), rim * mix(specular, 0.24 * dark, frosted));
-    body *= 1.0 - rim * (1.0 - frosted) * 0.15 * max(-facing, 0.0);
+    float spark = pow(abs(facing), 5.0) * (0.54 + 0.26 * facing);
+    float reflection = rim * (0.105 + spark) + edge * (0.025 + 0.060 * max(facing, 0.0));
+    float shade = (0.11 * rim + 0.035 * edge) * (1.0 - facing) * 0.5;
+    body *= 1.0 - shade * (1.0 - frosted);
+    body = mix(body, half3(1.0), mix(reflection, rim * 0.24 * dark, frosted));
     return half4(body, 1.0);
 }
 """
@@ -75,7 +78,7 @@ internal fun BackdropEffectScope.glassOptics(
 ) {
     if (!size.isSpecified || size.isEmpty()) return
     val halfShortSide = size.minDimension / 2f
-    val bevel = minOf(rimWidth.toPx(), halfShortSide)
+    val bevel = minOf(rimWidth.toPx(), halfShortSide).coerceAtLeast(.01f)
     val corners = (outlineShape.createOutline(size, layoutDirection, this) as? Outline.Rounded)?.roundRect
     val shader = obtainRuntimeShader("ami-glass-optics", GLASS_SHADER)
     shader.setFloatUniform("halfSize", size.width / 2f, size.height / 2f)
@@ -88,7 +91,6 @@ internal fun BackdropEffectScope.glassOptics(
         minOf(corners?.bottomLeftCornerRadius?.x ?: 0f, halfShortSide),
     )
     shader.setFloatUniform("bevel", bevel)
-    shader.setFloatUniform("displacement", minOf(bevel * 1.65f, halfShortSide * .7f))
     shader.setFloatUniform("hairline", 1.25.dp.toPx())
     shader.setFloatUniform("motion", motion.coerceIn(0f, 1f))
     shader.setFloatUniform("frosted", if (frosted) 1f else 0f)
