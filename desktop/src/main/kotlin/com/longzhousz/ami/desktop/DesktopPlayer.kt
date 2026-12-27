@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.*
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal fun PlaybackState.sameSelection(other: PlaybackState) = queueRevision == other.queueRevision && currentIndex == other.currentIndex && id == other.id
+
 /** All transport state and native calls have a single owner. Downloads never occupy the audio thread. */
 internal class DesktopPlayer(
     private val resolve: suspend (Song) -> String,
@@ -161,8 +163,18 @@ internal class DesktopPlayer(
     override fun play(
         songs: List<Song>,
         index: Int,
+    ) = replaceQueue(songs, index, null)
+
+    fun replaceQueue(
+        songs: List<Song>,
+        index: Int,
+        expected: PlaybackState?,
     ) = command {
         if (index !in songs.indices) return@command
+        if (expected != null && !expected.sameSelection(current)) {
+            mutable.value = current.copy(error = desktopText("buttons.changed"))
+            return@command
+        }
         finishTrack()
         assign(songs.toList(), index, 0, replacing = true)
         select(index, 0L)

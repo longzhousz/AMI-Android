@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 1
+- **Total Sessions**: 2
 - **Last Active**: 2026-12-27
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~41 | Active |
+| `journal-1.md` | ~68 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 2 | 2026-12-27 | Windows 助手与听歌按钮 | `79e9044`, `013f3a9` | `work` |
 | 1 | 2026-12-27 | Windows 播放和双端接力 | `b6ccc7b`, `6859e97`, `13672c3`, `b47ab96`, `8d77ce4`, `af3a514`, `762b77f`, `ff324bf`, `f8e4aa7` | `work` |
 <!-- @@@/auto:session-history -->
 

@@ -29,7 +29,10 @@ data class LibrarySnapshot(
     val currentIndex: Int = -1,
     val repeat: Int = 2,
     val shuffle: Boolean = false,
+    val playlistIds: Map<String, String> = emptyMap(),
 ) {
+    internal val sceneSources by lazy { DesktopSources(this) }
+
     fun withFavorite(
         id: String,
         like: Boolean,
@@ -177,6 +180,7 @@ class Library(
                 }.singleOrNull()
         val queue = db.strings("SELECT song_id FROM queue ORDER BY position")
         val current = player?.let { queue.getOrNull(it.index) }?.takeIf { it in positions }
+        val lists = readPlaylists()
         return LibrarySnapshot(
             songs = songs.toPersistentList(),
             positions = positions,
@@ -187,7 +191,8 @@ class Library(
                     .filter { it.favorite }
                     .map { it.id }
                     .toPersistentSet(),
-            playlists = playlists(),
+            playlists = lists.songs,
+            playlistIds = lists.ids,
             queue = queue.filter { it in positions },
             currentId = current,
             currentIndex = if (current != null) queue.subList(0, player.index).count { it in positions } else -1,
@@ -313,19 +318,31 @@ class Library(
         }
     }
 
-    internal fun playlists(): Map<String, List<String>> {
+    private class Playlists(
+        val songs: Map<String, List<String>>,
+        val ids: Map<String, String>,
+    )
+
+    internal fun updatedPlaylists(before: LibrarySnapshot): LibrarySnapshot {
+        val lists = readPlaylists()
+        return before.copy(playlists = lists.songs, playlistIds = lists.ids)
+    }
+
+    private fun readPlaylists(): Playlists {
         val result = linkedMapOf<String, MutableList<String>>()
+        val stableIds = linkedMapOf<String, String>()
         db
             .rows(
-                "SELECT p.playlist_name,COALESCE(s.id,'pending:'||i.reference) FROM local_playlists p " +
+                "SELECT p.playlist_name,p.playlist_id,COALESCE(s.id,'pending:'||i.reference) FROM local_playlists p " +
                     "LEFT JOIN local_playlist_items i USING(playlist_id) LEFT JOIN bindings b USING(reference) " +
                     "LEFT JOIN songs s ON s.id=b.song_id WHERE p.deleted=0 ORDER BY p.rowid,i.position",
-            ) { it.getString(1) to it.getString(2) }
-            .forEach { (name, song) ->
+            ) { Triple(it.getString(1), it.getString(2), it.getString(3)) }
+            .forEach { (name, listId, song) ->
+                stableIds[name] = listId
                 val ids = result.getOrPut(name) { mutableListOf() }
                 if (song != null) ids.add(song)
             }
-        return result
+        return Playlists(result, stableIds)
     }
 
     fun savePlaylist(

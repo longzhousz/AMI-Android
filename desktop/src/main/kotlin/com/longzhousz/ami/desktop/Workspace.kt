@@ -286,6 +286,7 @@ private fun Browser(
             Crossfade(model.page, Modifier.fillMaxSize()) { page ->
                 when (page) {
                     Page.Settings -> Settings(model)
+                    Page.Buttons -> SceneBoard(model)
                     Page.Stats -> Listening(model)
                     Page.Online -> Online(model)
                     else -> Collection(model, page)
@@ -304,6 +305,7 @@ internal val Page.symbol: ImageVector
             Page.Likes -> Icons.Rounded.Favorite
             Page.Lists -> Icons.Rounded.QueueMusic
             Page.Stats -> Icons.Rounded.GraphicEq
+            Page.Buttons -> Icons.Rounded.Widgets
             Page.Online -> Icons.Rounded.CloudQueue
             Page.Settings -> Icons.Rounded.Settings
         }
@@ -314,7 +316,7 @@ private fun Header(model: DesktopModel) {
     Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(model.page.title, fontSize = 25.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.weight(1f))
-        if (model.page !in listOf(Page.Settings, Page.Stats, Page.Online)) {
+        if (model.page !in listOf(Page.Settings, Page.Stats, Page.Online, Page.Buttons)) {
             Search(model.query, { model.query = it }, "搜索歌曲、艺人、专辑", Modifier.width(242.dp), model = model)
             Symbol(Icons.Rounded.CreateNewFolder, "添加音乐目录") { chooseFolder(frame, model) }
         }

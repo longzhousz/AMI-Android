@@ -6,6 +6,7 @@
 
 - `settings.gradle.kts` 包含 `:app`、`:shared` 和 `:desktop`。Android 与 Windows 分别装配播放器、UI、文件访问、凭据及系统回调，共享代码不依赖客户端。
 - 与平台无关的业务规则和契约放在 `shared/src/commonMain`，JDK、JSON 及 JVM 平台实现放在 `shared/src/jvmCommonMain`。规则测试放在 `commonTest`，用 `:shared:testAndroidHostTest` 和 `:shared:desktopTest` 核对两端。
+- `SceneController` 和 `data/SceneCodec` 由两个 JVM 目标共享。按钮 UI、账号访问、文件落盘和播放适配由各端实现。详见[听歌按钮](desktop-assistant-buttons.md)。
 - Windows 的窗口、快捷键、曲库与系统适配放在 `desktop/src/main`。Windows SDK 媒体会话包装位于 `desktop/src/windows`，仅传递系统事件和指定的播放状态。应用层在 Kotlin 中核对队列修订、当前条目和会话生命周期。
 - 接力只在本机查找已有曲目。接力码使用分轨内的相对进度，不能带入设备路径、账号票据或外部地址。接力码在助手记录和工具参数之外传递，必须由接收端确认曲目和队列影响后才播放。
 - Android 主源码在 `app/src/main/java/com/longzhousz/ami/`，包名与 `app/build.gradle.kts:7` 的 `namespace` 一致；Activity、Application 直接放在包根。新业务代码放 `app/src/main`，不要复制到变体源集。

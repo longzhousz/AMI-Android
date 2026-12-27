@@ -48,7 +48,8 @@ internal class Assistant(
 
     private val player get() = model.player
     private val state get() = player.state.value
-    private var pending: (() -> String)? = null
+    private val buttonCommands = ButtonCommands(model, this)
+    private var pending: (suspend () -> String)? = null
     private var job: Job? = null
 
     var results by mutableStateOf<AssistantResults?>(null)
@@ -145,12 +146,16 @@ internal class Assistant(
             reply = desktopText("handoff.about")
             return
         }
+        execute { respond(input, previous) }
+    }
+
+    private fun execute(action: suspend () -> String) {
         val turn = generation
         busy = true
         job =
             scope.launch {
                 try {
-                    val result = respond(input, previous)
+                    val result = action()
                     if (generation == turn) reply = result
                 } catch (cancelled: CancellationException) {
                     if (generation == turn) reply = desktopText("chat.interrupted")
@@ -196,13 +201,13 @@ internal class Assistant(
     fun confirm() {
         val action = pending ?: return
         reset()
-        reply = action()
+        execute(action)
     }
 
-    private fun propose(
+    fun propose(
         title: String,
         expected: PlaybackState,
-        action: () -> String,
+        action: suspend () -> String,
     ): String {
         confirmation = title
         pending = {
@@ -211,10 +216,7 @@ internal class Assistant(
         return "请确认这次操作。"
     }
 
-    private fun sameTrack(expected: PlaybackState): Boolean {
-        val actual = state
-        return actual.queueRevision == expected.queueRevision && actual.currentIndex == expected.currentIndex && actual.id == expected.id
-    }
+    private fun sameTrack(expected: PlaybackState) = expected.sameSelection(state)
 
     private suspend fun respond(
         input: String,
@@ -573,6 +575,7 @@ internal class Assistant(
 
     private suspend fun local(input: String): String {
         val request = input.removePrefix("请").trim()
+        buttonCommands.handle(request)?.let { return it }
         val title = request.removePrefix("打开").removePrefix("切到").trim()
         Page.entries.firstOrNull { it.title == title }?.let {
             model.navigate(it)
@@ -687,11 +690,12 @@ internal class Assistant(
         library: LibrarySnapshot,
     ): String {
         val summary = if (tracks.size == 1) "「${tracks.single().title}」" else "${tracks.size} 首歌，约 ${queueTimeLabel(tracks.sumOf { it.duration })}"
-        return propose("替换队列并播放$summary", state) {
+        val expected = state
+        return propose("替换队列并播放$summary", expected) {
             if (model.data !== library) {
                 "音乐库已更新，请重新选择。"
             } else {
-                player.play(tracks)
+                player.replaceQueue(tracks, 0, expected)
                 "已请求播放$summary。"
             }
         }

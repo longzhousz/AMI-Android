@@ -17,6 +17,7 @@ internal enum class Page(
     Artists("艺人"),
     Likes("我喜欢"),
     Lists("歌单"),
+    Buttons(desktopText("buttons.title")),
     Online("网易云音乐"),
     Stats("我的聆听"),
     Settings("设置"),
@@ -132,6 +133,8 @@ internal class DesktopModel(
             save = ::checkpoint,
         )
     val assistant = Assistant(this, scope)
+    val buttons by lazy { DesktopButtons(this, scope, directory) }
+    val sourcesReady get() = !closing && !busy && localLikes.isEmpty()
     var options by mutableStateOf(DesktopOptions())
         private set
     val volume: Float get() = options.volume
@@ -346,7 +349,7 @@ internal class DesktopModel(
         mini = false
         show(null)
         immersive = false
-        if (page == Page.Settings || page == Page.Stats || (page == Page.Online && cloudUser == null)) navigate(Page.Library)
+        if (page == Page.Settings || page == Page.Stats || page == Page.Buttons || (page == Page.Online && cloudUser == null)) navigate(Page.Library)
         searchRequested = true
     }
 
@@ -371,6 +374,7 @@ internal class DesktopModel(
         searchRequested = false
         immersive = false
         if (page == Page.Online && target != Page.Online) cancelCloud()
+        if (page == Page.Buttons && target != page) buttons.leave()
         page = target
         playlist = null
         query = ""
@@ -575,7 +579,7 @@ internal class DesktopModel(
         ids: List<String>,
     ) = libraryTask("歌单已保存") {
         savePlaylist(name.trim(), ids)
-        it.copy(playlists = playlists())
+        updatedPlaylists(it)
     }
 
     fun deleteList(name: String) {
@@ -583,7 +587,7 @@ internal class DesktopModel(
             Confirmation("删除歌单", "确定删除「$name」吗？音乐文件会保留。") {
                 libraryTask("歌单已删除") {
                     deletePlaylist(name)
-                    it.copy(playlists = playlists())
+                    updatedPlaylists(it)
                 }
                 playlist = null
             }
@@ -597,10 +601,12 @@ internal class DesktopModel(
     ) {
         if (minutes !in 1..240) return
         val session = account
+        val library = data
+        val expected = player.state.value
         scope.launch {
             val result = arrange(songs, minutes, pinned, excluded)
-            if (session == account && result.isNotEmpty()) {
-                player.play(result)
+            if (session == account && library.sameSources(data) && result.isNotEmpty()) {
+                player.replaceQueue(result, 0, expected)
             } else {
                 notice = "没有找到符合条件的歌曲"
             }
