@@ -3,7 +3,10 @@ package com.longzhousz.ami.desktop
 import com.longzhousz.ami.data.AccountSecret
 import com.longzhousz.ami.data.DeepSeekApi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Rule
@@ -47,6 +50,51 @@ class DesktopAiTest {
             return answer(body)
         }
     }
+
+    @Test
+    fun savingAndDeletingShareOneSlotAndOnlyAFreshRetryCanChangeSettings() =
+        runBlocking(Dispatchers.Main) {
+            val store = MemoryKey()
+            val api = Fixture()
+            val folder = temporary.newFolder()
+            val settings = DesktopModel(folder) { DesktopAi(folder, store, api) }
+            val previous = DesktopAi.models.first()
+            val desired = DesktopAi.models.last()
+            try {
+                withTimeout(15_000) {
+                    val rejected = CompletableDeferred<Boolean>()
+                    var extraWrites = 0
+                    settings.configure("invalid input", desired) { rejected.complete(it) }
+                    settings.configure(null, desired) { extraWrites++ }
+                    assertEquals(ModelUpdate.Save, settings.modelUpdate)
+                    assertFalse(rejected.await())
+                    assertFalse(settings.hasKey)
+                    assertEquals(previous, settings.aiModel)
+                    assertFalse(folder.resolve("deepseek-model.txt").exists())
+
+                    val saved = CompletableDeferred<Boolean>()
+                    settings.configure("fixture-key", desired) { saved.complete(it) }
+                    settings.configure("", previous) { extraWrites++ }
+                    assertTrue(saved.await())
+                    assertTrue(settings.hasKey)
+                    assertEquals(desired, settings.aiModel)
+                    assertEquals("fixture-key", store.read())
+
+                    val removed = CompletableDeferred<Boolean>()
+                    settings.configure("", desired) { removed.complete(it) }
+                    settings.configure("another-fixture", previous) { extraWrites++ }
+                    assertEquals(ModelUpdate.Remove, settings.modelUpdate)
+                    assertTrue(removed.await())
+                    assertFalse(settings.hasKey)
+                    assertFalse(store.configured())
+                    assertEquals(0, extraWrites)
+                    assertEquals(desired, settings.aiModel)
+                    assertTrue(api.requests.isEmpty())
+                }
+            } finally {
+                settings.shutdown()
+            }
+        }
 
     @Test
     fun onlyExplicitRequestsCanUseTheSavedKey() {

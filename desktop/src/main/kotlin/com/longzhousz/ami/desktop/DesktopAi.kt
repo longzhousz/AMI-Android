@@ -31,6 +31,9 @@ class DesktopAi internal constructor(
 
     companion object {
         val models = ModelProvider.DEEPSEEK.models
+
+        fun validKey(value: String) = value.length <= 512 && value.all { it.code in 33..126 }
+
         internal const val STYLE = "忠于原文：保留原句含义、语气和隐喻，不擅自增删。\n自然流畅：使用自然中文表达，避免机器腔。\n简洁克制：不解释、不扩写，不过度润色。"
     }
 
@@ -45,7 +48,7 @@ class DesktopAi internal constructor(
         @Synchronized set(value) {
             require(value in models)
             if (field == value) return
-            require(directory.isDirectory || directory.mkdirs())
+            if (!directory.isDirectory && !directory.mkdirs()) throw IOException("模型配置目录不可用")
             val temp = Files.createTempFile(directory.toPath(), ".model-", ".tmp")
             try {
                 Files.writeString(temp, value)
@@ -59,10 +62,28 @@ class DesktopAi internal constructor(
 
     fun hasKey() = keyStore.configured()
 
+    internal fun configure(
+        key: String?,
+        selected: String,
+    ): Boolean {
+        if (selected !in models || (key != null && !validKey(key))) return false
+        return try {
+            if (key != null) setKey(key)
+            model = selected
+            true
+        } catch (_: IOException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        } catch (_: com.sun.jna.platform.win32.Win32Exception) {
+            false
+        }
+    }
+
     @Synchronized
     fun setKey(key: String) {
         val value = key.trim()
-        require(value.length <= 512 && value.all { it.code in 33..126 }) { "API Key 格式无效" }
+        require(validKey(value)) { "API Key 格式无效" }
         keyStore.save(value)
         revision++
     }

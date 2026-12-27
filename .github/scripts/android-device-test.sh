@@ -57,6 +57,7 @@ collect_screenshots() {
       glass-aurora-start glass-aurora-moving glass-aurora-paused glass-aurora-still local-library-scrolled-status \
       glass-optics-light glass-optics-dark glass-navigation-idle glass-navigation-held glass-navigation-pulled \
       glass-button-idle glass-button-held glass-button-pulled glass-button-settled \
+      glass-action-idle glass-action-joining glass-action-waiting glass-action-retry glass-action-saved \
       glass-menu-light glass-menu-dark glass-favorites-wall empty-library library-songs favorites-songs \
       library-albums album-tracks settings-dark lyrics-immersive lyrics-large-font lyrics-untimed \
       lyrics-word-timing lyrics-player-window translation-models player-lyrics-redesign player-artwork-mid \

@@ -94,18 +94,25 @@ class TranslationModelDialogTest {
         field.performImeAction()
         compose.runOnIdle { assertEquals(0, attempts) }
         val save = compose.onNodeWithText("加密保存")
+        val original = save.fetchSemanticsNode()
+        val width = original.boundsInRoot.width
         val click = requireNotNull(save.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
         compose.runOnIdle {
             click()
             click()
         }
-        save.assertIsNotEnabled()
+        save.assertIsNotEnabled().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "保存中"))
+        assertEquals(original.id, save.fetchSemanticsNode().id)
+        assertEquals(width, save.fetchSemanticsNode().boundsInRoot.width, 1f)
         compose.onNodeWithText("取消").assertIsNotEnabled()
         compose.runOnIdle {
             assertEquals(1, attempts)
             firstWrite.complete(false)
         }
         compose.onNodeWithText("保存失败，请重试").assertExists()
+        save.assertIsEnabled().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "重新保存"))
+        assertEquals(original.id, save.fetchSemanticsNode().id)
+        assertEquals(width, save.fetchSemanticsNode().boundsInRoot.width, 1f)
         assertFalse(closed)
         save.performClick()
         compose.runOnIdle { assertTrue(closed) }
