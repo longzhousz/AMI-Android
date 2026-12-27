@@ -28,12 +28,22 @@ internal fun Studio(model: DesktopModel) {
         val available = maxWidth
         val compact = available < 730.dp || maxHeight < 385.dp
         var lyricsOnly by remember { mutableStateOf(true) }
+        val showLyrics = lyricsOnly && model.lyrics.isNotEmpty()
+        val lyricsHeader = compact && showLyrics
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Symbol(Icons.Rounded.KeyboardArrowDown, desktopText("player.close")) { model.showPlayer(false) }
-                Text(desktopText("player.title"), Modifier.padding(start = 10.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                PositionInQueue(model)
-                Spacer(Modifier.weight(1f))
+                if (lyricsHeader) {
+                    Artwork(song, Modifier.padding(horizontal = 10.dp).size(40.dp), 8.dp)
+                    TrackTitle(song, Modifier.weight(1f))
+                    Heart(model, song)
+                    PositionInQueue(model)
+                    Spacer(Modifier.width(8.dp))
+                } else {
+                    Text(desktopText("player.title"), Modifier.padding(start = 10.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    PositionInQueue(model)
+                    Spacer(Modifier.weight(1f))
+                }
                 if (compact && model.lyrics.isNotEmpty()) {
                     Symbol(
                         if (lyricsOnly) Icons.Rounded.Album else Icons.Rounded.Lyrics,
@@ -49,11 +59,11 @@ internal fun Studio(model: DesktopModel) {
                 Modifier.fillMaxWidth().weight(1f).padding(horizontal = if (compact) 10.dp else minOf(52.dp, available * .045f)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (!compact || !lyricsOnly || model.lyrics.isEmpty()) {
+                if (!lyricsHeader) {
                     AlbumHero(model, song, Modifier.weight(.94f).fillMaxHeight())
                 }
                 if (!compact) Spacer(Modifier.width(available * .065f))
-                if (!compact || (lyricsOnly && model.lyrics.isNotEmpty())) {
+                if (!compact || showLyrics) {
                     LyricsView(model, Modifier.weight(1.06f).fillMaxHeight(), large = true)
                 }
             }
@@ -94,7 +104,8 @@ private fun AlbumHero(
     val scale = animateFloatAsState(if (playing) 1f else .95f, spring(.8f, 140f))
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val diameter = minOf(maxWidth, 560.dp, (maxHeight - 110.dp).coerceAtLeast(80.dp))
-        Column(Modifier.width(diameter), horizontalAlignment = Alignment.CenterHorizontally) {
+        val detailsWidth = maxOf(diameter, minOf(maxWidth, 300.dp))
+        Column(Modifier.width(detailsWidth), horizontalAlignment = Alignment.CenterHorizontally) {
             AnimatedContent(
                 song,
                 contentKey = { it.id to it.lyricsVersion },
