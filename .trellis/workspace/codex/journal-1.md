@@ -39,3 +39,30 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 2: Windows 助手与听歌按钮
+<!-- trellis-session: v=2 fp=a59cd86c12ddd533 -->
+
+**Date**: 2026-12-27
+**Task**: Windows 助手与听歌按钮
+**Branch**: `work`
+
+### Summary
+
+改进桌面助手焦点、分页与结果操作，共享双端选曲控制器，在 Windows 增加听歌按钮与来源校验。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `79e9044` | Make Windows assistant results interactive and keep typing across window layouts |
+| `013f3a9` | Share listening buttons with Windows and support verified local assistant drafts |
+
+### Testing
+
+- [OK] Android 应用 381 项，共享层各 33 项，桌面 79 项。通过静态检查与隔离窗口自检。
+
+### Status
+
+[OK] **Completed**
