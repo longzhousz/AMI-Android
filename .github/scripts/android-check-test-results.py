@@ -25,6 +25,39 @@ def expected_cases():
     return expected
 
 
+def write_core_report(log, report):
+    # adb can exit zero even when the runner crashed, failed a case or ran no tests.
+    suite = ET.Element("testsuite", name="core")
+    fields = {}
+    running = None
+    finished = False
+    for line in log.read_text().splitlines():
+        if line.startswith("INSTRUMENTATION_STATUS: "):
+            key, _, value = line.removeprefix("INSTRUMENTATION_STATUS: ").partition("=")
+            fields[key] = value
+        elif line.startswith("INSTRUMENTATION_STATUS_CODE: "):
+            status = line.split(": ", 1)[1]
+            case = (fields.get("class"), fields.get("test"))
+            if not finished and all(case) and status == "1" and running is None:
+                running = case
+            elif not finished and status == "0" and running == case:
+                ET.SubElement(suite, "testcase", classname=case[0], name=case[1])
+                running = None
+            else:
+                sys.exit(f"Unexpected instrumentation status {status} for {case}")
+            fields.clear()
+        elif line.startswith("INSTRUMENTATION_CODE:"):
+            if finished or line != "INSTRUMENTATION_CODE: -1":
+                sys.exit(f"Invalid instrumentation result: {line}")
+            finished = True
+        elif line.startswith(("INSTRUMENTATION_FAILED", "INSTRUMENTATION_ABORTED", "INSTRUMENTATION_RESULT: shortMsg=")):
+            sys.exit("Instrumentation failed")
+    if not finished or running or fields:
+        sys.exit("Incomplete instrumentation output")
+    suite.set("tests", str(len(suite)))
+    ET.ElementTree(suite).write(report, encoding="utf-8", xml_declaration=True)
+
+
 def read_cases(report):
     suite = ET.parse(report).getroot()
     tests = int(suite.get("tests", 0))
@@ -57,11 +90,17 @@ def check_coverage(cases, core=False):
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("report_dir", nargs="?", type=Path, default=default_dir)
+parser.add_argument("--instrumentation", type=Path, help="Read the raw core run from am instrument -w -r")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--core", action="store_true", help="Verify the exact core test list")
 mode.add_argument("--partial", action="store_true", help="Validate one shard before upload")
 mode.add_argument("--shards", type=int, help="Combine this many separate artifact directories")
 args = parser.parse_args()
+
+if args.instrumentation:
+    if not args.core:
+        parser.error("--instrumentation requires --core")
+    write_core_report(args.instrumentation, args.report_dir / "TEST-core.xml")
 
 if args.shards is not None:
     reports = sorted(args.report_dir.glob("*/TEST-*.xml"))

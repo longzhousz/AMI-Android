@@ -9,6 +9,29 @@ if [[ $shard != core ]]; then
   fi
 fi
 
+# Core emulators boot concurrently with device-apks. Only consume this run's
+# debug pair, including when a single device job is retried.
+install_core_apks() {
+  local run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  local dir="$RUNNER_TEMP/core-device-apks" count
+  for _ in {1..60}; do
+    count=$(gh api "$run/artifacts?name=core-device-apks" --jq '.total_count')
+    if [[ $count == 1 ]]; then
+      gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name core-device-apks --dir "$dir"
+      adb install -t "$dir/debug/app-debug.apk"
+      adb install -t "$dir/androidTest/debug/app-debug-androidTest.apk"
+      return
+    fi
+    if gh api "$run/jobs" --jq '.jobs[] | select(.name=="device-apks") | .conclusion' | grep -Eq '^(failure|cancelled|timed_out)$'; then
+      echo 'The core APK build failed.' >&2
+      return 1
+    fi
+    sleep 10
+  done
+  echo 'Timed out waiting for the core APKs.' >&2
+  return 1
+}
+
 # Read private files as the debug app, avoiding external-storage mount restrictions.
 collect_screenshots() {
   mkdir -p "$GITHUB_WORKSPACE/device-screenshots"
@@ -53,18 +76,22 @@ if [ "$ready" != true ]; then
   echo 'Emulator user/storage did not become ready; no tests were run.' >&2
   exit 1
 fi
-gradle_args=(-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true)
-check_args=()
 if [[ $shard == core ]]; then
-  # UTP forwards only the first method in a comma-separated class argument.
-  # AndroidJUnitRunner accepts the same one-method-per-line list as our verifier.
+  install_core_apks
   test -s .github/scripts/android-core-tests.txt
   test_file=/data/local/tmp/ami-core-tests.txt
   adb push .github/scripts/android-core-tests.txt "$test_file"
   adb shell chmod 644 "$test_file"
-  gradle_args+=("-Pandroid.testInstrumentationRunnerArguments.testFile=$test_file")
-  check_args+=(--core)
-elif (( shards > 1 )); then
+  reports=app/build/outputs/androidTest-results/connected/debug
+  mkdir -p "$reports"
+  timeout 8m adb shell am instrument -w -r -e testFile "$test_file" \
+    com.longzhousz.ami.test/com.longzhousz.ami.RecoverySeedInstrumentation | tee "$reports/instrumentation.txt"
+  python3 .github/scripts/android-check-test-results.py --core --instrumentation "$reports/instrumentation.txt"
+  exit 0
+fi
+gradle_args=(-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true)
+check_args=()
+if (( shards > 1 )); then
   gradle_args+=("-Pandroid.testInstrumentationRunnerArguments.numShards=$shards"
                 "-Pandroid.testInstrumentationRunnerArguments.shardIndex=$shard")
   check_args+=(--partial)
