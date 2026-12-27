@@ -236,7 +236,9 @@ class OnlineLibraryTest {
         source.assertDoesNotExist()
         compass.assertDoesNotExist()
         search.assertDoesNotExist()
-        screenshot("immersion-online-shelf-hidden")
+        // Capture the displayed frame after a fling. Redrawing the moving
+        // glass layer for PixelCopy can time out on API 33.
+        screenshot("immersion-online-shelf-hidden", system = true)
 
         shelf.dragLibraryContentBy((-30).dp)
         source.assertIsDisplayed()
@@ -460,10 +462,10 @@ class OnlineLibraryTest {
         list.dragLibraryContentBy(88.dp)
         search.assertDoesNotExist()
         source.assertDoesNotExist()
-        screenshot("immersion-favorites-hidden")
+        screenshot("immersion-favorites-hidden", system = true)
         list.dragLibraryContentBy((-32).dp)
         search.assertIsDisplayed()
-        screenshot("immersion-favorites-shown")
+        screenshot("immersion-favorites-shown", system = true)
 
         search.performClick()
         val field = compose.onNodeWithTag("personal-library-search")

@@ -59,6 +59,7 @@ collect_screenshots() {
       glass-button-idle glass-button-held glass-button-pulled glass-button-settled \
       glass-search-ltr-empty glass-search-ltr-split glass-search-ltr-joined sleeve-list sleeve-cold sleeve-loaded \
       glass-search-rtl-empty glass-search-rtl-split glass-search-rtl-joined \
+      immersion-online-shelf-hidden immersion-favorites-hidden immersion-favorites-shown \
       glass-action-idle glass-action-joining glass-action-waiting glass-action-retry glass-action-saved \
       glass-menu-light glass-menu-dark glass-favorites-wall empty-library library-songs favorites-songs \
       library-albums album-tracks settings-dark lyrics-immersive lyrics-large-font lyrics-untimed \
