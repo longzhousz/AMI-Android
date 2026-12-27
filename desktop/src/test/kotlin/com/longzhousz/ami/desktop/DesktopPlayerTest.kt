@@ -290,7 +290,7 @@ class DesktopPlayerTest {
                 val cleaned = player.waitFor { it.queue == listOf("a", "a") }
                 assertTrue(cleaned.playing)
                 assertEquals(1, cleaned.currentIndex)
-                assertEquals(renamed, player.queue.value[1])
+                assertEquals(renamed, player.snapshot.tracks[1])
                 assertFalse(player.canUndo)
                 assertEquals(1, engine.opens.size)
                 player.reconcile { renamed.copy(start = 2_000, end = 4_000, duration = 2_000) }
@@ -303,7 +303,7 @@ class DesktopPlayerTest {
                 assertEquals(2_000, engine.cursor)
                 player.reconcile { null }
                 player.waitFor { it.id == null }
-                assertTrue(player.queue.value.isEmpty())
+                assertTrue(player.snapshot.tracks.isEmpty())
                 assertFalse(engine.isPlaying())
             } finally {
                 player.shutdown()
@@ -318,7 +318,7 @@ class DesktopPlayerTest {
             try {
                 player.play(listOf(local, other))
                 val now = player.waitFor { it.playing }
-                val target = assertNotNull(mediaFrame(now, player.queue.value)).track
+                val target = assertNotNull(mediaFrame(now, player.snapshot.tracks)).track
                 player.systemCommand(MediaRequest(MediaCommand.Seek, 1510, target))
                 player.waitFor { it.position == 1510L }
                 player.systemCommand(MediaRequest(MediaCommand.Pause, 0, target))
@@ -331,7 +331,7 @@ class DesktopPlayerTest {
                 player.mode(PlayMode.One)
                 val after = player.waitFor { it.repeat == 1 }
                 assertEquals(0L, after.position)
-                val next = assertNotNull(mediaFrame(after, player.queue.value)).track
+                val next = assertNotNull(mediaFrame(after, player.snapshot.tracks)).track
                 player.systemCommand(MediaRequest(MediaCommand.Previous, 0, next))
                 player.waitFor { it.playing && it.id == "a" }
                 Unit

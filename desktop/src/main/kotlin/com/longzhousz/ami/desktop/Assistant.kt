@@ -48,7 +48,7 @@ internal class Assistant(
         private set
 
     private val player get() = model.player
-    private val state get() = player.state.value
+    private val state get() = player.snapshot.state
     private val buttonCommands = ButtonCommands(model, this)
     private var previewId: String? = null
     private var proposedRevision: Long? = null
@@ -370,11 +370,10 @@ internal class Assistant(
         return desktopText("table.sorted")
     }
 
-    private fun currentSong(): Song? = state.currentIndex?.let { player.queue.value.getOrNull(it) }?.takeIf { it.id == state.id }
-
     private suspend fun describe(target: PlaybackShortcut.Current): String {
-        val song = currentSong() ?: return NO_TRACK
-        val now = state
+        val playback = player.snapshot
+        val song = playback.song ?: return NO_TRACK
+        val now = playback.state
         return when (target) {
             PlaybackShortcut.Current.Progress -> {
                 "${song.title} · ${song.artist}\n${durationLabel(now.position)} / ${durationLabel(now.duration)}"
@@ -385,7 +384,7 @@ internal class Assistant(
             }
 
             PlaybackShortcut.Current.QueueTime -> {
-                val tracks = player.queue.value
+                val tracks = playback.tracks
                 val timing =
                     withContext(Dispatchers.Default) {
                         val byId = tracks.associateBy(Song::id)
@@ -461,8 +460,9 @@ internal class Assistant(
     }
 
     private fun favorite(liked: Boolean?): String {
-        val now = state
-        val song = currentSong() ?: return NO_TRACK
+        val playback = player.snapshot
+        val song = playback.song ?: return NO_TRACK
+        val now = playback.state
         val before = model.liked(song)
         if (liked == null || liked == before) return if (before) "已在我喜欢中。" else "还没有收藏。"
         val action = if (liked) "收藏" else "取消收藏"
@@ -489,10 +489,10 @@ internal class Assistant(
         action: String,
         batch: String? = null,
     ): String {
-        val now = state
+        val (now, tracks) = player.snapshot
         if (batch != null && batch != now.queueRevision.toString()) return STALE
         val index = number - 1
-        val song = player.queue.value.getOrNull(index) ?: return "队列里没有这一首。"
+        val song = tracks.getOrNull(index) ?: return "队列里没有这一首。"
         if (song.id != now.queue.getOrNull(index)) return STALE
         if (action == "jump") {
             player.jumpAt(index, now.queueRevision)
@@ -517,8 +517,7 @@ internal class Assistant(
         term: String,
         offset: Int = 0,
     ): String {
-        val now = state
-        val tracks = player.queue.value
+        val (now, tracks) = player.snapshot
         val matches =
             withContext(Dispatchers.Default) {
                 searchQueue(tracks.size, term, offset, PAGE_SIZE) { tracks[it].searchDocument() }

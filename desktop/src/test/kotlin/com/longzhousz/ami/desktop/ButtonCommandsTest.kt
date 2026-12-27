@@ -55,21 +55,21 @@ class ButtonCommandsTest {
             assertEquals(desktopText("queue.match"), assistant.ask("把「Missing」排到下一首"))
             assistant.ask("把“river”加入队尾")
             assertNotNull(assistant.confirmation)
-            assertTrue(player.queue.value.isEmpty())
+            assertTrue(player.snapshot.tracks.isEmpty())
             assertEquals(desktopText("queue.first"), assistant.accept())
             assertFalse(player.state.value.playing)
             assistant.ask("把「Light」加入队尾")
             assertEquals(desktopText("queue.endDone"), assistant.accept())
             assistant.ask("把「Side」排到下一首")
             assertEquals(desktopText("queue.nextDone"), assistant.accept())
-            assertEquals(listOf("River", "Side", "Light"), player.queue.value.map { it.title })
+            assertEquals(listOf("River", "Side", "Light"), player.snapshot.tracks.map { it.title })
             assertEquals(desktopText("queue.alreadyNext"), assistant.ask("「Side」下一首播放"))
             assistant.ask("「River」加入队尾")
             val expected = player.state.value
             player.edit(1, false, expected)
             player.state.first { it.queueRevision != expected.queueRevision }
             assertContains(assistant.accept(), "已经变化")
-            assertEquals(listOf("River", "Light"), player.queue.value.map { it.title })
+            assertEquals(listOf("River", "Light"), player.snapshot.tracks.map { it.title })
         }
 
     @Test
@@ -106,7 +106,7 @@ class ButtonCommandsTest {
                 buttons.state.value.saved
                     .isEmpty(),
             )
-            assertTrue(player.queue.value.isEmpty())
+            assertTrue(player.snapshot.tracks.isEmpty())
         }
 
     @Test
@@ -203,7 +203,7 @@ class ButtonCommandsTest {
             }
             assertEquals(desktopText("buttons.timeRange"), assistant.ask("从我喜欢安排五小时"))
             assertNull(assistant.confirmation)
-            assertTrue(player.queue.value.isEmpty())
+            assertTrue(player.snapshot.tracks.isEmpty())
         }
 
     @Test

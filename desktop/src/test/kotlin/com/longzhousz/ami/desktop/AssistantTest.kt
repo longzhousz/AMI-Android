@@ -203,13 +203,13 @@ class AssistantTest {
             assertNull(assistant.confirmation)
             assistant.activate(result, 11, ResultAction.Next)
             assertContains(assertNotNull(assistant.confirmation), "Song 10")
-            assertEquals("id1", player.queue.value[1].id)
+            assertEquals("id1", player.snapshot.tracks[1].id)
             assistant.confirm()
             player.state.first { it.queue[1] == "id10" }
             assistant.command("撤销队列调整")
             assistant.confirm()
             player.state.first { it.queue[1] == "id1" }
-            assertEquals(12, player.queue.value.size)
+            assertEquals(12, player.snapshot.tracks.size)
         }
 
     @Test
@@ -239,7 +239,7 @@ class AssistantTest {
             assistant.onTurn(oldTurn) { confirm() }
             assertContains(assertNotNull(assistant.confirmation), "Song 1")
             assistant.cancel()
-            assertEquals(12, player.queue.value.size)
+            assertEquals(12, player.snapshot.tracks.size)
         }
 
     @Test
@@ -253,7 +253,7 @@ class AssistantTest {
             assistant.activate(first, 3, ResultAction.Next)
             assertContains(assistant.reply, "已经变化")
             assertNull(assistant.confirmation)
-            assertEquals("id3", player.queue.value[2].id)
+            assertEquals("id3", player.snapshot.tracks[2].id)
         }
 
     @Test
@@ -358,7 +358,7 @@ class AssistantTest {
             show(null)
             assistant.confirm()
             assertNull(assistant.confirmation)
-            assertEquals(12, player.queue.value.size)
+            assertEquals(12, player.snapshot.tracks.size)
             show(Panel.Assistant)
             assistant.send("队列")
             show(null)
@@ -376,13 +376,13 @@ class AssistantTest {
             assertContains(assistant.command("第一首"), "当前页")
             assistant.command("移除队列第二首")
             assertNotNull(assistant.confirmation)
-            assertEquals(12, player.queue.value.size)
+            assertEquals(12, player.snapshot.tracks.size)
             player.edit(2, false, initial)
             player.state.first { it.queueRevision != initial.queueRevision }
             assistant.confirm()
             assertContains(assistant.reply, "已经变化")
-            assertEquals("Song 1", player.queue.value[1].title)
-            assertEquals(initial.queue[1], player.queue.value[1].id)
+            assertEquals("Song 1", player.snapshot.tracks[1].title)
+            assertEquals(initial.queue[1], player.snapshot.tracks[1].id)
             assistant.command("撤销队列操作")
             assertNotNull(assistant.confirmation)
             assistant.confirm()

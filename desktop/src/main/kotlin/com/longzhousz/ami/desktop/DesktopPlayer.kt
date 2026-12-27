@@ -14,6 +14,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 internal fun PlaybackState.sameSelection(other: PlaybackState) = queueRevision == other.queueRevision && currentIndex == other.currentIndex && id == other.id
 
+/** Playback and its rows are published together, even when only the selected index moved. */
+internal data class DesktopPlayback(
+    val state: PlaybackState,
+    val tracks: List<Song>,
+) {
+    val song get() = state.currentIndex?.let(tracks::getOrNull)?.takeIf { it.id == state.id }
+}
+
 /** All transport state and native calls have a single owner. Downloads never occupy the audio thread. */
 internal class DesktopPlayer(
     private val resolve: suspend (Song) -> String,
@@ -26,9 +34,11 @@ internal class DesktopPlayer(
     override val state = mutable.asStateFlow()
     private val selectedDevice = MutableStateFlow<OutputDevice?>(null)
     val device = selectedDevice.asStateFlow()
-    private val tracks = MutableStateFlow<List<Song>>(emptyList())
-    val queue = tracks.asStateFlow()
-    private val current get() = mutable.value
+    private val frames = MutableStateFlow(DesktopPlayback(mutable.value, emptyList()))
+    val playback = frames.asStateFlow()
+    val snapshot get() = frames.value
+    private val tracks get() = snapshot.tracks
+    private val current get() = snapshot.state
     private val index get() = current.currentIndex ?: -1
     private var engine: AudioEngine? = null
 
@@ -48,6 +58,16 @@ internal class DesktopPlayer(
     private var gain = 1f
     private var elapsed = 0L
     private var generation = 0L
+
+    // Only the transport thread publishes. Desktop consumers needing metadata must use
+    // playback, not join separate flows that could deliver the new list with an old cursor.
+    private fun publish(
+        status: PlaybackState,
+        songs: List<Song> = tracks,
+    ) {
+        frames.value = DesktopPlayback(status, songs)
+        mutable.value = status
+    }
 
     // Playback errors are reported through state. Never display a private path, audio URL or provider response.
     @Suppress("TooGenericExceptionCaught")
@@ -77,7 +97,7 @@ internal class DesktopPlayer(
 
     private fun fail(reason: String) {
         stopEngine()
-        mutable.value = current.copy(playing = false, buffering = false, advancing = false, error = reason)
+        publish(current.copy(playing = false, buffering = false, advancing = false, error = reason))
     }
 
     private fun stopEngine() {
@@ -121,9 +141,8 @@ internal class DesktopPlayer(
         position: Long,
         replacing: Boolean = false,
     ) {
-        tracks.value = songs
         val song = songs[at]
-        mutable.value =
+        publish(
             current.copy(
                 id = song.id,
                 queue = songs.map { it.id },
@@ -135,16 +154,18 @@ internal class DesktopPlayer(
                 advancing = !replacing && current.advancing,
                 queueRevision = current.queueRevision + 1,
                 error = if (replacing) null else current.error,
-            )
+            ),
+            songs,
+        )
         reorder()
     }
 
     private fun reorder() {
         order =
             if (current.shuffle) {
-                balancedShuffle(queue.value.map { ShuffleTrack(it.id, it.artist, it.album) }, index, emptyList())
+                balancedShuffle(tracks.map { ShuffleTrack(it.id, it.artist, it.album) }, index, emptyList())
             } else {
-                IntArray(queue.value.size) { it }
+                IntArray(tracks.size) { it }
             }
     }
 
@@ -152,11 +173,11 @@ internal class DesktopPlayer(
         saved: PlaybackSnapshot,
         songs: List<Song>,
     ) = command {
-        if (queue.value.isNotEmpty()) return@command
+        if (tracks.isNotEmpty()) return@command
         val (available, cursor) = saved.restore(songs)
         if (available.isEmpty()) return@command
         val mode = PlayMode.from(saved.shuffle, saved.repeat)
-        mutable.value = current.copy(repeat = mode.repeat, shuffle = mode.shuffle)
+        publish(current.copy(repeat = mode.repeat, shuffle = mode.shuffle))
         assign(available, cursor.first, cursor.second)
     }
 
@@ -172,7 +193,7 @@ internal class DesktopPlayer(
     ) = command {
         if (index !in songs.indices) return@command
         if (expected != null && !expected.sameSelection(current)) {
-            mutable.value = current.copy(error = desktopText("buttons.changed"))
+            publish(current.copy(error = desktopText("buttons.changed")))
             return@command
         }
         finishTrack()
@@ -182,11 +203,11 @@ internal class DesktopPlayer(
 
     fun acceptHandoff(plan: HandoffPlan) =
         command {
-            val songs = queue.value
+            val songs = tracks
             val target = if (plan.action == HandoffAction.Select) songs.getOrNull(plan.index) else plan.song
             // The queue may have changed since the confirmation on the UI thread.
             if (!plan.current(current, target)) {
-                mutable.value = current.copy(error = desktopText("handoff.stale"))
+                publish(current.copy(error = desktopText("handoff.stale")))
                 return@command
             }
             finishTrack()
@@ -202,11 +223,11 @@ internal class DesktopPlayer(
         at: Int,
         position: Long,
     ) {
-        val song = queue.value.getOrNull(at) ?: return
+        val song = tracks.getOrNull(at) ?: return
         stopEngine()
         inverse.value = null
         val ticket = generation
-        mutable.value =
+        publish(
             current.copy(
                 id = song.id,
                 currentIndex = at,
@@ -216,7 +237,8 @@ internal class DesktopPlayer(
                 advancing = false,
                 duration = song.duration,
                 error = null,
-            )
+            ),
+        )
         load =
             scope.launch(loads) {
                 safely {
@@ -234,7 +256,7 @@ internal class DesktopPlayer(
                     val target = clamp(position, duration)
                     if (target + song.start > 0) audio.seek(target + song.start)
                     loaded = true
-                    mutable.value = current.copy(duration = duration, position = target, buffering = false)
+                    publish(current.copy(duration = duration, position = target, buffering = false))
                     start(audio)
                     checkpoint()
                 }
@@ -243,7 +265,7 @@ internal class DesktopPlayer(
 
     private fun start(audio: AudioEngine) {
         audio.play()
-        mutable.value = current.copy(playing = true, error = null)
+        publish(current.copy(playing = true, error = null))
         clock?.cancel()
         clock =
             scope.launch {
@@ -258,12 +280,12 @@ internal class DesktopPlayer(
     }
 
     private fun sample(audio: AudioEngine) {
-        val song = queue.value.getOrNull(index) ?: return
+        val song = tracks.getOrNull(index) ?: return
         val now = (audio.positionMs() - song.start).coerceAtLeast(0)
         // Only advance while the hardware clock moves. An explicit seek resets the reference below.
         val delta = (now - current.position).coerceAtLeast(0)
         elapsed += delta
-        mutable.value = current.copy(position = now, advancing = delta > 0 && audio.isPlaying())
+        publish(current.copy(position = now, advancing = delta > 0 && audio.isPlaying()))
         if (elapsed >= 15_000) checkpoint()
     }
 
@@ -282,7 +304,7 @@ internal class DesktopPlayer(
                 sample(it)
             }
         }
-        mutable.value = current.copy(playing = false, buffering = false, advancing = false)
+        publish(current.copy(playing = false, buffering = false, advancing = false))
         checkpoint()
     }
 
@@ -318,10 +340,10 @@ internal class DesktopPlayer(
         if (loaded) {
             engine?.let {
                 if (current.playing) sample(it)
-                it.seek(queue.value[index].start + position)
+                it.seek(tracks[index].start + position)
             }
         }
-        mutable.value = current.copy(position = position, advancing = false)
+        publish(current.copy(position = position, advancing = false))
         checkpoint()
     }
 
@@ -330,10 +352,10 @@ internal class DesktopPlayer(
             try {
                 engine?.output(device)
                 selectedDevice.value = device
-                if (loaded) mutable.value = current.copy(error = null)
+                if (loaded) publish(current.copy(error = null))
             } catch (_: OutputUnavailable) {
                 // The previous device still owns playback, so don't tear down the decoder.
-                mutable.value = current.copy(error = desktopText("audio.unavailable"))
+                publish(current.copy(error = desktopText("audio.unavailable")))
             }
         }
 
@@ -381,7 +403,7 @@ internal class DesktopPlayer(
 
     override fun mode(mode: PlayMode) =
         command {
-            mutable.value = current.copy(repeat = mode.repeat, shuffle = mode.shuffle)
+            publish(current.copy(repeat = mode.repeat, shuffle = mode.shuffle))
             reorder()
             checkpoint()
         }
@@ -392,7 +414,7 @@ internal class DesktopPlayer(
         at: Int,
         revision: Long,
     ) = command {
-        if (at !in queue.value.indices || revision != current.queueRevision) return@command
+        if (at !in tracks.indices || revision != current.queueRevision) return@command
         finishTrack()
         select(at, 0)
     }
@@ -403,7 +425,7 @@ internal class DesktopPlayer(
         expected: PlaybackState,
     ) = command {
         if (!expected.sameSelection(current)) return@command
-        val song = queue.value.getOrNull(at) ?: return@command
+        val song = tracks.getOrNull(at) ?: return@command
         val destination = if (next) current.playNextDestination(at) ?: return@command else null
         applyEdit(QueueChange(song, at, destination))
     }
@@ -414,7 +436,7 @@ internal class DesktopPlayer(
         expected: PlaybackState,
     ) = command {
         if (!expected.sameSelection(current)) return@command
-        val song = queue.value.getOrNull(from) ?: return@command
+        val song = tracks.getOrNull(from) ?: return@command
         applyEdit(QueueChange(song, from, to))
     }
 
@@ -426,8 +448,8 @@ internal class DesktopPlayer(
         withContext(thread) {
             if (closing.get() || clearing || !expected.sameSelection(current)) return@withContext desktopText("queue.changed")
             current.enqueueProblem(song, next)?.let { return@withContext it }
-            if (queue.value.any { it.neteaseId != null }) return@withContext desktopText("queue.local")
-            applyEdit(QueueChange(song, null, if (next) index + 1 else queue.value.size))
+            if (tracks.any { it.neteaseId != null }) return@withContext desktopText("queue.local")
+            applyEdit(QueueChange(song, null, if (next) index + 1 else tracks.size))
             null
         }
 
@@ -435,7 +457,7 @@ internal class DesktopPlayer(
         change: QueueChange,
         undoing: Boolean = false,
     ) {
-        val edited = change.applyTo(queue.value, index, undoing && !loaded && !current.buffering) ?: return
+        val edited = change.applyTo(tracks, index, undoing && !loaded && !current.buffering) ?: return
         inverse.value = if (undoing) null else change.inverse()
         if (edited.songs.isEmpty()) {
             resetQueue()
@@ -457,7 +479,7 @@ internal class DesktopPlayer(
         command {
             fun resolveTrack(song: Song): Song? = if (song.neteaseId != null) song else lookup(song.id)
             if (inverse.value?.song?.let { resolveTrack(it) != it } == true) inverse.value = null
-            val original = queue.value
+            val original = tracks
             val active = original.getOrNull(index) ?: return@command
             if (original.all { resolveTrack(it) == it }) return@command
             val selected = resolveTrack(active)
@@ -468,7 +490,7 @@ internal class DesktopPlayer(
             if (!keep) {
                 finishTrack()
                 stopEngine()
-                mutable.value = current.copy(playing = false, buffering = false, advancing = false, error = null)
+                publish(current.copy(playing = false, buffering = false, advancing = false, error = null))
             }
             if (remaining.isEmpty()) {
                 resetQueue()
@@ -480,10 +502,12 @@ internal class DesktopPlayer(
         }
 
     private fun resetQueue() {
-        tracks.value = emptyList()
         order = intArrayOf()
         inverse.value = null
-        mutable.value = PlaybackState(connected = true, queueRevision = current.queueRevision + 1, shuffle = current.shuffle, repeat = current.repeat)
+        publish(
+            PlaybackState(connected = true, queueRevision = current.queueRevision + 1, shuffle = current.shuffle, repeat = current.repeat),
+            emptyList(),
+        )
     }
 
     suspend fun clear() = clearQueue(cloudOnly = false)
@@ -494,7 +518,7 @@ internal class DesktopPlayer(
         withContext(thread + NonCancellable) {
             clearing = true
             try {
-                if (!cloudOnly || queue.value.any { it.neteaseId != null }) {
+                if (!cloudOnly || tracks.any { it.neteaseId != null }) {
                     finishTrack()
                     stopEngine()
                     resetQueue()

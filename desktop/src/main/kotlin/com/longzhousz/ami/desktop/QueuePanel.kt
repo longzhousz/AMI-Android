@@ -55,10 +55,14 @@ internal suspend fun queueLength(songs: List<Song>): String? {
 @Composable
 internal fun ColumnScope.QueuePanel(model: DesktopModel) {
     val player = model.player
-    val state = controlState(player.state.collectAsState())
-    // assign publishes the immutable rows before the revision. Use one snapshot throughout
-    // the frame, including the background search and the displayed result numbers.
-    val queue = remember(state.queueRevision) { player.queue.value }
+    val playback = player.playback.collectAsState()
+    val controls by remember(playback) {
+        derivedStateOf {
+            val frame = playback.value
+            frame.copy(state = frame.state.copy(position = 0, advancing = false))
+        }
+    }
+    val (state, queue) = controls
     if (queue.isEmpty()) {
         Hint(desktopText("queue.none"))
         return

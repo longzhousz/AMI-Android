@@ -123,7 +123,7 @@ internal class MediaPublisher(
         }
         try {
             val session = device ?: create(events).also { device = it }
-            session.publish(frame, token, metadata, metadata || frame.status != before?.status)
+            session.publish(frame, token, metadata, metadata || frame.status != before.status)
         } catch (_: IOException) {
             return failed()
         } catch (_: LinkageError) {
@@ -236,6 +236,14 @@ internal suspend fun testMediaSession(window: Pointer) {
     }
 }
 
+internal fun mediaFrames(
+    player: DesktopPlayer,
+    enabled: Flow<Boolean>,
+): Flow<MediaFrame?> =
+    combine(player.playback, enabled) { playback, visible ->
+        if (visible) mediaFrame(playback.state, playback.tracks) else null
+    }
+
 internal suspend fun serveMedia(
     window: Pointer,
     player: DesktopPlayer,
@@ -246,9 +254,7 @@ internal suspend fun serveMedia(
     executor.asCoroutineDispatcher().use { thread ->
         withContext(thread) {
             MediaPublisher({ WindowsSession(window, it) }, player::systemCommand).use { output ->
-                combine(player.state, player.queue, enabled) { state, queue, visible ->
-                    if (visible) mediaFrame(state, queue) else null
-                }.conflate().collect { report(output.accept(it)) }
+                mediaFrames(player, enabled).conflate().collect { report(output.accept(it)) }
             }
         }
     }

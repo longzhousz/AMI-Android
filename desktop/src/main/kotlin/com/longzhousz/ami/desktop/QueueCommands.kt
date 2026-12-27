@@ -37,11 +37,11 @@ private fun DesktopModel.requestMove(
     from: Int,
     to: Int,
 ): String {
-    val expected = player.state.value
+    val (expected, tracks) = player.snapshot
     if (from !in expected.queue.indices || to !in expected.queue.indices) return desktopText("queue.outside")
     if (from == expected.currentIndex) return desktopText("queue.fixed")
     if (from == to) return desktopText("queue.same")
-    val song = player.queue.value.getOrNull(from)
+    val song = tracks.getOrNull(from)
     if (song == null || expected.queue[from] != song.id) return desktopText("queue.changed")
     return assistant.propose("把队列第 ${from + 1} 首「${song.title}」移到第 ${to + 1} 首", expected) {
         player.move(from, to, expected)

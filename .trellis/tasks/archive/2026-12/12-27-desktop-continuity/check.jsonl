@@ -1,0 +1,7 @@
+{"file":".trellis/spec/backend/index.md","reason":"项目规范索引"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"质量检查"}
+{"file":".trellis/spec/backend/directory-structure.md","reason":"共享边界"}
+{"file":".trellis/spec/backend/desktop-and-handoff.md","reason":"队列及隐私"}
+{"file":".trellis/spec/backend/error-handling.md","reason":"异步操作和错误边界"}
+{"file":"docs/WINDOWS.md","reason":"桌面操作"}
+{"file":"docs/PLAYBACK_FLOW.md","reason":"队列规则"}
