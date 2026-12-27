@@ -66,7 +66,14 @@ internal class DesktopModel(
     private var scanJob: Job? = null
     private val inspected = MutableStateFlow<Int?>(null)
     val scanProgress = inspected.asStateFlow()
-    var notice by mutableStateOf<String?>(null)
+    var currentNotice by mutableStateOf<Notice?>(null)
+        private set
+    var notice: String?
+        get() = currentNotice?.text
+        set(value) {
+            currentNotice = value?.let(::Notice)
+        }
+
     var dialog by mutableStateOf<Confirmation?>(null)
     var handoff by mutableStateOf<HandoffRequest?>(null)
         private set
@@ -277,6 +284,10 @@ internal class DesktopModel(
                 val totals = runInterruptible(writer) { store.value.stats(current.songs) }
                 if (page == Page.Stats && current.positions === data.positions) data = data.copy(stats = totals)
             }
+    }
+
+    fun dismissNotice(old: Notice) {
+        if (currentNotice === old) currentNotice = null
     }
 
     fun systemControls(visible: Boolean) = updateOptions(options.copy(systemMedia = visible))

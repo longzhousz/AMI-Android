@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.longzhousz.ami.core.*
 import com.longzhousz.ami.playback.PlayMode
-import kotlinx.coroutines.*
 
 internal val glassShape = RoundedCornerShape(22.dp)
 
@@ -203,29 +202,13 @@ internal fun Workspace(
         }
         if (model.busy || model.cloudBusy) LinearProgressIndicator(Modifier.align(Alignment.TopCenter).fillMaxWidth(.42f).height(2.dp))
         val progress by model.scanProgress.collectAsState()
-        progress?.let { count ->
-            Row(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 116.dp)
-                    .background(ink, CircleShape)
-                    .padding(start = 18.dp, end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Label(if (count == 0) desktopText("scan.check") else desktopText("scan.files").format(count))
-                TextButton(onClick = model::cancelScan) { Text(desktopText("scan.stop")) }
-            }
-        }
-        val toast = model.notice
-        if (toast != null) {
-            LaunchedEffect(toast) {
-                delay(3600)
-                if (model.notice == toast) model.notice = null
-            }
-            Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 115.dp), shape = CircleShape, color = raisedPanel, elevation = 10.dp) {
-                Text(toast, Modifier.clickable { model.notice = null }.padding(18.dp, 10.dp), fontSize = 14.sp)
-            }
-        }
+        PlayerNotices(
+            model.currentNotice,
+            progress,
+            model::cancelScan,
+            model::dismissNotice,
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 116.dp),
+        )
         model.handoff?.let { HandoffDialog(model, it) }
         model.dialog?.let { request ->
             AlertDialog(
