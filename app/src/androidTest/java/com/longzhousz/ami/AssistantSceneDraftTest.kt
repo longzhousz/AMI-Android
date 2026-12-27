@@ -11,6 +11,7 @@ import com.longzhousz.ami.core.scenes.*
 import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.SceneDraftCard
 import com.longzhousz.ami.ui.SceneSpecDialog
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +25,8 @@ class AssistantSceneDraftTest {
 
     private var saved = emptyList<SavedScene>()
     private var plays = 0
+    private var reads = 0
+    private var firstRead: CompletableDeferred<Unit>? = null
 
     private fun withEditor(test: (SceneController) -> Unit) {
         val album = SceneSourceRef(SceneSource.LOCAL, SceneSourceKind.ALBUM, "concert", "夏日音乐会")
@@ -40,7 +43,10 @@ class AssistantSceneDraftTest {
             object : SceneGateway {
                 override suspend fun sources(source: SceneSource) = listOf(album)
 
-                override suspend fun tracks(source: SceneSourceRef) = tracks
+                override suspend fun tracks(source: SceneSourceRef): List<SceneTrack> {
+                    if (++reads == 1) firstRead?.await()
+                    return tracks
+                }
 
                 override suspend fun isAvailable(source: SceneSourceRef) = true
 
@@ -67,6 +73,33 @@ class AssistantSceneDraftTest {
             scope.cancel()
         }
     }
+
+    @Test fun resubmittingChangedMinutesIgnoresAnOlderPreviewAndCoalescesRepeatedPresses() =
+        withEditor { controller ->
+            val release = CompletableDeferred<Unit>()
+            firstRead = release
+            val fields = compose.onNodeWithTag("scene-spec-fields")
+            compose.onNodeWithTag("scene-name").performTextReplacement("练习")
+            fields.performScrollToNode(hasText("夏日音乐会"))
+            compose.onNodeWithText("夏日音乐会").performClick()
+            val generate = compose.onNodeWithText("生成曲序")
+            generate.performClick()
+            generate.assertIsNotEnabled()
+            fields.performScrollToNode(hasTestTag("scene-minutes"))
+            compose.onNodeWithTag("scene-minutes").performTextReplacement("1")
+            generate.assertIsEnabled().performClick()
+            generate.assertIsNotEnabled()
+            compose.runOnIdle {
+                assertEquals(1, reads)
+                release.complete(Unit)
+            }
+            compose.waitUntil(5_000) { controller.state.value.draft != null }
+            val draft = checkNotNull(controller.state.value.draft)
+            assertEquals(1, draft.spec.targetMinutes)
+            assertEquals(2, reads)
+            assertEquals(0, saved.size)
+            assertEquals(0, plays)
+        }
 
     @Test fun manualConditionsCreateAnEditableCardAndSaveItsActualSequence() =
         withEditor { controller ->

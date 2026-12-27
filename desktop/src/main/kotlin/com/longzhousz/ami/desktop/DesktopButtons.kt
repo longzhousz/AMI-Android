@@ -3,6 +3,7 @@ package com.longzhousz.ami.desktop
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.*
 import com.longzhousz.ami.SceneController
+import com.longzhousz.ami.ScenePreview
 import com.longzhousz.ami.core.scenes.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
@@ -55,6 +56,8 @@ internal class DesktopButtons(
         }
     val controller = SceneController(scope, DesktopSceneStore(directory), gateway, recheckBeforeSave = true)
     val state get() = controller.state
+    private val preview = ScenePreview(controller, scope)
+    val pending get() = preview.pending
     var form by mutableStateOf<ButtonForm?>(null)
         private set
     private var visit = 0L
@@ -62,6 +65,7 @@ internal class DesktopButtons(
 
     fun leave() {
         visit++
+        preview.clear()
     }
 
     fun openForm() {
@@ -70,7 +74,8 @@ internal class DesktopButtons(
     }
 
     fun closeForm() {
-        if (!state.value.busy) form = null
+        preview.clear()
+        form = null
     }
 
     fun unique(name: String): Boolean {
@@ -79,7 +84,7 @@ internal class DesktopButtons(
     }
 
     fun preview(input: ButtonForm) {
-        if (form !== input) return
+        if (form !== input || model.page != Page.Buttons) return
         val spec = input.spec()
         if (!unique(spec.name)) {
             model.notice = desktopText("buttons.duplicate")
@@ -89,12 +94,14 @@ internal class DesktopButtons(
             model.notice = it
             return
         }
-        act {
-            val current = { it() && form === input && input.spec() == spec }
-            val success = if (input.revision == null) begin(spec, current) else revise(spec, input.revision, current)
-            if (success && form === input) form = null
-            success
-        }
+        val snapshot = model.data
+        preview.submit(
+            spec,
+            input.revision,
+            matches = {
+                form === input && input.spec() == spec && model.sourcesReady && snapshot.sameSources(model.data)
+            },
+        ) { form = null }
     }
 
     fun edit(saved: SavedScene) {
