@@ -17,20 +17,27 @@ function Invoke-AmiSelfTest([string]$exe) {
     $stage = Get-Content $env:AMI_SELF_TEST_REPORT
     if ($test.ExitCode -ne 0 -or $stage -ne 'OK') { throw "AMI runtime self-test failed at $stage" }
 }
-function Invoke-Installer([string]$mode, [string]$package = $msi[0].FullName) {
-    $result = Start-Process msiexec.exe -ArgumentList "$mode `"$package`" /quiet /norestart" -Wait -PassThru
-    if ($result.ExitCode -ne 0) { throw "Windows Installer returned $($result.ExitCode)" }
+function Invoke-Installer([string]$mode, [IO.FileInfo]$package) {
+    # msiexec needs a native filesystem path, including for the upgrade fixture.
+    $file = $package.FullName
+    $log = Join-Path $env:RUNNER_TEMP "$($package.BaseName)-$($mode.TrimStart('/')).log"
+    Write-Host "Windows Installer $mode $($package.Name) ($($package.Length) bytes)"
+    $result = Start-Process msiexec.exe -ArgumentList "$mode `"$file`" /quiet /norestart /L*v `"$log`"" -Wait -PassThru
+    if ($result.ExitCode -ne 0) {
+        if (Test-Path $log) { Select-String -Path $log -Pattern 'Return value 3|Error [0-9]{4}|MainEngineThread is returning' }
+        throw "Windows Installer $mode $($package.Name) returned $($result.ExitCode)"
+    }
 }
 Invoke-AmiSelfTest "$dist/app/AMI/AMI.exe"
-$previous = "$env:RUNNER_TEMP/previous.msi"
+$previous = Get-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'previous.msi')
 Invoke-Installer '/i' $previous
 $remove = $previous
 try {
     $data = New-Item -ItemType Directory -Force "$env:LOCALAPPDATA/longzhousz/AMI"
     $marker = Join-Path $data "upgrade-$([guid]::NewGuid()).txt"
     'preserve' | Set-Content $marker -Encoding ascii
-    Invoke-Installer '/i'
-    $remove = $msi[0].FullName
+    Invoke-Installer '/i' $msi[0]
+    $remove = $msi[0]
     $installed = @("$env:LOCALAPPDATA/AMI/AMI.exe", "$env:LOCALAPPDATA/Programs/AMI/AMI.exe", "$env:ProgramFiles/AMI/AMI.exe") |
         Where-Object { Test-Path $_ } | Select-Object -First 1
     if (!$installed) { throw "Installed AMI launcher not found" }
