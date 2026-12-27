@@ -83,13 +83,37 @@ internal fun loadLyrics(
     }
 }
 
-/** Resolve references only against the files discovered under this root. No links or junctions. */
+internal data class ScanChanges(
+    val root: File,
+    val tracks: Int,
+    val changed: List<Song>,
+    val removed: Set<String>,
+)
+
+private class DiskFile(
+    val file: File,
+    attributes: BasicFileAttributes,
+) {
+    // File identity also detects a replacement with the original timestamp and size.
+    val stamp = "${file.path}\u0000${attributes.fileKey()}/${attributes.lastModifiedTime()}/${attributes.size()}"
+}
+
+private class AudioEntry(
+    val media: DiskFile,
+    val cover: DiskFile?,
+    val lyrics: DiskFile?,
+) {
+    val version = digest(listOf(media, cover, lyrics).joinToString("\u0000") { it?.stamp.orEmpty() })
+}
+
+/** Read attributes and tags before acquiring a write lock. Never follow links or junctions. */
 internal fun scanDirectory(
     root: File,
-    save: (Song) -> Unit,
-): Int {
-    val files = mutableMapOf<Path, File>()
+    previous: MutableMap<String, String>,
+): ScanChanges {
     val rootPath = root.toPath()
+    require(root.isDirectory && rootPath.toRealPath() == rootPath) { "音乐目录不可用" }
+    val files = mutableMapOf<Path, DiskFile>()
     Files.walkFileTree(
         rootPath,
         object : SimpleFileVisitor<Path>() {
@@ -108,80 +132,115 @@ internal fun scanDirectory(
                 checkActive()
                 val extension = file.toFile().extension.lowercase()
                 if (attrs.isRegularFile && (extension in audio || extension in images || extension == "cue" || extension == "lrc")) {
-                    files[file] = file.toFile()
+                    files[file] = DiskFile(file.toFile(), attrs)
                 }
                 return FileVisitResult.CONTINUE
             }
         },
     )
-
-    val scanner = MediaFiles(root, files)
-    val included = mutableSetOf<String>()
-    var count = 0
-    for (cue in files.values.filter { it.extension.equals("cue", true) }) {
-        checkActive()
-        val songs = readOptional { scanner.cue(cue) } ?: continue
-        for (song in songs) {
-            included += song.uri
-            save(song)
-            count++
-        }
-    }
-    for (file in files.values) {
-        if (file.extension.lowercase() !in audio || file.path in included) continue
-        checkActive()
-        save(scanner.song(file))
-        count++
-    }
-    return count
+    return MediaFiles(root, files).changes(previous)
 }
 
 private class MediaFiles(
     private val root: File,
-    private val files: Map<Path, File>,
+    private val files: Map<Path, DiskFile>,
 ) {
-    fun cue(cue: File): List<Song> {
-        val sheet = Cue.parse(cue.readSidecar())
-        val audioByName = mutableMapOf<String, Song>()
-        return sheet.tracks.mapIndexed { index, track ->
-            require(track.number in 1..100_000 && track.start in 0L..604_800_000L)
-            val base =
-                audioByName.getOrPut(track.file) {
-                    val path =
-                        cue.parentFile
-                            .toPath()
-                            .resolve(track.file)
-                            .normalize()
-                    val file = requireNotNull(files[path])
-                    require(file.extension.lowercase() in audio)
-                    song(file)
-                }
-            val next =
-                sheet.tracks
-                    .getOrNull(index + 1)
-                    ?.takeIf { it.file == track.file }
-                    ?.start
-            val end = next ?: base.duration.takeIf { it > track.start }
-            require(base.duration == 0L || track.start < base.duration)
-            require(end == null || end in track.start..604_800_000L)
-            base.copy(
-                id = digest(cue.path + "#" + track.number),
-                title = track.title.take(2048),
-                artist = track.artist.ifBlank { base.artist }.take(2048),
-                album = sheet.title.ifBlank { cue.nameWithoutExtension }.take(2048),
-                albumArtist = sheet.artist.ifBlank { base.albumArtist }.take(2048),
-                sourceUri = cue.path,
-                track = track.number,
-                start = track.start,
-                end = end,
-                duration = end?.minus(track.start) ?: 0,
-                format = "CUE · " + base.format,
-            )
+    fun changes(previous: MutableMap<String, String>): ScanChanges {
+        val changed = mutableListOf<Song>()
+        val included = mutableSetOf<File>()
+        var count = 0
+        for (item in files.values) {
+            if (!item.file.extension.equals("cue", true)) continue
+            checkActive()
+            // Only claim the underlying files after validating the entire sheet.
+            val group = readOptional { cue(item.file, previous) } ?: continue
+            changed += group.changes
+            included += group.media
+            group.ids.forEach(previous::remove)
+            count += group.ids.size
         }
+        for (item in files.values) {
+            val file = item.file
+            if (file.extension.lowercase() !in audio || file in included) continue
+            checkActive()
+            val entry = entry(item)
+            if (previous.remove(digest(file.path)) != entry.version) changed += song(entry)
+            count++
+        }
+        return ScanChanges(root, count, changed, previous.keys.toSet())
     }
 
-    fun song(file: File): Song {
-        val path = file.parentFile.toPath()
+    private fun entry(media: DiskFile): AudioEntry {
+        val path = media.file.parentFile.toPath()
+        val stem = media.file.nameWithoutExtension
+        val cover =
+            listOf(stem, "cover", "folder", "front").firstNotNullOfOrNull { name ->
+                images.firstNotNullOfOrNull { files[path.resolve(name + "." + it)] }
+            }
+        return AudioEntry(media, cover, files[path.resolve(stem + ".lrc")])
+    }
+
+    private class CueGroup(
+        val ids: List<String>,
+        val media: List<File>,
+        val changes: List<Song>,
+    )
+
+    private fun cue(
+        cue: File,
+        previous: Map<String, String>,
+    ): CueGroup {
+        val text = cue.readSidecar()
+        val sheet = Cue.parse(text)
+        val inputs =
+            sheet.tracks.map { it.file }.distinct().associateWith { name ->
+                val path =
+                    cue.parentFile
+                        .toPath()
+                        .resolve(name)
+                        .normalize()
+                val media = requireNotNull(files[path])
+                require(media.file.extension.lowercase() in audio)
+                entry(media)
+            }
+        val version = digest(text + "\u0000" + inputs.values.joinToString { it.version })
+        val ids = sheet.tracks.map { digest(cue.path + "#" + it.number) }
+        val media = inputs.values.map { it.media.file }
+        if (ids.all { previous[it] == version }) return CueGroup(ids, media, emptyList())
+        val audioByName = inputs.mapValues { song(it.value) }
+        val changes =
+            sheet.tracks.mapIndexed { index, track ->
+                checkActive()
+                require(track.number in 1..100_000 && track.start in 0L..604_800_000L)
+                val base = audioByName.getValue(track.file)
+                val next =
+                    sheet.tracks
+                        .getOrNull(index + 1)
+                        ?.takeIf { it.file == track.file }
+                        ?.start
+                val end = next ?: base.duration.takeIf { it > track.start }
+                require(base.duration == 0L || track.start < base.duration)
+                require(end == null || end in track.start..604_800_000L)
+                base.copy(
+                    id = ids[index],
+                    title = track.title.take(2048),
+                    artist = track.artist.ifBlank { base.artist }.take(2048),
+                    album = sheet.title.ifBlank { cue.nameWithoutExtension }.take(2048),
+                    albumArtist = sheet.artist.ifBlank { base.albumArtist }.take(2048),
+                    sourceUri = cue.path,
+                    track = track.number,
+                    start = track.start,
+                    end = end,
+                    duration = end?.minus(track.start) ?: 0,
+                    format = "CUE · " + base.format,
+                    lyricsVersion = version,
+                )
+            }
+        return CueGroup(ids, media, changes)
+    }
+
+    private fun song(entry: AudioEntry): Song {
+        val file = entry.media.file
         val stem = file.nameWithoutExtension
         val folder = file.parentFile.relativeTo(root).invariantSeparatorsPath
         val tagFile = readOptional { AudioFileIO.read(file) }
@@ -196,10 +255,6 @@ private class MediaFiles(
             }.orEmpty()
 
         fun number(field: FieldKey) = text(field).substringBefore('/').toIntOrNull()?.takeIf { it in 0..100000 }
-        val cover =
-            listOf(stem, "cover", "folder", "front").firstNotNullOfOrNull { name ->
-                images.firstNotNullOfOrNull { files[path.resolve(name + "." + it)] }
-            }
         return Song(
             id = digest(file.path),
             uri = file.path,
@@ -213,8 +268,13 @@ private class MediaFiles(
             disc = number(FieldKey.DISC_NO) ?: 1,
             duration = readOptional { (tagFile!!.audioHeader.preciseTrackLength * 1000).roundToLong().coerceAtLeast(0L) } ?: 0L,
             format = file.extension.uppercase(),
-            cover = cover?.path,
-            lyricsSource = files[path.resolve(stem + ".lrc")]?.path.orEmpty(),
+            cover = entry.cover?.file?.path,
+            lyricsSource =
+                entry.lyrics
+                    ?.file
+                    ?.path
+                    .orEmpty(),
+            lyricsVersion = entry.version,
             importedAt = System.currentTimeMillis(),
         )
     }

@@ -72,13 +72,24 @@ internal fun Song.fingerprint(): String {
 internal fun Connection.captureLink(id: String): String {
     val linked = strings("SELECT reference FROM bindings b JOIN songs s ON s.id=b.song_id WHERE s.id=?", id).singleOrNull()
     if (linked != null) return linked
-    require(update("$CAPTURE WHERE id=?", id) == 1)
-    update("INSERT INTO bindings VALUES(?,?)", id, id)
-    return id
+    // A removed file may have been replaced by a different recording at the exact same path.
+    // Keep its pending playlist reference intact. Do not adopt its annotations for the new song.
+    val reference =
+        if (strings("SELECT 1 FROM backup_song_links WHERE reference=?", id).isEmpty()) {
+            id
+        } else {
+            digest(
+                java.util.UUID
+                    .randomUUID()
+                    .toString(),
+            )
+        }
+    require(update("INSERT INTO backup_song_links SELECT ?, $LINK_FIELDS FROM songs WHERE id=?", reference, id) == 1)
+    update("INSERT INTO bindings VALUES(?,?)", reference, id)
+    return reference
 }
 
-private const val CAPTURE =
-    "INSERT INTO backup_song_links SELECT id,fingerprint,title,artist,album,duration,start,end,track,disc,0,NULL,'','','',json_array(id) FROM songs"
+private const val LINK_FIELDS = "fingerprint,title,artist,album,duration,start,end,track,disc,0,NULL,'','','',json_array(id)"
 
 // A rescan can keep the same file ID after a tag edit. Keep references, aliases, overrides and missing tracks intact.
 private fun Connection.captureLinks() {
@@ -89,8 +100,14 @@ private fun Connection.captureLinks() {
         "UPDATE backup_song_links AS l SET (" + fields.joinToString() + ") = ($current) " +
             "FROM bindings b JOIN songs s ON s.id=b.song_id WHERE l.reference=b.reference AND ($previous) IS NOT ($current)",
     )
-    update("$CAPTURE WHERE NOT EXISTS(SELECT 1 FROM bindings WHERE song_id=songs.id)")
-    update("INSERT OR IGNORE INTO bindings SELECT id,id FROM songs")
+    val unbound = "NOT EXISTS(SELECT 1 FROM bindings WHERE song_id=songs.id)"
+    val collisions = strings("SELECT id FROM songs WHERE $unbound AND id IN (SELECT reference FROM backup_song_links)")
+    for (id in collisions) {
+        checkActive()
+        captureLink(id)
+    }
+    update("INSERT INTO backup_song_links SELECT id,$LINK_FIELDS FROM songs WHERE $unbound")
+    update("INSERT INTO bindings SELECT id,id FROM songs WHERE $unbound")
 }
 
 internal fun Connection.applyLinks() {

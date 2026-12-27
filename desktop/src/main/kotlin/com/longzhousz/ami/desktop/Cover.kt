@@ -34,7 +34,7 @@ internal fun coverFor(
     if (song == null) return null
     val active = LocalCover.current
     if (active?.songId == song.id) return active
-    val cover by produceState<Cover?>(null, song.id, song.cover, thumbnail) {
+    val cover by produceState<Cover?>(null, song.id, song.cover, song.lyricsVersion, thumbnail) {
         value = null
         value =
             runInterruptible(decoders) {

@@ -122,6 +122,64 @@ class DesktopPlayerTest {
         }
 
     @Test
+    fun rescansKeepTheActiveOccurrenceButCannotRestoreRemovedFilesOrOldCueBounds() =
+        runBlocking {
+            val player = player()
+            try {
+                player.play(listOf(other, local, other, local), 3)
+                val state = player.waitFor { it.playing }
+                engine.cursor = 512
+                player.edit(2, false, state)
+                player.waitFor { it.currentIndex == 2 }
+                val renamed = local.copy(title = "新标题", lyricsVersion = "v2")
+                player.reconcile { renamed.takeIf { _ -> it == local.id } }
+                val cleaned = player.waitFor { it.queue == listOf("a", "a") }
+                assertTrue(cleaned.playing)
+                assertEquals(1, cleaned.currentIndex)
+                assertEquals(renamed, player.queue.value[1])
+                assertFalse(player.canUndo)
+                assertEquals(1, engine.opens.size)
+                player.reconcile { renamed.copy(start = 2_000, end = 4_000, duration = 2_000) }
+                val moved = player.waitFor { !it.playing && it.duration == 2_000L }
+                assertFalse(moved.buffering)
+                assertEquals(0L, moved.position)
+                assertEquals(512, elapsed.get())
+                player.resume()
+                player.waitFor { it.playing }
+                assertEquals(2_000, engine.cursor)
+                player.reconcile { null }
+                player.waitFor { it.id == null }
+                assertTrue(player.queue.value.isEmpty())
+                assertFalse(engine.isPlaying())
+            } finally {
+                player.shutdown()
+            }
+            assertTrue(saves.last().queue.isEmpty())
+        }
+
+    @Test
+    fun finalDeviceSampleIsCountedOnSkipAndShutdownAndStaleSeeksAreIgnored() =
+        runBlocking {
+            val player = player()
+            try {
+                player.play(listOf(local, other))
+                val before = player.waitFor { it.playing }
+                engine.cursor = 129
+                player.next()
+                player.waitFor { it.playing && it.id == other.id }
+                player.seekAt(9_000, before)
+                player.mode(PlayMode.One)
+                player.waitFor { it.repeat == 1 }
+                assertEquals(0L, engine.cursor)
+                engine.cursor = 71
+            } finally {
+                player.shutdown()
+            }
+            assertEquals(200, elapsed.get())
+            assertEquals(71, saves.last().position)
+        }
+
+    @Test
     fun logoutWaitsForReplacedDownloadsAndIgnoresStaleIoFailures() =
         runBlocking {
             val request = SlowDownload()
