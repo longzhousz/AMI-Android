@@ -189,7 +189,7 @@ private fun Modifier.progressRail(
         drawRect(Color.White.copy(alpha = if (enabled) .24f else .12f))
         val width = size.width * fraction
         val left = if (layoutDirection == LayoutDirection.Rtl) size.width - width else 0f
-        drawRect(Color(0xFF81BDFF).copy(alpha = if (enabled) 1f else .38f), Offset(left, 0f), Size(width, size.height))
+        drawRect(Color.White.copy(alpha = if (enabled) 1f else .38f), Offset(left, 0f), Size(width, size.height))
     }
 
 /** Open the lens on initial contact without consuming Slider's drag or tap. */

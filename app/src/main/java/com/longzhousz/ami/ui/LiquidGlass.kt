@@ -48,7 +48,6 @@ import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.shadow.Shadow
 import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
 
@@ -129,7 +128,7 @@ internal class GlassLayer(
 
 @Composable internal fun GlassCanvas() {
     val colors = MaterialTheme.colorScheme
-    val wash = if (colors.isDark) .17f else .13f
+    val wash = if (colors.isDark) .085f else .055f
     Canvas(Modifier.fillMaxSize()) {
         drawRect(colors.background)
         drawRect(
@@ -163,8 +162,7 @@ internal class GlassLayer(
             base.copy(
                 onSurfaceVariant = lerp(base.onSurfaceVariant, base.onSurface, .8f),
                 primary = lerp(base.primary, base.onSurface, .75f),
-                // Deepen red on light glass without mixing in the blue of AMI's body text.
-                error = if (base.isDark) lerp(base.error, base.onSurface, .55f) else lerp(base.error, Color.Black, .35f),
+                error = if (base.isDark) Color.White else Color.Black,
             )
         }
     MaterialTheme(colorScheme = colors, content = content)
@@ -203,7 +201,7 @@ internal enum class GlassMaterial(
             ExperienceSurfaceRole.Panel -> GlassMaterial.Panel
         }
     val dark = colors.isDark
-    val base = if (dark) Color(0xFF202633) else Color.White
+    val base = if (dark) colors.surfaceContainer else Color.White
     val tint = if (dark) profile.darkTint else profile.lightTint
     if (LocalInsideGlass.current) {
         return if (role == ExperienceSurfaceRole.Panel) background(base.copy(alpha = tint.endInclusive), shape) else this
@@ -218,10 +216,7 @@ internal enum class GlassMaterial(
         backdrop,
         shape = { shape },
         effects = {
-            if (profile.blurRadius > 0.dp) {
-                vibrancy()
-                blur(profile.blurRadius.toPx())
-            }
+            if (profile.blurRadius > 0.dp) blur(profile.blurRadius.toPx())
             glassOptics(shape, base, dark, tint.start, tint.endInclusive, profile.rimWidth, lensMotion(), profile.frosted)
         },
         highlight = null,

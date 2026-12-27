@@ -3,11 +3,13 @@ package com.longzhousz.ami.desktop
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -39,7 +41,18 @@ internal fun SceneBoard(model: DesktopModel) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         if (!state.ready || state.busy) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
         state.error?.let { message ->
-            Text(message, Modifier.fillMaxWidth().background(tile, RoundedCornerShape(11.dp)).padding(10.dp, 6.dp), accent, 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(tile, RoundedCornerShape(11.dp))
+                    .padding(10.dp, 6.dp)
+                    .semantics { this.error(message) },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Rounded.ErrorOutline, null, Modifier.size(18.dp))
+                Text(message, color = MaterialTheme.colors.error, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
         }
         AnimatedContent<Any?>(
             targetState = form ?: state.draft,
@@ -198,6 +211,8 @@ private fun ButtonField(
     limit: Int,
 ) {
     val title = desktopText(label)
+    val source = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(13.dp)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Label(title, bold = true)
         BasicTextField(
@@ -206,8 +221,10 @@ private fun ButtonField(
                 Modifier
                     .fillMaxWidth()
                     .height(40.dp)
-                    .glass(RoundedCornerShape(13.dp))
+                    .glass(shape)
+                    .focusRing(source, shape)
                     .semantics { contentDescription = title },
+            interactionSource = source,
             inputTransformation =
                 InputTransformation.maxLengthReject(limit).then {
                     if (hint == null && asCharSequence().any { !it.isDigit() }) revertAllChanges()
@@ -233,6 +250,7 @@ internal fun ModePicker(
     Row(Modifier.fillMaxWidth().glass(CircleShape).padding(3.dp)) {
         SceneMode.entries.forEach { choice ->
             val selected = choice == mode
+            val source = remember { MutableInteractionSource() }
             val bg by animateColorAsState(if (selected) accent else Color.Transparent, tween(165))
             Box(
                 Modifier
@@ -240,7 +258,8 @@ internal fun ModePicker(
                     .height(32.dp)
                     .clip(CircleShape)
                     .background(bg)
-                    .clickable { select(choice) },
+                    .focusRing(source, inverse = selected)
+                    .selectable(selected, source, LocalIndication.current, role = Role.RadioButton) { select(choice) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(modeName(choice), color = if (selected) ink else Color.White, fontSize = 13.sp)

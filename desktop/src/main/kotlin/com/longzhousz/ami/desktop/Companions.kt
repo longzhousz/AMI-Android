@@ -154,7 +154,7 @@ internal fun ApplicationScope.CaptionWindow(
                 onDispose { lease?.close() }
             }
         }
-        MaterialTheme(colors = darkColors(primary = accent)) {
+        MaterialTheme(colors = desktopColors()) {
             val move = if (locked) Modifier else Modifier.moveWindow(window, model::rememberCaptions)
             CaptionSurface(model, move)
         }
@@ -174,8 +174,8 @@ private fun CaptionSurface(
     val background by animateColorAsState(
         when {
             model.lyricsLocked -> Color.Transparent
-            showTools -> Color(0xEC171D30)
-            else -> Color(0x03000000)
+            showTools -> panel.copy(.94f)
+            else -> Color.Black.copy(3f / 255f)
         },
     )
     val stroke by animateColorAsState(if (showTools) edge else Color.Transparent)
@@ -205,7 +205,7 @@ private fun CaptionSurface(
                 CaptionLine(text.primary, model.options.captionSize, Color.White)
                 if (model.options.secondLine) {
                     Spacer(Modifier.height(4.dp))
-                    CaptionLine(text.secondary, (model.options.captionSize * .70f).toInt(), Color(0xFFFFC5B4))
+                    CaptionLine(text.secondary, (model.options.captionSize * .70f).toInt(), accent)
                 }
             }
         }
@@ -229,7 +229,7 @@ private fun CaptionLine(
                 color = color,
                 textAlign = TextAlign.Center,
                 fontWeight = FontWeight.Bold,
-                shadow = Shadow(Color.Black.copy(.92f), Offset(0f, 2f), 5f),
+                shadow = Shadow(Color.Black, Offset(0f, 1f), 3f),
             ),
         autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = size.coerceAtLeast(13).sp, stepSize = 1.sp),
         maxLines = 1,

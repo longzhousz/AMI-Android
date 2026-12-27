@@ -335,8 +335,8 @@ class ArtworkTransitionTest {
 
     @Test fun preparedNeighborTransitionsTheCoverTitleAndPaletteThroughIntermediateFrames() {
         val original = context.imageLoader
-        val red = 0xffd84840.toInt()
-        val blue = 0xff426fc4.toInt()
+        val red = 0xffffc5b5.toInt()
+        val blue = 0xff14234d.toInt()
         val prefix = "https://p1.music.126.net/qa-transition-${System.nanoTime()}"
         val cachedCoverFades =
             java.util.concurrent.atomic
@@ -436,15 +436,14 @@ class ArtworkTransitionTest {
             compose.waitUntil(10000) { coverColor() == blue }
             assertTrue("A prewarmed cover must still crossfade; Coil's default skips memory hits", cachedCoverFades.get())
             rootFrame("settled")
-            assertTrue(android.graphics.Color.red(start) > android.graphics.Color.blue(start))
-            assertTrue(android.graphics.Color.blue(end) > android.graphics.Color.red(end))
-
-            fun distance(
-                a: Int,
-                b: Int,
-            ) = kotlin.math.abs(android.graphics.Color.red(a) - android.graphics.Color.red(b)) +
-                kotlin.math.abs(android.graphics.Color.blue(a) - android.graphics.Color.blue(b))
-            assertTrue("Palette must have a real intermediate frame", distance(start, middle) > 5 && distance(middle, end) > 5)
+            for (pixel in listOf(start, middle, end)) {
+                val channels = listOf(android.graphics.Color.red(pixel), android.graphics.Color.green(pixel), android.graphics.Color.blue(pixel))
+                assertTrue("Artwork light must stay neutral through the transition", channels.max() - channels.min() <= 2)
+            }
+            val firstLight = android.graphics.Color.green(start)
+            val middleLight = android.graphics.Color.green(middle)
+            val lastLight = android.graphics.Color.green(end)
+            assertTrue("The brighter cover must produce a real intermediate gray before settling", firstLight > middleLight + 2 && middleLight > lastLight + 2)
             File(output, "switch-palette.json").writeText(
                 org.json
                     .JSONObject()

@@ -372,13 +372,13 @@ private fun MonthDayPicker(
             val visible = (360f * progress() - (start + 90)).coerceIn(0f, sweep)
             if (visible > 1f) {
                 drawArc(
-                    colors[index].copy(alpha = if (index == selected) 1f else .6f),
+                    colors[index],
                     start + 1f,
                     (visible - 2f).coerceAtLeast(.1f),
                     false,
                     Offset(inset, inset),
                     Size(size.width - inset * 2, size.height - inset * 2),
-                    style = Stroke(stroke),
+                    style = Stroke(if (index == selected) stroke + 5.dp.toPx() else stroke - 3.dp.toPx()),
                 )
             }
             start += sweep

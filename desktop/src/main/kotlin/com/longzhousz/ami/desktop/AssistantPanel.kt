@@ -332,7 +332,6 @@ private fun AssistantInput(
     val target = remember { FocusRequester() }
     val focus = LocalFocusManager.current
     val source = remember { MutableInteractionSource() }
-    val focused by source.collectIsFocusedAsState()
     val ai = assistant.aiDraft
     LaunchedEffect(assistant.focusRevision) {
         if (model.panel == Panel.Assistant && model.handoff == null && model.dialog == null) target.requestFocus()
@@ -357,7 +356,7 @@ private fun AssistantInput(
                     .focusRequester(target)
                     .heightIn(min = 44.dp)
                     .glass(CircleShape)
-                    .border(1.dp, if (focused) accent.copy(.62f) else Color.Transparent, CircleShape),
+                    .focusRing(source),
             interactionSource = source,
             textStyle = LocalTextStyle.current.copy(color = Color.White, fontSize = 14.sp),
             lineLimits = TextFieldLineLimits.SingleLine,

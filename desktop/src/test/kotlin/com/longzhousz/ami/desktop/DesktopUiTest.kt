@@ -1,12 +1,72 @@
 package com.longzhousz.ami.desktop
 
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.graphics.*
 import com.longzhousz.ami.core.LyricWord
 import com.longzhousz.ami.core.Song
+import org.jetbrains.skia.Surface
 import kotlin.test.*
 
 class DesktopUiTest {
+    @Test
+    fun materialRolesAndLayeredTextRemainNeutralAndLegible() {
+        val colors = desktopColors()
+        val surfaces = listOf(colors.background, colors.surface, raisedPanel, tile.compositeOver(raisedPanel))
+        val actions = listOf(colors.primary, colors.primaryVariant, colors.secondary, colors.secondaryVariant, colors.error)
+        val content = listOf(colors.onBackground, colors.onSurface, colors.onPrimary, colors.onSecondary, colors.onError)
+        (surfaces + actions + content + listOf(edge, pendingLyric) + trackGradient).forEach(::assertNeutral)
+        for (surface in surfaces) {
+            assertReadable(colors.onSurface, surface)
+            assertReadable(subtle, surface)
+            assertReadable(pendingLyric, surface)
+            assertReadable(colors.error, surface)
+        }
+        assertReadable(colors.onPrimary, colors.primary)
+        assertReadable(colors.onSecondary, colors.secondary)
+        assertReadable(colors.onError, colors.error)
+    }
+
+    @Test
+    fun onlyTheBackdropIsDesaturatedEvenForBrightAlbumArt() {
+        for (original in listOf(Color.Red, Color.Green, Color.Blue, Color.White, Color.Black)) {
+            val art =
+                Surface.makeRasterN32Premul(16, 16).use { surface ->
+                    surface.canvas.clear(original.toArgb())
+                    surface.makeImageSnapshot().use { it.toComposeImageBitmap() }
+                }
+            for (vivid in listOf(false, true)) {
+                val backdrop = makeBackdrop(Cover("image", art, original), vivid)
+                val pixels = backdrop.toPixelMap()
+                var brightest = Color.Black
+                for (x in 0 until backdrop.width step 4) {
+                    for (y in 0 until backdrop.height step 4) {
+                        val pixel = pixels[x, y]
+                        assertNeutral(pixel)
+                        if (pixel.red > brightest.red) brightest = pixel
+                    }
+                }
+                val glass = Color.White.copy(.095f).compositeOver(brightest)
+                assertReadable(subtle, tile.compositeOver(glass))
+                assertReadable(pendingLyric, glass)
+                assertEquals(original, art.toPixelMap()[0, 0])
+            }
+        }
+    }
+
+    private fun assertNeutral(color: Color) {
+        assertEquals(color.red, color.green, 1f / 255f)
+        assertEquals(color.red, color.blue, 1f / 255f)
+    }
+
+    private fun assertReadable(
+        foreground: Color,
+        background: Color,
+    ) {
+        val light = maxOf(foreground.luminance(), background.luminance())
+        val dark = minOf(foreground.luminance(), background.luminance())
+        val ratio = (light + .05f) / (dark + .05f)
+        assertTrue(ratio >= 4.5f, "$foreground on $background has contrast $ratio")
+    }
+
     @Test
     fun lensesCompileAndBackdropRendersRealAndMissingCovers() {
         assertNotNull(lensEffect)

@@ -172,7 +172,7 @@ private fun LyricRow(
             } else if (line.time == null) {
                 .84f
             } else {
-                .60f
+                .72f
             },
             tween(330),
         )
@@ -192,11 +192,11 @@ private fun LyricRow(
             )
         if (active && line.words.isNotEmpty()) {
             Box {
-                Text(line.text, color = Color.White, style = style)
+                Text(line.text, color = pendingLyric, style = style)
                 var layout by remember(line) { mutableStateOf<TextLayoutResult?>(null) }
                 Text(
                     line.text,
-                    color = accent,
+                    color = Color.White,
                     style = style,
                     onTextLayout = { layout = it },
                     modifier =
@@ -210,7 +210,7 @@ private fun LyricRow(
             Text(line.text, color = Color.White, style = style)
         }
         if (!translation.isNullOrBlank()) {
-            Text(translation, Modifier.padding(top = 5.dp), color = Color.White.copy(.8f), fontSize = if (large) 17.sp else 14.sp)
+            Text(translation, Modifier.padding(top = 5.dp), color = Color.White.copy(.9f), fontSize = if (large) 17.sp else 14.sp)
         }
     }
 }

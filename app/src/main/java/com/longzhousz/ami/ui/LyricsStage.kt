@@ -179,7 +179,7 @@ import kotlin.math.abs
                                 val width = 3.dp.toPx()
                                 val height = minOf(24.dp.toPx(), size.height)
                                 val x = if (layoutDirection == LayoutDirection.Ltr) 1.dp.toPx() else size.width - width - 1.dp.toPx()
-                                drawRoundRect(Color(0xFF97CEFF), Offset(x, (size.height - height) / 2), Size(width, height), CornerRadius(width / 2))
+                                drawRoundRect(Color.White, Offset(x, (size.height - height) / 2), Size(width, height), CornerRadius(width / 2))
                             }
                         }.padding(start = 14.dp, top = 15.dp, bottom = 15.dp)
                         .graphicsLayer {

@@ -116,7 +116,7 @@ private fun resizeCover(
 private fun ImageBitmap.tint(): Color {
     val pixels = toPixelMap()
     var saturation = 0f
-    var chosen = Color(0xFF50659A)
+    var chosen = gray(175)
     for (x in 0 until width step maxOf(1, width / 12)) {
         for (y in 0 until height step maxOf(1, height / 12)) {
             val color = pixels[x, y]

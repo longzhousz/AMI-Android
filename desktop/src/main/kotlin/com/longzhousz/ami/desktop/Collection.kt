@@ -26,6 +26,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -169,11 +171,11 @@ private fun EmptyLibrary(model: DesktopModel) {
     val frame = LocalFrame.current
     BoxWithConstraints(Modifier.fillMaxSize().glass(RoundedCornerShape(28.dp))) {
         val width = maxWidth
-        Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF293C5C), Color(0xFF272239), Color(0xFF7B4549))))) {
+        Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(raisedPanel, ink, gray(77))))) {
             Canvas(Modifier.fillMaxSize()) {
                 drawRect(
                     Brush.radialGradient(
-                        listOf(Color(0x9CE97758), Color.Transparent),
+                        listOf(accent.copy(.32f), Color.Transparent),
                         Offset(size.width * .85f, size.height * .4f),
                         size.width * .55f,
                     ),
@@ -194,7 +196,7 @@ private fun EmptyLibrary(model: DesktopModel) {
             Spacer(Modifier.height(20.dp))
             Text("从喜欢的\n音乐开始", fontSize = if (width > 780.dp) 48.sp else 36.sp, fontWeight = FontWeight.Bold, lineHeight = 57.sp)
             Spacer(Modifier.height(14.dp))
-            Text("选择一个音乐目录，或把文件夹拖到窗口里。", color = Color(0xFFDCE4F3), fontSize = 15.sp, lineHeight = 24.sp)
+            Text("选择一个音乐目录，或把文件夹拖到窗口里。", color = subtle, fontSize = 15.sp, lineHeight = 24.sp)
             Spacer(Modifier.height(28.dp))
             Action("添加音乐目录", Icons.Rounded.FolderOpen, true) { chooseFolder(frame, model) }
             TextButton(onClick = { model.navigate(Page.Online) }) { Text("从网易云音乐收听  →", color = Color.White) }
@@ -206,15 +208,15 @@ private fun EmptyLibrary(model: DesktopModel) {
 private fun Record(modifier: Modifier) {
     Canvas(modifier) {
         val r = size.minDimension / 2
-        drawCircle(Color(0x44000000), r, center + Offset(0f, 20.dp.toPx()))
-        val colors = listOf(Color(0xFF11141F), Color(0xFF1F232F), Color(0xFF454856), Color(0xFF191C29), Color(0xFF11141F))
+        drawCircle(Color.Black.copy(.27f), r, center + Offset(0f, 20.dp.toPx()))
+        val colors = listOf(ink, panel, gray(76), gray(27), ink)
         drawCircle(Brush.sweepGradient(colors + colors.drop(1), center), r)
         repeat(74) { i ->
             drawCircle(Color.White.copy(if (i % 11 == 0) .14f else .058f), r * (.34f + i * .0086f), style = Stroke(r * .003f))
         }
-        drawCircle(Brush.linearGradient(listOf(Color(0xFFFFBC82), Color(0xFFF45D5D))), r * .32f)
+        drawCircle(Brush.linearGradient(listOf(accent, gray(133))), r * .32f)
         drawCircle(Color.White.copy(.65f), r * .287f, style = Stroke(r * .003f))
-        drawCircle(Color(0xFF202438), r * .035f)
+        drawCircle(panel, r * .035f)
     }
 }
 
@@ -335,11 +337,14 @@ internal fun SongList(
                         val selected = current == song.id
                         val source = remember { MutableInteractionSource() }
                         val hover by source.collectIsHoveredAsState()
+                        val shape = RoundedCornerShape(12.dp)
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(shape)
                                 .background(if (selected) tile else Color.Transparent)
+                                .focusRing(source, shape)
+                                .semantics { this.selected = selected }
                                 .clickable(interactionSource = source, indication = LocalIndication.current) { model.player.play(songs, index) }
                                 .padding(10.dp, 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -349,7 +354,7 @@ internal fun SongList(
                             }
                             Artwork(song, Modifier.size(44.dp), 8.dp)
                             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                Label(song.title, color = if (selected) accent else Color.White, bold = true)
+                                Label(song.title, bold = true)
                                 Label(song.artist, color = subtle)
                             }
                             if (wide) Label(song.album, Modifier.weight(.68f).padding(horizontal = 7.dp), subtle)
@@ -389,7 +394,7 @@ private fun TrackNumber(
                     .clickable(onClick = action)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .padding(2.dp),
-                if (selected) accent else Color.White,
+                Color.White,
             )
         } else {
             Label((index + 1).toString(), Modifier.padding(start = 5.dp), color = subtle)
@@ -457,10 +462,11 @@ private fun NameList(
     close: () -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
+    val duplicate = name.trim() in model.data.playlists
     AlertDialog(onDismissRequest = close, title = { Text("新建歌单") }, text = {
-        OutlinedTextField(name, { name = it.take(80) }, isError = name.trim() in model.data.playlists, singleLine = true, label = { Text("歌单名称") })
+        OutlinedTextField(name, { name = it.take(80) }, isError = duplicate, singleLine = true, label = { Text(if (duplicate) "歌单名称已存在" else "歌单名称") })
     }, confirmButton = {
-        TextButton(enabled = name.isNotBlank() && name.trim() !in model.data.playlists, onClick = {
+        TextButton(enabled = name.isNotBlank() && !duplicate, onClick = {
             model.saveList(name, ids)
             close()
         }) { Text("保存") }

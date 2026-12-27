@@ -159,15 +159,15 @@ private fun ExperienceLayout.showsPlayerLyrics(projection: ExperiencePlayerProje
 }
 
 internal val PlayerColors =
-    darkColorScheme(
+    AmiDarkColors.copy(
         primary = Color.White,
-        onPrimary = Color(0xFF262631),
-        primaryContainer = Color(0xFF424351),
+        onPrimary = Color(0xFF242424),
+        primaryContainer = Color(0xFF444444),
         onPrimaryContainer = Color.White,
-        surface = Color(0xFF252630),
+        surface = Color(0xFF252525),
         onSurface = Color.White,
-        onSurfaceVariant = Color(0xFFBFC0C9),
-        surfaceContainer = Color(0xFF30313D),
+        onSurfaceVariant = Color(0xFFC4C4C4),
+        surfaceContainer = Color(0xFF323232),
     )
 
 @Composable internal fun PlayerContent(
@@ -1015,7 +1015,7 @@ private fun PlayMode.icon(): ImageVector =
                 target.first,
                 target.second,
                 Modifier.size(iconSize),
-                tint = (if (primary) Color(0xFF202431) else tint).copy(alpha = if (enabled) (if (primary) 1f else tint.alpha) else .28f),
+                tint = (if (primary) PlayerColors.onPrimary else tint).copy(alpha = if (enabled) (if (primary) 1f else tint.alpha) else .28f),
             )
         }
     }

@@ -146,6 +146,42 @@ class LiquidGlassTest {
         assertTrue("The center should preserve alignment", abs(shift(glass.width / 2)) <= 1f)
     }
 
+    @Test fun pressingALensRefractsNeutralStripesWithoutColoredEdges() {
+        var pressure by mutableFloatStateOf(0f)
+        compose.setContent {
+            AmiTheme("dark") {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    GlassBackdropHost(Modifier.size(168.dp, 96.dp), background = {
+                        Canvas(Modifier.fillMaxSize()) {
+                            drawRect(Color.Black)
+                            val stripe = size.width / 28
+                            repeat(14) { drawRect(Color.White, Offset(it * 2 * stripe, 0f), Size(stripe, size.height)) }
+                        }
+                    }) {
+                        Box(Modifier.fillMaxSize().testTag("stripes").liquidGlass(material = GlassMaterial.TextLens, lensMotion = { pressure }))
+                    }
+                }
+            }
+        }
+        val lens = compose.onNodeWithTag("stripes")
+        val rest = lens.captureToImage().asAndroidBitmap()
+        compose.runOnIdle { pressure = 1f }
+        val pressed = lens.captureToImage().asAndroidBitmap()
+        try {
+            assertTrue("The lens should magnify the pattern", difference(rest, pressed) > 10)
+            for (x in 0 until pressed.width) {
+                val pixel = pressed.getPixel(x, pressed.height / 2)
+                val r = android.graphics.Color.red(pixel)
+                val g = android.graphics.Color.green(pixel)
+                val b = android.graphics.Color.blue(pixel)
+                assertTrue("Unexpected fringe at x=$x ($r, $g, $b)", maxOf(r, g, b) - minOf(r, g, b) <= 3)
+            }
+        } finally {
+            rest.recycle()
+            pressed.recycle()
+        }
+    }
+
     @Test fun auroraMovesWhileVisibleAndStopsWhenCovered() {
         var active by mutableStateOf(true)
         compose.mainClock.autoAdvance = false

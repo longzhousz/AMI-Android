@@ -281,18 +281,24 @@ class PlaybackQueueSheetTest {
 
     @Test fun queueUsesItsOwnCoverPaletteAndDarkThemeOverALightPlayerHost() {
         val cover = File(context.cacheDir, "qa-queue-green.png")
-        val source = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF16884B.toInt()) }
+        val source = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF071D11.toInt()) }
         cover.outputStream().use { source.compress(Bitmap.CompressFormat.PNG, 100, it) }
         source.recycle()
+        var coverPath by mutableStateOf<String?>(null)
         try {
             compose.setContent {
                 AmiTheme("light") {
                     GlassBackdropHost(Modifier.fillMaxSize()) {
-                        PlaybackQueueSheet(ids.take(7), ids[2], cover.path, { id -> songs.firstOrNull { it.id == id } }, {}, {}, {})
+                        PlaybackQueueSheet(ids.take(7), ids[2], coverPath, { id -> songs.firstOrNull { it.id == id } }, {}, {}, {})
                     }
                 }
             }
             compose.onNodeWithText("播放队列 · 7").assertIsDisplayed()
+            val baseline = compose.onNodeWithTag("queue-surface").captureToImage().asAndroidBitmap()
+            val initialLight = android.graphics.Color.green(baseline.getPixel(baseline.width / 10, baseline.height / 20))
+            baseline.recycle()
+            assertTrue("A queue over a light page must use its own dark backdrop", initialLight in 1..125)
+            compose.runOnIdle { coverPath = cover.path }
             compose.waitUntil(15000) {
                 val bitmap =
                     try {
@@ -303,9 +309,8 @@ class PlaybackQueueSheetTest {
                     }
                 try {
                     val pixel = bitmap.getPixel(bitmap.width / 10, bitmap.height / 20)
-                    val matches =
-                        android.graphics.Color.green(pixel) > android.graphics.Color.blue(pixel) + 8 &&
-                            android.graphics.Color.red(pixel) + android.graphics.Color.green(pixel) + android.graphics.Color.blue(pixel) < 380
+                    val channels = listOf(android.graphics.Color.red(pixel), android.graphics.Color.green(pixel), android.graphics.Color.blue(pixel))
+                    val matches = channels.max() - channels.min() <= 2 && channels.max() in 1..(initialLight - 4)
                     if (matches) screenshot("queue-dark-cover", bitmap)
                     matches
                 } finally {

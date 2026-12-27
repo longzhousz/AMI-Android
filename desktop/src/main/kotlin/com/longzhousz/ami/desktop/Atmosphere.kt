@@ -26,11 +26,13 @@ import org.jetbrains.skia.Color4f
 import org.jetbrains.skia.FilterTileMode
 import org.jetbrains.skia.Gradient
 import org.jetbrains.skia.ImageFilter
+import org.jetbrains.skia.InversionMode
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.RuntimeEffect
 import org.jetbrains.skia.RuntimeShaderBuilder
 import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Surface
+import org.jetbrains.skia.ColorFilter as SkColorFilter
 import org.jetbrains.skia.Image as SkImage
 import org.jetbrains.skia.Paint as SkPaint
 import org.jetbrains.skia.Shader as SkShader
@@ -65,14 +67,13 @@ private const val LENS = """
         float rim = 1.0-smoothstep(0.0, min(radius, 12.0*density), distance);
         float2 delta = normal*rim*(10.0 + 8.0*strength)*density;
         float2 uv = point + origin;
+        // Sample all channels together so neutral contours stay neutral during motion.
         half3 tone = scene.eval((uv - delta)*bitmapScale).rgb;
-        tone.r = scene.eval((uv - delta*1.13)*bitmapScale).r;
-        tone.b = scene.eval((uv - delta*0.87)*bitmapScale).b;
         float light = dot(normal, float2(-0.58, -0.81));
         float glint = (1.0-smoothstep(0.0, 1.35*density, distance))*(0.09 + 0.45*pow(abs(light), 3.0));
         float slope = 0.5 - 0.28*p.y/halfSize.y - 0.18*p.x/halfSize.x;
         float wash = (0.055 + strength*0.125)*(0.45 + slope);
-        tone = mix(tone, half3(0.90,0.95,1.0), wash);
+        tone = mix(tone, half3(1.0), wash);
         tone += glint + rim*(0.036*light + 0.032*strength);
         return half4(tone, 1.0);
     }
@@ -96,7 +97,7 @@ private fun Backdrop.material(
     density: Float,
     highlight: Boolean,
 ): Brush {
-    val effect = lensEffect ?: return SolidColor(Color.White.copy(if (highlight) .17f else .06f))
+    val effect = lensEffect ?: return SolidColor(if (highlight) raisedPanel else panel)
     val sampler = bitmap.asSkiaBitmap().makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR)
     return sampler.use {
         RuntimeShaderBuilder(effect).use { builder ->
@@ -119,7 +120,7 @@ internal fun Modifier.lens(
 ): Modifier {
     val backdrop = LocalBackdrop.current
     val shape = RoundedCornerShape(radius)
-    if (backdrop == null || backdrop.size == IntSize.Zero) return glass(shape)
+    if (backdrop == null || backdrop.size == IntSize.Zero) return background(if (highlight) raisedPanel else panel, shape).glass(shape)
     var offset by remember { mutableStateOf(Offset.Zero) }
     return onGloballyPositioned { offset = it.positionInRoot() }
         .clip(shape)
@@ -139,8 +140,8 @@ internal fun makeBackdrop(
     cover: Cover?,
     vivid: Boolean,
 ): ImageBitmap {
-    val tone = cover?.tint ?: Color(0xFF667CCC)
-    val amount = if (vivid) .47f else .27f
+    val tone = gray(64 + (40 * (cover?.tint?.luminance() ?: .5f)).toInt())
+    val amount = if (vivid) .35f else .23f
     val width = WIDTH.toFloat()
     val height = HEIGHT.toFloat()
     return Surface.makeRasterN32Premul(WIDTH, HEIGHT).use { surface ->
@@ -162,24 +163,28 @@ internal fun makeBackdrop(
                 }
             }
         }
-        canvas.clear(Color(0xFF101322).toArgb())
+        canvas.clear(ink.toArgb())
         cover?.image?.let { image ->
             SkImage.makeFromBitmap(image.asSkiaBitmap()).use { source ->
                 ImageFilter.makeBlur(22f, 22f, FilterTileMode.CLAMP).use { blur ->
-                    SkPaint().use { paint ->
-                        paint.imageFilter = blur
-                        paint.alpha = if (vivid) 70 else 34
-                        surface.canvas.drawImageRect(source, Rect.makeWH(width, height), paint)
+                    // Filter only the blurred copy. Artwork and its cached source keep their original colors.
+                    SkColorFilter.makeHighContrast(true, InversionMode.NO, 0f).use { monochrome ->
+                        SkPaint().use { paint ->
+                            paint.imageFilter = blur
+                            paint.colorFilter = monochrome
+                            paint.alpha = if (vivid) 38 else 22
+                            canvas.drawImageRect(source, rect, paint)
+                        }
                     }
                 }
             }
         }
-        wash(tone.copy(alpha = amount), .14f, .15f, 1.04f)
-        wash(Color(0x443A5FB8), .72f, -.22f, .87f)
-        wash(Color(0x48D26958), .94f, .97f, .82f)
+        wash(tone.copy(alpha = amount), .11f, .11f, .92f)
+        wash(subtle.copy(.11f), .72f, -.22f, .87f)
+        wash(accent.copy(.13f), .96f, .98f, .66f)
         wash(tone.copy(alpha = amount * .57f), .32f, 1.2f, .68f)
         SkPaint().use { paint ->
-            paint.color = Color(0x2B0C1020).toArgb()
+            paint.color = Color.Black.copy(.32f).toArgb()
             canvas.drawRect(rect, paint)
         }
         surface.makeImageSnapshot().use { it.toComposeImageBitmap() }
