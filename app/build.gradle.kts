@@ -119,6 +119,17 @@ androidComponents {
                 .addAll("META-INF/INDEX.LIST", "META-INF/DEPENDENCIES")
         }
     }
+    onVariants(selector().withBuildType("musicPreview")) { variant ->
+        val name = providers.gradleProperty("amiMusicVersionName").orNull
+        val code = providers.gradleProperty("amiMusicVersionCode").orNull
+        if (name != null || code != null) {
+            require(name != null && code != null) { "Set amiMusicVersionName and amiMusicVersionCode together" }
+            variant.outputs.forEach { output ->
+                output.versionName.set(name)
+                output.versionCode.set(code.toInt())
+            }
+        }
+    }
     onVariants(selector().withBuildType("assistantTest")) { variant ->
         val testVersion = "0.5.15-test"
         variant.outputs.forEach { output ->
