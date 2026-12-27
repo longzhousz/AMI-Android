@@ -44,9 +44,11 @@ class SceneControllerTest {
         var allowCloud = true
         var played = emptyList<SceneTrackRef>()
         var starts = 0
+        val reads = mutableListOf<SceneSourceRef>()
         var suspendedRead: CompletableDeferred<Unit>? = null
 
         override suspend fun tracks(source: SceneSourceRef): List<SceneTrack> {
+            reads += source
             suspendedRead?.await()
             return if (source == album) local else remote
         }
@@ -65,6 +67,74 @@ class SceneControllerTest {
             return true
         }
     }
+
+    @Test fun previewIgnoresRepeatedPressesAndOnlyReadsTheLatestQueuedSelection() =
+        runBlocking {
+            val music = Music()
+            val store = Store()
+            val holder = SceneController(this, store, music)
+            holder.state.first { it.ready }
+            val preview = ScenePreview(holder, this)
+            val release = CompletableDeferred<Unit>()
+            music.suspendedRead = release
+            val local = spec.copy(sources = listOf(album))
+            val online = spec.copy(sources = listOf(cloud))
+            val created = mutableListOf<SceneSpec>()
+
+            fun submit(choice: SceneSpec) = preview.submit(choice, null, { true }) { created += choice }
+
+            submit(local)
+            submit(local)
+            holder.state.first { it.busy }
+            submit(spec)
+            submit(online)
+            submit(online.copy())
+            release.complete(Unit)
+            preview.pending.first { it == null }
+            assertEquals(listOf(album, cloud), music.reads)
+            assertEquals(listOf(online), created)
+            assertEquals(online, checkNotNull(holder.state.value.draft).spec)
+            assertEquals(0, store.writes)
+            assertEquals(0, music.starts)
+        }
+
+    @Test fun editingWithoutAnotherPressDoesNotPublishOrAutomaticallyStartReadingAgain() =
+        runBlocking {
+            val music = Music()
+            val holder = SceneController(this, Store(), music)
+            holder.state.first { it.ready }
+            val preview = ScenePreview(holder, this)
+            val release = CompletableDeferred<Unit>()
+            music.suspendedRead = release
+            var unchanged = true
+            preview.submit(spec, null, { unchanged }) { fail("Edited form closed") }
+            holder.state.first { it.busy }
+            unchanged = false
+            release.complete(Unit)
+            preview.pending.first { it == null }
+            assertEquals(listOf(album), music.reads)
+            assertNull(holder.state.value.draft)
+            assertNull(holder.state.value.error)
+        }
+
+    @Test fun leavingDuringPreviewPreventsBothTheActiveAndWaitingRequestsFromPublishing() =
+        runBlocking {
+            val music = Music()
+            val holder = SceneController(this, Store(), music)
+            holder.state.first { it.ready }
+            val preview = ScenePreview(holder, this)
+            val release = CompletableDeferred<Unit>()
+            music.suspendedRead = release
+            preview.submit(spec, null, { true }) { fail("Departed form closed") }
+            holder.state.first { it.busy }
+            preview.submit(spec.copy(name = "新曲序"), null, { true }) { fail("Queued form closed") }
+            preview.clear()
+            release.complete(Unit)
+            holder.state.first { !it.busy }
+            assertNull(holder.state.value.draft)
+            assertNull(preview.pending.value)
+            assertEquals(listOf(album), music.reads)
+        }
 
     @Test fun retryEmptyDraftOnlyRefreshesLocalMusicAndPreservesItsIdentity() =
         runBlocking {

@@ -29,8 +29,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.longzhousz.ami.acceptsPreview
 import com.longzhousz.ami.core.*
 import com.longzhousz.ami.core.scenes.*
+import com.longzhousz.ami.motion.ActionState
 import kotlinx.coroutines.*
 
 @Composable
@@ -39,7 +41,7 @@ internal fun SceneBoard(model: DesktopModel) {
     val state by buttons.state.collectAsState()
     val form = buttons.form
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        if (!state.ready || state.busy) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+        if (!state.ready || (state.busy && form == null)) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
         state.error?.let { message ->
             Row(
                 Modifier
@@ -198,7 +200,14 @@ private fun ButtonSettings(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(onClick = buttons::closeForm) { Text(desktopText("buttons.back")) }
             Label(input.sources.joinToString(" · ") { it.title }, Modifier.weight(1f), subtle)
-            Action(desktopText("buttons.preview"), Icons.Rounded.GraphicEq, true) { buttons.preview(input) }
+            val pending by buttons.pending.collectAsState()
+            val editor by buttons.state.collectAsState()
+            DropAction(
+                desktopText("buttons.preview"),
+                desktopText("buttons.preparing"),
+                if (input.spec() == pending) ActionState.Pending else ActionState.Idle,
+                enabled = editor.acceptsPreview(pending),
+            ) { buttons.preview(input) }
         }
     }
 }

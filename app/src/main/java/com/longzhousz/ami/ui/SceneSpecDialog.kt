@@ -23,9 +23,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.longzhousz.ami.SceneController
+import com.longzhousz.ami.ScenePreview
+import com.longzhousz.ami.acceptsPreview
 import com.longzhousz.ami.core.scenes.*
+import com.longzhousz.ami.motion.ActionState
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val sourceSelectionSaver =
@@ -56,9 +58,18 @@ internal fun SceneSpecDialog(
             val options by produceState<List<SceneSourceRef>?>(null) { value = controller.sources(provider) }
             options?.let { sources -> matchingSources(sources, query.trim()) }
         }
-    val spec = SceneSpec(name.trim(), selected, minutes.toIntOrNull() ?: 0, mode)
+    val preview = remember(controller, scope) { ScenePreview(controller, scope) }
+    val pending by preview.pending.collectAsStateWithLifecycle()
+
+    fun currentSpec() = SceneSpec(name.trim(), selected, minutes.toIntOrNull() ?: 0, mode)
+
+    val spec = currentSpec()
+    val dismiss = {
+        preview.clear()
+        close()
+    }
     SettingsEditorDialog(
-        close,
+        dismiss,
         title = if (draft == null) "制作听歌场景" else "调整场景条件",
         editing = true,
         keepActionsWithKeyboard = true,
@@ -105,14 +116,16 @@ internal fun SceneSpecDialog(
             }
         },
         confirmButton = {
-            Button({
-                scope.launch {
-                    val ok = if (revision == null) controller.begin(spec) else controller.revise(spec, revision)
-                    if (ok) close()
-                }
-            }, enabled = state.ready && !state.busy && !stale && spec.problem() == null) { Text(if (draft == null) "生成曲序" else "应用条件") }
+            GlassActionButton(
+                if (draft == null) "生成曲序" else "应用条件",
+                "生成中",
+                if (pending == spec) ActionState.Pending else ActionState.Idle,
+                enabled = state.acceptsPreview(pending) && !stale && spec.problem() == null,
+            ) {
+                preview.submit(spec, revision, matches = { currentSpec() == spec }, onReady = close)
+            }
         },
-        dismissButton = { TextButton(close) { Text("返回") } },
+        dismissButton = { TextButton(dismiss) { Text("返回") } },
     )
 }
 
