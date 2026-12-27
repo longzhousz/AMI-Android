@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -1422,7 +1423,7 @@ class AmiExperienceFlowTest {
             compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
             openAssistant(model, ExperiencePage.LIBRARY)
             val origin = compose.runOnIdle { model.experienceRuntime.context() }
-            send(model, "请求一次合成写入")
+            sendWithoutKeyboard(model, "请求一次合成写入")
             val prompt = compose.onNodeWithText("确认合成写入")
             prompt.assertIsDisplayed().performTouchInput { swipe(center, center + Offset(0f, 100.dp.toPx()), durationMillis = 180) }
             prompt.assertIsDisplayed()
@@ -1450,6 +1451,12 @@ class AmiExperienceFlowTest {
             compose.runOnIdle { model.experienceChat.send("再请求一次合成写入") }
             compose.waitUntil(5_000) { model.experienceChat.state.value.confirmationLabel != null }
             prompt.assertIsDisplayed()
+            // The assistant and its confirmation are both dialogs. Visibility alone does not
+            // mean Android has routed the global back action to the second window yet.
+            val window = (prompt.fetchSemanticsNode().root as ViewRootForTest).view
+            compose.waitUntil(5_000) {
+                compose.runOnIdle { window.hasWindowFocus() && window.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == false }
+            }
             pressSystemBack()
             compose.waitUntil(5_000) {
                 model.experienceChat.state.value.messages

@@ -155,15 +155,16 @@ private fun Modifier.triggerFade(
 private fun menuProgress(
     expanded: Boolean,
     keyboard: Boolean,
+    measured: Boolean,
 ): State<Float> {
     val motion = LocalAmiMotion.current
     val progress = remember { Animatable(0f, visibilityThreshold = .01f) }
-    LaunchedEffect(expanded, keyboard, motion) {
+    LaunchedEffect(expanded, keyboard, motion, measured) {
         val target = if (expanded) 1f else 0f
         val duration = if (expanded) motion.millis(360, 250) else motion.millis(280, 200)
         if (duration == 0 || (expanded && keyboard)) {
             progress.snapTo(target)
-        } else if (progress.value != target) {
+        } else if (measured && progress.value != target) {
             // A critically damped step reaches 99% at t = 6.64 / sqrt(stiffness).
             val frequency = 6640f / duration
             progress.animateTo(target, spring(dampingRatio = 1f, stiffness = frequency * frequency))
@@ -185,7 +186,8 @@ internal fun GlassDropdownMenu(
     val input = LocalInputModeManager.current
     val parentWindow = LocalWindowInfo.current
     var keyboardFocus by remember { mutableStateOf(false) }
-    val progress = menuProgress(expanded, expanded && (keyboardFocus || input.inputMode == InputMode.Keyboard))
+    val measured = remember { mutableStateOf(false) }
+    val progress = menuProgress(expanded, expanded && (keyboardFocus || input.inputMode == InputMode.Keyboard), measured.value)
     val hasSurface by remember(progress) { derivedStateOf { progress.value > 0f } }
     val visible = expanded || hasSurface
     var anchor by remember(visible) { mutableStateOf<IntRect?>(null) }
@@ -220,7 +222,7 @@ internal fun GlassDropdownMenu(
             properties = PopupProperties(focusable = true, usePlatformDefaultWidth = false),
         ) {
             CompositionLocalProvider(LocalLayoutDirection provides direction) {
-                MenuWindow(source, expanded, progress, kind, dismiss, onReopen, { keyboardFocus = true }, modifier, content)
+                MenuWindow(source, expanded, progress, kind, dismiss, onReopen, { keyboardFocus = true }, modifier, measured, content)
             }
         }
     } else if (keyboardFocus) {
@@ -243,6 +245,7 @@ private fun MenuWindow(
     reopen: (() -> Unit)?,
     onKeyboardInput: () -> Unit,
     modifier: Modifier,
+    measured: MutableState<Boolean>,
     content: @Composable () -> Unit,
 ) {
     val safe = WindowInsets.safeDrawing.union(WindowInsets.ime)
@@ -274,6 +277,12 @@ private fun MenuWindow(
             val room = maxOf(available.height - anchor.bottom, anchor.top) - gapPx
             val maxMenuHeight = with(density) { room.coerceIn(minOf(96.dp.roundToPx(), available.height), available.height).toDp() }
             if (menuSize != IntSize.Zero) {
+                // Attaching a Popup and locating its safe area may take several Android frames.
+                // Keep the trigger visible until the glass can actually draw its first frame.
+                DisposableEffect(measured) {
+                    measured.value = true
+                    onDispose { measured.value = false }
+                }
                 MenuGlass(placement, progress, kind)
             }
             MenuItems(placement, progress, kind, expanded, dismiss, onKeyboardInput, modifier, maxMenuHeight, { menuSize = it }, content)

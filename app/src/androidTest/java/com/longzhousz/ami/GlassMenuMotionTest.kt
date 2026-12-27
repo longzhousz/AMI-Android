@@ -66,15 +66,25 @@ class GlassMenuMotionTest {
         return menu
     }
 
+    private fun startReveal() {
+        compose.onNodeWithText("排序").performTouchInput { click() }
+        // Android places the anchor and the Popup on separate layout passes. Give each
+        // frame a layout pass before measuring time from the first actual glass frame.
+        val panels = compose.onAllNodesWithTag("glass-menu-panel", useUnmergedTree = true)
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.mainClock.advanceTimeByFrame()
+            panels.fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.mainClock.advanceTimeBy(80)
+    }
+
     @Test fun pressingAnUnrevealedRowDoesNotSelectItOrDismissTheMenu() {
         val menu = showMenu("light")
-        val trigger = compose.onNodeWithText("排序")
         val last = compose.onNodeWithText("顺序 3")
         val panel = compose.onNodeWithTag("glass-menu-panel", useUnmergedTree = true)
         compose.mainClock.autoAdvance = false
         try {
-            trigger.performTouchInput { click() }
-            compose.mainClock.advanceTimeBy(80)
+            startReveal()
             assertTrue(panel.getUnclippedBoundsInRoot().bottom < last.getUnclippedBoundsInRoot().top)
             last.performTouchInput { click() }
             compose.runOnIdle {
@@ -86,8 +96,7 @@ class GlassMenuMotionTest {
             compose.mainClock.advanceTimeBy(600)
             compose.runOnIdle { assertEquals(3, menu.selected) }
             panel.assertDoesNotExist()
-            trigger.performTouchInput { click() }
-            compose.mainClock.advanceTimeBy(80)
+            startReveal()
             compose.onNode(isPopup()).performTouchInput { click(bottomRight - Offset(40f, 40f)) }
             compose.mainClock.advanceTimeBy(600)
             panel.assertDoesNotExist()
@@ -102,8 +111,7 @@ class GlassMenuMotionTest {
         val menu = showMenu("dark")
         compose.mainClock.autoAdvance = false
         try {
-            compose.onNodeWithText("排序").performTouchInput { click() }
-            compose.mainClock.advanceTimeBy(64)
+            startReveal()
             val first = compose.onNodeWithText("顺序 0")
             val last = compose.onNodeWithText("顺序 3")
             val panel = compose.onNodeWithTag("glass-menu-panel", useUnmergedTree = true)
