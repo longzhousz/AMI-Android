@@ -141,12 +141,18 @@ internal fun PanelBody(
     Column(modifier.padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(showing.title, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Symbol(Icons.Rounded.Close, "关闭") { model.show(null) }
+            if (showing == Panel.Assistant && !model.assistant.welcome) {
+                val turn = model.assistant.generation
+                Symbol(Icons.Rounded.Widgets, desktopText("chat.home")) {
+                    model.assistant.onTurn(turn) { home() }
+                }
+            }
+            Symbol(Icons.Rounded.Close, "关闭") { if (model.panel == showing) model.show(null) }
         }
         Divider(Modifier.padding(vertical = 10.dp), color = edge)
         when (showing) {
             Panel.Queue -> Queue(model)
-            Panel.Assistant -> Chat(model)
+            Panel.Assistant -> AssistantPanel(model)
             Panel.Lyrics -> LyricsView(model, Modifier.fillMaxWidth().weight(1f), large = false)
         }
     }
@@ -194,42 +200,6 @@ private fun Queue(model: DesktopModel) {
                     Icon(Icons.Rounded.GraphicEq, "当前项", tint = accent)
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ColumnScope.Chat(model: DesktopModel) {
-    val assistant = model.assistant
-    var input by remember { mutableStateOf("") }
-    val question = assistant.question
-
-    fun send(value: String) {
-        if (value.isBlank()) return
-        input = ""
-        assistant.send(value)
-    }
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (question.isNotEmpty()) Label(question, Modifier.align(Alignment.End).background(tile, glassShape).padding(14.dp), accent)
-        Text(assistant.reply, lineHeight = 24.sp, fontSize = 15.sp)
-        if (assistant.busy) LinearProgressIndicator()
-        assistant.confirmation?.let {
-            Text(it, color = accent)
-            Row {
-                TextButton(onClick = assistant::confirm) { Text("确认") }
-                TextButton(onClick = assistant::cancel) { Text("取消") }
-            }
-        }
-        listOf("播放进度", "从我喜欢安排 30 分钟", "打开我的聆听").forEach { example ->
-            Label(example, Modifier.glass(CircleShape).clickable { send(example) }.padding(12.dp, 8.dp))
-        }
-    }
-    Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Search(input, { input = it }, "输入指令", Modifier.weight(1f)) { send(input) }
-        if (assistant.busy) {
-            Symbol(Icons.Rounded.Stop, "停止", action = assistant::cancel)
-        } else {
-            Symbol(Icons.Rounded.Send, "发送", true) { send(input) }
         }
     }
 }

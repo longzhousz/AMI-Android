@@ -1,5 +1,8 @@
 package com.longzhousz.ami.desktop
 
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.ui.text.TextRange
+import com.longzhousz.ami.DisplayedQueue
 import com.longzhousz.ami.core.PlaybackSnapshot
 import com.longzhousz.ami.core.Song
 import kotlinx.coroutines.Dispatchers
@@ -16,30 +19,179 @@ class AssistantTest {
     @get:Rule
     val temporary = TemporaryFolder()
 
-    private fun withModel(action: suspend DesktopModel.() -> Unit) =
-        runBlocking {
-            withContext(Dispatchers.Main) {
-                val model = DesktopModel(temporary.newFolder())
-                try {
-                    withTimeout(15_000) {
-                        while (model.busy) delay(10)
-                        val songs = List(12) { Song("id$it", "fixture", folder = "", title = "Song $it", duration = 8_000) }
-                        model.player.restore(PlaybackSnapshot(songs.map(Song::id)), songs)
-                        model.player.state.first { it.queue.size == 12 }
-                        model.show(Panel.Assistant)
-                        model.action()
-                    }
-                } finally {
-                    model.shutdown()
+    private fun withModel(
+        lyricFixture: String = "",
+        action: suspend DesktopModel.() -> Unit,
+    ) = runBlocking {
+        withContext(Dispatchers.Main) {
+            val model = DesktopModel(temporary.newFolder())
+            try {
+                withTimeout(15_000) {
+                    while (model.busy) delay(10)
+                    val source = if (lyricFixture.isEmpty()) "" else temporary.newFile("matches.lrc").apply { writeText(lyricFixture) }.path
+                    val songs = List(12) { Song("id$it", "fixture", folder = "", title = "Song $it", duration = 12_000, lyricsSource = if (it == 0) source else "") }
+                    model.player.restore(PlaybackSnapshot(songs.map(Song::id)), songs)
+                    model.player.state.first { it.queue.size == 12 }
+                    model.show(Panel.Assistant)
+                    model.action()
                 }
+            } finally {
+                model.shutdown()
             }
         }
+    }
 
     private suspend fun Assistant.command(input: String): String {
         send(input)
         while (busy) delay(5)
         return reply
     }
+
+    @Test
+    fun draftShowsCloudIntentAndProtectsPastedHandoffs() =
+        withModel {
+            val code = "AMI1-4NCE-DX34-SSGF-0063-000M-21EC"
+            assistant.suggest("问 AI ")
+            assertTrue(assistant.aiDraft)
+            assistant.draft.setTextAndPlaceCursorAtEnd("问ai 这是一个问题")
+            assertTrue(assistant.aiDraft)
+            assistant.draft.setTextAndPlaceCursorAtEnd("问 AI $code")
+            assertFalse(assistant.aiDraft)
+            assistant.submit()
+            assertEquals(code, handoff?.code)
+            assertEquals("", assistant.draft.text.toString())
+            assertEquals(desktopText("handoff.title"), assistant.question)
+            assertFalse(assistant.reply.contains(code))
+        }
+
+    @Test
+    fun refreshTargetsOnlyTheActiveQueryAndKeepsDraftInput() =
+        withModel {
+            assistant.command("队列里找 Song 1")
+            val hits = assertNotNull(assistant.results)
+            val initial = player.state.value
+            player.edit(1, false, initial)
+            player.state.first { it.queueRevision != initial.queueRevision }
+            assertFalse(assistant.valid(hits))
+            assistant.suggest("歌词找 ")
+            assistant.refresh(hits)
+            while (assistant.busy) delay(5)
+            val newHits = assertNotNull(assistant.results)
+            assertTrue(assistant.valid(newHits))
+            assertEquals(2, newHits.count)
+            assertEquals("歌词找 ", assistant.draft.text.toString())
+            assistant.refresh(hits)
+            assertSame(newHits, assistant.results)
+        }
+
+    @Test
+    fun draftsSurviveRefocusAndQuickActionsAndCannotCrossSessions() =
+        withModel {
+            val input = "队列里找 Song"
+            val draft = assistant.draft
+            draft.setTextAndPlaceCursorAtEnd(input)
+            draft.edit { selection = TextRange(2, 5) }
+            val focus = assistant.focusRevision
+            show(Panel.Assistant)
+            assertTrue(assistant.focusRevision > focus)
+            assistant.suggest("问 AI ")
+            assertEquals(input, assistant.draft.text.toString())
+            assistant.command("播放进度")
+            assertEquals(TextRange(2, 5), assistant.draft.selection)
+            assistant.submit()
+            while (assistant.busy) delay(5)
+            assertEquals(input, assistant.question)
+            assertEquals("", assistant.draft.text.toString())
+            val old = assistant.draft
+            old.setTextAndPlaceCursorAtEnd(input)
+            show(null)
+            old.setTextAndPlaceCursorAtEnd(input)
+            show(Panel.Assistant)
+            assertEquals("", assistant.draft.text.toString())
+            assertNull(assistant.results)
+            assertTrue(assistant.welcome)
+        }
+
+    @Test
+    fun clickingSearchHitsUsesOriginalQueueNumbersAndRechecksBeforeConfirmation() =
+        withModel {
+            assistant.command("队列里找 Song 1")
+            val result = assertNotNull(assistant.results)
+            val tracks = assertIs<DisplayedQueue>(result.page).tracks
+            assertEquals(listOf(2, 11, 12), tracks.map { it.number })
+            assistant.activate(result, 3, ResultAction.Remove)
+            assertNull(assistant.confirmation)
+            assistant.activate(result, 11, ResultAction.Next)
+            assertContains(assertNotNull(assistant.confirmation), "Song 10")
+            assertEquals("id1", player.queue.value[1].id)
+            assistant.confirm()
+            player.state.first { it.queue[1] == "id10" }
+            assistant.command("撤销队列调整")
+            assistant.confirm()
+            player.state.first { it.queue[1] == "id1" }
+            assertEquals(12, player.queue.value.size)
+        }
+
+    @Test
+    fun paginationAndStaleResultsCannotTriggerANewConfirmation() =
+        withModel {
+            assistant.command("队列")
+            val first = assertNotNull(assistant.results)
+            assistant.more(first, true)
+            while (assistant.busy) delay(5)
+            val last = assertNotNull(assistant.results)
+            assertEquals(8, last.offset)
+            assertEquals(12, last.count)
+            assistant.activate(first, 3, ResultAction.Remove)
+            assertSame(last, assistant.results)
+            assistant.more(last, false)
+            while (assistant.busy) delay(5)
+            val repeat = assertNotNull(assistant.results)
+            assertEquals(first.page, repeat.page)
+            assistant.activate(first, 3, ResultAction.Remove)
+            assertNull(assistant.confirmation)
+            assistant.activate(repeat, 3, ResultAction.Remove)
+            val oldTurn = assistant.generation
+            assertNotNull(assistant.confirmation)
+            show(null)
+            show(Panel.Assistant)
+            assistant.command("移除队列第二首")
+            assistant.onTurn(oldTurn) { confirm() }
+            assertContains(assertNotNull(assistant.confirmation), "Song 1")
+            assistant.cancel()
+            assertEquals(12, player.queue.value.size)
+        }
+
+    @Test
+    fun queueEditInvalidatesVisiblePageAndCannotMoveTheWrongSong() =
+        withModel {
+            assistant.command("队列")
+            val first = assertNotNull(assistant.results)
+            val initial = player.state.value
+            player.edit(2, false, initial)
+            player.state.first { it.queueRevision != initial.queueRevision }
+            assistant.activate(first, 3, ResultAction.Next)
+            assertContains(assistant.reply, "已经变化")
+            assertNull(assistant.confirmation)
+            assertEquals("id3", player.queue.value[2].id)
+        }
+
+    @Test
+    fun lyricResultsSeekToTheSelectedOccurrenceOnLaterPages() =
+        withModel((0..9).joinToString("\n") { "[00:0$it.00]测试位置 $it" }) {
+            while (lyrics.size != 10) delay(10)
+            assistant.command("歌词找 位置")
+            val first = assertNotNull(assistant.results)
+            assistant.more(first, true)
+            while (assistant.busy) delay(5)
+            val hits = assertNotNull(assistant.results)
+            assertEquals(listOf("测试位置 8", "测试位置 9"), hits.excerpts)
+            assistant.activate(first, 4)
+            assertSame(hits, assistant.results)
+            assistant.activate(hits, 10)
+            player.state.first { it.position == 9_000L }
+            assertFalse(player.state.value.playing)
+        }
 
     @Test
     fun handoffCommandOffersTheDialogWithoutChangingPlayback() =
