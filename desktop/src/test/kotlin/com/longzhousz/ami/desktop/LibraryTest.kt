@@ -9,8 +9,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.nio.file.Files
 import java.sql.DriverManager
 import kotlin.test.assertContentEquals
@@ -23,25 +21,6 @@ import kotlin.test.assertTrue
 class LibraryTest {
     @get:Rule
     val temporary = TemporaryFolder()
-
-    /** A two-second PCM silence fixture, no files copied from the developer's music library. */
-    private fun File.silence(name: String = "sample"): File {
-        val buffer = ByteBuffer.allocate(32044).order(ByteOrder.LITTLE_ENDIAN)
-        buffer
-            .put("RIFF".toByteArray())
-            .putInt(32036)
-            .put("WAVEfmt ".toByteArray())
-            .putInt(16)
-        buffer
-            .putShort(1)
-            .putShort(1)
-            .putInt(8000)
-            .putInt(16000)
-            .putShort(2)
-            .putShort(16)
-        buffer.put("data".toByteArray()).putInt(32000)
-        return resolve("$name.wav").apply { writeBytes(buffer.array()) }
-    }
 
     @Test
     fun cancellationBeforeCommitAndEmptyRescanDoNotReplaceTheSnapshot() =

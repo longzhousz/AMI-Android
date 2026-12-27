@@ -31,15 +31,26 @@ internal class NavStops(
 ) {
     private val count = Page.entries.size
     private val tight = height < 432f * density
-    private val gap = if (tight) 2f * density else 6f * density
-    private val split = if (tight) 6f * density else 19f * density
-    val item = minOf((height - gap * (count - 1) - 2 * split) / count, 46 * density).coerceAtLeast(1f)
+    private val dense = height < (count * 30 + 2 * (count - 1) + 12) * density
+    private val gap =
+        when {
+            dense -> 0f
+            tight -> 2f * density
+            else -> 6f * density
+        }
+    private val split =
+        when {
+            dense -> 0f
+            tight -> 6f * density
+            else -> 19f * density
+        }
+    val item = minOf((height - gap * (count - 1) - 2 * split) / count, 46 * density).toInt().coerceAtLeast(1).toFloat()
     val offsets =
         Page.entries.map { page ->
             val groups =
                 when (page) {
                     Page.Library, Page.Albums, Page.Artists -> 0
-                    Page.Likes, Page.Lists -> 1
+                    Page.Likes, Page.Lists, Page.Buttons -> 1
                     else -> 2
                 }
             if (page == Page.Settings) height - item else page.ordinal * (item + gap) + groups * split

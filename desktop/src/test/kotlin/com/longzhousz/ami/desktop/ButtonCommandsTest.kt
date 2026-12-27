@@ -1,0 +1,186 @@
+package com.longzhousz.ami.desktop
+
+import com.longzhousz.ami.core.scenes.SceneMode
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
+import kotlin.test.*
+
+class ButtonCommandsTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    private fun withCatalog(action: suspend DesktopModel.() -> Unit) =
+        runBlocking {
+            val home = temporary.newFolder()
+            val root = temporary.newFolder()
+            listOf("River", "Light", "Side").forEach { root.silence(it) }
+            Library(home).use { store ->
+                store.scan(root)
+                val songs = store.snapshot().songs
+                store.savePlaylist("Walk", songs.map { it.id })
+                store.setFavorite(songs.single { it.title == "River" }.id, true)
+            }
+            withContext(Dispatchers.Main) {
+                val model = DesktopModel(home)
+                try {
+                    withTimeout(15000) {
+                        while (model.busy) delay(10)
+                        model.show(Panel.Assistant)
+                        model.buttons.state.first { it.ready }
+                        model.action()
+                    }
+                } finally {
+                    model.shutdown()
+                }
+            }
+        }
+
+    private suspend fun Assistant.ask(input: String): String {
+        send(input)
+        while (busy) delay(5)
+        return reply
+    }
+
+    private suspend fun Assistant.accept(): String {
+        assertNotNull(confirmation)
+        confirm()
+        while (busy) delay(5)
+        return reply
+    }
+
+    @Test
+    fun namedPreviewUsesTheRealLibraryAndRequiresConsentForSavePlaybackAndDeletion() =
+        withCatalog {
+            val before = player.state.value
+            val answer = assistant.ask("从我喜欢和歌单「Walk」安排 20 分钟，必选「River」，排除「Light」，叫「Morning」")
+            assertContains(answer, "Morning")
+            val first = assertNotNull(buttons.state.value.draft)
+            assertEquals(Page.Buttons, page)
+            assertEquals(listOf("River", "Side"), first.tracks.map { it.title })
+            assertEquals(1, first.excluded.size)
+            assertEquals(1, first.pinned.size)
+            assertEquals(before, player.state.value)
+            assistant.ask("取消排除「Light」")
+            assistant.ask("必听「Light」")
+            assistant.ask("重新选曲")
+            val draft = assertNotNull(buttons.state.value.draft)
+            assertEquals(3, draft.tracks.size)
+            assertEquals(2, draft.pinned.size)
+            assistant.ask("固定保存听歌按钮")
+            assertTrue(
+                buttons.state.value.saved
+                    .isEmpty(),
+            )
+            assertEquals(desktopText("buttons.savedNotice"), assistant.accept())
+            val saved =
+                buttons.state.value.saved
+                    .single()
+            assertEquals(SceneMode.FIXED, saved.spec.mode)
+            assertEquals(draft.tracks, saved.tracks)
+            assistant.ask("播放按钮「Morning」")
+            assertNotNull(assistant.confirmation)
+            assistant.cancel()
+            assertEquals(before, player.state.value)
+            assistant.ask("删除听歌按钮「Morning」")
+            show(null)
+            assistant.confirm()
+            assertEquals(listOf(saved), buttons.state.value.saved)
+            show(Panel.Assistant)
+            assistant.ask("删除听歌按钮「Morning」")
+            assertEquals(desktopText("buttons.removed"), assistant.accept())
+            assertTrue(
+                buttons.state.value.saved
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun aRevisedDraftCannotBeSavedFromAnOldPromptAndUserInputIsPreserved() =
+        withCatalog {
+            assistant.ask("从我喜欢安排 20 分钟，叫“通勤”")
+            val draft = assertNotNull(buttons.state.value.draft)
+            assertEquals(desktopText("buttons.exists"), assistant.ask("新建听歌按钮"))
+            assistant.ask("保存听歌按钮")
+            assertTrue(buttons.controller.pin(draft.revision, draft.tracks.single().ref))
+            assertEquals(desktopText("buttons.noChange"), assistant.accept())
+            assertTrue(
+                buttons.state.value.saved
+                    .isEmpty(),
+            )
+            assistant.ask("放弃听歌草稿")
+            assistant.accept()
+            assistant.ask("新建听歌按钮")
+            val form = assertNotNull(buttons.form)
+            assertEquals(desktopText("buttons.exists"), assistant.ask("从我喜欢安排 40 分钟，叫「Work」"))
+            assertSame(form, buttons.form)
+        }
+
+    @Test
+    fun renameDurationAndMoveOnlyChangeTheDraft() =
+        withCatalog {
+            assistant.ask("用歌单「Walk」排 10 分钟，叫「Morning」")
+            val original = assertNotNull(buttons.state.value.draft)
+            assistant.ask("改名为「Lunch」")
+            assistant.ask("改成 12 分钟")
+            assistant.ask("把「Light」移到第 1 首")
+            val changed = assertNotNull(buttons.state.value.draft)
+            assertEquals(original.id, changed.id)
+            assertEquals("Lunch", changed.spec.name)
+            assertEquals(12, changed.spec.targetMinutes)
+            assertEquals("Light", changed.tracks.first().title)
+            assertTrue(
+                buttons.state.value.saved
+                    .isEmpty(),
+            )
+            assertTrue(
+                player.state.value.queue
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun unknownSourcesOrChoicesNeverFallBackToTheEntireLibrary() =
+        withCatalog {
+            assertEquals(desktopText("buttons.sourceMissing"), assistant.ask("从歌单「Missing」安排 30 分钟，叫「Quiet」"))
+            assertEquals(desktopText("buttons.choiceMissing"), assistant.ask("从我喜欢安排 30 分钟，必选「Side」，叫「Quiet」"))
+            assertEquals(desktopText("buttons.choiceMissing"), assistant.ask("用歌单「Walk」排 10 分钟，必听「Side」，排除「Side」，叫「Quiet」"))
+            assertNull(buttons.state.value.draft)
+            assertNull(assistant.confirmation)
+            assertTrue(
+                player.state.value.queue
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun recreatingAPlaylistWithTheSameNameDoesNotRetargetAnExistingButton() =
+        withCatalog {
+            val original = data.playlistIds.getValue("Walk")
+            assistant.ask("从歌单「Walk」安排 30 分钟，叫「Carry」")
+            assistant.ask("保存听歌按钮")
+            assistant.accept()
+            val saved =
+                buttons.state.value.saved
+                    .single()
+            deleteList("Walk")
+            assertNotNull(dialog).confirm()
+            dialog = null
+            while (busy) delay(10)
+            saveList("Walk", listOf(data.songs.single { it.title == "Light" }.id))
+            while (busy) delay(10)
+            assertNotEquals(original, data.playlistIds.getValue("Walk"))
+            assertEquals(
+                original,
+                saved.spec.sources
+                    .single()
+                    .id,
+            )
+            assistant.ask("播放听歌按钮「Carry」")
+            assertContains(assistant.accept(), "读不到")
+            assertTrue(
+                player.state.value.queue
+                    .isEmpty(),
+            )
+        }
+}

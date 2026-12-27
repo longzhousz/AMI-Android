@@ -19,10 +19,12 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-internal class SceneController(
+/** Shared JVM scene editor. The platform gateway owns media access and the final playback check. */
+class SceneController(
     private val scope: CoroutineScope,
     private val store: ScenePersistence,
     private val gateway: SceneGateway,
+    private val recheckBeforeSave: Boolean = false,
 ) {
     private val mutableState = MutableStateFlow(SceneState())
     val state = mutableState.asStateFlow()
@@ -190,11 +192,20 @@ internal class SceneController(
     suspend fun begin(
         spec: SceneSpec,
         guard: () -> Boolean = { true },
+    ): Boolean = begin(spec, emptySet(), emptySet(), guard)
+
+    suspend fun begin(
+        spec: SceneSpec,
+        pinned: Set<SceneTrackRef>,
+        excluded: Set<SceneTrackRef>,
+        guard: () -> Boolean = { true },
     ): Boolean =
         act(guard) {
             val candidates = pool(spec) ?: return@act false
-            val sequence = chooseTracks(candidates, spec, emptySet(), emptySet())
-            draft(SceneDraft(UUID.randomUUID().toString(), 0, spec, sequence, emptySet(), emptySet(), candidates))
+            if (pinned.size > 1000 || pinned.any { it in excluded }) return@act reject("请检查必听曲目数量和排除条件。")
+            if ((pinned + excluded).any { it !in candidates }) return@act reject("指定的歌曲已不在当前来源中，请重新选择。")
+            val sequence = chooseTracks(candidates, spec, pinned, excluded)
+            draft(SceneDraft(UUID.randomUUID().toString(), 0, spec, sequence, pinned.toSet(), excluded.toSet(), candidates))
         }
 
     suspend fun revise(
@@ -245,17 +256,25 @@ internal class SceneController(
             if (!allowed(old.spec)) return@act reject("音乐来源已改变，请重新选择。")
             if (old.pinned.any { key -> old.tracks.none { it.ref == key } }) return@act reject("请取消缺少的必选曲，或重新选择来源。")
             val saved = old.copy(spec = old.spec.copy(mode = mode ?: old.spec.mode)).saved()
-            val required = if (saved.spec.mode == SceneMode.FIXED) old.tracks else old.tracks.filter { it.ref in saved.pinned }
-            missingTracks(required, old.candidates)?.let { return@act reject(it) }
-            val result = if (snapshot.any { it.id == saved.id }) snapshot.map { if (it.id == saved.id) saved else it } else snapshot + saved
-            if (!persist(result)) return@act false
+            if (!canSave(saved, old) || !persist(snapshot.withScene(saved))) return@act false
             lastSave = revision to saved.id
-            publish(token) {
-                val visible = if (it.saved.any { item -> item.id == saved.id }) it.saved.map { item -> if (item.id == saved.id) saved else item } else it.saved + saved
-                it.copy(saved = visible, draft = null)
-            }
-            true
+            publish(token) { it.copy(saved = it.saved.withScene(saved), draft = null) }
+            valid()
         }
+
+    private fun List<SavedScene>.withScene(next: SavedScene): List<SavedScene> = if (any { it.id == next.id }) map { if (it.id == next.id) next else it } else this + next
+
+    private fun SavedScene.requiredTracks() = if (spec.mode == SceneMode.FIXED) tracks else tracks.filter { it.ref in pinned }
+
+    private suspend fun Attempt.canSave(
+        saved: SavedScene,
+        draft: SceneDraft,
+    ): Boolean {
+        val required = saved.requiredTracks()
+        val available = if (recheckBeforeSave) pool(saved.spec, required) ?: return false else draft.candidates
+        if (recheckBeforeSave && available.keys.all { it in saved.excluded }) return reject("来源中已没有可播放的歌曲，请调整条件。")
+        return missingTracks(required, available)?.let(::reject) ?: true
+    }
 
     suspend fun delete(
         id: String,
@@ -265,7 +284,7 @@ internal class SceneController(
             val old = state.value.saved.find { it.id == id } ?: return@act false
             if (!allowed(old.spec) || !persist(snapshot.filterNot { it.id == id })) return@act false
             publish(token) { it.copy(saved = it.saved.filterNot { scene -> scene.id == id }, draft = it.draft?.takeUnless { draft -> draft.id == id }) }
-            true
+            valid()
         }
 
     private suspend fun Attempt.persist(next: List<SavedScene>): Boolean {
@@ -274,7 +293,8 @@ internal class SceneController(
             store.save(next)
             snapshot = next
         }
-        return valid()
+        // A closed view can suppress its receipt, but cannot undo an already committed file.
+        return token == access.get()
     }
 
     suspend fun cancel(guard: () -> Boolean = { true }): Boolean =
@@ -289,7 +309,7 @@ internal class SceneController(
     ): Boolean =
         act(guard, "play:$id") {
             val saved = state.value.saved.find { it.id == id } ?: return@act reject("这个账号中没有此场景。")
-            val required = if (saved.spec.mode == SceneMode.FIXED) saved.tracks else saved.tracks.filter { it.ref in saved.pinned }
+            val required = saved.requiredTracks()
             val candidates = pool(saved.spec, required) ?: return@act false
             missingTracks(required, candidates)?.let { return@act reject(it) }
             val sequence = if (saved.spec.mode == SceneMode.FIXED) saved.tracks else chooseTracks(candidates, saved.spec, saved.pinned, saved.excluded)
@@ -343,6 +363,7 @@ internal class SceneController(
             val candidate = old.candidates[track]
             if (candidate == null && track !in old.pinned) return@change reject("这首歌暂不可用。")
             val tracks = if (candidate != null && old.tracks.none { it.ref == track }) old.tracks + candidate else old.tracks
+            if (tracks.size > 1000) return@change reject("最多可保留 1000 首歌曲，请先排除一首再试。")
             val pinned = if (track in old.pinned) old.pinned - track else old.pinned + track
             draft(old.copy(tracks = tracks, pinned = tracks.map { it.ref }.filter { it in pinned }.toSet(), excluded = old.excluded - track))
         }

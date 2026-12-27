@@ -8,6 +8,7 @@
 
 - [`Library.kt`](../../../desktop/src/main/kotlin/com/longzhousz/ami/desktop/Library.kt) 维护独立的 `library.sqlite3`。在事务内检查 `PRAGMA user_version`，当前为 2。v1 迁移只增加 `songs.scan_stamp`，旧行第一次重扫时建立标记。不支持的高版本须保留原库。
 - 串行写线程读取目录及标记。遍历目录、解析标签与 CUE 时让出写线程，成功后一次事务提交变化。目录无法访问时保留原快照。处理 Windows 短路径、已断开的磁盘和目录别名时，同时覆盖新增、重扫和移除。
+- 歌单快照同时提供名称与 ID 的对应关系。保存的按钮按数据库 ID 读取歌单，同名重建不能改变旧按钮。按钮存储规则见[桌面助手与听歌按钮](desktop-assistant-buttons.md)。
 - 保留个人记录和歌单条目。暂时离线的歌曲可以从播放列表视图中隐藏，恢复文件后仍应可匹配。参考 `desktop/src/test` 的 `LibraryTest`。
 
 ## Android Storage Map

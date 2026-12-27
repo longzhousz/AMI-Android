@@ -204,16 +204,50 @@ internal fun DesktopModel.handleKey(event: KeyEvent): Boolean {
     }
     if (!event.isCtrlPressed) return false
     when (event.key) {
-        Key.H -> openHandoff()
-        Key.I -> showMini(!mini)
-        Key.D -> if (event.isShiftPressed) lockLyrics(!lyricsLocked) else showDesktopLyrics(!desktopLyrics)
-        Key.P -> showPlayer(!immersive)
-        Key.F -> focusSearch()
-        Key.K -> locateSong()
-        Key.L -> show(Panel.Lyrics)
-        Key.J -> show(Panel.Assistant)
-        Key.Q -> show(Panel.Queue)
-        else -> return transportKey(event.key)
+        Key.B -> {
+            show(null)
+            navigate(Page.Buttons)
+        }
+
+        Key.H -> {
+            openHandoff()
+        }
+
+        Key.I -> {
+            showMini(!mini)
+        }
+
+        Key.D -> {
+            if (event.isShiftPressed) lockLyrics(!lyricsLocked) else showDesktopLyrics(!desktopLyrics)
+        }
+
+        Key.P -> {
+            showPlayer(!immersive)
+        }
+
+        Key.F -> {
+            focusSearch()
+        }
+
+        Key.K -> {
+            locateSong()
+        }
+
+        Key.L -> {
+            show(Panel.Lyrics)
+        }
+
+        Key.J -> {
+            show(Panel.Assistant)
+        }
+
+        Key.Q -> {
+            show(Panel.Queue)
+        }
+
+        else -> {
+            return transportKey(event.key)
+        }
     }
     return true
 }

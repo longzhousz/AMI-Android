@@ -105,6 +105,7 @@ private fun Shortcuts(
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Shortcut("chat.time", Icons.Rounded.FavoriteBorder) { run("从我喜欢安排 30 分钟") }
+        Shortcut("buttons.title", Icons.Rounded.Widgets) { run("打开听歌按钮") }
     }
     UndoOption(model, turn)
     Divider(color = edge)
@@ -181,12 +182,36 @@ private fun ColumnScope.Answer(
             }
         }
     } else {
+        if (model.page == Page.Buttons) ButtonShortcuts(model, turn)
         UndoOption(model, turn)
         TextButton(onClick = { assistant.onTurn(turn) { home() } }) {
             Icon(Icons.Rounded.Widgets, null, Modifier.size(17.dp))
             Text(desktopText("chat.home"), Modifier.padding(start = 6.dp))
         }
     }
+}
+
+@Composable
+private fun ButtonShortcuts(
+    model: DesktopModel,
+    turn: Long,
+) {
+    val buttons = model.buttons
+    val state by buttons.state.collectAsState()
+    val draft = state.draft ?: return
+    if (state.busy || buttons.form != null) return
+
+    fun issue(command: String) {
+        model.assistant.onTurn(turn) {
+            if (buttons.state.value.draft === draft && buttons.form == null) send(command)
+        }
+    }
+    Label(draft.spec.name + " · " + modeName(draft.spec.mode), color = accent)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Shortcut("buttons.reroll", Icons.Rounded.Shuffle) { issue("重新选曲") }
+        Shortcut("buttons.current", Icons.Rounded.PlayArrow) { issue("播放这版") }
+    }
+    Row { Shortcut("buttons.save", Icons.Rounded.Check) { issue("保存听歌按钮") } }
 }
 
 @Composable

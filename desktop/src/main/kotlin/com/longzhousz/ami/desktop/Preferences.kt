@@ -120,6 +120,7 @@ internal fun Settings(model: DesktopModel) {
                         if (canLockLyrics()) Shortcut(desktopText("floating.lockKey"), "Ctrl + Shift + D")
                         Shortcut("播放队列", "Ctrl + Q")
                         Shortcut(desktopText("handoff.title"), "Ctrl + H")
+                        Shortcut(desktopText("buttons.title"), "Ctrl + B")
                         Shortcut("AMI 助手", "Ctrl + J")
                         Shortcut(desktopText("audio.keys"), "Ctrl + ↑ / ↓")
                     }

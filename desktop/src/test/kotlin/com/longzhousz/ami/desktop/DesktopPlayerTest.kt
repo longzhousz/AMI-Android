@@ -30,6 +30,26 @@ class DesktopPlayerTest {
     private suspend fun DesktopPlayer.waitFor(predicate: (PlaybackState) -> Boolean) = withTimeout(5_000) { state.first(predicate) }
 
     @Test
+    fun aQueueChangedAfterButtonConfirmationCannotBeOverwrittenFromTheUiThread() =
+        runBlocking {
+            val player = player()
+            try {
+                player.restore(PlaybackSnapshot(listOf(local.id, other.id)), listOf(local, other))
+                val initial = player.waitFor { it.queue.size == 2 }
+                player.edit(1, false, initial)
+                player.replaceQueue(listOf(other), 0, initial)
+                val rejected = player.waitFor { it.error == desktopText("buttons.changed") }
+                assertEquals(listOf(local.id), rejected.queue)
+                assertFalse(rejected.playing)
+                assertTrue(engine.opens.isEmpty())
+                player.replaceQueue(listOf(other), 0, rejected)
+                assertEquals(other.id, player.waitFor { it.playing }.id)
+            } finally {
+                player.shutdown()
+            }
+        }
+
+    @Test
     fun handoffPreservesLocalQueueAndSeeksWithinTheReceivingCueOnlyAfterConsent() =
         runBlocking {
             val player = player()
