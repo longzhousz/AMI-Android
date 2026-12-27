@@ -1,5 +1,7 @@
 package com.longzhousz.ami.desktop
 
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,6 +19,18 @@ private const val NO_TRACK = "请先选择一首歌。"
 private const val STALE = "播放内容已经变化，请重新下达指令。"
 private const val PAGE_SIZE = 8
 
+/** A page belongs to one request and to the exact queue and lyric document it examined. */
+internal class AssistantResults(
+    val page: PlaybackPage,
+    val offset: Int,
+    val count: Int,
+    val currentIndex: Int?,
+    val document: List<LyricLine>? = null,
+    val excerpts: List<String> = emptyList(),
+)
+
+internal enum class ResultAction { Play, Next, Remove }
+
 /** Commands and numbered replies stay local. The AI receives only an explicitly submitted question. */
 internal class Assistant(
     private val model: DesktopModel,
@@ -26,6 +40,7 @@ internal class Assistant(
         private set
     var reply by mutableStateOf(HELP)
         private set
+    val welcome: Boolean get() = question.isEmpty() && !busy && reply == HELP
     var busy by mutableStateOf(false)
         private set
     var confirmation by mutableStateOf<String?>(null)
@@ -34,14 +49,94 @@ internal class Assistant(
     private val player get() = model.player
     private val state get() = player.state.value
     private var pending: (() -> String)? = null
-    private var page: PlaybackPage? = null
     private var job: Job? = null
-    private var generation = 0L
+
+    var results by mutableStateOf<AssistantResults?>(null)
+        private set
+    var draft by mutableStateOf(TextFieldState())
+        private set
+    var focusRevision by mutableStateOf(0L)
+        private set
+    var generation by mutableStateOf(0L)
+        private set
+
+    fun onTurn(
+        expected: Long,
+        action: Assistant.() -> Unit,
+    ) {
+        if (model.panel == Panel.Assistant && generation == expected) action()
+    }
+
+    fun focus() {
+        focusRevision++
+    }
+
+    val aiDraft: Boolean
+        get() {
+            val value = draft.text.toString().trimStart()
+            return aiPrefix.containsMatchIn(value) && Handoff.request(value) == null
+        }
+
+    fun suggest(command: String) {
+        if (command.isNotEmpty() && draft.text.isNotBlank()) {
+            model.notice = desktopText("chat.keep")
+            focus()
+            return
+        }
+        draft.setTextAndPlaceCursorAtEnd(command)
+        focus()
+    }
+
+    fun submit() {
+        if (draft.text.isBlank() || busy) return
+        val text = draft.text.toString()
+        draft = TextFieldState()
+        send(text)
+    }
+
+    fun activate(
+        displayed: AssistantResults,
+        number: Int,
+        action: ResultAction = ResultAction.Play,
+    ) {
+        if (busy || displayed !== results) return
+        if (action == ResultAction.Play) {
+            question = ""
+            reset()
+            reply = pick(displayed, number)
+            return
+        }
+        val page = displayed.page as? DisplayedQueue ?: return
+        if (page.tracks.none { it.number == number }) return
+        question = ""
+        reset()
+        reply = if (!valid(displayed)) STALE else select(number, if (action == ResultAction.Next) "play_next" else "remove", page.batchId)
+    }
+
+    fun more(
+        displayed: AssistantResults,
+        forward: Boolean,
+    ) {
+        if (busy || displayed !== results) return
+        val offset = if (forward) displayed.page.nextOffset else displayed.page.previousOffset
+        if (offset == null) return
+        send(if (forward) "下一页" else "上一页")
+    }
+
+    fun refresh(displayed: AssistantResults) {
+        if (busy || displayed !== results) return
+        val page = displayed.page
+        when {
+            page is DisplayedLyricTimes -> send("歌词找 " + page.query)
+            page.query.isNotEmpty() -> send("队列里找 " + page.query)
+            else -> send("播放队列")
+        }
+    }
 
     fun send(text: String) {
         val input = text.trim()
         if (input.isEmpty()) return
-        val previous = page
+        val previous = results
         reset()
         val handoff = Handoff.request(input)
         question = if (handoff == null) input else desktopText("handoff.title")
@@ -58,6 +153,7 @@ internal class Assistant(
                     val result = respond(input, previous)
                     if (generation == turn) reply = result
                 } catch (cancelled: CancellationException) {
+                    if (generation == turn) reply = desktopText("chat.interrupted")
                     throw cancelled
                 } catch (_: IllegalArgumentException) {
                     if (generation == turn) reply = "请检查输入内容后重试。"
@@ -78,7 +174,7 @@ internal class Assistant(
         busy = false
         pending = null
         confirmation = null
-        page = null
+        results = null
     }
 
     fun cancel() {
@@ -87,6 +183,11 @@ internal class Assistant(
     }
 
     fun close() {
+        home()
+        draft = TextFieldState()
+    }
+
+    fun home() {
         reset()
         question = ""
         reply = HELP
@@ -117,7 +218,7 @@ internal class Assistant(
 
     private suspend fun respond(
         input: String,
-        previous: PlaybackPage?,
+        previous: AssistantResults?,
     ): String {
         val question = aiQuestion.matchEntire(input)?.groupValues?.get(1)
         if (question != null) {
@@ -151,7 +252,7 @@ internal class Assistant(
         }
         windowCommand(request)?.let { return it }
         tableCommand(request)?.let { return it }
-        val shortcut = parsePlaybackShortcut(input, previous)
+        val shortcut = parsePlaybackShortcut(input, previous?.page)
         return when (shortcut) {
             PlaybackShortcut.Help -> HELP
             PlaybackShortcut.UndoQueue -> undo()
@@ -162,7 +263,7 @@ internal class Assistant(
             is PlaybackShortcut.Lyric -> lyricSearch(shortcut.query, shortcut.occurrence)
             is PlaybackShortcut.Queue -> queueSearch(shortcut.query)
             is PlaybackShortcut.Select -> select(shortcut.number, shortcut.action)
-            is PlaybackShortcut.Pick -> pick(shortcut.page, shortcut.number)
+            is PlaybackShortcut.Pick -> if (previous != null && previous.page === shortcut.page) pick(previous, shortcut.number) else STALE
             is PlaybackShortcut.Page -> turnPage(previous, shortcut)
             null -> local(input)
         }
@@ -401,7 +502,8 @@ internal class Assistant(
         val rows = matches.indices.map { QueueReplyTrack(it + 1, tracks[it].title, it == now.currentIndex, tracks[it].artist) }
         if (rows.isEmpty()) return if (term.isBlank()) "播放队列为空。" else "队列中没有匹配的歌曲。"
         val next = matches.nextOffset.takeIf { it < matches.count }
-        page = DisplayedQueue(now.queueRevision.toString(), rows, term, previousOffset(offset), next)
+        val page = DisplayedQueue(now.queueRevision.toString(), rows, term, previousOffset(offset), next)
+        results = AssistantResults(page, offset, matches.count, now.currentIndex)
         return rows.joinToString("\n") { it.displayText() } + if (next != null) "\n说「下一页」继续查看。" else ""
     }
 
@@ -423,36 +525,47 @@ internal class Assistant(
         val times = result.hits.map { it.timeMs }
         val next = (offset + times.size).takeIf { it < result.count }
         val displayed = DisplayedLyricTimes(term, times, now.queueRevision, lyricKey(), offset, previousOffset(offset), next)
-        page = displayed
+        results = AssistantResults(displayed, offset, result.count, now.currentIndex, lines, result.hits.map { lines[it.line].text })
         return times.indices.joinToString("\n") { displayed.label(it) } + if (next != null) "\n说「下一页」继续查看。" else ""
     }
 
     private fun previousOffset(offset: Int) = (offset - PAGE_SIZE).takeIf { it >= 0 }
 
-    private fun lyricKey() = "${state.currentIndex}:${state.id}:${model.active?.lyricsVersion}"
+    private fun lyricKey(now: PlaybackState = state) = "${now.currentIndex}:${now.id}:${model.active?.lyricsVersion}"
 
-    private fun valid(displayed: PlaybackPage) =
-        when (displayed) {
-            is DisplayedQueue -> displayed.batchId == state.queueRevision.toString()
-            is DisplayedLyricTimes -> displayed.playbackRevision == state.queueRevision && displayed.lyricRevision == lyricKey()
+    fun valid(
+        result: AssistantResults,
+        now: PlaybackState = state,
+    ): Boolean {
+        if (result.currentIndex != now.currentIndex) return false
+        return when (val displayed = result.page) {
+            is DisplayedQueue -> {
+                displayed.batchId == now.queueRevision.toString()
+            }
+
+            is DisplayedLyricTimes -> {
+                displayed.playbackRevision == now.queueRevision &&
+                    displayed.lyricRevision == lyricKey(now) && result.document === model.lyrics
+            }
         }
+    }
 
     private suspend fun turnPage(
-        previous: PlaybackPage?,
+        previous: AssistantResults?,
         cmd: PlaybackShortcut.Page,
     ): String {
-        if (previous == null || cmd.lyrics != (previous is DisplayedLyricTimes)) return "请先搜索歌词或查看队列。"
+        if (previous == null || cmd.lyrics != (previous.page is DisplayedLyricTimes)) return "请先搜索歌词或查看队列。"
         if (!valid(previous)) return STALE
-        val offset = previous.offsetFor(cmd) ?: return "这一页已经到头了。".also { page = previous }
-        return if (cmd.lyrics) lyricSearch(previous.query, offset = offset) else queueSearch(previous.query, offset)
+        val offset = previous.page.offsetFor(cmd) ?: return "这一页已经到头了。".also { results = previous }
+        return if (cmd.lyrics) lyricSearch(previous.page.query, offset = offset) else queueSearch(previous.page.query, offset)
     }
 
     private fun pick(
-        displayed: PlaybackPage,
+        result: AssistantResults,
         number: Int,
     ): String {
-        if (!valid(displayed)) return STALE
-        return when (displayed) {
+        if (!valid(result)) return STALE
+        return when (val displayed = result.page) {
             is DisplayedQueue -> if (displayed.tracks.any { it.number == number }) select(number, "jump", displayed.batchId) else "请使用当前页显示的队列序号。"
             is DisplayedLyricTimes -> if (displayed.shows(number)) seek(displayed.positions[number - displayed.offset - 1]) else "请使用这一页的歌词序号。"
         }
@@ -585,6 +698,7 @@ internal class Assistant(
     }
 
     private companion object {
+        val aiPrefix = Regex("""^问\s*AI\s+""", RegexOption.IGNORE_CASE)
         val aiQuestion = Regex("""问\s*AI\s+(.{1,8000})""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         val volume = Regex("""(?:将|把)?音量\s*(?:设为|调到|调至)?\s*(\d{1,3})%?""")
         val search = Regex("""(查找|搜一下|搜索|播放)\s*(.{1,100})""")

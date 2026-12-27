@@ -406,6 +406,10 @@ internal class DesktopModel(
         if (target != null) mini = false
         if (target == Panel.Lyrics) immersive = false
         if (panel == Panel.Assistant && target != panel) assistant.close()
+        if (target == Panel.Assistant) {
+            searchRequested = false
+            assistant.focus()
+        }
         panel = target
     }
 
