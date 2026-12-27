@@ -14,7 +14,7 @@
 
 namespace {
 using namespace winrt;
-using namespace Windows::Media;
+using namespace winrt::Windows::Media;
 using namespace std::chrono;
 using Callback = void(__cdecl*)(int, int64_t, int64_t);
 enum Command : int { Play = 1, Pause = 2, Previous = 3, Next = 4, Seek = 5 };
