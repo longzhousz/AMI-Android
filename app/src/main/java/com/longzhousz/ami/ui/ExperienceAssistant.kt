@@ -509,6 +509,7 @@ private fun rememberAssistantHistoryList(
             val initial = previousPosition.scrollTarget(messages, restore = true, follow = previousPosition.atEnd && !touchExploration, hasHeader = hasHeader)
             LazyListState(initial?.index ?: 0, initial?.offset ?: 0)
         }
+    val followTarget = previousPosition.scrollTarget(messages, restore = false, follow = true, hasHeader = hasHeader)
     LaunchedEffect(reading, messages, chat.running, followRequest, hasHeader) {
         val explicitFollow = reading.consumeFollowRequest(followRequest)
         val sentTurn = reading.followsTurnUpdate(latestId, chat.running)
@@ -516,12 +517,13 @@ private fun rememberAssistantHistoryList(
         // The final reply may arrive before the viewport has reached the just-sent message.
         val appendedAtEnd = previousPosition.atEnd && latestId > previousPosition.latestReadId
         val follow = explicitFollow || (!touchExploration && (sentTurn || appendedAtEnd))
-        previousPosition.scrollTarget(messages, restore = false, follow = follow, hasHeader = hasHeader)?.let { target ->
+        val target = if (follow) followTarget else previousPosition.scrollTarget(messages, restore = false, follow = false, hasHeader = hasHeader)
+        if (target != null) {
             // IME resizing can compose this effect during a parent measure. Apply the anchor on the list's next layout.
             list.requestScrollToItem(target.index, target.offset)
         }
     }
-    RecordAssistantViewport(list, reading)
+    RecordAssistantViewport(list, reading, latestId, followTarget.takeUnless { touchExploration })
     return list
 }
 
@@ -546,8 +548,11 @@ private fun assistantHistoryStatus(
 private fun RecordAssistantViewport(
     list: LazyListState,
     reading: AssistantReadingState,
+    latestId: Long,
+    followTarget: AssistantScrollTarget?,
 ) {
-    LaunchedEffect(list, reading) {
+    LaunchedEffect(list, reading, latestId, followTarget) {
+        var previousHeight = 0
         snapshotFlow {
             val visible = list.layoutInfo.visibleItemsInfo
             val firstKey = visible.firstOrNull { it.index == list.firstVisibleItemIndex }?.key
@@ -561,8 +566,19 @@ private fun RecordAssistantViewport(
                     (visible.lastOrNull()?.key as? String)?.removePrefix(ASSISTANT_END_KEY)?.toLongOrNull()
                 }
             val anchorId = messageId ?: endId ?: return@snapshotFlow null
-            AssistantViewport(anchorId, if (messageId == null) 0 else list.firstVisibleItemScrollOffset, endId)
-        }.filterNotNull().collect { reading.updateViewport(it.messageId, it.offset, it.endId) }
+            AssistantViewport(anchorId, if (messageId == null) 0 else list.firstVisibleItemScrollOffset, endId, list.layoutInfo.viewportSize.height)
+        }.filterNotNull().collect { viewport ->
+            // Hiding the IME can shrink the panel after a reply was already visible.
+            // Preserve the end only for that same reply, never while reading older messages.
+            val shrank = viewport.height in 1 until previousHeight
+            previousHeight = viewport.height
+            val wasAtLatest = reading.position.atEnd && reading.position.latestReadId == latestId
+            if (shrank && wasAtLatest && viewport.endId == null && followTarget != null && !list.isScrollInProgress) {
+                list.requestScrollToItem(followTarget.index, followTarget.offset)
+            } else {
+                reading.updateViewport(viewport.messageId, viewport.offset, viewport.endId)
+            }
+        }
     }
 }
 
@@ -570,6 +586,7 @@ private data class AssistantViewport(
     val messageId: Long,
     val offset: Int,
     val endId: Long?,
+    val height: Int,
 )
 
 @Composable

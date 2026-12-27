@@ -6,7 +6,9 @@ import android.net.Uri
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inspector.WindowInspector
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -330,6 +332,31 @@ class AmiExperienceFlowTest {
         compose.onNodeWithTag("experience-search-result-2").assertTextContains("合成艺人乙")
         compose.onNodeWithTag("experience-open-result-2", useUnmergedTree = true).assertHasClickAction().performClick()
         compose.runOnIdle { assertEquals(listOf(Triple(7L, "qq-batch", 2)), selections) }
+    }
+
+    @Test
+    fun shrinkingTheAssistantKeepsTheLatestReplyVisibleUnlessReadingHistory() {
+        val messages = (1L..40L).map { ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT, "合成回复 $it", id = it) }
+        val chat = ExperienceChatState(messages)
+        val reading = AssistantReadingState()
+        val panelHeight = mutableStateOf(420.dp)
+        compose.setContent {
+            AmiTheme("light") {
+                Box(Modifier.fillMaxSize()) { AssistantHistory(chat, Modifier.height(panelHeight.value), reading) }
+            }
+        }
+        val latest = compose.onNodeWithTag("experience-message-${messages.last().id}")
+        latest.assertIsDisplayed()
+        compose.waitUntil(5_000) { reading.position.latestReadId == messages.last().id && reading.position.atEnd }
+        compose.runOnIdle { panelHeight.value = 220.dp }
+        latest.awaitReplyDisplayed()
+
+        compose.onNodeWithTag("experience-history").performScrollToIndex(5)
+        compose.waitUntil(5_000) { !reading.position.atEnd }
+        val anchor = compose.runOnIdle { reading.position }
+        compose.runOnIdle { panelHeight.value = 160.dp }
+        compose.onNodeWithTag("experience-message-${anchor.messageId}").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(anchor, reading.position) }
     }
 
     @Test
@@ -832,6 +859,10 @@ class AmiExperienceFlowTest {
                 )
                 assertFalse(model.player.state.value.playing)
                 send(model, "队列下一页")
+                val missingPage =
+                    model.experienceChat.state.value.messages
+                        .last()
+                assertEquals("queue_page_missing", missingPage.code)
                 compose.onNodeWithText("请先查看或搜索播放队列").awaitReplyDisplayed()
                 send(model, "定位到0:20")
                 compose.waitUntil(10_000) { model.player.state.value.position == 20_000L }
@@ -861,6 +892,10 @@ class AmiExperienceFlowTest {
                 )
                 assertEquals(15_000L, model.player.state.value.position)
                 send(model, "跳到第三次出现的歌词「s」")
+                val missingLyric =
+                    model.experienceChat.state.value.messages
+                        .last()
+                assertEquals("lyric_occurrence_missing", missingLyric.code)
                 compose.onNodeWithText("没有找到指定的这一次，请先查找歌词位置").awaitReplyDisplayed()
                 assertEquals(15_000L, model.player.state.value.position)
                 send(model, "在歌词里找「s」")
@@ -989,6 +1024,10 @@ class AmiExperienceFlowTest {
                 }
                 compose.waitUntil(10_000) { model.player.state.value.currentIndex == 10 && !model.player.state.value.playing }
                 send(model, "查看播放队列")
+                val unavailablePage =
+                    model.experienceChat.state.value.messages
+                        .last()
+                assertEquals("queue_page_unavailable", unavailablePage.code)
                 compose.onNodeWithText("这一页的歌曲暂不可用").awaitReplyDisplayed()
                 compose.onNodeWithText("队列下一页").performScrollTo().performClick()
                 compose.waitUntil(10_000) { !model.experienceChat.state.value.running }
