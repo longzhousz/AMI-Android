@@ -216,13 +216,10 @@ internal fun Artwork(
     radius: Dp = 10.dp,
 ) {
     val bitmap = coverFor(song, thumbnail = radius < 12.dp)?.image
-    val seed = (song?.album ?: song?.id).hashCode().mod(360).toFloat()
-    Box(
-        modifier.clip(RoundedCornerShape(radius)).background(Brush.linearGradient(listOf(Color.hsl(seed, .38f, .54f), Color.hsl((seed + 54f) % 360f, .46f, .25f)))),
-        contentAlignment = Alignment.Center,
-    ) {
+    val shape = RoundedCornerShape(radius)
+    Box(modifier.clip(shape).border(1.dp, edge, shape)) {
         if (bitmap == null) {
-            Icon(Icons.Rounded.Album, null, Modifier.fillMaxSize(.57f), Color.White.copy(.78f))
+            Box(Modifier.fillMaxSize().sleeve(song))
         } else {
             Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }

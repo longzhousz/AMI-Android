@@ -26,8 +26,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.longzhousz.ami.core.*
 import com.longzhousz.ami.playback.PlayMode
+import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.playback.playNextDestination
 import kotlinx.coroutines.*
+
+// A 200 ms hardware tick affects the time display and active word only.
+@Composable
+internal fun controlState(playback: State<PlaybackState>): PlaybackState {
+    val controls by remember(playback) {
+        derivedStateOf { playback.value.copy(position = 0, advancing = false) }
+    }
+    return controls
+}
 
 @Composable
 internal fun PlayerStrip(
@@ -40,13 +50,14 @@ internal fun PlayerStrip(
         Modifier
             .fillMaxWidth()
             .height(102.dp)
-            .glass()
+            .lens(26.dp)
             .padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(song, Modifier.size(if (narrow) 48.dp else 62.dp).clickable { model.show(Panel.Lyrics) })
-        TrackTitle(song, Modifier.weight(.9f))
+        val open = desktopText(if (model.immersive) "player.close" else "player.open")
+        Artwork(song, Modifier.size(if (narrow) 48.dp else 62.dp).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = open) { model.showPlayer(!model.immersive) })
+        TrackTitle(song, Modifier.weight(.9f).clickable(onClickLabel = open) { model.showPlayer(!model.immersive) })
         if (song != null && !narrow) Heart(model, song)
         Column(Modifier.weight(1.95f), horizontalAlignment = Alignment.CenterHorizontally) {
             Transport(model)
@@ -55,9 +66,13 @@ internal fun PlayerStrip(
         Row(Modifier.weight(if (narrow) 1.3f else 1.5f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
             if (!narrow) {
                 MuteButton(model)
-                Slider(model.volume, model::adjustVolume, Modifier.width(78.dp))
+                VolumeSlider(model, Modifier.width(86.dp))
             }
-            Symbol(Icons.Rounded.Lyrics, "歌词", model.panel == Panel.Lyrics) { model.show(Panel.Lyrics.takeUnless { model.panel == it }) }
+            if (model.immersive) {
+                Symbol(Icons.Rounded.KeyboardArrowDown, open) { model.showPlayer(false) }
+            } else {
+                Symbol(Icons.Rounded.Lyrics, desktopText("player.panel"), model.panel == Panel.Lyrics) { model.show(Panel.Lyrics.takeUnless { model.panel == it }) }
+            }
             Symbol(Icons.Rounded.QueueMusic, "播放队列", model.panel == Panel.Queue) { model.show(Panel.Queue.takeUnless { model.panel == it }) }
             Symbol(Icons.Rounded.PictureInPictureAlt, "迷你播放器", action = resize)
         }
@@ -103,7 +118,7 @@ private fun Transport(
     mini: Boolean = false,
 ) {
     val player = model.player
-    val state by player.state.collectAsState()
+    val state = controlState(player.state.collectAsState())
     val mode = PlayMode.from(state.shuffle, state.repeat)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (mini) 0.dp else 5.dp)) {
         if (!mini) Symbol(Icons.Rounded.Shuffle, "随机播放", state.shuffle) { player.mode(if (state.shuffle) PlayMode.Loop else PlayMode.Shuffle) }
@@ -133,33 +148,11 @@ private fun Transport(
 }
 
 @Composable
-private fun Progress(model: DesktopModel) {
-    val state by model.player.state.collectAsState()
-    var drag by remember(state.id, state.currentIndex, state.queueRevision) { mutableStateOf<Float?>(null) }
-    val duration = state.duration.coerceAtLeast(1)
-    val value = drag ?: (state.position.toFloat() / duration).coerceIn(0f, 1f)
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        Hint(durationLabel((value * duration).toLong()))
-        Slider(
-            value,
-            { drag = it },
-            Modifier.weight(1f).height(32.dp),
-            enabled = state.duration > 0 && !state.buffering,
-            onValueChangeFinished = {
-                drag?.let { model.player.seekAt((it * duration).toLong(), state) }
-                drag = null
-            },
-        )
-        Hint(durationLabel(state.duration))
-    }
-}
-
-@Composable
 internal fun PanelBody(
     model: DesktopModel,
+    showing: Panel,
     modifier: Modifier,
 ) {
-    val showing = model.panel ?: return
     Column(modifier.padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(showing.title, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -169,7 +162,7 @@ internal fun PanelBody(
         when (showing) {
             Panel.Queue -> Queue(model)
             Panel.Assistant -> Chat(model)
-            Panel.Lyrics -> LyricsView(model)
+            Panel.Lyrics -> LyricsView(model, Modifier.fillMaxWidth().weight(1f), large = false)
         }
     }
 }
@@ -177,7 +170,7 @@ internal fun PanelBody(
 @Composable
 private fun Queue(model: DesktopModel) {
     val player = model.player
-    val state by player.state.collectAsState()
+    val state = controlState(player.state.collectAsState())
     val queue by player.queue.collectAsState()
     val list = rememberLazyListState()
     if (queue.isEmpty()) {
@@ -217,64 +210,6 @@ private fun Queue(model: DesktopModel) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ColumnScope.LyricsView(model: DesktopModel) {
-    val state by model.player.state.collectAsState()
-    val lines = model.lyrics
-    if (lines.isEmpty()) {
-        Artwork(model.active, Modifier.fillMaxWidth().aspectRatio(1f))
-        Hint("暂无歌词。可将与音频同名的 LRC 文件放在歌曲目录，再重新扫描。", Modifier.padding(top = 14.dp))
-        return
-    }
-    val list = rememberLazyListState()
-    val active = Lyrics.active(lines, state.position)
-    LaunchedEffect(active, lines) {
-        if (active >= 0 && !list.isScrollInProgress) list.animateScrollToItem((active - 2).coerceAtLeast(0))
-    }
-    LazyColumn(Modifier.weight(1f), state = list, verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        itemsIndexed(lines) { i, line ->
-            val selected = i == active
-            Column(Modifier.fillMaxWidth().clickable(enabled = line.time != null) { line.time?.let(model.player::seek) }) {
-                val text =
-                    buildAnnotatedString {
-                        append(line.text)
-                        if (selected) {
-                            for (word in line.words) {
-                                if (word.start <= state.position && word.from >= 0 && word.until in word.from..length) {
-                                    addStyle(SpanStyle(color = accent), word.from, word.until)
-                                }
-                            }
-                        }
-                    }
-                Text(
-                    text,
-                    color = if (selected) Color.White else subtle,
-                    fontSize = if (selected) 20.sp else 16.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                )
-                model.translation
-                    ?.getOrNull(i)
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { Hint(it) }
-            }
-        }
-    }
-    if (model.translation == null) {
-        TextButton(enabled = !model.translating, onClick = {
-            if (!model.hasKey) {
-                model.navigate(Page.Settings)
-                model.show(null)
-            } else {
-                val song = model.active
-                model.dialog =
-                    Confirmation("翻译当前歌词", "将本曲歌词发送给所选 DeepSeek 模型，可能产生费用。") {
-                        if (model.active?.id == song?.id) model.translate()
-                    }
-            }
-        }) { Text(if (!model.hasKey) "设置翻译模型" else "翻译本曲歌词") }
     }
 }
 

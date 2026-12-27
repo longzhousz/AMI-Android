@@ -32,7 +32,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
             packageName = "AMI"
-            packageVersion = providers.gradleProperty("amiWindowsVersion").getOrElse("0.1.1")
+            packageVersion = providers.gradleProperty("amiWindowsVersion").getOrElse("0.2.0")
             vendor = "longzhousz"
             modules("java.sql", "java.naming", "java.net.http", "jdk.crypto.ec", "jdk.charsets", "jdk.unsupported", "jdk.localedata")
             windows {

@@ -99,10 +99,12 @@ internal fun Settings(model: DesktopModel) {
                         Shortcut("播放或暂停", "Ctrl + 空格")
                         Shortcut("上一首", "Ctrl + ←")
                         Shortcut("下一首", "Ctrl + →")
-                        Shortcut("关闭侧栏", "Esc")
+                        Shortcut(desktopText("player.closeKey"), "Esc")
+                        Shortcut(desktopText("player.title"), "Ctrl + P")
                         Shortcut(desktopText("audio.mute"), "Ctrl + M")
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Shortcut(desktopText("player.find"), "Ctrl + F")
                         Shortcut("歌词", "Ctrl + L")
                         Shortcut("播放队列", "Ctrl + Q")
                         Shortcut("AMI 助手", "Ctrl + J")
@@ -154,7 +156,7 @@ private fun AudioPreferences(model: DesktopModel) {
         Hint(desktopText("audio.session"))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MuteButton(model)
-            Slider(model.volume, model::adjustVolume, Modifier.weight(1f))
+            VolumeSlider(model, Modifier.weight(1f))
             Label("${(model.volume * 100).roundToInt()}%", Modifier.width(52.dp))
         }
     }

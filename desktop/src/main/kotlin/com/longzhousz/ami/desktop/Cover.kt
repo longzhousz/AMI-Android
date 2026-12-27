@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.cloudMediaUrl
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import org.jetbrains.skia.Image
@@ -26,6 +27,45 @@ internal data class Cover(
 
 internal val LocalCover = staticCompositionLocalOf<Cover?> { null }
 
+// At most 96 small local bitmaps (~6 MiB at 128²). Never retain account artwork or URLs.
+// The scan stamp changes on media, tag, sidecar or CUE edits. Decode outside the lock.
+internal class ThumbnailCache(
+    private val capacity: Int = 96,
+) {
+    private val images = LinkedHashMap<Pair<String, String>, ImageBitmap?>(capacity, .75f, true)
+
+    fun get(
+        song: Song,
+        decode: () -> ImageBitmap?,
+    ): ImageBitmap? {
+        if (song.neteaseId != null || song.lyricsVersion.isEmpty()) return decode()
+        val key = song.uri to song.lyricsVersion
+        synchronized(images) {
+            if (images.containsKey(key)) return images[key]
+        }
+        val image = decode()
+        synchronized(images) {
+            images[key] = image
+            if (images.size > capacity) images.remove(images.keys.first())
+        }
+        return image
+    }
+}
+
+private val thumbnails = ThumbnailCache()
+
+@Suppress("TooGenericExceptionCaught") // Skia and third-party tag readers signal corrupt files in several ways.
+private fun decode(song: Song, limit: Int): ImageBitmap? =
+    try {
+        val bytes = if (song.neteaseId == null) loadCover(song) else song.cover?.let(::remoteCover)
+        bytes?.let { resizeCover(it, limit) }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        checkActive()
+        null
+    }
+
 @Composable
 internal fun coverFor(
     song: Song?,
@@ -38,13 +78,8 @@ internal fun coverFor(
         value = null
         value =
             runInterruptible(decoders) {
-                // Treat damaged or missing artwork as optional. The coroutine still propagates cancellation.
-                val image =
-                    runCatching {
-                        val bytes = if (song.neteaseId == null) loadCover(song) else song.cover?.let(::remoteCover)
-                        bytes?.let { resizeCover(it, if (thumbnail) 128 else 512) }
-                    }.getOrNull()
-                Cover(song.id, image, if (thumbnail) null else image?.tint())
+                val image = if (thumbnail) thumbnails.get(song) { decode(song, 128) } else decode(song, 768)
+                Cover(song.id, image, if (thumbnail) null else image?.tint() ?: song.sleeveTint())
             }
     }
     return cover?.takeIf { it.songId == song.id }

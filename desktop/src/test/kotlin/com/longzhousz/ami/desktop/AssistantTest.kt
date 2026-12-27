@@ -42,6 +42,27 @@ class AssistantTest {
     }
 
     @Test
+    fun assistantOpensAndClosesStudioWithoutChangingPlaybackAndSearchReturnsToLibrary() =
+        withModel {
+            while (active == null) delay(5)
+            val song = player.state.value.id
+            assertEquals(desktopText("player.opened"), assistant.command("打开播放页"))
+            assertTrue(immersive)
+            assertEquals(desktopText("player.closed"), assistant.command("收起播放页"))
+            assertFalse(immersive)
+            show(Panel.Lyrics)
+            showPlayer(true)
+            assertNull(panel)
+            navigate(Page.Stats)
+            assertFalse(immersive)
+            focusSearch()
+            assertTrue(searchRequested)
+            assertEquals(Page.Library, page)
+            assertEquals(song, player.state.value.id)
+            assertFalse(player.state.value.playing)
+        }
+
+    @Test
     fun closingPanelCancelsPendingConfirmationAndPageLookup() =
         withModel {
             val welcome = assistant.reply

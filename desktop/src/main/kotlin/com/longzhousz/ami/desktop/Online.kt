@@ -53,7 +53,7 @@ internal fun Online(model: DesktopModel) {
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Search(query, { query = it.take(100) }, "在网易云搜索歌曲或艺人", Modifier.weight(1f), ::submit)
+            Search(query, { query = it.take(100) }, "在网易云搜索歌曲或艺人", Modifier.weight(1f), model, ::submit)
             Action("搜索", Icons.Rounded.Search, true, ::submit)
             Spacer(Modifier.width(6.dp))
             Label(user, Modifier.widthIn(max = 110.dp), subtle)
