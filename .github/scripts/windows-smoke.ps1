@@ -5,6 +5,10 @@ $msi = @(Get-ChildItem "$dist/msi/*.msi")
 if ($msi.Count -ne 1 -or $msi[0].BaseName -notmatch '^AMI-(\d+\.\d+\.\d+)$') { throw "Unexpected MSI name" }
 $version = $Matches[1]
 if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "windows-v$version") { throw "Version mismatch" }
+if ($env:GITHUB_ACTIONS -eq 'true' -and $env:GITHUB_REF_TYPE -ne 'tag' -and $version -ne $env:ORG_GRADLE_PROJECT_amiWindowsVersion) {
+    throw "Windows preview package version mismatch"
+}
+Write-Output "Verified Windows package version $version"
 $name = "AMI-Windows-x64-$version"
 $out = New-Item -ItemType Directory -Force "desktop/build/verified"
 function Invoke-AmiSelfTest([string]$exe) {

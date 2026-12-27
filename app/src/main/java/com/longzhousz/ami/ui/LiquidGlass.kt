@@ -1,16 +1,10 @@
 package com.longzhousz.ami.ui
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
@@ -21,14 +15,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -370,49 +362,6 @@ internal enum class GlassMaterial(
     }
 }
 
-/** Apply pressure in the draw pass so the Material button keeps its original hit area. */
-@Composable internal fun Modifier.buttonGlass(
-    interaction: MutableInteractionSource,
-    role: ExperienceSurfaceRole?,
-): Modifier {
-    val pressed by interaction.collectIsPressedAsState()
-    val motion = LocalAmiMotion.current
-    val progress = animateFloatAsState(if (motion.enabled && pressed) 1f else 0f, motion.springSpec(.78f, 700f, 1000f), label = "button-press")
-    val focused by interaction.collectIsFocusedAsState()
-    var pull by remember { mutableStateOf(Offset.Zero) }
-    val offset = animateOffsetAsState(if (motion.enabled && pressed) pull else Offset.Zero, motion.springSpec(1f, 800f, 1100f), label = "button-pull")
-    val observer =
-        if (role == null || !motion.enabled) {
-            Modifier
-        } else {
-            Modifier.pointerInput(Unit) {
-                // Observe the finger without consuming motion from a button, long press or scrolling parent.
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val limit = 5.dp.toPx()
-                    try {
-                        do {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                            val delta = (change.position - down.position) * .16f
-                            pull = Offset(delta.x.coerceIn(-limit, limit), delta.y.coerceIn(-limit, limit))
-                        } while (change.pressed)
-                    } finally {
-                        pull = Offset.Zero
-                    }
-                }
-            }
-        }
-    val surface =
-        then(observer)
-            .drawWithContent {
-                val factor = 1f + progress.value * (if (role == null) -.04f else .04f)
-                translate(offset.value.x, offset.value.y) {
-                    scale(factor) { this@drawWithContent.drawContent() }
-                }
-            }.then(if (focused) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape) else Modifier)
-    return if (role == null) surface else surface.liquidGlass(CircleShape, role, lensMotion = { progress.value.coerceIn(0f, 1f) })
-}
-
 @Composable internal fun GlassButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -424,7 +373,7 @@ internal enum class GlassMaterial(
     val interaction = remember { MutableInteractionSource() }
     Button(
         onClick,
-        modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).buttonGlass(interaction, ExperienceSurfaceRole.Group),
+        modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).buttonGlass(interaction, ExperienceSurfaceRole.Group, enabled),
         enabled = enabled,
         interactionSource = interaction,
         colors =

@@ -1,10 +1,8 @@
 package com.longzhousz.ami.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -34,6 +32,7 @@ import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.experience.ExperiencePlayerProjection
+import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
 import com.longzhousz.ami.core.experience.PlayerLeaf
 import com.longzhousz.ami.core.experience.PlayerTransportTypes
 import com.longzhousz.ami.core.experience.nativePlayerLeaf
@@ -988,9 +987,7 @@ private fun PlayMode.icon(): ImageVector =
     tint: Color = Color.White,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
     val motion = LocalAmiMotion.current
-    val scale = animateFloatAsState(if (motion.enabled && pressed) .92f else 1f, motion.springSpec(.75f, 600f, 1000f), label = "transport-press")
     val surface =
         if (primary) {
             Modifier
@@ -1001,12 +998,7 @@ private fun PlayMode.icon(): ImageVector =
         }
     IconButton(
         onClick,
-        modifier
-            .size(size)
-            .graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
-            }.then(surface),
+        modifier.size(size).buttonGlass(interaction, if (primary) ExperienceSurfaceRole.Plain else null, enabled).then(surface),
         enabled = enabled,
         interactionSource = interaction,
     ) {

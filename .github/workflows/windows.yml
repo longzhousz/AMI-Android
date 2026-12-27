@@ -64,6 +64,15 @@ jobs:
           .\gradlew.bat '-PamiWindowsVersion=0.0.1' :desktop:packageMsi
           if ($LASTEXITCODE) { throw "Could not create upgrade test fixture" }
           Move-Item "desktop/build/compose/binaries/main/msi/AMI-0.0.1.msi" "$env:RUNNER_TEMP/previous.msi"
+      - name: Assign the Windows preview version
+        if: github.ref_type != 'tag'
+        run: |
+          # Windows run 38 was the last fixed 0.6.2 package. MSI's build field is 16-bit.
+          $offset = [int]$env:GITHUB_RUN_NUMBER - 38
+          if ($offset -lt 1 -or $offset -gt 65533) { throw 'Check the Windows preview version baseline' }
+          $version = "0.6.$(2 + $offset)"
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "ORG_GRADLE_PROJECT_amiWindowsVersion=$version"
+          Write-Output "Windows preview $version"
       - name: Build a self-contained x64 distribution
         run: .\gradlew.bat :desktop:createDistributable :desktop:packageMsi
       - name: ${{ steps.pr.outputs.reuse == 'true' && 'Archive and checksum' || 'Test installed runtime and audio, archive and checksum' }}

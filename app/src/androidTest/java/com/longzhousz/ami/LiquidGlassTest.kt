@@ -3,8 +3,11 @@ package com.longzhousz.ami
 import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.DropdownMenuItem
@@ -97,6 +100,94 @@ class LiquidGlassTest {
             }
         }
         return total.toDouble() / count.coerceAtLeast(1)
+    }
+
+    @Test fun draggingAButtonMovesOnlyThePaintAndCancelsOutsideItsOriginalBounds() {
+        var clicks = 0
+        compose.setContent {
+            AmiTheme("dark") {
+                CompositionLocalProvider(LocalMotionEnabled provides true) {
+                    GlassBackdropHost(
+                        Modifier.fillMaxSize(),
+                        background = { Box(Modifier.fillMaxSize().background(Color.Black)) },
+                    ) {
+                        Box(Modifier.align(Alignment.Center).size(184.dp, 112.dp).testTag("sample"), contentAlignment = Alignment.Center) {
+                            GlassButton({ clicks++ }, Modifier.size(56.dp).testTag("button"), primary = true) {}
+                        }
+                    }
+                }
+            }
+        }
+        val button = compose.onNodeWithTag("button")
+        val bounds = button.fetchSemanticsNode().boundsInRoot
+
+        fun silhouette(state: String): IntRange {
+            val image = capture("glass-button-$state", compose.onNodeWithTag("sample").captureToImage().asAndroidBitmap())
+            val bright = (0 until image.width).filter { android.graphics.Color.red(image.getPixel(it, image.height / 2)) > 180 }
+            assertTrue("Missing button fill in $state", bright.isNotEmpty())
+            return bright.first()..bright.last()
+        }
+
+        val idle = silhouette("idle")
+        compose.mainClock.autoAdvance = false
+        try {
+            button.performTouchInput { down(center) }
+            compose.mainClock.advanceTimeBy(450)
+            val held = silhouette("held")
+            assertTrue("Pressed button should expand: $idle -> $held", held.count() > idle.count() * 1.035f)
+            button.performTouchInput { moveTo(Offset(width * .8f, center.y)) }
+            compose.mainClock.advanceTimeBy(350)
+            val pulled = silhouette("pulled")
+            val displacement = (pulled.first + pulled.last - held.first - held.last) / 2f
+            assertTrue("Expected visible movement: $held -> $pulled", displacement > bounds.width * .04f)
+            assertEquals(bounds, button.fetchSemanticsNode().boundsInRoot)
+            button.performTouchInput {
+                moveTo(Offset(width * 1.8f, center.y))
+                up()
+            }
+            compose.mainClock.advanceTimeBy(1500)
+            val settled = silhouette("settled")
+            assertEquals(idle.first.toFloat(), settled.first.toFloat(), 2f)
+            assertEquals(idle.last.toFloat(), settled.last.toFloat(), 2f)
+            compose.runOnIdle { assertEquals(0, clicks) }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        button.performTouchInput { click() }
+        compose.runOnIdle { assertEquals(1, clicks) }
+    }
+
+    @Test fun glassIconLeavesLongPressAndScrollingToTheirNativeHandlers() {
+        val actions = mutableListOf<String>()
+        lateinit var scroll: ScrollState
+        compose.setContent {
+            AmiTheme("dark") {
+                CompositionLocalProvider(LocalMotionEnabled provides true) {
+                    GlassBackdropHost(Modifier.fillMaxSize()) {
+                        scroll = rememberScrollState()
+                        Column(Modifier.align(Alignment.Center).size(160.dp, 224.dp).verticalScroll(scroll)) {
+                            Spacer(Modifier.height(100.dp))
+                            ActionIcon(
+                                Icons.Rounded.PlayArrow,
+                                "试听",
+                                { actions += "play" },
+                                onLongClick = { actions += "more" },
+                                onLongClickLabel = "更多选项",
+                            )
+                            Spacer(Modifier.height(320.dp))
+                        }
+                    }
+                }
+            }
+        }
+        val play = compose.onNodeWithContentDescription("试听")
+        play.performTouchInput { longClick() }
+        play.performTouchInput { click() }
+        play.performTouchInput { swipe(center, Offset(center.x, -height.toFloat())) }
+        compose.runOnIdle {
+            assertTrue("Dragging from an icon should scroll its parent", scroll.value > 0)
+            assertEquals(listOf("more", "play"), actions)
+        }
     }
 
     @Test fun holdingTheActivePageRaisesTheLensWithoutChangingTheHitTarget() {

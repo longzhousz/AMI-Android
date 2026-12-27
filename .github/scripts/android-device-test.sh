@@ -56,6 +56,7 @@ collect_screenshots() {
       player-title-lyrics player-title-large-font album-reopened-top queue-dark-cover queue-long-list \
       glass-aurora-start glass-aurora-moving glass-aurora-paused glass-aurora-still local-library-scrolled-status \
       glass-optics-light glass-optics-dark glass-navigation-idle glass-navigation-held glass-navigation-pulled \
+      glass-button-idle glass-button-held glass-button-pulled glass-button-settled \
       glass-menu-light glass-menu-dark glass-favorites-wall empty-library library-songs favorites-songs \
       library-albums album-tracks settings-dark lyrics-immersive lyrics-large-font lyrics-untimed \
       lyrics-word-timing lyrics-player-window translation-models player-lyrics-redesign player-artwork-mid \
