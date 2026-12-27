@@ -1,9 +1,12 @@
 package com.longzhousz.ami.desktop
 
+import androidx.compose.foundation.layout.*
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.core.PlaybackSnapshot
 import kotlinx.coroutines.*
 import org.junit.Rule
@@ -33,7 +36,7 @@ class StudioTest {
                     while (model.active == null || model.lyrics.isEmpty()) delay(10)
                     model.showPlayer(true)
                     for (height in listOf(532, 533)) {
-                        val scene = ImageComposeScene(800, height, density = Density(1f)) { DesktopTheme { Workspace(model) {} } }
+                        val scene = playerScene(model, height)
                         try {
                             repeat(4) {
                                 delay(8)
@@ -59,6 +62,19 @@ class StudioTest {
                 model.shutdown()
             }
         }
+
+    // Reproduce the workspace insets without constructing a native window for file pickers.
+    private fun playerScene(
+        model: DesktopModel,
+        height: Int,
+    ) = ImageComposeScene(800, height, density = Density(1f)) {
+        DesktopTheme {
+            Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(Modifier.fillMaxWidth().weight(1f)) { Studio(model) }
+                PlayerStrip(model, {}, narrow = true)
+            }
+        }
+    }
 
     private fun ImageComposeScene.visibleNodes(): List<SemanticsNode> =
         buildList {
