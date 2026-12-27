@@ -177,6 +177,105 @@ class DesktopPlayerTest {
         }
 
     @Test
+    fun moveInsertAndUndoDoNotRestartPlaybackOrRewindTheSelectedDuplicate() =
+        runBlocking {
+            val player = player()
+            try {
+                player.play(listOf(local, other, local, other), 2)
+                player.waitFor { it.playing }
+                player.seek(1_234)
+                val before = player.waitFor { it.position == 1_234L }
+                player.move(0, 3, before)
+                val moved = player.waitFor { it.queueRevision != before.queueRevision }
+                assertEquals(listOf("b", "a", "b", "a"), moved.queue)
+                assertEquals(1, moved.currentIndex)
+                assertEquals(desktopText("queue.changed"), player.enqueue(local, true, before))
+                player.undoEdit()
+                val restored = player.waitFor { it.queueRevision != moved.queueRevision }
+                assertEquals(2, restored.currentIndex)
+                assertEquals(before.queue, restored.queue)
+                assertEquals(desktopText("queue.alreadyNext"), player.enqueue(other, true, restored))
+                assertNull(player.enqueue(local, true, restored))
+                val inserted = player.state.value
+                assertEquals(listOf("a", "b", "a", "a", "b"), inserted.queue)
+                player.undoEdit()
+                val final = player.waitFor { it.queueRevision != inserted.queueRevision }
+                assertTrue(final.playing)
+                assertEquals(1_234, final.position)
+                assertEquals(2, final.currentIndex)
+                assertEquals(before.queue, final.queue)
+                assertEquals(1, engine.opens.size)
+                assertFalse(player.canUndo)
+            } finally {
+                player.shutdown()
+            }
+        }
+
+    @Test
+    fun firstEnqueueIsPausedReversibleAndPersistsBothChanges() =
+        runBlocking {
+            val player = player()
+            try {
+                val empty = player.state.value
+                assertNull(player.enqueue(local, true, empty))
+                val first = player.state.value
+                assertEquals(0, first.currentIndex)
+                assertEquals(listOf("a"), first.queue)
+                assertFalse(first.playing || first.buffering)
+                assertEquals(first, saves.last())
+                player.undoEdit(first.queueRevision)
+                player.waitFor { it.queue.isEmpty() }
+                assertFalse(player.canUndo)
+                assertTrue(engine.opens.isEmpty())
+            } finally {
+                player.shutdown()
+            }
+            assertTrue(saves.last().queue.isEmpty())
+        }
+
+    @Test
+    fun queueInsertionKeepsLocalAndOnlineQueuesSeparateAndRespectsModes() =
+        runBlocking {
+            val player = player()
+            try {
+                player.play(listOf(local, other), 0)
+                val state = player.waitFor { it.playing }
+                player.mode(PlayMode.Shuffle)
+                player.waitFor { it.shuffle }
+                assertEquals(desktopText("queue.loop"), player.enqueue(local, true, state))
+                assertEquals(desktopText("queue.local"), player.enqueue(cloud, false, state))
+                assertNull(player.enqueue(local, false, state))
+                assertEquals(listOf("a", "b", "a"), player.state.value.queue)
+                player.play(listOf(cloud), 0)
+                val online = player.waitFor { it.id == cloud.id && it.playing }
+                assertFalse(player.canUndo)
+                assertEquals(desktopText("queue.local"), player.enqueue(local, false, online))
+                assertEquals(online.queue, player.state.value.queue)
+            } finally {
+                player.shutdown()
+            }
+        }
+
+    @Test
+    fun removedSongCannotReturnAfterARescanWithoutAChangeToTheRemainingQueue() =
+        runBlocking {
+            val player = player()
+            try {
+                player.play(listOf(local, other), 0)
+                val before = player.waitFor { it.playing }
+                player.edit(1, false, before)
+                val after = player.waitFor { it.queue.size == 1 }
+                player.reconcile { local.takeIf { _ -> it == local.id } }
+                player.undoEdit(after.queueRevision)
+                player.pause()
+                assertEquals(listOf("a"), player.waitFor { !it.playing }.queue)
+                assertFalse(player.canUndo)
+            } finally {
+                player.shutdown()
+            }
+        }
+
+    @Test
     fun rescansKeepTheActiveOccurrenceButCannotRestoreRemovedFilesOrOldCueBounds() =
         runBlocking {
             val player = player()

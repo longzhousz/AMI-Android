@@ -349,7 +349,7 @@ internal fun Search(
             value,
             { change(it.take(256)) },
             Modifier.weight(1f).padding(horizontal = 8.dp).focusRequester(target).onPreviewKeyEvent {
-                if (it.key != Key.Escape || it.type != KeyEventType.KeyDown || model == null) return@onPreviewKeyEvent false
+                if (it.key != Key.Escape || it.type != KeyEventType.KeyDown || (model == null && value.isEmpty())) return@onPreviewKeyEvent false
                 if (value.isNotEmpty()) change("") else focus.clearFocus()
                 true
             },

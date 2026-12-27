@@ -13,6 +13,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.longzhousz.ami.core.*
 import com.longzhousz.ami.playback.PlayMode
+import com.longzhousz.ami.playback.PlaybackState
 import kotlinx.coroutines.*
 
 private fun groupTitle(
@@ -242,7 +245,7 @@ private fun CollectionTools(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Action("播放全部", Icons.Rounded.PlayArrow, true) { model.player.play(songs) }
         Action("按时长排歌", Icons.Rounded.Schedule) { scene = true }
-        Symbol(Icons.Rounded.PlaylistAdd, "保存为歌单", action = save)
+        Symbol(Icons.AutoMirrored.Rounded.PlaylistAdd, "保存为歌单", action = save)
         if (model.active != null) Symbol(Icons.Rounded.MyLocation, desktopText("table.locate"), action = model::locateSong)
         Spacer(Modifier.weight(1f))
         Hint("${songs.size} 首  ·  " + durationLabel(remember(songs) { songs.sumOf { it.duration } }))
@@ -409,18 +412,32 @@ private fun SongMenu(
     song: Song,
     create: () -> Unit,
 ) {
-    var expanded by remember(song.id) { mutableStateOf(false) }
+    var target by remember(song) { mutableStateOf<PlaybackState?>(null) }
+
+    fun queue(next: Boolean) {
+        target?.let { model.addFromMenu(song, next, it) }
+        target = null
+    }
     Box {
-        Symbol(Icons.Rounded.MoreHoriz, "更多") { expanded = true }
-        DropdownMenu(expanded, { expanded = false }) {
+        Symbol(Icons.Rounded.MoreHoriz, "更多") { target = model.player.state.value }
+        DropdownMenu(target != null, { target = null }) {
+            DropdownMenuItem(onClick = { queue(true) }) {
+                Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null, tint = accent)
+                Text(desktopText("queue.next"), Modifier.padding(start = 8.dp))
+            }
+            DropdownMenuItem(onClick = { queue(false) }) {
+                Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null, tint = accent)
+                Text(desktopText("queue.add"), Modifier.padding(start = 8.dp))
+            }
+            Divider(color = edge)
             DropdownMenuItem(onClick = {
-                expanded = false
+                target = null
                 create()
             }) { Text("新建歌单并添加") }
             model.data.playlists.forEach { (name, ids) ->
                 val exists = song.id in ids
                 DropdownMenuItem(onClick = {
-                    expanded = false
+                    target = null
                     val update = if (exists) ids - song.id else ids + song.id
                     if (exists) {
                         model.dialog = Confirmation("移出歌单", "将「${song.title}」从「$name」移除？") { model.saveList(name, update) }

@@ -21,15 +21,27 @@ class AssistantTest {
 
     private fun withModel(
         lyricFixture: String = "",
+        withFiles: Boolean = false,
         action: suspend DesktopModel.() -> Unit,
     ) = runBlocking {
+        val home = temporary.newFolder()
+        if (withFiles) {
+            val music = temporary.newFolder()
+            repeat(12) { music.silence("Song $it") }
+            Library(home).use { it.scan(music) }
+        }
         withContext(Dispatchers.Main) {
-            val model = DesktopModel(temporary.newFolder())
+            val model = DesktopModel(home)
             try {
                 withTimeout(15_000) {
                     while (model.busy) delay(10)
                     val source = if (lyricFixture.isEmpty()) "" else temporary.newFile("matches.lrc").apply { writeText(lyricFixture) }.path
-                    val songs = List(12) { Song("id$it", "fixture", folder = "", title = "Song $it", duration = 12_000, lyricsSource = if (it == 0) source else "") }
+                    val songs =
+                        if (withFiles) {
+                            model.data.songs.sortedBy { it.title.substringAfterLast(' ').toInt() }
+                        } else {
+                            List(12) { Song("id$it", "fixture", folder = "", title = "Song $it", duration = 12_000, lyricsSource = if (it == 0) source else "") }
+                        }
                     model.player.restore(PlaybackSnapshot(songs.map(Song::id)), songs)
                     model.player.state.first { it.queue.size == 12 }
                     model.show(Panel.Assistant)
@@ -46,6 +58,35 @@ class AssistantTest {
         while (busy) delay(5)
         return reply
     }
+
+    @Test
+    fun ordinalMovesRespectConfirmationCurrentSongUndoAndStaleNumbers() =
+        withModel {
+            val initial = player.state.value
+            assertEquals(desktopText("queue.outside"), assistant.command("队列第13首移到第1首"))
+            assertEquals(desktopText("queue.fixed"), assistant.command("把队列第一首移到第三首"))
+            assertEquals(desktopText("queue.same"), assistant.command("把队列第2首移到第2首"))
+            assertNull(assistant.confirmation)
+            assistant.command("请把播放队列的第三首移到第一首")
+            assertContains(assertNotNull(assistant.confirmation), "Song 2")
+            assertEquals(initial, player.state.value)
+            assistant.confirm()
+            val changed = player.state.first { it.queueRevision != initial.queueRevision }
+            assertEquals(1, changed.currentIndex)
+            assertEquals(listOf("id2", "id0", "id1"), changed.queue.take(3))
+            assistant.command("撤销队列调整")
+            assistant.confirm()
+            val restored = player.state.first { it.queueRevision != changed.queueRevision }
+            assertEquals(initial.queue, restored.queue)
+            assistant.command("把队列第 3 首移至第 5 首")
+            assertNotNull(assistant.confirmation)
+            player.edit(3, false, restored)
+            val edited = player.state.first { it.queueRevision != restored.queueRevision }
+            assistant.confirm()
+            while (assistant.busy) delay(5)
+            assertContains(assistant.reply, "已经变化")
+            assertEquals(edited.queue, player.state.value.queue)
+        }
 
     @Test
     fun draftShowsCloudIntentAndProtectsPastedHandoffs() =
@@ -289,7 +330,7 @@ class AssistantTest {
 
     @Test
     fun queueChangesRequireConfirmationAndCannotBeRetargeted() =
-        withModel {
+        withModel(withFiles = true) {
             val initial = player.state.value
             assertContains(assistant.command("队列"), "Song 0")
             assertContains(assistant.command("下一页"), "Song 8")
@@ -301,7 +342,8 @@ class AssistantTest {
             player.state.first { it.queueRevision != initial.queueRevision }
             assistant.confirm()
             assertContains(assistant.reply, "已经变化")
-            assertEquals("id1", player.queue.value[1].id)
+            assertEquals("Song 1", player.queue.value[1].title)
+            assertEquals(initial.queue[1], player.queue.value[1].id)
             assistant.command("撤销队列操作")
             assertNotNull(assistant.confirmation)
             assistant.confirm()
