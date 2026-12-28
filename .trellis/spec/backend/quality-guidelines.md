@@ -69,7 +69,7 @@
 
 - 提交前运行仓库 Wrapper：`./gradlew spotlessCheck detekt testDebugUnitTest lintDebug assembleDebug`（[LOCAL_DEVELOPMENT.md](../../../docs/LOCAL_DEVELOPMENT.md)）。
 - 只修格式时先跑 `./gradlew spotlessApply`，再单独跑 `spotlessCheck`；自动修正可能触碰多文件，不能混进行为提交。
-- PR 验证 Debug、静态检查、单元测试、桥接与两版 Android 核心清单。合并到 main 后，两端仅在确认实际测试的 Git 树相同、对应 PR 最新运行的所需任务均通过时复用检查，否则重跑。主分支从源码重新打包。周检有新提交时跑全量。正式发布前对同一提交执行完整 `Android` 工作流，确认两项设备覆盖检查、优化构建、启动检查和原签名验签均通过，详见[本地开发](../../../docs/LOCAL_DEVELOPMENT.md#发布用的-musicpreview)。
+- PR 验证 Debug、静态检查、单元测试、桥接与两版 Android 核心清单。合并到 main 后，两端仅在确认实际测试的 Git 树相同、对应 PR 最新运行的所需任务均通过时复用检查，否则重跑。主分支从源码重新打包。周检有新提交时跑全量。正式发布前对同一提交执行完整 `Android` 工作流，确认两项设备覆盖检查、优化构建、启动检查和原签名验签均通过。Android 发布标签可复用同一提交在 main 上最近一次手动全量检查的成功结果，证据不足仍跑全量。详见[本地开发](../../../docs/LOCAL_DEVELOPMENT.md#github-actions-测试范围)。
 - 格式化与行为修改分开提交：`docs/ENGINEERING.md:17` 记录了先独立完成格式提交 `4ea431e`、再做行为修改的顺序。
 - 实现流程按 Trellis 工作流执行：先读本 spec 与相关 `docs/`，实现后跑检查，再把新知识写回 `.trellis/spec/`，最后按变更单元提交（`.trellis/workflow.md` 的 Phase 2／3.3／3.4）；未运行的检查要在结论里写明，不能写成通过。
 
