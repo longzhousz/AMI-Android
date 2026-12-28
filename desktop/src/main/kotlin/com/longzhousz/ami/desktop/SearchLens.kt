@@ -29,6 +29,7 @@ internal fun Modifier.searchLens(
     source: MutableInteractionSource,
     split: Boolean,
 ): Modifier {
+    val ringColor = accent
     val focus = source.collectIsFocusedAsState()
     val join = animateFloatAsState(if (split) 0f else 1f, spring(.84f, 280f), label = "Search outline")
     return drawWithCache {
@@ -42,9 +43,9 @@ internal fun Modifier.searchLens(
             shape.trace(outline, join.value)
             clipPath(path) { this@onDrawWithContent.drawContent() }
             if (focus.value) {
-                drawPath(path, Color.White, style = ring)
+                drawPath(path, ringColor, style = ring)
             } else {
-                drawPath(path, Color.White.copy(.19f), style = hairline)
+                drawPath(path, ringColor.copy(.19f), style = hairline)
             }
         }
     }.liveLens(50.dp, GlassFinish.Search)
@@ -58,6 +59,7 @@ internal fun ClearDraft(
 ) {
     val interaction = remember { MutableInteractionSource() }
     var focused by remember { mutableStateOf(false) }
+    val fill = accent
     IconButton(
         onClick = clear,
         modifier =
@@ -66,7 +68,7 @@ internal fun ClearDraft(
                 .pointerHoverIcon(PointerIcon.Hand)
                 .onFocusChanged { focused = it.isFocused }
                 .buttonFeedback(interaction, symbol = true)
-                .drawBehind { if (focused) drawCircle(accent, radius = size.minDimension / 2f - 3.dp.toPx()) },
+                .drawBehind { if (focused) drawCircle(fill, radius = size.minDimension / 2f - 3.dp.toPx()) },
         interactionSource = interaction,
     ) {
         Icon(Icons.Rounded.Close, label, Modifier.size(17.dp), if (focused) ink else subtle)

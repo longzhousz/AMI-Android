@@ -44,14 +44,17 @@ internal fun PreferenceSwitch(
 ) {
     val source = remember { MutableInteractionSource() }
     val focus = source.collectIsFocusedAsState()
+    val ring = accent
     Row(
         Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .pointerHoverIcon(PointerIcon.Hand)
             .drawBehind {
                 if (focus.value) {
                     val inset = 5.dp.toPx()
                     drawRoundRect(
-                        accent,
+                        ring,
                         Offset(-inset, -inset),
                         Size(size.width + 2 * inset, size.height + 2 * inset),
                         CornerRadius(14.dp.toPx()),
@@ -63,7 +66,7 @@ internal fun PreferenceSwitch(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (detail == null) {
-            Label(label)
+            Label(label, Modifier.weight(1f))
         } else {
             Column(Modifier.weight(1f)) {
                 Label(label, bold = true)
@@ -102,9 +105,10 @@ private fun SwitchTrack(
     LaunchedEffect(target, springPosition, held) {
         if (!held) springPosition.animateTo(target, spring(.73f, 500f))
     }
+    val tones = LocalTones.current
     val lens = rememberLens(GlassFinish.Thumb)
     Canvas(
-        Modifier.size(52.dp, 40.dp).pointerInput(checked, rtl) {
+        Modifier.size(52.dp, 48.dp).pointerInput(checked, rtl) {
             val travel = Travel.toPx() * if (rtl) -1f else 1f
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -123,7 +127,7 @@ private fun SwitchTrack(
             }
         },
     ) {
-        drawSwitch(drag ?: springPosition.value, pressure.value, lens)
+        drawSwitch(drag ?: springPosition.value, pressure.value, lens, tones)
     }
 }
 
@@ -154,6 +158,7 @@ private fun DrawScope.drawSwitch(
     progress: Float,
     pressure: Float,
     lens: LiveLens,
+    tones: DesktopTones,
 ) {
     val t = progress.coerceIn(0f, 1f)
     val travel = 4f * t * (1f - t)
@@ -161,12 +166,12 @@ private fun DrawScope.drawSwitch(
     val rail = Size(size.width, 32.dp.toPx())
     val start = Offset(0f, center.y - rail.height / 2)
     val corner = CornerRadius(rail.height / 2)
-    drawRoundRect(raisedPanel, start, rail, corner)
+    drawRoundRect(tones.raised, start, rail, corner)
     val stop = if (rtl) size.width * (1f - t) else size.width * t
     clipRect(left = if (rtl) stop else 0f, right = if (rtl) size.width else stop) {
-        this@drawSwitch.drawRoundRect(accent, start, rail, corner)
+        this@drawSwitch.drawRoundRect(tones.accent, start, rail, corner)
     }
-    drawRoundRect(lerp(subtle.copy(.5f), Color.White, t), start, rail, corner, style = Stroke(1.dp.toPx()))
+    drawRoundRect(lerp(tones.subtle.copy(.5f), tones.accent, t), start, rail, corner, style = Stroke(1.dp.toPx()))
     val dx = Travel.toPx() * (progress.coerceIn(-.08f, 1.08f) - .5f)
     val knob = Offset(center.x + if (rtl) -dx else dx, center.y)
     val r = 12.dp.toPx()
@@ -175,7 +180,7 @@ private fun DrawScope.drawSwitch(
         if (travel > .01f) {
             lens.draw(drawContext.canvas.skiaCanvas, knob.x - r, knob.y - r, r * 2f, r * 2f, density)
         }
-        drawCircle(lerp(accent, ink, t), r, knob, alpha = 1f - .9f * travel)
+        drawCircle(lerp(tones.accent, tones.inverse, t), r, knob, alpha = 1f - .9f * travel)
         drawCircle(Color.White.copy(.32f + .54f * lift), r, knob, style = Stroke(1.dp.toPx()))
     }
 }

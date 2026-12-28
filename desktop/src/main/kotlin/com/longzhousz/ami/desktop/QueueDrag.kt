@@ -12,7 +12,7 @@ import kotlinx.coroutines.isActive
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-internal val handleWidth = 38.dp
+internal val handleWidth = 48.dp
 
 /** The pointer belongs to the list. Its original row may leave the viewport mid-drag. */
 internal class QueueDrag(
@@ -82,6 +82,7 @@ private fun LazyListState.pressedRow(
     y: Float,
     selected: Int?,
 ): QueueDrag? {
+    if (y < 0f) return null
     val layout = layoutInfo
     val source = layout.visibleItemsInfo.firstOrNull { y >= it.offset && y < it.offset + it.size } ?: return null
     if (source.index == selected) return null
@@ -99,7 +100,9 @@ internal fun Modifier.queueDrag(
     val threshold = 4.dp.toPx()
     awaitEachGesture {
         val down = awaitFirstDown(pass = PointerEventPass.Initial)
-        val y = down.position.y
+        // Positions in LazyListLayoutInfo exclude the floating header's top padding.
+        val origin = -list.layoutInfo.viewportStartOffset
+        val y = down.position.y - origin
         if (down.position.x !in 0f..grip) return@awaitEachGesture
         val drag = list.pressedRow(y, selected) ?: return@awaitEachGesture
         down.consume()
@@ -114,8 +117,8 @@ internal fun Modifier.queueDrag(
                     if (moved && drag.from != drag.target && change.position.x in 0f..size.width.toFloat()) move(drag.from, drag.target)
                     break
                 }
-                if (!moved && abs(change.position.y - y) < threshold) continue
-                drag.update(change.position.y, list)
+                if (!moved && abs(change.position.y - origin - y) < threshold) continue
+                drag.update(change.position.y - origin, list)
                 if (!moved) preview(drag)
                 moved = true
             }

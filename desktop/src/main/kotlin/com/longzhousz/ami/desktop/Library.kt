@@ -1,5 +1,6 @@
 package com.longzhousz.ami.desktop
 
+import com.longzhousz.ami.core.ListeningPeriod
 import com.longzhousz.ami.core.LyricLine
 import com.longzhousz.ami.core.NeteaseLyrics
 import com.longzhousz.ami.core.Song
@@ -13,6 +14,7 @@ import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.ResultSet
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 
@@ -203,9 +205,35 @@ class Library(
         )
     }
 
-    internal fun stats(songs: List<Song>): Map<String, Long> {
+    private fun stats(
+        songs: List<Song>,
+        period: ListeningPeriod? = null,
+    ): Map<String, Long> {
         val keys = historyKeys ?: db.historyKeys(songs).also { historyKeys = it }
-        return db.stats(keys)
+        return db.stats(keys, period)
+    }
+
+    internal fun listening(
+        current: LibrarySnapshot,
+        period: ListeningPeriod?,
+    ): ListeningWindow {
+        val totals = stats(current.songs, period)
+        val firstDay =
+            db
+                .rows("SELECT MIN(day) FROM listening_song_day") {
+                    val day = it.getLong(1)
+                    if (it.wasNull()) null else LocalDate.ofEpochDay(day)
+                }.single()
+        val hours = MutableList(24) { 0L }
+        db
+            .rows(
+                "SELECT hour,SUM(millis) FROM listening_hour WHERE day >= ? AND day < ? GROUP BY hour",
+                period?.start?.toEpochDay() ?: Long.MIN_VALUE,
+                period?.end?.toEpochDay() ?: Long.MAX_VALUE,
+            ) { it.getInt(1) to it.getLong(2) }
+            .forEach { (hour, ms) -> if (hour in hours.indices) hours[hour] = ms }
+        val matches = totals.keys.mapNotNull { id -> current.positions[id]?.let { current.songs[it] } }.sortedByDescending { totals[it.id] }
+        return ListeningWindow(period, firstDay, totals, hours, matches)
     }
 
     fun scan(root: File): Int = commitScans(prepareScan(root).map { it.read() })
@@ -511,9 +539,35 @@ private fun Connection.historyKeys(songs: List<Song>): Map<String, String> {
     return ids
 }
 
-private fun Connection.stats(ids: Map<String, String>): Map<String, Long> {
+internal class ListeningWindow(
+    val period: ListeningPeriod?,
+    val firstDay: LocalDate?,
+    val totals: Map<String, Long>,
+    val hours: List<Long>,
+    val tracks: List<Song>,
+) {
+    val total = totals.values.sum()
+    val local = tracks.sumOf { totals.getValue(it.id) }
+    val artists =
+        tracks
+            .groupBy { it.artist }
+            .values
+            .map { songs -> songs to songs.sumOf { totals.getValue(it.id) } }
+            .sortedByDescending { it.second }
+            .take(30)
+}
+
+private fun Connection.stats(
+    ids: Map<String, String>,
+    period: ListeningPeriod?,
+): Map<String, Long> {
     val totals = mutableMapOf<String, Long>()
-    rows("SELECT t.music_key,SUM(s.millis) FROM listening_song_day s JOIN listening_tracks t ON t.id=s.track GROUP BY s.track") {
+    rows(
+        "SELECT t.music_key,SUM(s.millis) FROM listening_song_day s JOIN listening_tracks t ON t.id=s.track " +
+            "WHERE s.day >= ? AND s.day < ? GROUP BY s.track",
+        period?.start?.toEpochDay() ?: Long.MIN_VALUE,
+        period?.end?.toEpochDay() ?: Long.MAX_VALUE,
+    ) {
         it.getString(1) to it.getLong(2)
     }.forEach { (key, millis) ->
         val song = ids[key] ?: key

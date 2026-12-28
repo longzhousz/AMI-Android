@@ -1,5 +1,7 @@
 package com.longzhousz.ami.desktop
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.PictureRecorder
@@ -42,6 +44,52 @@ class LiveLensTest {
                             assertEquals(dark, pixels.getColor(left + 1, top + 1))
                             assertEquals(dark, pixels.getColor(left - 1, y))
                             assertEquals(foreground, pixels.getColor(x, y + 1))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun selectionReleasesItsMagnificationWithoutSnappingTheLabel() {
+        Surface.makeRasterN32Premul(160, 48).use { surface ->
+            LiveLens(GlassFinish.Selection).use { lens ->
+                fun label(lift: Float): Int {
+                    surface.canvas.clear(0xff101010.toInt())
+                    Paint().use {
+                        it.color = 0xffffffff.toInt()
+                        surface.canvas.drawRect(Rect.makeXYWH(120f, 0f, 3f, 48f), it)
+                    }
+                    lens.draw(surface.canvas, 0f, 0f, 160f, 48f, 1f, lift = lift)
+                    return surface.pixels().use { it.getColor(126, 24) and 255 }
+                }
+                val magnified = label(1f)
+                val resting = label(0f)
+                assertTrue(magnified > resting + 120)
+                assertEquals(16, resting)
+                assertTrue(label(.2f) < resting + 20)
+                assertEquals(magnified, label(1f))
+            }
+        }
+    }
+
+    @Test
+    fun glassUsesNeutralHighlightsAndReadableTextAcrossBothThemes() {
+        Surface.makeRasterN32Premul(110, 56).use { surface ->
+            for (tones in listOf(day, night)) {
+                for (finish in listOf(GlassFinish.Floating, GlassFinish.Group, GlassFinish.Search)) {
+                    val text = if (finish == GlassFinish.Floating) tones.text else tones.onGlass
+                    LiveLens(finish, tones.dark).use { lens ->
+                        for (backdrop in listOf(0, 0xff000000.toInt(), 0xffffffff.toInt(), 0xff00ff00.toInt(), 0xff808080.toInt())) {
+                            surface.canvas.clear(backdrop)
+                            lens.draw(surface.canvas, 0f, 0f, 110f, 56f, 1f)
+                            val center = Color(surface.pixels().use { it.getColor(55, 28) })
+                            assertEquals(1f, center.alpha)
+                            assertEquals(center.red, center.green)
+                            assertEquals(center.red, center.blue)
+                            val (a, b) = listOf(center.luminance(), text.luminance()).sorted()
+                            assertTrue((b + .05f) / (a + .05f) >= 4.5f, "$finish $text over $center")
                         }
                     }
                 }

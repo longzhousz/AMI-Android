@@ -3,7 +3,6 @@ package com.longzhousz.ami.desktop
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.*
 import androidx.compose.material.icons.Icons
@@ -36,22 +35,18 @@ internal fun HandoffDialog(
             reader.preview(model.data.songs, model.player.state.value)
         }
     }
-    AlertDialog(
-        onDismissRequest = model::closeHandoff,
-        shape = RoundedCornerShape(22.dp),
-        backgroundColor = ink,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Rounded.Devices, null, tint = accent)
-                Text(desktopText("handoff.title"), fontWeight = FontWeight.Bold)
-            }
-        },
-        text = {
-            Column(Modifier.width(400.dp).heightIn(max = 350.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Action(desktopText("handoff.send"), Icons.Rounded.NorthEast, sending) { sending = true }
-                    Action(desktopText("handoff.receive"), Icons.Rounded.SouthWest, !sending) { sending = false }
-                }
+    DesktopDialog(
+        desktopText("handoff.title"),
+        Icons.Rounded.Devices,
+        model::closeHandoff,
+        desktopText("handoff.close"),
+        content = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SlidingTabs(
+                    listOf(desktopText("handoff.send"), desktopText("handoff.receive")),
+                    if (sending) 0 else 1,
+                    icons = listOf(Icons.Rounded.NorthEast, Icons.Rounded.SouthWest),
+                ) { sending = it == 0 }
                 AnimatedContent(sending, label = "handoff-mode") { send ->
                     if (send) Sender(model) else Receiver(input, reader::edit, ::preview)
                 }
@@ -65,7 +60,6 @@ internal fun HandoffDialog(
                 }
             }
         },
-        dismissButton = { TextButton(onClick = model::closeHandoff) { Text(desktopText("handoff.close")) } },
     )
 }
 
@@ -133,14 +127,12 @@ private fun Receiver(
             },
             label = { Text(desktopText("handoff.input")) },
             maxLines = 3,
-            shape = RoundedCornerShape(12.dp),
+            shape = MaterialTheme.shapes.small,
         )
         if (input.searching) Hint(desktopText("handoff.searching"))
         if (input.stale) Hint(desktopText("handoff.stale"))
         when (val match = input.match) {
-            null -> {
-                Unit
-            }
+            null -> {}
 
             HandoffMatch.Invalid -> {
                 Hint(desktopText("handoff.invalid"))

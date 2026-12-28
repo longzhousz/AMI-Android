@@ -6,7 +6,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.*
 import androidx.compose.material.icons.Icons
@@ -77,7 +76,7 @@ internal fun LyricsView(
                             }
                         }
                     }
-                LaunchedEffect(active, follow, maxWidth, maxHeight, model.translation) {
+                LaunchedEffect(active, follow, maxWidth, maxHeight, model.visibleTranslation) {
                     if (timed && follow) list.centerLine(active.coerceAtLeast(0))
                 }
                 LazyColumn(
@@ -108,14 +107,14 @@ internal fun LyricsView(
                                         follow = true
                                     }
                                 }.padding(horizontal = 10.dp, vertical = layout.gap.dp)
-                        LyricRow(line, model.translation?.getOrNull(index), selected, layout, state, row)
+                        LyricRow(line, model.visibleTranslation?.getOrNull(index), selected, layout, state, row)
                     }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (!follow) {
                     Action(desktopText("player.follow"), Icons.Rounded.MyLocation, true) { follow = true }
-                } else if (model.translation == null) {
+                } else if (!large) {
                     TranslationButton(model)
                 }
             }
@@ -136,10 +135,15 @@ private suspend fun LazyListState.centerLine(index: Int) {
 }
 
 @Composable
-private fun TranslationButton(model: DesktopModel) {
-    TextButton(enabled = !model.translating, onClick = {
+internal fun TranslationButton(
+    model: DesktopModel,
+    compact: Boolean = false,
+    lyricsVisible: Boolean = true,
+    reveal: () -> Unit = {},
+) {
+    val translate = {
         if (!model.hasKey) {
-            model.navigate(Page.Settings)
+            model.openSetting(Setting.Assistant)
             model.show(null)
         } else {
             val song = model.active
@@ -147,17 +151,48 @@ private fun TranslationButton(model: DesktopModel) {
             val selectedModel = model.aiModel
             model.dialog =
                 Confirmation(desktopText("player.confirm"), desktopText("player.charge")) {
-                    if (model.active == song && model.lyrics === lines && model.aiModel == selectedModel) model.translate()
+                    if (model.active == song && model.lyrics === lines && model.aiModel == selectedModel) {
+                        reveal()
+                        model.translate()
+                    }
                 }
         }
-    }) {
+        Unit
+    }
+    val label =
+        desktopText(
+            when {
+                model.translation != null -> if (lyricsVisible && model.showTranslation) "player.hideTranslation" else "player.showTranslation"
+                model.hasKey -> "player.translate"
+                else -> "player.configure"
+            },
+        )
+    val act = {
+        if (model.translation == null) {
+            translate()
+        } else {
+            if (lyricsVisible || !model.showTranslation) model.toggleTranslation()
+            reveal()
+        }
+    }
+    if (compact) {
+        if (model.translating) {
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            }
+        } else {
+            Symbol(Icons.Rounded.Translate, label, lyricsVisible && model.visibleTranslation != null, action = act)
+        }
+        return
+    }
+    TextButton(enabled = !model.translating, onClick = act) {
         if (model.translating) {
             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
         } else {
             Icon(Icons.Rounded.Translate, null, Modifier.size(16.dp))
         }
         Spacer(Modifier.width(7.dp))
-        Text(desktopText(if (model.hasKey) "player.translate" else "player.configure"))
+        Text(label)
     }
 }
 
@@ -213,7 +248,7 @@ private fun LyricRow(
                 var layout by remember(line) { mutableStateOf<TextLayoutResult?>(null) }
                 Text(
                     line.text,
-                    color = Color.White,
+                    color = foreground,
                     style = style,
                     onTextLayout = { layout = it },
                     modifier =
@@ -224,10 +259,10 @@ private fun LyricRow(
                 )
             }
         } else {
-            Text(line.text, color = Color.White, style = style)
+            Text(line.text, color = foreground, style = style)
         }
         if (!translation.isNullOrBlank()) {
-            Text(translation, Modifier.padding(top = 5.dp), color = Color.White.copy(.9f), fontSize = size.translation.sp)
+            Text(translation, Modifier.padding(top = 5.dp), color = foreground.copy(.9f), fontSize = size.translation.sp)
         }
     }
 }

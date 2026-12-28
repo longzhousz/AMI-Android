@@ -1,7 +1,6 @@
 package com.longzhousz.ami.desktop
 
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.InteractionSource
@@ -11,28 +10,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.*
-import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.motion.ButtonGeometry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-
-internal val actionRim =
-    BorderStroke(
-        1.dp,
-        Brush.linearGradient(
-            0f to Color.White.copy(.58f),
-            .26f to Color.White.copy(.14f),
-            .68f to Color.White.copy(.05f),
-            1f to Color.White.copy(.32f),
-        ),
-    )
 
 private val release = spring<Offset>(.58f, 158f)
 

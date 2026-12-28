@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.longzhousz.ami.core.durationLabel
@@ -65,7 +66,6 @@ internal class SliderGrab(
 private fun thumbScale(amount: Float) = .545f + .455f * amount
 
 private val ThumbWidth = 32.dp
-internal val remainingTrack = Color.White.copy(.45f)
 
 @Composable
 internal fun VolumeSlider(
@@ -76,17 +76,40 @@ internal fun VolumeSlider(
 }
 
 @Composable
-internal fun Progress(model: DesktopModel) {
+internal fun MiniProgress(model: DesktopModel) {
+    val state by model.player.state.collectAsState()
+    key(state.id, state.currentIndex, state.queueRevision) {
+        val target = state
+        val duration = target.duration.coerceAtLeast(1)
+        GlassSlider(
+            (target.position.toFloat() / duration).coerceIn(0f, 1f),
+            desktopText("player.position"),
+            Modifier.fillMaxWidth(),
+            enabled = target.duration > 0 && !target.buffering,
+            compact = true,
+            step = 5000f / duration,
+            preview = {},
+            commit = { model.player.seekAt((it * duration).toLong(), target) },
+        )
+    }
+}
+
+@Composable
+internal fun Progress(
+    model: DesktopModel,
+    expanded: Boolean = false,
+) {
     val state =
         model.player.state
             .collectAsState()
             .value
-    PlaybackProgress(state) { model.player.seekAt(it, state) }
+    PlaybackProgress(state, expanded) { model.player.seekAt(it, state) }
 }
 
 @Composable
 internal fun PlaybackProgress(
     state: PlaybackState,
+    expanded: Boolean = false,
     onSeek: (Long) -> Unit,
 ) {
     var remaining by remember { mutableStateOf(false) }
@@ -110,24 +133,30 @@ internal fun PlaybackProgress(
             }
         val now = preview?.let { (it * duration).toLong() } ?: state.position
         val elapsed = remember(now / 1000) { durationLabel(now) }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Text(
-                elapsed,
-                Modifier.width(gutter).padding(horizontal = 4.dp),
-                textAlign = TextAlign.End,
-                color = if (preview == null) subtle else accent,
-                style = style,
-                maxLines = 1,
-            )
+
+        @Composable
+        fun Timeline(modifier: Modifier) {
             GlassSlider(
                 (state.position.toFloat() / duration).coerceIn(0f, 1f),
                 desktopText("player.position"),
-                Modifier.weight(1f).semantics { stateDescription = "$elapsed / $total" },
+                modifier.semantics { stateDescription = "$elapsed / $total" },
                 enabled = state.duration > 0 && !state.buffering,
                 step = 5_000f / duration,
                 preview = { preview = it },
                 commit = { onSeek((it * duration).toLong()) },
             )
+        }
+        if (expanded) Timeline(Modifier.fillMaxWidth())
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text(
+                elapsed,
+                Modifier.width(gutter).padding(horizontal = 4.dp),
+                textAlign = if (expanded) TextAlign.Start else TextAlign.End,
+                color = if (preview == null) subtle else accent,
+                style = style,
+                maxLines = 1,
+            )
+            if (expanded) Spacer(Modifier.weight(1f)) else Timeline(Modifier.weight(1f))
             val right = if (remaining) "-" + durationLabel((state.duration - now).coerceAtLeast(0)) else total
             Text(
                 right,
@@ -161,6 +190,43 @@ private fun sliderKey(
     }.coerceIn(0f, 1f)
 }
 
+private suspend fun PointerInputScope.scrub(
+    focus: FocusRequester,
+    inset: Dp,
+    current: () -> Float,
+    expansion: () -> Float,
+    commit: () -> (Float) -> Unit,
+    preview: (Float?) -> Unit,
+) {
+    awaitEachGesture {
+        val down = awaitFirstDown()
+        if (down.type == PointerType.Mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+        down.consume()
+        focus.requestFocus()
+        // Freeze the target at press, so a late release cannot seek the next queue item.
+        val finish = commit()
+        val radius = ThumbWidth.toPx() * thumbScale(expansion()) / 2
+        val grab = SliderGrab(down.position.x, size.width, inset.toPx(), current(), radius)
+        try {
+            var pointer = down
+            while (true) {
+                val position = grab.position(pointer.position.x)
+                position?.let(preview)
+                if (!pointer.pressed) {
+                    position?.let(finish)
+                    break
+                }
+                val next = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                if (next.isConsumed) break
+                next.consume()
+                pointer = next
+            }
+        } finally {
+            preview(null)
+        }
+    }
+}
+
 @Composable
 private fun GlassSlider(
     value: Float,
@@ -168,6 +234,7 @@ private fun GlassSlider(
     modifier: Modifier,
     enabled: Boolean = true,
     step: Float = .05f,
+    compact: Boolean = false,
     preview: (Float?) -> Unit,
     commit: (Float) -> Unit,
 ) {
@@ -180,7 +247,16 @@ private fun GlassSlider(
     val focus = remember { FocusRequester() }
     val hovering by interaction.collectIsHoveredAsState()
     val focused by interaction.collectIsFocusedAsState()
-    val rail = if (enabled) remainingTrack else Color.White.copy(.20f)
+    val tones = LocalTones.current
+    val rail =
+        if (compact) {
+            tones.edge
+        } else if (enabled) {
+            tones.remainingTrack
+        } else {
+            tones.accent.copy(.20f)
+        }
+    val inset = if (compact) 3.dp else 10.dp
     val lens = rememberLens(GlassFinish.Thumb)
     val expand = sliderExpansion(held, hovering, focused)
     val fraction = if (held) lastDrag ?: value else value
@@ -190,40 +266,11 @@ private fun GlassSlider(
             .focusRequester(focus)
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                val padding = 10.dp.toPx()
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    down.consume()
-                    focus.requestFocus()
-                    // Freeze the target at press, so a late release cannot seek the next queue item.
-                    val finish = onCommit
-                    val radius = ThumbWidth.toPx() * thumbScale(expand.value) / 2
-                    val grab = SliderGrab(down.position.x, size.width, padding, onScreen, radius)
-                    lastDrag = onScreen
-                    held = true
-                    try {
-                        var pointer = down
-                        while (true) {
-                            val position = grab.position(pointer.position.x)
-                            position?.let {
-                                lastDrag = it
-                                onPreview(it)
-                            }
-                            if (!pointer.pressed) {
-                                position?.let(finish)
-                                break
-                            }
-                            val next = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                            if (next.isConsumed) break
-                            next.consume()
-                            pointer = next
-                        }
-                    } finally {
-                        held = false
-                        onPreview(null)
-                    }
+            .pointerInput(inset) {
+                scrub(focus, inset, { onScreen }, { expand.value }, { onCommit }) {
+                    held = it != null
+                    if (it != null) lastDrag = it
+                    onPreview(it)
                 }
             }.onKeyEvent { event ->
                 val next = sliderKey(event, value, step) ?: return@onKeyEvent false
@@ -232,7 +279,7 @@ private fun GlassSlider(
             }.focusable(enabled, interaction)
     Canvas(
         modifier
-            .height(32.dp)
+            .height(if (compact) 14.dp else 32.dp)
             .semantics {
                 contentDescription = label
                 progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
@@ -246,18 +293,22 @@ private fun GlassSlider(
                 }
             }.then(if (enabled) input else Modifier),
     ) {
-        val pad = 10.dp.toPx().coerceAtMost(size.width * .5f)
+        val pad = inset.toPx().coerceAtMost(size.width * .5f)
         val start = Offset(pad, center.y)
         val end = Offset(size.width - pad, center.y)
         val point = Offset(pad + (end.x - pad) * fraction, center.y)
         val amount = expand.value
-        val width = (4f + 2f * amount).dp.toPx()
+        val width = if (compact) (2.5f + 2f * amount).dp.toPx() else (4f + 2f * amount).dp.toPx()
         drawLine(rail, start, end, width, StrokeCap.Round)
         if (!enabled) return@Canvas
-        drawLine(Brush.horizontalGradient(trackGradient), start, point, width, StrokeCap.Round)
+        drawLine(Brush.horizontalGradient(tones.trackGradient), start, point, width, StrokeCap.Round)
+        if (compact) {
+            if (amount > .01f) drawCircle(tones.accent, 5.dp.toPx() * amount, point)
+            return@Canvas
+        }
         val travel = abs(lag()) * (end.x - pad)
         val stretch = 1f + (travel / ThumbWidth.toPx() * .22f).coerceAtMost(.18f) * amount
-        drawThumb(point, amount, focused, lens, stretch)
+        drawThumb(point, amount, focused, lens, stretch, tones)
     }
 }
 
@@ -292,6 +343,7 @@ private fun DrawScope.drawThumb(
     focused: Boolean,
     lens: LiveLens,
     stretch: Float,
+    tones: DesktopTones,
 ) {
     // Scale the canvas around the track value. The filter and geometry can survive the entire gesture.
     val pill = Size(ThumbWidth.toPx(), 20.dp.toPx())
@@ -301,9 +353,9 @@ private fun DrawScope.drawThumb(
     scale(thumbScale(amount) * stretch, (.57f + .43f * amount) / stretch, point) {
         drawRoundRect(Color.Black.copy(.32f), top + Offset(0f, 1.5.dp.toPx()), pill, radius)
         if (clear > 0f) lens.draw(drawContext.canvas.skiaCanvas, top.x, top.y, pill.width, pill.height, density)
-        drawRoundRect(accent.copy(alpha = 1f - clear), top, pill, radius)
-        val contour = if (focused) Color.White else Color.White.copy(.45f * clear)
+        drawRoundRect(tones.accent.copy(alpha = 1f - clear), top, pill, radius)
+        val contour = if (focused) tones.accent else Color.White.copy(.45f * clear)
         drawRoundRect(contour, top, pill, radius, style = Stroke(1.dp.toPx()))
-        if (focused && clear < 1f) drawCircle(ink.copy(alpha = 1f - clear), 3.5.dp.toPx(), point)
+        if (focused && clear < 1f) drawCircle(tones.inverse.copy(alpha = 1f - clear), 3.5.dp.toPx(), point)
     }
 }

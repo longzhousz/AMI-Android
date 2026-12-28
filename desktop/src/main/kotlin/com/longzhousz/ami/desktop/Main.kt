@@ -24,9 +24,14 @@ internal fun iconBitmap(): ImageBitmap =
         .makeFromEncoded(checkNotNull(DesktopModel::class.java.getResourceAsStream("/ami.png")).use { it.readBytes() })
         .toComposeImageBitmap()
 
-private fun applicationData(): File =
-    System.getenv("LOCALAPPDATA")?.let { File(it, "longzhousz/AMI") }
-        ?: File(System.getProperty("user.home"), ".local/share/AMI")
+private val preview = java.lang.Boolean.getBoolean("ami.preview")
+internal val mainWindowTitle = if (preview) "AMI · 测试版" else "AMI"
+
+private fun applicationData(): File {
+    val folder = if (preview) "AMI-Preview" else "AMI"
+    return System.getenv("LOCALAPPDATA")?.let { File(it, "longzhousz/$folder") }
+        ?: File(System.getProperty("user.home"), ".local/share/$folder")
+}
 
 fun main(args: Array<String>) {
     val checkRuntime = args.contentEquals(arrayOf("--self-test"))
@@ -102,7 +107,7 @@ private fun ApplicationScope.AmiWindow(
     var activate by remember { mutableIntStateOf(0) }
     Window(
         onCloseRequest = finish,
-        title = "AMI",
+        title = mainWindowTitle,
         state = state,
         icon = icon,
         visible = !model.mini,
@@ -136,8 +141,8 @@ private fun ApplicationScope.AmiWindow(
             }
         }
         CompositionLocalProvider(LocalFrame provides window, LocalCover provides cover) {
-            DesktopTheme(vivid = model.immersive) {
-                Workspace(model) { model.showMini(true) }
+            DesktopTheme(vivid = model.immersive, appearance = model.pageAppearance) {
+                Workspace(model)
             }
         }
     }
@@ -202,7 +207,8 @@ internal fun DesktopModel.handleKey(event: KeyEvent): Boolean {
             mini -> showMini(false)
             panel != null -> show(null)
             immersive -> showPlayer(false)
-            else -> return false
+            browserOpen -> cancelCloud()
+            else -> return back()
         }
         return true
     }

@@ -18,11 +18,14 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Density
 import com.longzhousz.ami.core.PlaybackSnapshot
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.playback.PlayMode
@@ -39,6 +42,7 @@ class QueuePanelTest {
     private val river = Song("river", "silent.wav", folder = "", title = "River", duration = 12_000)
 
     @Test
+    @OptIn(InternalComposeUiApi::class)
     fun overlayFocusWrapsBothWaysAndReturnsToTheOriginalControl() =
         runBlocking(Dispatchers.Main) {
             val model = DesktopModel(temporary.newFolder())
@@ -72,12 +76,25 @@ class QueuePanelTest {
                         scene.frame()
                     } while (scene.nodes().none { it.config.getOrNull(SemanticsProperties.Focused) == true && it.config.contains(SemanticsActions.SetText) })
                     val search = scene.focused().id
-                    val close = scene.tab(reverse = true)
                     val last = scene.tab(reverse = true)
-                    assertEquals(4, setOf(start, search, close, last).size)
-                    assertEquals(close, scene.tab(reverse = false))
+                    val beforeLast = scene.tab(reverse = true)
+                    assertEquals(4, setOf(start, search, last, beforeLast).size)
+                    assertEquals(last, scene.tab(reverse = false))
                     assertEquals(search, scene.tab(reverse = false))
-                    model.show(null)
+                    assertTrue(
+                        scene
+                            .focused()
+                            .config[SemanticsActions.SetText]
+                            .action!!
+                            .invoke(AnnotatedString("River")),
+                    )
+                    scene.expectResults(1, 1)
+                    scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
+                    scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyUp))
+                    scene.frame()
+                    assertEquals(Panel.Queue, model.panel)
+                    assertEquals("", scene.focused().config[SemanticsProperties.EditableText].text)
+                    scene.click(desktopText("nav.close"))
                     scene.frame()
                     assertEquals(start, scene.focused().id)
                 }
@@ -148,7 +165,7 @@ class QueuePanelTest {
                         assertTrue(edit(AnnotatedString("River")))
                         repeat(3) {
                             scene.expectResults(2, 4)
-                            scene.click(desktopText("chat.remove"))
+                            scene.removeFromMenu(rightClick = it == 0)
                             scene.expectResults(1, 3)
                             assertEquals(1, model.player.state.value.currentIndex)
                             scene.click(desktopText("queue.undo"))
@@ -156,12 +173,60 @@ class QueuePanelTest {
                             assertEquals(2, model.player.state.value.currentIndex)
                             assertEquals(ids, model.player.state.value.queue)
                         }
-                        scene.click(desktopText("chat.remove"))
+                        scene.removeFromMenu()
                         scene.expectResults(1, 3)
                         assertTrue(withContext(Dispatchers.IO) { recording.delete() })
                         val removed = model.player.state.value
                         assertEquals(desktopText("queue.unavailable"), model.undoQueue(removed.queueRevision))
                         assertEquals(removed.queue, model.player.state.value.queue)
+                    } finally {
+                        scene.close()
+                    }
+                }
+            } finally {
+                model.shutdown()
+            }
+        }
+
+    @Test
+    fun enlargedQueueHeaderAndCurrentTrackStayReachableWhenFiltering() =
+        runBlocking(Dispatchers.Main) {
+            val model = DesktopModel(temporary.newFolder())
+            try {
+                withTimeout(15_000) {
+                    while (model.busy) delay(10)
+                    val tracks = List(12) { river.copy(id = it.toString(), title = "Track $it") }
+                    model.player.restore(PlaybackSnapshot(tracks.map { it.id }, 8), tracks)
+                    model.player.state.first { it.queue.size == tracks.size }
+                    model.show(Panel.Queue)
+                    val scene =
+                        ImageComposeScene(320, 500, density = Density(1f, 2f)) {
+                            DesktopTheme(appearance = Appearance.Light) { Column { QueuePanel(model) } }
+                        }
+                    try {
+                        repeat(3) { scene.frame() }
+                        val header = scene.nodes().single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(desktopText("nav.close")) == true }
+                        val current = scene.nodes().single { it.config.getOrNull(SemanticsProperties.Selected) == true }
+                        assertTrue(header.boundsInRoot.width >= 48f && header.boundsInRoot.height >= 48f)
+                        assertTrue(current.boundsInRoot.top > header.boundsInRoot.bottom)
+                        scene.click(desktopText("nav.search"))
+                        scene.frame()
+                        assertTrue(
+                            scene
+                                .focused()
+                                .config[SemanticsActions.SetText]
+                                .action!!
+                                .invoke(AnnotatedString("Track 5")),
+                        )
+                        scene.expectResults(1, 12)
+                        assertFalse(scene.nodes().any { it.config.getOrNull(SemanticsProperties.Selected) == true })
+                        scene.click(desktopText("queue.locate"))
+                        do {
+                            delay(8)
+                            scene.frame()
+                        } while (scene.nodes().none { it.config.getOrNull(SemanticsProperties.Selected) == true })
+                        assertEquals("", scene.focused().config[SemanticsProperties.EditableText].text)
+                        assertEquals(8, model.player.state.value.currentIndex)
                     } finally {
                         scene.close()
                     }
@@ -186,6 +251,8 @@ class QueuePanelTest {
                     model.show(Panel.Queue)
                     val scene = ImageComposeScene(300, 430) { MaterialTheme { Column { QueuePanel(model) } } }
                     try {
+                        // The first layout measures the floating bar; the second reserves its true height.
+                        scene.frame()
                         scene.frame()
                         val handles = scene.nodes().filter { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(desktopText("queue.drag")) == true }
                         assertEquals(3, handles.size)
@@ -247,6 +314,39 @@ class QueuePanelTest {
             collect(owner.rootSemanticsNode)
             nodes
         }
+
+    private suspend fun ImageComposeScene.removeFromMenu(rightClick: Boolean = false) {
+        val label = desktopText("chat.remove")
+        val editable = nodes().single { it.config.getOrNull(SemanticsActions.CustomActions)?.any { action -> action.label == label } == true }
+        assertEquals(false, editable.config[SemanticsProperties.Selected])
+        assertEquals(1, nodes().count { it.config.getOrNull(SemanticsProperties.Selected) == true })
+        if (rightClick) {
+            val point = editable.boundsInRoot.center
+            for (pressed in listOf(true, false)) {
+                sendPointerEvent(
+                    if (pressed) PointerEventType.Press else PointerEventType.Release,
+                    point,
+                    type = PointerType.Mouse,
+                    buttons = PointerButtons(isSecondaryPressed = pressed),
+                    button = PointerButton.Secondary,
+                )
+                frame()
+            }
+        } else {
+            click(desktopText("library.more"))
+        }
+        while (true) {
+            delay(8)
+            frame()
+            val item =
+                nodes().firstOrNull {
+                    it.config.contains(SemanticsActions.OnClick) &&
+                        it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true
+                } ?: continue
+            assertTrue(item.config[SemanticsActions.OnClick].action!!.invoke())
+            return
+        }
+    }
 
     private fun ImageComposeScene.click(label: String) {
         val action = nodes().first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true }

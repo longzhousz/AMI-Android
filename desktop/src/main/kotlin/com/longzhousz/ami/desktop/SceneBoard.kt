@@ -9,7 +9,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -25,7 +25,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,16 +81,15 @@ private fun SavedButtons(
         Column(
             Modifier
                 .fillMaxSize()
-                .lens()
                 .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(13.dp, Alignment.CenterVertically),
         ) {
-            Box(Modifier.size(68.dp).glass(CircleShape), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(72.dp).background(tile, RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.Widgets, null, Modifier.size(34.dp), accent)
             }
-            Text(desktopText("buttons.hint"), fontWeight = FontWeight.Bold, fontSize = 19.sp)
+            Text(desktopText("buttons.hint"), style = MaterialTheme.typography.h6, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Hint(desktopText("buttons.examples"))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Action(desktopText("buttons.new"), Icons.Rounded.Add, true, model.buttons::openForm)
@@ -141,7 +139,7 @@ private fun SavedButton(
     Column(
         Modifier
             .fillMaxWidth()
-            .glass()
+            .panelSurface()
             .background(Brush.horizontalGradient(listOf(first?.sleeveTint()?.copy(.16f) ?: tile, Color.Transparent)))
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClickLabel = desktopText("buttons.play"), onClick = ::play)
@@ -178,13 +176,15 @@ private fun ButtonSettings(
     input: ButtonForm,
 ) {
     val buttons = model.buttons
+    val modes = SceneMode.entries.map(::modeName)
+    val fieldWidth = maxOf(268.dp, tabWidth(modes) * modes.size + 40.dp)
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(
                 Modifier
-                    .width(268.dp)
+                    .width(fieldWidth)
                     .fillMaxHeight()
-                    .glass()
+                    .panelSurface()
                     .verticalScroll(rememberScrollState())
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(13.dp),
@@ -229,8 +229,8 @@ private fun ButtonField(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .height(40.dp)
-                    .glass(shape)
+                    .heightIn(min = 48.dp)
+                    .panelSurface(shape)
                     .focusRing(source, shape)
                     .semantics { contentDescription = title },
             interactionSource = source,
@@ -240,9 +240,9 @@ private fun ButtonField(
                 },
             lineLimits = TextFieldLineLimits.SingleLine,
             cursorBrush = SolidColor(accent),
-            textStyle = LocalTextStyle.current.copy(color = Color.White, fontSize = 15.sp),
+            textStyle = LocalTextStyle.current.copy(color = foreground, fontSize = 15.sp),
             decorator = { field ->
-                Box(Modifier.padding(horizontal = 11.dp), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
                     if (state.text.isBlank() && hint != null) Hint(desktopText(hint))
                     field()
                 }
@@ -256,25 +256,8 @@ internal fun ModePicker(
     mode: SceneMode,
     select: (SceneMode) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().glass(CircleShape).padding(3.dp)) {
-        SceneMode.entries.forEach { choice ->
-            val selected = choice == mode
-            val source = remember { MutableInteractionSource() }
-            val bg by animateColorAsState(if (selected) accent else Color.Transparent, tween(165))
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(32.dp)
-                    .clip(CircleShape)
-                    .background(bg)
-                    .focusRing(source, inverse = selected)
-                    .selectable(selected, source, LocalIndication.current, role = Role.RadioButton) { select(choice) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(modeName(choice), color = if (selected) ink else Color.White, fontSize = 13.sp)
-            }
-        }
-    }
+    val names = SceneMode.entries.map(::modeName)
+    SlidingTabs(names, mode.ordinal, Modifier.fillMaxWidth()) { select(SceneMode.entries[it]) }
 }
 
 private fun SceneSourceRef.sameSource(other: SceneSourceRef) = kind == other.kind && id == other.id && source == other.source && owner == other.owner
@@ -301,7 +284,7 @@ private fun SourcePicker(
                 missing + matches
             }
     }
-    Column(modifier.glass().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier.panelSurface().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Label(desktopText("buttons.sourceCount").format(chosen.size), bold = true)
         Search(query, { query = it }, desktopText("buttons.search"), Modifier.fillMaxWidth())
         if (sources == null) {
@@ -349,14 +332,15 @@ private fun SourceItem(
             SceneSourceKind.PLAYLIST -> "buttons.playlist"
             SceneSourceKind.FAVORITES -> "buttons.local"
         }
-    val background by animateColorAsState(if (selected) accent.copy(.15f) else tile, tween(130))
+    val background by animateColorAsState(if (selected) tile else Color.Transparent, tween(130))
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 52.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(background)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(onClick = toggle)
+            .toggleable(selected, role = Role.Checkbox) { toggle() }
             .padding(12.dp, 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(11.dp),

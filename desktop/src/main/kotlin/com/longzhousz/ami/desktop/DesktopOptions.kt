@@ -32,6 +32,8 @@ internal data class DesktopOptions(
     val secondLine: Boolean = true,
     val miniAnchor: WindowAnchor? = null,
     val lyricsAnchor: WindowAnchor? = null,
+    val appearance: Appearance = Appearance.System,
+    val assistantShortcut: Boolean = false,
 ) {
     val volume get() = if (muted) 0f else gain
     val volumeLabel get() = (volume * 100).roundToInt().toString() + "%"
@@ -55,6 +57,8 @@ internal data class DesktopOptions(
                     .put("pinned", pinned)
                     .put("captionSize", captionSize)
                     .put("secondLine", secondLine)
+                    .put("appearance", appearance.name)
+                    .put("assistantShortcut", assistantShortcut)
             miniAnchor?.let { json.put("miniAnchor", it.json()) }
             lyricsAnchor?.let { json.put("lyricsAnchor", it.json()) }
             Files.writeString(temp, json.toString())
@@ -87,6 +91,8 @@ internal data class DesktopOptions(
                     secondLine = json.optBoolean("secondLine", true),
                     miniAnchor = json.anchor("miniAnchor"),
                     lyricsAnchor = json.anchor("lyricsAnchor"),
+                    appearance = Appearance.entries.firstOrNull { it.name == json.optString("appearance") } ?: Appearance.System,
+                    assistantShortcut = json.optBoolean("assistantShortcut"),
                 )
             } catch (_: IOException) {
                 DesktopOptions()

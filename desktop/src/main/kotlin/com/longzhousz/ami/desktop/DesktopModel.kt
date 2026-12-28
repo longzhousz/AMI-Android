@@ -3,10 +3,12 @@ package com.longzhousz.ami.desktop
 import androidx.compose.runtime.*
 import com.longzhousz.ami.core.*
 import com.longzhousz.ami.core.scenes.*
+import com.longzhousz.ami.data.NeteaseLoginExpired
 import com.longzhousz.ami.playback.PlaybackState
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.io.File
+import java.time.LocalDate
 import java.util.concurrent.Executors
 
 internal enum class Page(
@@ -19,9 +21,26 @@ internal enum class Page(
     Lists("歌单"),
     Buttons(desktopText("buttons.title")),
     Online("网易云音乐"),
+    CloudLikes(desktopText("nav.cloudLikes")),
     Stats("我的聆听"),
     Settings("设置"),
 }
+
+internal enum class Destination { Library, Likes, Settings }
+
+internal val Page.cloud: Boolean get() = this == Page.Online || this == Page.CloudLikes
+internal val Page.destination: Destination
+    get() =
+        when (this) {
+            Page.Likes, Page.CloudLikes -> Destination.Likes
+            Page.Settings, Page.Stats, Page.Buttons -> Destination.Settings
+            else -> Destination.Library
+        }
+
+internal enum class Setting { Account, Assistant, Audio, Windows, Folders, Data, Appearance, Shortcuts }
+
+internal val Setting.label: String
+    get() = desktopText("settings." + if (this == Setting.Shortcuts) "keys" else name.lowercase())
 
 internal enum class Panel(
     val title: String,
@@ -51,13 +70,15 @@ internal enum class ModelUpdate { Save, Remove }
 internal class DesktopModel(
     private val directory: File,
     initialOptions: DesktopOptions = DesktopOptions(),
+    private val browser: LoginBrowser = WindowsLoginBrowser(),
+    cloudFactory: () -> CloudMusic = { CloudMusic(directory.toPath()) },
     aiFactory: () -> DesktopAi = { DesktopAi(directory) },
 ) {
     private val handler = CoroutineExceptionHandler { _, _ -> notice = "操作未完成，请检查文件、网络或账号权限" }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + handler)
     private val writer = Executors.newSingleThreadExecutor { Thread(it, "AMI library").apply { isDaemon = true } }.asCoroutineDispatcher()
     private val store = lazy { Library(directory) }
-    private val cloudStore = lazy { CloudMusic(directory.toPath()) }
+    private val cloudStore = lazy(cloudFactory)
     private val cloud by cloudStore
     private val ai by lazy(aiFactory)
     var data by mutableStateOf(LibrarySnapshot(), referentialEqualityPolicy())
@@ -78,7 +99,11 @@ internal class DesktopModel(
     var dialog by mutableStateOf<Confirmation?>(null)
     var handoff by mutableStateOf<HandoffRequest?>(null)
         private set
-    var page by mutableStateOf(Page.Library)
+    private val revisions = mutableStateMapOf<Page, Int>()
+    val pageRevision get() = revisions[page] ?: 0
+    private var localPage = Page.Albums
+    private var cloudSource = false
+    var page by mutableStateOf(Page.Albums)
         private set
     var panel by mutableStateOf<Panel?>(null)
         private set
@@ -89,7 +114,17 @@ internal class DesktopModel(
     var locateId by mutableStateOf<String?>(null)
         private set
     var query by mutableStateOf("")
-    var playlist by mutableStateOf<String?>(null)
+        private set
+    var selection by mutableStateOf<String?>(null)
+        private set
+    var setting by mutableStateOf<Setting?>(null)
+        private set
+    var searching by mutableStateOf(false)
+        private set
+    var cloudAlbums by mutableStateOf(false)
+        private set
+    var cloudInput by mutableStateOf("")
+        private set
     var windowRevision by mutableIntStateOf(0)
         private set
     var mini by mutableStateOf(false)
@@ -106,6 +141,9 @@ internal class DesktopModel(
         private set
     var translation by mutableStateOf<List<String>?>(null)
         private set
+    var showTranslation by mutableStateOf(true)
+        private set
+    val visibleTranslation get() = translation.takeIf { showTranslation }
     var translating by mutableStateOf(false)
         private set
     var modelUpdate by mutableStateOf<ModelUpdate?>(null)
@@ -116,8 +154,10 @@ internal class DesktopModel(
         private set
     var cloudUser by mutableStateOf<String?>(null)
         private set
-    var cloudLists by mutableStateOf<List<CloudPlaylist>>(emptyList())
-        private set
+    private var playlists by mutableStateOf<List<CloudPlaylist>?>(null)
+    private var albums by mutableStateOf<List<CloudPlaylist>?>(null)
+    private val catalog get() = if (cloudAlbums) albums else playlists
+    val cloudLists get() = catalog.orEmpty()
     var cloudPage by mutableStateOf<CloudPage?>(null)
         private set
     var cloudCollection by mutableStateOf<CloudPlaylist?>(null)
@@ -126,13 +166,20 @@ internal class DesktopModel(
         private set
     var cloudBusy by mutableStateOf(false)
         private set
-    var loginUrl by mutableStateOf<String?>(null)
+    var browserOpen by mutableStateOf(false)
         private set
-    var scanned by mutableStateOf(false)
+    var loginMessage by mutableStateOf<String?>(null)
         private set
     private val localLikes = mutableStateMapOf<String, Boolean>()
     private var statsJob: Job? = null
-    private var cloudFavorites by mutableStateOf(emptySet<String>())
+    var period by mutableStateOf<ListeningPeriod?>(ListeningPeriod(ListeningScale.MONTH, LocalDate.now()))
+        private set
+    var report by mutableStateOf<ListeningWindow?>(null)
+        private set
+    var cloudLikes by mutableStateOf(CloudLikes())
+        private set
+    private var favoritesJob: Job? = null
+    private var request = 0L
     private var cloudJob: Job? = null
     private var lyricsJob: Job? = null
     private var translateJob: Job? = null
@@ -150,6 +197,7 @@ internal class DesktopModel(
     val sourcesReady get() = !closing && !busy && localLikes.isEmpty()
     var options by mutableStateOf(initialOptions)
         private set
+    val pageAppearance get() = if (page.destination == Destination.Likes) Appearance.Dark else options.appearance
     val volume: Float get() = options.volume
     private var saveOptions: Job? = null
     private val mediaStatus = MutableStateFlow(MediaAvailability.Idle)
@@ -190,6 +238,7 @@ internal class DesktopModel(
         translateJob?.cancel()
         translating = false
         translation = null
+        showTranslation = true
         lyrics = emptyList()
         if (song == null) {
             if (player.state.value.id == null) immersive = false
@@ -268,14 +317,37 @@ internal class DesktopModel(
         }
     }
 
-    private fun updateStats() {
-        if (closing || busy) return
+    fun openReport(value: ListeningPeriod?) {
+        period = value
+        navigate(Page.Stats)
+    }
+
+    fun selectPeriod(value: ListeningPeriod?) {
+        if (page != Page.Stats || period == value) return
+        period = value
+        updateStats()
+    }
+
+    var reportError by mutableStateOf(false)
+        private set
+
+    fun updateStats() {
+        if (closing || busy || page != Page.Stats) return
+        reportError = false
         statsJob?.cancel()
         statsJob =
             scope.launch {
                 val current = data
-                val totals = runInterruptible(writer) { store.value.stats(current.songs) }
-                if (page == Page.Stats && current.positions === data.positions) data = data.copy(stats = totals)
+                val target = period
+                val result =
+                    try {
+                        runInterruptible(writer) { store.value.listening(current, target) }
+                    } catch (_: java.sql.SQLException) {
+                        ensureActive()
+                        reportError = true
+                        return@launch
+                    }
+                if (page == Page.Stats && period == target && current.positions === data.positions) report = result
             }
     }
 
@@ -319,6 +391,10 @@ internal class DesktopModel(
         lyricsLocked = lock
     }
 
+    fun appearance(style: Appearance) = updateOptions(options.copy(appearance = style))
+
+    fun assistantShortcut(show: Boolean) = updateOptions(options.copy(assistantShortcut = show))
+
     fun pinMini(pin: Boolean) = updateOptions(options.copy(pinned = pin))
 
     fun lyricSize(delta: Int) = updateOptions(options.copy(captionSize = (options.captionSize + delta).coerceIn(18, 40)))
@@ -351,11 +427,99 @@ internal class DesktopModel(
         if (locateId == id) locateId = null
     }
 
+    fun openGroup(name: String?) {
+        selection = name
+    }
+
+    fun openSetting(value: Setting?) {
+        if (page != Page.Settings || immersive || mini) navigate(Page.Settings)
+        setting = value
+    }
+
+    fun tab(destination: Destination) {
+        if (page.destination == destination && page != Page.Buttons && page != Page.Stats) {
+            back()
+            return
+        }
+        openTab(destination)
+    }
+
+    fun openTab(destination: Destination) {
+        navigate(
+            when (destination) {
+                Destination.Library -> if (cloudSource) Page.Online else localPage
+                Destination.Likes -> if (cloudSource) Page.CloudLikes else Page.Likes
+                Destination.Settings -> Page.Settings
+            },
+        )
+    }
+
+    fun refreshTab(destination: Destination) {
+        if (page.destination != destination || destination == Destination.Settings) return
+        selection = null
+        closeSearch()
+        revisions[page] = pageRevision + 1
+        if (page.cloud) {
+            if (cloudUser != null) cloudHome(cloudAlbums)
+        } else if (!busy && data.roots.isNotEmpty()) {
+            refresh()
+        }
+    }
+
+    fun switchSource(online: Boolean) {
+        if (online == page.cloud) return
+        val likes = page.destination == Destination.Likes
+        navigate(
+            when {
+                online -> if (likes) Page.CloudLikes else Page.Online
+                likes -> Page.Likes
+                else -> localPage
+            },
+        )
+    }
+
+    fun filter(text: String) {
+        if (page == Page.Online) {
+            cloudInput = text.take(100)
+            if (cloudInput.isBlank()) clearCloudSearch()
+        } else {
+            selection = null
+            query = text.take(256)
+        }
+    }
+
+    fun closeSearch() {
+        searching = false
+        searchRequested = false
+        query = ""
+        cloudInput = ""
+        clearCloudSearch()
+    }
+
+    private fun clearCloudSearch() {
+        if (page == Page.Online && cloudQuery.isNotEmpty()) returnToCatalog()
+    }
+
+    fun back(): Boolean {
+        when {
+            selection != null -> openGroup(null)
+            searching || query.isNotEmpty() -> closeSearch()
+            page == Page.Online && cloudCollection != null -> returnToCatalog()
+            setting != null -> openSetting(null)
+            page == Page.Stats || page == Page.Buttons -> navigate(Page.Settings)
+            else -> return false
+        }
+        return true
+    }
+
     fun focusSearch() {
         mini = false
+        selection = null
+        if (page == Page.Online && cloudCollection != null) returnToCatalog()
         show(null)
         immersive = false
-        if (page == Page.Settings || page == Page.Stats || page == Page.Buttons || (page == Page.Online && cloudUser == null)) navigate(Page.Library)
+        if (page.destination == Destination.Settings || (page.cloud && cloudUser == null)) navigate(Page.Library)
+        searching = true
         searchRequested = true
     }
 
@@ -374,21 +538,64 @@ internal class DesktopModel(
         immersive = open
     }
 
-    fun navigate(target: Page) {
+    fun selectView(target: Page) = changePage(target, keepFilter = true)
+
+    fun navigate(target: Page) = changePage(target, keepFilter = false)
+
+    private fun changePage(
+        target: Page,
+        keepFilter: Boolean,
+    ) {
         mini = false
         sortTracks(null)
         searchRequested = false
         immersive = false
-        if (page == Page.Online && target != Page.Online) cancelCloud()
+        if (page.cloud && target != page) {
+            cancelCloud()
+            clearCloudResult()
+        }
         if (page == Page.Buttons && target != page) buttons.leave()
         page = target
-        playlist = null
-        query = ""
-        if (page == Page.Stats) updateStats() else statsJob?.cancel()
-        if (page == Page.Online && cloudUser == null) {
-            cloudCall {
-                cloudUser = withContext(Dispatchers.IO) { cloud.status() }
-                if (cloudUser != null) loadLists()
+        selection = null
+        setting = null
+        if (!keepFilter) {
+            query = ""
+            searching = false
+        }
+        cloudInput = ""
+        if (target.destination != Destination.Settings) cloudSource = target.cloud
+        if (target.destination == Destination.Library && !target.cloud) localPage = target
+        if (page == Page.Stats) {
+            updateStats()
+        } else {
+            statsJob?.cancel()
+            report = null
+        }
+        if (page.cloud && !cloudBusy) enterCloud()
+    }
+
+    private fun enterCloud() {
+        if (cloudUser != null) {
+            if (page == Page.CloudLikes || catalog == null) cloudHome(cloudAlbums)
+            return
+        }
+        cloudCall {
+            cloudUser =
+                try {
+                    withContext(Dispatchers.IO) { cloud.status() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: NeteaseLoginExpired) {
+                    null
+                } catch (_: java.io.IOException) {
+                    loginMessage = "login.offline"
+                    return@cloudCall
+                }
+            if (cloudUser != null) {
+                observeFavorites()
+                loadCatalog()
+            } else {
+                openLogin()
             }
         }
     }
@@ -538,7 +745,7 @@ internal class DesktopModel(
 
     fun liked(song: Song): Boolean {
         if (song.neteaseId == null) return localLikes[song.id] ?: (song.id in data.favorites)
-        return song.neteaseId in cloudFavorites
+        return song.neteaseId in cloudLikes.ids
     }
 
     fun favorite(
@@ -548,11 +755,8 @@ internal class DesktopModel(
         if (song.neteaseId == null) {
             likeLocal(song.id, like)
         } else {
-            val session = account
-            scope.launch {
-                withContext(Dispatchers.IO) { cloud.setFavorite(song, like) }
-                if (session == account) cloudFavorites = cloud.favoriteIds
-            }
+            // NeteaseLikes guards the account session and rolls a failed tap back.
+            if (cloudUser != null) scope.launch { cloud.setFavorite(song, like) }
         }
     }
 
@@ -637,7 +841,7 @@ internal class DesktopModel(
                     deletePlaylist(name)
                     updatedPlaylists(it)
                 }
-                playlist = null
+                selection = null
             }
     }
 
@@ -698,6 +902,10 @@ internal class DesktopModel(
         }
     }
 
+    fun toggleTranslation() {
+        if (translation != null) showTranslation = !showTranslation
+    }
+
     fun translate() {
         if (translating || lyrics.isEmpty() || !hasKey) return
         val input = lyrics
@@ -709,6 +917,7 @@ internal class DesktopModel(
                 try {
                     val result = withContext(Dispatchers.IO) { ai.translate(input.map { it.text }) }
                     if (active == song && lyrics === input && model == aiModel) {
+                        showTranslation = true
                         translation = result
                         if (song.neteaseId == null) withContext(writer) { store.value.saveTranslation(song, input, model, result) }
                     }
@@ -720,16 +929,16 @@ internal class DesktopModel(
 
     private fun cloudCall(action: suspend () -> Unit) {
         cancelCloud()
-        val token = account
+        val token = request
         cloudJob =
             scope.launch {
                 cloudBusy = true
                 try {
                     action()
                 } finally {
-                    if (token == account) {
+                    if (token == request) {
                         cloudBusy = false
-                        loginUrl = null
+                        browserOpen = false
                     }
                 }
             }
@@ -739,42 +948,113 @@ internal class DesktopModel(
         cloudJob?.cancel()
         cloudJob = null
         cloudBusy = false
-        loginUrl = null
-        scanned = false
+        browserOpen = false
+        loginMessage = null
+        request++
+    }
+
+    private fun observeFavorites() {
         account++
+        favoritesJob?.cancel()
+        favoritesJob =
+            scope.launch {
+                cloud.likes.collect { cloudLikes = it }
+            }
     }
 
-    private suspend fun loadLists() {
-        cloudFavorites = cloud.favoriteIds
-        cloudLists = withContext(Dispatchers.IO) { cloud.playlists() }
+    private suspend fun loadCatalog() {
+        if (page == Page.Online && cloudAlbums) {
+            albums = withContext(Dispatchers.IO) { cloud.albums() }
+            return
+        }
+        val lists = withContext(Dispatchers.IO) { cloud.playlists() }
+        playlists = lists
+        if (page != Page.CloudLikes) return
+        val liked = lists.firstOrNull { it.kind == "liked" } ?: return
+        val result = withContext(Dispatchers.IO) { cloud.tracks(liked) }
+        cloudCollection = liked
+        cloudPage = result
     }
 
-    fun login() =
-        cloudCall {
-            cloudUser = cloud.login({ loginUrl = it }, { scanned = true })
-            loginUrl = null
-            loadLists()
+    fun login() {
+        if (!page.cloud || cloudUser != null || closing || cloudBusy) return
+        cloudCall { openLogin() }
+    }
+
+    private suspend fun openLogin() {
+        browserOpen = true
+        val name =
+            try {
+                cloud.loginWeb { confirm ->
+                    browser.open { cookies -> verifyLogin { confirm(cookies) } }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: java.io.IOException) {
+                currentCoroutineContext().ensureActive()
+                loginMessage = "login.unavailable"
+                return
+            }
+        currentCoroutineContext().ensureActive()
+        browserOpen = false
+        loginMessage = null
+        cloudUser = name ?: return
+        observeFavorites()
+        cloud.prepareLibrary()
+        loadCatalog()
+    }
+
+    private suspend fun verifyLogin(confirm: suspend () -> String): String =
+        withContext(Dispatchers.Main.immediate) {
+            loginMessage = "login.verifying"
+            val result =
+                runCatching {
+                    withTimeoutOrNull(20000) { confirm() } ?: throw java.net.SocketTimeoutException()
+                }
+            ensureActive()
+            loginMessage =
+                when (result.exceptionOrNull()) {
+                    null -> "login.verified"
+                    is java.net.SocketTimeoutException -> "login.timeout"
+                    else -> "login.retry"
+                }
+            result.getOrThrow()
         }
 
     fun logout() =
         cloudCall {
             assistant.close()
             player.clearCloud()
-            cloudFavorites = emptySet()
+            account++
+            favoritesJob?.cancel()
+            cloudLikes = CloudLikes()
             cloudUser = null
-            cloudPage = null
-            cloudLists = emptyList()
-            cloudCollection = null
-            cloudQuery = ""
+            cloudAlbums = false
+            cloudInput = ""
+            searching = false
+            playlists = null
+            albums = null
+            clearCloudResult()
             withContext(NonCancellable + Dispatchers.IO) { cloud.logout() }
         }
 
+    private fun clearCloudResult() {
+        cloudPage = null
+        cloudQuery = ""
+        cloudCollection = null
+    }
+
+    private fun returnToCatalog() {
+        cancelCloud()
+        clearCloudResult()
+        if (catalog == null) cloudHome(cloudAlbums)
+    }
+
     fun cloudHome(albums: Boolean = false) =
         cloudCall {
-            cloudPage = null
-            cloudQuery = ""
-            cloudCollection = null
-            if (albums) cloudLists = withContext(Dispatchers.IO) { cloud.albums() } else loadLists()
+            clearCloudResult()
+            if (page == Page.Online) cloudAlbums = albums
+            loadCatalog()
         }
 
     fun online(
@@ -783,19 +1063,22 @@ internal class DesktopModel(
         more: Boolean = false,
     ) = cloudCall {
         val previous = if (more) cloudPage else null
+        // Register the destination before the first response so back/clear can cancel it.
+        if (!more && (cloudCollection != list || cloudQuery != text)) cloudPage = null
+        cloudCollection = list
+        cloudQuery = text
         val offset = previous?.nextOffset ?: 0
         val result =
             withContext(Dispatchers.IO) {
                 if (list != null) cloud.tracks(list, offset) else cloud.search(text, offset)
             }
-        cloudCollection = list
-        cloudQuery = text
         cloudPage = if (previous == null) result else result.copy(songs = previous.songs + result.songs)
     }
 
     suspend fun shutdown() {
         if (closing) return
         closing = true
+        cancelCloud()
         assistant.close()
         scope.coroutineContext.job.cancelAndJoin()
         player.shutdown()

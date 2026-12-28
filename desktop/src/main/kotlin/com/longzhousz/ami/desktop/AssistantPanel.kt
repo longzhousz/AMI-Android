@@ -1,6 +1,8 @@
 package com.longzhousz.ami.desktop
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
@@ -17,18 +19,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.longzhousz.ami.DisplayedLyricTimes
 import com.longzhousz.ami.DisplayedQueue
 import com.longzhousz.ami.core.durationLabel
@@ -43,8 +44,8 @@ internal fun ColumnScope.AssistantPanel(model: DesktopModel) {
     val scroll = remember(turn) { ScrollState(0) }
     Box(Modifier.weight(1f).fillMaxWidth()) {
         Column(
-            Modifier.fillMaxWidth().verticalScroll(scroll).padding(end = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 4.dp, end = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             when {
                 assistant.welcome -> {
@@ -57,7 +58,7 @@ internal fun ColumnScope.AssistantPanel(model: DesktopModel) {
                 }
 
                 results != null -> {
-                    ResultRows(assistant, results)
+                    key(results) { ResultRows(assistant, results) }
                 }
 
                 else -> {
@@ -77,60 +78,75 @@ private fun Shortcuts(
     turn: Long,
 ) {
     val assistant = model.assistant
+    var expanded by remember(turn) { mutableStateOf(false) }
+    val rotation by animateFloatAsState(if (expanded) 180f else 0f, tween(220))
 
     fun run(command: String) = assistant.onTurn(turn) { send(command) }
 
     fun type(prefix: String) = assistant.onTurn(turn) { suggest(prefix) }
 
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Rounded.OfflineBolt, null, Modifier.size(16.dp), accent)
-        Label(desktopText("chat.local"), Modifier.padding(start = 6.dp).weight(1f), accent, true)
-        Hint("Ctrl + J")
+    Row(
+        Modifier.padding(top = 12.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(24.dp), accent)
+        Text(desktopText("chat.greeting"), style = MaterialTheme.typography.h6)
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Shortcut("chat.playlist", Icons.AutoMirrored.Rounded.QueueMusic) { run("播放队列") }
+    FlowRow(
+        Modifier.fillMaxWidth().animateContentSize(tween(220)),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Shortcut("chat.progress", Icons.Rounded.GraphicEq) { run("播放进度") }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Shortcut("chat.findTrack", Icons.AutoMirrored.Rounded.ManageSearch) { type("队列里找 ") }
-        Shortcut("chat.findWords", Icons.Rounded.Lyrics) { type("歌词找 ") }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Shortcut("chat.mini", Icons.Rounded.PictureInPictureAlt) { run("迷你播放器") }
-        Shortcut("chat.lyrics", Icons.Rounded.Subtitles) { run("桌面歌词") }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Shortcut("chat.listen", Icons.Rounded.Equalizer) { run("打开我的聆听") }
-        Shortcut("handoff.title", Icons.Rounded.Devices) { run("接力播放") }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Shortcut("chat.playlist", Icons.AutoMirrored.Rounded.QueueMusic) { run("播放队列") }
         Shortcut("chat.time", Icons.Rounded.FavoriteBorder) { run("从我喜欢安排 30 分钟") }
-        Shortcut("buttons.title", Icons.Rounded.Widgets) { run("打开听歌按钮") }
+        Shortcut(if (expanded) "chat.less" else "chat.more", Icons.Rounded.ExpandMore, rotation) { expanded = !expanded }
+        if (expanded) {
+            Shortcut("chat.findTrack", Icons.AutoMirrored.Rounded.ManageSearch) { type("队列里找 ") }
+            Shortcut("chat.findWords", Icons.Rounded.Lyrics) { type("歌词找 ") }
+            Shortcut("chat.mini", Icons.Rounded.PictureInPictureAlt) { run("迷你播放器") }
+            Shortcut("chat.lyrics", Icons.Rounded.Subtitles) { run("桌面歌词") }
+            Shortcut("chat.listen", Icons.Rounded.Equalizer) { run("打开我的聆听") }
+            Shortcut("handoff.title", Icons.Rounded.Devices) { run("接力播放") }
+            Shortcut("buttons.title", Icons.Rounded.Widgets) { run("打开听歌按钮") }
+        }
     }
     UndoOption(model, turn)
-    Divider(color = edge)
-    Hint(desktopText("chat.privacy"))
-    Action(desktopText("chat.cloud"), Icons.Rounded.AutoAwesome) { type("问 AI ") }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Hint(desktopText("chat.privacy"), Modifier.weight(1f))
+        Action(desktopText("chat.cloud"), Icons.Rounded.AutoAwesome) { type("问 AI ") }
+    }
 }
 
 @Composable
-private fun RowScope.Shortcut(
+private fun Shortcut(
     key: String,
     icon: ImageVector,
+    rotation: Float = 0f,
     action: () -> Unit,
 ) {
+    val source = remember { MutableInteractionSource() }
+    val shape = MaterialTheme.shapes.small
     Row(
         Modifier
-            .weight(1f)
-            .height(46.dp)
-            .glass(RoundedCornerShape(15.dp))
+            .heightIn(min = 48.dp)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(onClick = action)
-            .padding(horizontal = 11.dp),
+            .buttonFeedback(source)
+            .clip(shape)
+            .background(tile)
+            .focusRing(source, shape)
+            .clickable(source, LocalIndication.current, role = Role.Button, onClick = action)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(icon, null, Modifier.size(19.dp), accent)
-        Label(desktopText(key), Modifier.padding(start = 7.dp))
+        Icon(icon, null, Modifier.size(20.dp).rotate(rotation), accent)
+        Text(desktopText(key), style = MaterialTheme.typography.button)
     }
 }
 
@@ -139,13 +155,41 @@ private fun UndoOption(
     model: DesktopModel,
     turn: Long,
 ) {
-    if (model.player.undoable
-            .collectAsState()
-            .value != null
-    ) {
+    val undo by model.player.undoable.collectAsState()
+    if (undo != null) {
         Action(desktopText("chat.undo"), Icons.AutoMirrored.Rounded.Undo) {
             model.assistant.onTurn(turn) { send("撤销队列操作") }
         }
+    }
+}
+
+@Composable
+private fun ColumnScope.Question(text: String) {
+    var full by remember(text) { mutableStateOf(false) }
+    var clipped by remember(text) { mutableStateOf(false) }
+    val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp)
+    val toggle =
+        if (full || clipped) {
+            Modifier.pointerHoverIcon(PointerIcon.Hand).clickable(onClickLabel = desktopText(if (full) "nav.collapse" else "nav.expand")) { full = !full }
+        } else {
+            Modifier
+        }
+    Box(Modifier.align(Alignment.End).fillMaxWidth(.86f), contentAlignment = Alignment.CenterEnd) {
+        Text(
+            text,
+            Modifier
+                .clip(shape)
+                .background(tile)
+                .then(toggle)
+                .animateContentSize(tween(180))
+                .padding(14.dp, 10.dp)
+                .semantics { stateDescription = desktopText("chat.me") },
+            color = foreground,
+            style = MaterialTheme.typography.body2,
+            maxLines = if (full) Int.MAX_VALUE else 3,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { clipped = it.hasVisualOverflow },
+        )
     }
 }
 
@@ -156,41 +200,39 @@ private fun ColumnScope.Answer(
 ) {
     val assistant = model.assistant
     val question = assistant.question
-    if (question.isNotEmpty()) {
-        Text(
-            question,
-            Modifier.align(Alignment.End).background(tile, glassShape).padding(13.dp, 9.dp),
-            color = accent,
-            fontSize = 14.sp,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
+    if (question.isNotEmpty()) Question(question)
     if (assistant.busy) {
         LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
         Hint(desktopText("chat.wait"))
         return
     }
     val scenes by model.buttons.state.collectAsState()
-    SelectionContainer {
-        Text(assistant.replyFor(scenes.draft), lineHeight = 24.sp, fontSize = 15.sp)
+    val reply = assistant.replyFor(scenes.draft)
+    if (reply.isNotBlank()) {
+        SelectionContainer {
+            Text(
+                reply,
+                Modifier.background(raisedPanel, RoundedCornerShape(20.dp)).padding(14.dp, 10.dp).semantics {
+                    stateDescription = Panel.Assistant.title
+                    liveRegion = LiveRegionMode.Polite
+                },
+                color = foreground,
+                style = MaterialTheme.typography.body1,
+            )
+        }
     }
     val prompt = assistant.confirmation.takeUnless { assistant.draftPromptExpired(scenes.draft) }
     if (prompt != null) {
-        Column(Modifier.fillMaxWidth().glass().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(prompt, lineHeight = 22.sp, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxWidth().background(tile, RoundedCornerShape(20.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(prompt, style = MaterialTheme.typography.subtitle1)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Action(desktopText("chat.confirm"), Icons.Rounded.Check, true) { assistant.onTurn(turn) { confirm() } }
-                TextButton(onClick = { assistant.onTurn(turn) { cancel() } }) { Text(desktopText("chat.cancel")) }
+                TextButton(onClick = { assistant.onTurn(turn) { cancel() } }, modifier = Modifier.heightIn(min = 48.dp)) { Text(desktopText("chat.cancel")) }
             }
         }
     } else {
         if (model.page == Page.Buttons) ButtonShortcuts(model, turn, scenes)
         UndoOption(model, turn)
-        TextButton(onClick = { assistant.onTurn(turn) { home() } }) {
-            Icon(Icons.Rounded.Widgets, null, Modifier.size(17.dp))
-            Text(desktopText("chat.home"), Modifier.padding(start = 6.dp))
-        }
     }
 }
 
@@ -209,23 +251,21 @@ private fun ButtonShortcuts(
             if (buttons.state.value.draft === draft && buttons.form == null) send(command)
         }
     }
-    Label(draft.spec.name + " · " + modeName(draft.spec.mode), color = accent)
-    if (draft.tracks.isEmpty()) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Shortcut("buttons.reroll", Icons.Rounded.Refresh) { issue("重新选曲") }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Label(draft.spec.name + " · " + modeName(draft.spec.mode), bold = true)
+        Hint(draft.spec.sources.joinToString(" · ") { it.title } + " · " + desktopText("buttons.target").format(draft.spec.targetMinutes))
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Shortcut("buttons.reroll", Icons.Rounded.Refresh) { issue("重新选曲") }
+        if (draft.tracks.isEmpty()) {
             Shortcut("buttons.rules", Icons.Rounded.Tune) { issue("修改选歌条件") }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Shortcut("buttons.goLibrary", Icons.Rounded.LibraryMusic) { issue("打开音乐库") }
             Shortcut("buttons.discard", Icons.Rounded.Close) { issue("放弃听歌草稿") }
+        } else {
+            Shortcut("buttons.current", Icons.Rounded.PlayArrow) { issue("播放这版") }
+            Shortcut("buttons.save", Icons.Rounded.Check) { issue("保存听歌按钮") }
         }
-        return
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Shortcut("buttons.reroll", Icons.Rounded.Shuffle) { issue("重新选曲") }
-        Shortcut("buttons.current", Icons.Rounded.PlayArrow) { issue("播放这版") }
-    }
-    Row { Shortcut("buttons.save", Icons.Rounded.Check) { issue("保存听歌按钮") } }
 }
 
 @Composable
@@ -246,21 +286,23 @@ private fun ResultRows(
                     Modifier.resultRow(track.current, play) { assistant.activate(results, track.number) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Label(track.number.toString(), Modifier.width(29.dp), if (track.current) accent else subtle)
+                    Label(track.number.toString(), Modifier.widthIn(min = 32.dp).padding(end = 8.dp), if (track.current) accent else subtle)
                     Column(Modifier.weight(1f)) {
-                        Label(track.title, color = if (track.current) accent else Color.White, bold = true)
+                        Label(track.title, color = if (track.current) accent else foreground, bold = true)
                         if (track.subtitle.isNotBlank()) {
-                            Text(track.subtitle, color = subtle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(track.subtitle, color = subtle, style = MaterialTheme.typography.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     if (track.current) {
                         Icon(Icons.Rounded.GraphicEq, desktopText("chat.now"), Modifier.padding(horizontal = 8.dp), tint = accent)
                     } else {
-                        Symbol(Icons.AutoMirrored.Rounded.PlaylistPlay, desktopText("chat.next")) {
-                            assistant.activate(results, track.number, ResultAction.Next)
-                        }
-                        Symbol(Icons.Rounded.RemoveCircleOutline, desktopText("chat.remove")) {
-                            assistant.activate(results, track.number, ResultAction.Remove)
+                        MoreMenu(floating = false, icon = Icons.Rounded.MoreVert, label = desktopText("library.more") + " · " + track.title) { close ->
+                            MenuAction(desktopText("chat.next"), Icons.AutoMirrored.Rounded.PlaylistPlay, close) {
+                                assistant.activate(results, track.number, ResultAction.Next)
+                            }
+                            MenuAction(desktopText("chat.remove"), Icons.Rounded.RemoveCircleOutline, close) {
+                                assistant.activate(results, track.number, ResultAction.Remove)
+                            }
                         }
                     }
                 }
@@ -276,10 +318,10 @@ private fun ResultRows(
                     Modifier.resultRow(false, desktopText("chat.jump").format(time)) { assistant.activate(results, number) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Label(number.toString(), Modifier.width(32.dp), subtle)
+                    Label(number.toString(), Modifier.widthIn(min = 32.dp).padding(end = 8.dp), subtle)
                     Column(Modifier.weight(1f)) {
                         Label(results.excerpts[index], bold = true)
-                        Text(time, fontSize = 12.sp, color = accent)
+                        Hint(time)
                     }
                     Icon(Icons.Rounded.PlayArrow, null, Modifier.padding(horizontal = 8.dp), tint = accent)
                 }
@@ -288,18 +330,23 @@ private fun ResultRows(
     }
 }
 
+@Composable
 private fun Modifier.resultRow(
     current: Boolean,
     label: String,
     select: () -> Unit,
-): Modifier =
-    fillMaxWidth()
-        .clip(RoundedCornerShape(13.dp))
-        .background(if (current) accent.copy(alpha = .13f) else tile)
+): Modifier {
+    val source = remember { MutableInteractionSource() }
+    val shape = MaterialTheme.shapes.small
+    return fillMaxWidth()
+        .clip(shape)
+        .then(if (current) Modifier.background(tile).semantics { selected = true } else Modifier)
+        .focusRing(source, shape)
         .pointerHoverIcon(PointerIcon.Hand)
-        .clickable(onClickLabel = label, onClick = select)
-        .heightIn(min = 49.dp)
-        .padding(start = 9.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+        .clickable(source, LocalIndication.current, onClickLabel = label, role = Role.Button, onClick = select)
+        .heightIn(min = 52.dp)
+        .padding(start = 12.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
+}
 
 @Composable
 private fun PageBar(
@@ -308,15 +355,17 @@ private fun PageBar(
 ) {
     val page = results.page
     val range = desktopText("chat.range").format(results.offset + 1, page.nextOffset ?: results.count, results.count)
-    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        TextButton(onClick = { assistant.more(results, false) }, enabled = page.previousOffset != null) {
-            Icon(Icons.Rounded.ChevronLeft, null, Modifier.size(16.dp))
-            Text(desktopText("chat.prevPage"), fontSize = 12.sp)
+    Row(
+        Modifier.fillMaxWidth().padding(top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        IconButton(onClick = { assistant.more(results, false) }, enabled = page.previousOffset != null) {
+            Icon(Icons.Rounded.ChevronLeft, desktopText("chat.prevPage"))
         }
-        Hint(range)
-        TextButton(onClick = { assistant.more(results, true) }, enabled = page.nextOffset != null) {
-            Text(desktopText("chat.nextPage"), fontSize = 12.sp)
-            Icon(Icons.Rounded.ChevronRight, null, Modifier.size(16.dp))
+        Hint(range, Modifier.padding(horizontal = 12.dp))
+        IconButton(onClick = { assistant.more(results, true) }, enabled = page.nextOffset != null) {
+            Icon(Icons.Rounded.ChevronRight, desktopText("chat.nextPage"))
         }
     }
 }
@@ -344,8 +393,21 @@ private fun AssistantInput(
         }
     }
 
-    AnimatedVisibility(ai) { Hint(desktopText("chat.aiPending")) }
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    val focused by source.collectIsFocusedAsState()
+    val outline by animateColorAsState(if (focused) accent else edge, tween(180))
+    val shape = RoundedCornerShape(26.dp)
+    AnimatedVisibility(ai) {
+        Hint(desktopText("chat.aiPending"), Modifier.padding(start = 12.dp, top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .background(raisedPanel.copy(alpha = .82f), shape)
+            .border(1.dp, outline, shape)
+            .padding(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         BasicTextField(
             state = draft,
             inputTransformation = InputTransformation.maxLengthReject(8000),
@@ -353,32 +415,32 @@ private fun AssistantInput(
                 Modifier
                     .weight(1f)
                     .focusRequester(target)
-                    .heightIn(min = 44.dp)
-                    .searchLens(source, draft.text.isNotEmpty()),
+                    .semantics { contentDescription = desktopText("chat.focus") },
             interactionSource = source,
-            textStyle = LocalTextStyle.current.copy(color = Color.White, fontSize = 14.sp),
+            textStyle = MaterialTheme.typography.body1.copy(color = foreground),
             lineLimits = TextFieldLineLimits.SingleLine,
             cursorBrush = SolidColor(accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             onKeyboardAction = { submit() },
             decorator = { field ->
-                Row(Modifier.padding(start = 11.dp, end = if (draft.text.isEmpty()) 11.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (ai) Icons.Rounded.AutoAwesome else Icons.Rounded.Bolt, desktopText("chat.focus"), Modifier.size(18.dp), if (ai) accent else subtle)
-                    Box(Modifier.weight(1f).padding(horizontal = 7.dp), contentAlignment = Alignment.CenterStart) {
-                        if (draft.text.isEmpty()) Hint(desktopText("chat.input"))
-                        field()
+                Box(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (draft.text.isEmpty()) {
+                        Text(desktopText("chat.focus"), color = subtle, style = MaterialTheme.typography.body1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (draft.text.isNotEmpty()) {
-                        Spacer(Modifier.width(10.dp))
-                        ClearDraft(desktopText("chat.clear"), 44.dp) { assistant.onTurn(turn) { suggest("") } }
-                    }
+                    field()
                 }
             },
         )
-        if (assistant.busy) {
-            Symbol(Icons.Rounded.Stop, desktopText("chat.stop"), true) { assistant.onTurn(turn) { cancel() } }
-        } else {
-            Symbol(Icons.AutoMirrored.Rounded.Send, desktopText("chat.send"), draft.text.isNotBlank()) { submit() }
+        if (draft.text.isNotEmpty()) {
+            ClearDraft(desktopText("chat.clear"), 48.dp) { assistant.onTurn(turn) { suggest("") } }
+        }
+        when {
+            assistant.busy -> Symbol(Icons.Rounded.Stop, desktopText("chat.stop"), true) { assistant.onTurn(turn) { cancel() } }
+            draft.text.isNotBlank() -> Symbol(Icons.AutoMirrored.Rounded.Send, desktopText("chat.send"), true) { submit() }
+            else -> IconButton(onClick = {}, enabled = false) { Icon(Icons.AutoMirrored.Rounded.Send, desktopText("chat.send")) }
         }
     }
 }

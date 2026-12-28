@@ -1,11 +1,11 @@
 package com.longzhousz.ami.desktop
 
 import androidx.compose.animation.*
-import androidx.compose.animation.core.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -13,58 +13,65 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.playback.PlayMode
 
 @Composable
 internal fun Studio(model: DesktopModel) {
     val song = model.active ?: return
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val available = maxWidth
-        val compact = available < 730.dp || maxHeight < 385.dp
-        var lyricsOnly by remember { mutableStateOf(true) }
-        val showLyrics = lyricsOnly && model.lyrics.isNotEmpty()
-        val lyricsHeader = compact && showLyrics
+        val landscape = maxHeight < 558.dp && maxWidth >= 660.dp
+        val split = maxWidth >= 830.dp && !landscape
+        val margin = if (maxWidth >= 1024.dp) 56.dp else 24.dp
+        var preference by remember { mutableStateOf<Boolean?>(null) }
+        val lyrics = model.lyrics.isNotEmpty() && (preference ?: split)
+        val short = maxHeight < 640.dp
+        val showBoth = lyrics && split
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Symbol(Icons.Rounded.KeyboardArrowDown, desktopText("player.close")) { model.showPlayer(false) }
-                if (lyricsHeader) {
-                    Artwork(song, Modifier.padding(horizontal = 10.dp).size(40.dp), 8.dp)
-                    TrackTitle(song, Modifier.weight(1f))
-                    Heart(model, song)
-                    PositionInQueue(model)
-                    Spacer(Modifier.width(8.dp))
-                } else {
-                    Text(desktopText("player.title"), Modifier.padding(start = 10.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    PositionInQueue(model)
-                    Spacer(Modifier.weight(1f))
-                }
-                if (compact && model.lyrics.isNotEmpty()) {
-                    Symbol(
-                        if (lyricsOnly) Icons.Rounded.Album else Icons.Rounded.Lyrics,
-                        desktopText(if (lyricsOnly) "player.art" else "player.switch"),
-                    ) { lyricsOnly = !lyricsOnly }
-                }
-                Symbol(Icons.Rounded.Devices, desktopText("handoff.shortcut"), action = model::openHandoff)
-                Action(desktopText("player.assistant"), Icons.Rounded.AutoAwesome, model.panel == Panel.Assistant) {
-                    model.show(Panel.Assistant.takeUnless { model.panel == it })
-                }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Symbol(Icons.Rounded.KeyboardArrowDown, desktopText("player.close"), floating = true) { model.showPlayer(false) }
+                Spacer(Modifier.weight(1f))
+                ModeMenu(model)
+                PlayerMenu(model, floating = true)
+                AssistantShortcut(model)
             }
             Row(
-                Modifier.fillMaxWidth().weight(1f).padding(horizontal = if (compact) 10.dp else minOf(52.dp, available * .045f)),
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = margin)
+                    .padding(bottom = if (short) 12.dp else 24.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (short) 24.dp else 48.dp, Alignment.CenterHorizontally),
             ) {
-                if (!lyricsHeader) {
-                    AlbumHero(model, song, Modifier.weight(.94f).fillMaxHeight())
+                if (landscape) {
+                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        ArtworkOrLyrics(model, song, lyrics)
+                    }
                 }
-                if (!compact) Spacer(Modifier.width(available * .065f))
-                if (!compact || showLyrics) {
-                    LyricsView(model, Modifier.weight(1.06f).fillMaxHeight(), large = true)
+                val width = if (landscape || showBoth) Modifier.weight(1f) else Modifier.widthIn(max = 480.dp).fillMaxWidth()
+                Column(
+                    width.fillMaxHeight(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    if (!landscape) {
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            ArtworkOrLyrics(model, song, lyrics && !split)
+                        }
+                        Spacer(Modifier.height(if (short) 12.dp else 20.dp))
+                    }
+                    PlayerControls(model, song, lyrics, short) { preference = !lyrics }
+                }
+                if (showBoth) {
+                    LyricsView(model, Modifier.weight(1.12f).fillMaxHeight(), large = true)
                 }
             }
         }
@@ -72,62 +79,103 @@ internal fun Studio(model: DesktopModel) {
 }
 
 @Composable
-private fun PositionInQueue(model: DesktopModel) {
-    val playback = model.player.state.collectAsState()
-    val position by remember(playback) {
-        derivedStateOf {
-            val state = playback.value
-            state.currentIndex?.let { desktopText("player.at").format(it + 1, state.queue.size) }
-        }
-    }
-    position?.let {
-        Label(
-            it,
-            Modifier
-                .padding(start = 14.dp)
-                .glass(CircleShape)
-                .clickable { model.show(Panel.Queue) }
-                .padding(12.dp, 4.dp),
-            subtle,
-        )
+private fun ModeMenu(model: DesktopModel) {
+    val state = controlState(model.player.state.collectAsState())
+    val mode = PlayMode.from(state.shuffle, state.repeat)
+    MoreMenu(icon = Icons.Rounded.Tune, label = desktopText("player.mode") + " · " + mode.label) { close ->
+        ModeChoices(model, mode, close)
     }
 }
 
 @Composable
-private fun AlbumHero(
+internal fun ModeChoices(
+    model: DesktopModel,
+    mode: PlayMode,
+    close: () -> Unit,
+) {
+    for (choice in PlayMode.entries) {
+        val icon =
+            when {
+                mode == choice -> Icons.Rounded.Check
+                choice == PlayMode.Shuffle -> Icons.Rounded.Shuffle
+                choice == PlayMode.Loop -> Icons.Rounded.Repeat
+                else -> Icons.Rounded.RepeatOne
+            }
+        MenuAction(choice.label, icon, close) { model.player.mode(choice) }
+    }
+}
+
+@Composable
+private fun ArtworkOrLyrics(
     model: DesktopModel,
     song: Song,
-    modifier: Modifier,
+    lyrics: Boolean,
 ) {
-    val playback = model.player.state.collectAsState()
-    val playing by remember(playback) { derivedStateOf { playback.value.playing } }
-    val scale = animateFloatAsState(if (playing) 1f else .95f, spring(.8f, 140f))
-    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
-        val diameter = minOf(maxWidth, 560.dp, (maxHeight - 110.dp).coerceAtLeast(80.dp))
-        val detailsWidth = maxOf(diameter, minOf(maxWidth, 300.dp))
-        Column(Modifier.width(detailsWidth), horizontalAlignment = Alignment.CenterHorizontally) {
-            AnimatedContent(
-                song,
-                contentKey = { it.id to it.lyricsVersion },
-                transitionSpec = { (fadeIn(tween(360)) + scaleIn(initialScale = .95f)) togetherWith fadeOut(tween(190)) },
-                modifier =
-                    Modifier
-                        .size(diameter)
-                        .graphicsLayer {
-                            scaleX = scale.value
-                            scaleY = scale.value
-                        }.shadow(32.dp, RoundedCornerShape(26.dp)),
-            ) { track -> Artwork(track, Modifier.fillMaxSize(), 26.dp) }
-            Spacer(Modifier.height(18.dp))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(song.title, fontSize = if (diameter > 310.dp) 26.sp else 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Label(listOf(song.artist, song.album).filter(String::isNotBlank).distinct().joinToString("  ·  "), color = Color.White.copy(.78f))
+    Crossfade(lyrics, Modifier.fillMaxSize(), animationSpec = tween(220)) { showing ->
+        if (showing) {
+            LyricsView(model, Modifier.fillMaxSize(), large = true)
+        } else {
+            val playback = model.player.state.collectAsState()
+            val playing by remember(playback) { derivedStateOf { playback.value.playing } }
+            val scale = animateFloatAsState(if (playing) 1f else .965f, spring(.8f, 140f))
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                AnimatedContent(
+                    song,
+                    contentKey = { it.id to it.lyricsVersion },
+                    transitionSpec = { (fadeIn(tween(360)) + scaleIn(initialScale = .95f)) togetherWith fadeOut(tween(190)) },
+                    modifier =
+                        Modifier
+                            .aspectRatio(1f)
+                            .graphicsLayer {
+                                scaleX = scale.value
+                                scaleY = scaleX
+                            }.shadow(18.dp),
+                ) { track -> Artwork(track, Modifier.fillMaxSize(), 0.dp, thumbnail = false) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerControls(
+    model: DesktopModel,
+    song: Song,
+    lyrics: Boolean,
+    short: Boolean,
+    toggleLyrics: () -> Unit,
+) {
+    Column(
+        Modifier.widthIn(max = 480.dp).fillMaxWidth().verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            ExpandableTitle(song.title)
+            val artist = listOf(song.artist, song.album).filter(String::isNotBlank).distinct().joinToString(" · ")
+            Text(artist, style = MaterialTheme.typography.body1, color = subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.height(if (short) 4.dp else 12.dp))
+        Progress(model, expanded = !short)
+        Spacer(Modifier.height(if (short) 4.dp else 12.dp))
+        Transport(model, compact = short)
+        Spacer(Modifier.height(if (short) 8.dp else 20.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(Modifier.width(148.dp).volumeWheel(model), verticalAlignment = Alignment.CenterVertically) {
+                MuteButton(model)
+                VolumeSlider(model, Modifier.weight(1f))
+            }
+            if (model.lyrics.isNotEmpty()) {
+                Row(Modifier.floatingGlass(), verticalAlignment = Alignment.CenterVertically) {
+                    TranslationButton(model, compact = true, lyricsVisible = lyrics) { if (!lyrics) toggleLyrics() }
+                    Symbol(
+                        Icons.Rounded.Lyrics,
+                        desktopText(if (lyrics) "player.hideLyrics" else "player.switch"),
+                        selected = lyrics,
+                        action = toggleLyrics,
+                    )
                 }
-                if (diameter > 300.dp && song.format.isNotBlank()) {
-                    Text(song.format, Modifier.padding(start = 10.dp).glass(RoundedCornerShape(7.dp)).padding(8.dp, 4.dp), fontSize = 11.sp, maxLines = 1)
-                }
-                Heart(model, song)
             }
         }
     }

@@ -1,0 +1,8 @@
+{"file":".trellis/spec/backend/index.md","reason":"项目规范索引"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"签名安全和交付检查"}
+{"file":"docs/LOCAL_DEVELOPMENT.md","reason":"原证书指纹、打包和发布约定"}
+{"file":"docs/WINDOWS.md","reason":"Windows 打包及升级验证要求"}
+{"file":"docs/UI_DESIGN.md","reason":"双端布局、控件状态、可达性"}
+{"file":"docs/LOCAL_IMPORT_CLOUD_MAP.md","reason":"网易云来源和登录凭据边界"}
+{"file":".trellis/spec/backend/error-handling.md","reason":"会话隔离和协程取消"}
+{"file":".trellis/spec/backend/logging-guidelines.md","reason":"手机号和验证码隐私"}

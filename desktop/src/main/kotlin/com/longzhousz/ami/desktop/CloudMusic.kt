@@ -12,6 +12,7 @@ import com.longzhousz.ami.data.NeteaseAccount
 import com.longzhousz.ami.data.NeteaseTransport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -31,7 +32,8 @@ internal class CloudMusic(
     private val cache: CloudAudioCache = CloudAudioCache(directory.resolve("cloud-cache")),
 ) : AutoCloseable {
     private val account = NeteaseAccount(secret, transport, desktopClient = true)
-    private val session get() = account.likes.state.value.session
+    val likes = account.likes.state.asStateFlow()
+    private val session get() = likes.value.session
 
     suspend fun status(): String? {
         if (!withContext(Dispatchers.IO) { account.configured() }) return null
@@ -41,15 +43,18 @@ internal class CloudMusic(
         return name
     }
 
-    suspend fun login(
-        onQrUrl: (String) -> Unit,
-        onScanned: () -> Unit = {},
-    ): String {
-        val name = account.loginQr(onQrUrl, onScanned)
+    suspend fun loginWeb(browser: LoginBrowser): String? {
+        val expected = session
+        return browser.open { cookies ->
+            checkSession(expected)
+            account.login(cookies, expected)
+        }
+    }
+
+    suspend fun prepareLibrary() {
         val expected = session
         withContext(Dispatchers.IO) { cache.clear() }
         loadFavorites(expected)
-        return name
     }
 
     suspend fun logout() {

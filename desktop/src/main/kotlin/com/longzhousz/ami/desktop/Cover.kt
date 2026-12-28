@@ -55,11 +55,18 @@ internal class ThumbnailCache(
 
 private val thumbnails = ThumbnailCache()
 
+private fun decode(
+    song: Song,
+    limit: Int,
+): ImageBitmap? =
+    decodeCover(limit) {
+        if (song.neteaseId == null) loadCover(song) else song.cover?.let(::remoteCover)
+    }
+
 @Suppress("TooGenericExceptionCaught") // Skia and third-party tag readers signal corrupt files in several ways.
-private fun decode(song: Song, limit: Int): ImageBitmap? =
+private inline fun decodeCover(limit: Int, read: () -> ByteArray?): ImageBitmap? =
     try {
-        val bytes = if (song.neteaseId == null) loadCover(song) else song.cover?.let(::remoteCover)
-        bytes?.let { resizeCover(it, limit) }
+        read()?.let { resizeCover(it, limit) }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
@@ -84,6 +91,18 @@ internal fun coverFor(
             }
     }
     return cover?.takeIf { it.songId == song.id }
+}
+
+// Shelf entries are not playback tracks. Keep account artwork local to the visible cell.
+@Composable
+internal fun playlistCover(url: String?): ImageBitmap? {
+    if (url == null) return null
+    return key(url) {
+        val image by produceState<ImageBitmap?>(null) {
+            value = runInterruptible(decoders) { decodeCover(512) { remoteCover(url) } }
+        }
+        image
+    }
 }
 
 private fun remoteCover(url: String): ByteArray? {
