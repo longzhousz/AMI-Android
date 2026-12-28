@@ -27,6 +27,16 @@ internal static class InstalledAmi
         return value.ToString();
     }
 
+    // Missing and unreadable are different results. Only NoMoreItems means absent.
+    internal static bool Check(string[] args)
+    {
+        string product = Find(out Version version);
+        if (args.Length == 1 && args[0] == "--check-absent") return product == null;
+        if (product == null || args.Length < 2 || args[0] != "--check") return false;
+        return version.ToString() == args[1] &&
+            (args.Length == 2 || (args.Length == 3 && product == args[2]));
+    }
+
     internal static string Find(out Version version)
     {
         version = null;

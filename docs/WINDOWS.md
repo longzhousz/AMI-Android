@@ -4,7 +4,7 @@ Windows 10/11 x64 客户端与 Android 客户端独立运行。无需连接手�
 
 ## 获取和使用
 
-日常安装可从 [GitHub 最新发布](https://github.com/longzhousz/AMI-Android/releases/latest) 下载 MSI，在更新说明的 SHA-256 区块核对摘要。历史版本的摘要见随附的 TXT 清单。需要免安装版时，从对应提交的 Actions 工件获取便携 ZIP。
+日常安装可从 [GitHub 最新发布](https://github.com/longzhousz/AMI-Android/releases/latest) 下载 MSI，在更新说明的 SHA-256 区块核对摘要。历史版本的摘要见随附的 TXT 清单。新版 MSI 将程序安装到当前用户的 `%LOCALAPPDATA%\AMI`，安装向导不再提供目录选择。请将音乐和其他个人文件放在程序目录以外。需要自选磁盘或免安装时，可从对应提交的 Actions 工件获取便携 ZIP。
 
 在 [Windows Actions](https://github.com/longzhousz/AMI-Android/actions/workflows/windows.yml) 选择通过检查且 `provenance` 成功的 main 提交，下载 AMI-Windows-x64 工件。解压外层工件，对照 SHA256SUMS.txt 检查文件，并按[来源验证说明](LOCAL_DEVELOPMENT.md#核验双端安装包来源)核验 MSI 或便携 ZIP。验证后可用 MSI 安装，或将便携 ZIP 完整解压后运行 AMI.exe。下载测试工件需要登录 GitHub。
 
@@ -177,9 +177,11 @@ Windows 内置浏览器由 `desktop/src/windows/login` 提供。构建时需要 
 
 Windows 的系统媒体接口使用 Windows SDK 提供的 C++/WinRT。安装 Visual Studio 2022 Build Tools 的「使用 C++ 的桌面开发」和 Windows 10/11 SDK 后，Gradle 会用 x64 MSVC 编译随应用分发的 AMIMedia.dll。只编译桌面 Kotlin 或在缺少 MSVC 的 Windows 上开发界面时可用 `-PamiWindowsMedia=false`，此时无后台系统控制。Windows Actions 默认编译适配层，并在便携版与安装后自检中实际创建媒体会话、更新进度、暂停并释放。用户无需安装编译器。
 
-Linux 可做桌面 UI 和数据验证。直接播放 Windows 音频仍需 Windows。Windows Runner 使用自带 JVM 的应用镜像和 WiX 3 构建 MSI，先安装同一份代码构建的低版本测试包，再检查覆盖升级、启动及卸载后保留用户数据。命令为 `gradlew.bat :desktop:createDistributable :desktop:packageMsi`。通过 `AMI.exe --self-test` 使用临时库启动窗口，验证 Windows DPAPI 凭证读写、系统解码、独立歌词窗口和迷你窗口的切换与关闭。系统支持透明窗口时还会检查穿透标志的启用和恢复。WAV、MP3 与 FLAC 测试使用合成静音，不能代替真实设备听感。发布前另测系统媒体键、125% 和 200% DPI、蓝牙切换、长时间播放和真实账号。保留 MSI 的 upgradeUuid，升级时递增三段式版本号。
+Linux 可做桌面 UI 和数据验证。直接播放 Windows 音频仍需 Windows。Windows Runner 使用自带 JVM 的应用镜像和 WiX 3 构建 MSI，完整检查用同一份代码构建低版本 MSI，分别验证默认目录覆盖升级和从自选目录迁移到默认目录。这两条路径都检查旧版登记清理和新版卸载，迁移时还检查旧目录已移除。命令为 `gradlew.bat :desktop:createDistributable :desktop:packageMsi`。通过 `AMI.exe --self-test` 使用临时库启动窗口，验证 Windows DPAPI 凭证读写、系统解码、独立歌词窗口和迷你窗口的切换与关闭。系统支持透明窗口时还会检查穿透标志的启用和恢复。WAV、MP3 与 FLAC 测试使用合成静音，不能代替真实设备听感。发布前另测系统媒体键、125% 和 200% DPI、蓝牙切换、长时间播放和真实账号。保留 MSI 的 upgradeUuid，升级时递增三段式版本号。
 
-合并到 `main` 后，[复用条件](LOCAL_DEVELOPMENT.md#github-actions-测试范围)满足时，Windows 复用 PR 的单元测试、运行时与升级自检结果，直接从主分支重建 MSI、便携 ZIP 和 SHA-256 清单。无法确认时执行原有全部步骤。手动运行和标签构建始终执行完整检查。
+合并到 `main` 后，[复用条件](LOCAL_DEVELOPMENT.md#github-actions-测试范围)满足时，Windows 复用 PR 的单元测试、运行时与升级自检结果，仍会对主分支新建的 MSI 做一次全新安装和卸载。无法确认时执行全部步骤。手动运行和标签构建始终执行完整检查。
+
+每次验证都在安装后移走下载的 MSI，按 Windows Installer 登记的产品码卸载。卸载前核对当前用户、产品身份、版本及产品码，卸载后检查程序目录和安装登记已移除，个人数据目录中的测试文件保持原样。任何一步失败都不会上传安装包。这些检查仅覆盖运行器上的 Windows 环境，无法排除其他电脑上的权限或安全软件问题。
 
 从 Windows 工作流第 39 次运行开始，分支和 PR 的预览包以第 38 次运行的 `0.6.2` 为基准，每次新运行递增补丁号。重试同一次运行沿用原编号，需要新版本时请从 `main` 发起新的手动运行。打包后校验 MSI 版本，便携 ZIP 与它使用相同版本号。标签仍须与项目设置的正式版本一致，发版时选用高于已有预览包的版本，保留升级标识。
 

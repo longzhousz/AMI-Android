@@ -1,4 +1,4 @@
-param([switch]$PackageOnly)
+param([switch]$ReuseChecks)
 $ErrorActionPreference = "Stop"
 $dist = Resolve-Path "desktop/build/compose/binaries/main"
 $msi = @(Get-ChildItem "$dist/msi/*.msi")
@@ -22,47 +22,115 @@ function Invoke-AmiSelfTest([string]$exe) {
     $stage = Get-Content $env:AMI_SELF_TEST_REPORT
     if ($test.ExitCode -ne 0 -or $stage -ne 'OK') { throw "AMI runtime self-test failed at $stage" }
 }
-function Invoke-Installer([string]$mode, [IO.FileInfo]$package) {
-    # msiexec needs a native filesystem path, including for the upgrade fixture.
-    $file = $package.FullName
-    $log = Join-Path $env:RUNNER_TEMP "$($package.BaseName)-$($mode.TrimStart('/')).log"
-    Write-Host "Windows Installer $mode $($package.Name) ($($package.Length) bytes)"
-    $result = Start-Process msiexec.exe -ArgumentList "$mode `"$file`" /quiet /norestart /L*v `"$log`"" -Wait -PassThru
+
+function Invoke-Installer([string]$mode, [string]$target, [string]$release) {
+    $log = Join-Path $env:RUNNER_TEMP "AMI-$release-$($mode.TrimStart('/')).log"
+    $result = Start-Process msiexec.exe -ArgumentList "$mode $target /quiet /norestart /L*v `"$log`"" -Wait -PassThru
     if ($result.ExitCode -ne 0) {
-        if (Test-Path $log) { Select-String -Path $log -Pattern 'Return value 3|Error [0-9]{4}|MainEngineThread is returning' }
-        throw "Windows Installer $mode $($package.Name) returned $($result.ExitCode)"
+        if ((Test-Path $log) -and (Select-String -LiteralPath $log -Pattern 'Error 1926|Error: 5\b' -Quiet)) {
+            Write-Warning "Windows Installer could not set file security. Check rollback volume permissions."
+        }
+        throw "Windows Installer $mode AMI $release returned $($result.ExitCode)"
     }
 }
-if ($msi[0].Length -eq 0 -or !(Test-Path -PathType Leaf "$dist/app/AMI/AMI.exe")) { throw "Incomplete Windows package" }
-if (!$PackageOnly) {
-    Invoke-AmiSelfTest "$dist/app/AMI/AMI.exe"
-    # Probe registration using the same read-only lookup as the standalone recovery tool.
-    $helper = Join-Path $env:RUNNER_TEMP 'ami-uninstall'
-    dotnet build desktop/src/windows/uninstall/AmiUninstall.csproj -c Release -o "$helper" "-p:BaseIntermediateOutputPath=$helper/obj/"
-    if ($LASTEXITCODE) { throw "Failed to compile the AMI uninstall helper" }
-    $previous = Get-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'previous.msi')
-    Invoke-Installer '/i' $previous
-    $remove = $previous
+
+function Assert-Registration([string]$query) {
+    $probe = Start-Process "$helper/AmiUninstall.exe" -ArgumentList $query -PassThru -Wait
+    if ($probe.ExitCode -ne 0) { throw "AMI registration check failed ($query)" }
+}
+
+function Install-Ami([IO.FileInfo]$package, [string]$release, [string]$directory = '') {
+    # Install from a disposable download. The original source must be unavailable
+    # both during an upgrade and when uninstalling from Windows Settings.
+    $source = Join-Path $env:RUNNER_TEMP "AMI download $([guid]::NewGuid()).msi"
+    Copy-Item -LiteralPath $package.FullName -Destination $source
     try {
-        $data = New-Item -ItemType Directory -Force "$env:LOCALAPPDATA/longzhousz/AMI"
-        $marker = Join-Path $data "upgrade-$([guid]::NewGuid()).txt"
-        'preserve' | Set-Content $marker -Encoding ascii
-        Invoke-Installer '/i' $msi[0]
-        $remove = $msi[0]
-        $installed = @("$env:LOCALAPPDATA/AMI/AMI.exe", "$env:LOCALAPPDATA/Programs/AMI/AMI.exe", "$env:ProgramFiles/AMI/AMI.exe") |
-            Where-Object { Test-Path $_ } | Select-Object -First 1
-        if (!$installed) { throw "Installed AMI launcher not found" }
-        $config = Join-Path (Split-Path $installed) 'app/AMI.cfg'
-        if (!(Select-String -Path $config -Pattern "jpackage.app-version=$version" -SimpleMatch -Quiet)) { throw "MSI upgrade did not replace the runtime" }
-        $probe = Start-Process "$helper/AmiUninstall.exe" -ArgumentList "--check $version" -PassThru -Wait
-        if ($probe.ExitCode -ne 0) { throw "Installer registration did not identify AMI $version" }
-        Invoke-AmiSelfTest $installed
+        $target = "`"$source`""
+        if ($directory) { $target += " INSTALLDIR=`"$directory`"" }
+        Invoke-Installer '/i' $target $release
     } finally {
-        Invoke-Installer '/x' $remove
+        Remove-Item -LiteralPath $source
     }
-    if ((Get-Content $marker) -ne 'preserve') { throw "User data was removed" }
-    Remove-Item $marker
-    if (Test-Path $installed) { throw "Launcher remained after uninstall" }
+
+    # Do not execute an UninstallString or trust a user-writable product code alone.
+    # Match it to the sole registered per-user AMI with the expected upgrade code.
+    $raw = Get-ItemPropertyValue -LiteralPath "HKCU:\Software\longzhousz\AMI\$release" -Name ProductCode
+    $code = [guid]::ParseExact($raw, 'B').ToString('B').ToUpperInvariant()
+    Assert-Registration "--check $release $code"
+    return $code
+}
+
+function Assert-Install([string]$directory, [string]$release) {
+    $config = Join-Path $directory 'app/AMI.cfg'
+    if (!(Test-Path -LiteralPath "$directory/AMI.exe" -PathType Leaf) -or
+        !((Get-Content -LiteralPath $config) -contains "java-options=-Djpackage.app-version=$release")) {
+        throw "Installed AMI runtime does not match $release"
+    }
+}
+
+function Assert-Removed([string]$directory, [string]$release) {
+    if (($directory -and (Test-Path -LiteralPath $directory)) -or (Test-Path -LiteralPath "HKCU:\Software\longzhousz\AMI\$release")) {
+        throw "AMI $release files or installer registration remain"
+    }
+}
+
+if ($msi[0].Length -eq 0 -or !(Test-Path -PathType Leaf "$dist/app/AMI/AMI.exe")) { throw "Incomplete Windows package" }
+if (!$ReuseChecks) { Invoke-AmiSelfTest "$dist/app/AMI/AMI.exe" }
+
+# Even a tree-identical main build creates a new product code and a different MSI.
+$helper = Join-Path $env:RUNNER_TEMP 'ami-uninstall'
+dotnet build desktop/src/windows/uninstall/AmiUninstall.csproj -c Release -o "$helper" "-p:BaseIntermediateOutputPath=$helper/obj/"
+if ($LASTEXITCODE) { throw "Failed to compile the AMI uninstall helper" }
+$installed = Join-Path $env:LOCALAPPDATA 'AMI'
+
+# A blank legacy directory uses the default path shared by both versions.
+function Test-Installation([IO.FileInfo]$previous, [string]$legacy = '') {
+    Assert-Registration '--check-absent'
+    Assert-Removed $installed $version
+    $code = $null
+    $oldCode = $null
+    try {
+        if ($previous) {
+            Assert-Removed $legacy '0.0.1'
+            $oldCode = Install-Ami $previous '0.0.1' $legacy
+            $previousPath = if ($legacy) { $legacy } else { $installed }
+            Assert-Install $previousPath '0.0.1'
+        }
+        $code = Install-Ami $msi[0] $version
+        Assert-Install $installed $version
+        if ($previous) {
+            if ($code -eq $oldCode) { throw 'MSI upgrade reused the previous product code' }
+            Assert-Removed $legacy '0.0.1'
+            if (!$legacy) { Invoke-AmiSelfTest "$installed/AMI.exe" }
+        }
+    } finally {
+        if ($code) {
+            Invoke-Installer '/x' $code $version
+        } elseif ($oldCode -and (Test-Path -LiteralPath 'HKCU:\Software\longzhousz\AMI\0.0.1')) {
+            # A failed upgrade can roll back to the fixture. Recheck before removing it.
+            Assert-Registration "--check 0.0.1 $oldCode"
+            Invoke-Installer '/x' $oldCode '0.0.1'
+        }
+    }
+    Assert-Registration '--check-absent'
+    Assert-Removed $installed $version
+    if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne 'preserve') { throw 'User data was changed' }
+    Write-Host "AMI $version uninstalled by product code without the source MSI. User data preserved."
+}
+
+$data = New-Item -ItemType Directory -Force "$env:LOCALAPPDATA/longzhousz/AMI"
+$marker = Join-Path $data "upgrade-$([guid]::NewGuid()).txt"
+'preserve' | Set-Content -LiteralPath $marker -Encoding ascii
+try {
+    if ($ReuseChecks) {
+        Test-Installation
+    } else {
+        $fixture = Get-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'previous.msi')
+        Test-Installation -previous $fixture
+        Test-Installation -previous $fixture -legacy (Join-Path $env:RUNNER_TEMP "AMI legacy $([guid]::NewGuid())")
+    }
+} finally {
+    if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker }
 }
 Copy-Item $msi[0] "$out/$name.msi"
 [IO.Compression.ZipFile]::CreateFromDirectory("$dist/app/AMI", "$out/$name.zip", [IO.Compression.CompressionLevel]::Optimal, $true)

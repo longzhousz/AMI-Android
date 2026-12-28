@@ -55,6 +55,9 @@ jobs:
             if (!(Test-Path "$env:SystemRoot\System32\mfreadwrite.dll")) { throw "Media Foundation unavailable" }
           }
           jpackage --version
+      - name: Test installer failure handling
+        if: ${{ steps.pr.outputs.reuse != 'true' }}
+        run: .\desktop\src\test\windows\InstallerSmokeTest.ps1
       - name: Shared and desktop tests
         if: ${{ steps.pr.outputs.reuse != 'true' }}
         run: .\gradlew.bat spotlessCheck detekt :shared:desktopTest :desktop:test
@@ -75,9 +78,9 @@ jobs:
           Write-Output "Windows preview $version"
       - name: Build a self-contained x64 distribution
         run: .\gradlew.bat :desktop:createDistributable :desktop:packageMsi
-      - name: ${{ steps.pr.outputs.reuse == 'true' && 'Archive and checksum' || 'Test installed runtime and audio, archive and checksum' }}
+      - name: ${{ steps.pr.outputs.reuse == 'true' && 'Verify clean install and uninstall, archive and checksum' || 'Test installed runtime and audio, archive and checksum' }}
         timeout-minutes: 6
-        run: .\.github\scripts\windows-smoke.ps1 ${{ steps.pr.outputs.reuse == 'true' && '-PackageOnly' || '' }}
+        run: .\.github\scripts\windows-smoke.ps1 ${{ steps.pr.outputs.reuse == 'true' && '-ReuseChecks' || '' }}
       - uses: actions/upload-artifact@v4
         with:
           name: AMI-Windows-x64

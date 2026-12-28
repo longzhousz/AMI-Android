@@ -22,10 +22,8 @@ internal static class Uninstall
         bool probe = args.Length != 0;
         try
         {
+            if (probe) return InstalledAmi.Check(args) ? 0 : 1;
             string product = InstalledAmi.Find(out Version version);
-            if (probe)
-                return product != null && args.Length == 2 && args[0] == "--check" &&
-                    version.ToString() == args[1] ? 0 : 1;
             if (product == null)
                 return Report(1605, "当前账户没有已注册的 AMI 安装包。请使用安装时的 Windows 账户。便携版无需运行此工具。");
 

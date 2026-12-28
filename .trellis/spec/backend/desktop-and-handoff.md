@@ -57,7 +57,8 @@
 ## Windows 卸载
 
 - [独立助手](../../../desktop/src/windows/uninstall)仅用 MSI 的 UpgradeCode 和系统登记信息识别当前用户的唯一安装，核对名称、发布者和版本。禁止从注册表执行命令行、静默卸载、修改卷权限或清除回滚文件。
-- `AmiUninstall.exe --check <版本>` 只验证安装登记。Windows 升级冒烟测试调用这一入口，真正的交互式卸载仍由用户确认。单独编译可在仓库根运行 `dotnet build desktop/src/windows/uninstall/AmiUninstall.csproj -c Release -o artifacts/Windows/helper -p:BaseIntermediateOutputPath=../../../build/uninstall/obj/`。
+- `AmiUninstall.exe --check <版本> [产品码]` 和 `--check-absent` 只读。查询失败、安装不唯一或产品不符都必须失败，不能把查询失败当作已卸载。交互式卸载仍由用户确认。单独编译可在仓库根运行 `dotnet build desktop/src/windows/uninstall/AmiUninstall.csproj -c Release -o artifacts/Windows/helper -p:BaseIntermediateOutputPath=../../../build/uninstall/obj/`。
+- 每个 Windows MSI 上传前必须移除临时下载文件，按已验证的产品码卸载，检查程序目录及登记清理、个人数据标记保留。复用 PR 时保留这一检查。完整验证还需从自选目录的低版本升级。离线回归命令为 `pwsh -NoProfile -File desktop/src/test/windows/InstallerSmokeTest.ps1`，仅模拟故障流程，真实安装需 Windows。
 
 ## 回归测试
 
