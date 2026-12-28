@@ -64,9 +64,12 @@ private fun runWindow(
     home: File,
     checkRuntime: Boolean,
 ) {
+    // Read the small preferences file before starting the Compose event
+    // loop. The first key or wheel event must see the saved gain and pins.
+    val options = DesktopOptions.read(home)
     var rendered = false
     application(exitProcessOnExit = false) {
-        AmiWindow(home, checkRuntime) { rendered = true }
+        AmiWindow(home, options, checkRuntime) { rendered = true }
     }
     if (checkRuntime) check(rendered)
 }
@@ -74,10 +77,11 @@ private fun runWindow(
 @Composable
 private fun ApplicationScope.AmiWindow(
     home: File,
+    options: DesktopOptions,
     checkRuntime: Boolean,
     rendered: () -> Unit,
 ) {
-    val model = remember { DesktopModel(home) }
+    val model = remember { DesktopModel(home, options) }
     val icon = remember { BitmapPainter(iconBitmap()) }
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }

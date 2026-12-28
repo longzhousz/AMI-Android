@@ -158,7 +158,7 @@ private fun SavedButton(
                     Hint(desktopText("buttons.target").format(spec.targetMinutes))
                 }
             }
-            Symbol(Icons.Rounded.PlayArrow, desktopText("buttons.play"), true, ::play)
+            Symbol(Icons.Rounded.PlayArrow, desktopText("buttons.play"), true, action = ::play)
         }
         Label(spec.sources.joinToString(" · ") { it.title }, color = subtle)
         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -8,7 +8,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.LocalTextStyle
 import androidx.compose.material.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,10 +26,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.longzhousz.ami.core.durationLabel
+import com.longzhousz.ami.playback.PlaybackState
 import kotlin.math.abs
 
 internal fun scrubPosition(
@@ -76,28 +81,65 @@ internal fun Progress(model: DesktopModel) {
         model.player.state
             .collectAsState()
             .value
+    PlaybackProgress(state) { model.player.seekAt(it, state) }
+}
+
+@Composable
+internal fun PlaybackProgress(
+    state: PlaybackState,
+    onSeek: (Long) -> Unit,
+) {
     var remaining by remember { mutableStateOf(false) }
     key(state.id, state.currentIndex, state.queueRevision) {
         var preview by remember { mutableStateOf<Float?>(null) }
         val duration = state.duration.coerceAtLeast(1)
+        val total = remember(state.duration) { durationLabel(state.duration) }
+        // The pointer is local to the rail. If 9:59 becoming 10:00 moves its
+        // left edge, the same stationary pointer will seek a different time.
+        val style = LocalTextStyle.current.copy(fontSize = 12.sp, fontFeatureSettings = "tnum")
+        val measure = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val gutter =
+            remember(total, style, measure, density) {
+                with(density) {
+                    measure
+                        .measure("-" + total, style, softWrap = false)
+                        .size.width
+                        .toDp() + 8.dp
+                }
+            }
         val now = preview?.let { (it * duration).toLong() } ?: state.position
+        val elapsed = remember(now / 1000) { durationLabel(now) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Text(durationLabel(now), color = if (preview == null) subtle else accent, fontSize = 12.sp, maxLines = 1)
+            Text(
+                elapsed,
+                Modifier.width(gutter).padding(horizontal = 4.dp),
+                textAlign = TextAlign.End,
+                color = if (preview == null) subtle else accent,
+                style = style,
+                maxLines = 1,
+            )
             GlassSlider(
                 (state.position.toFloat() / duration).coerceIn(0f, 1f),
                 desktopText("player.position"),
-                Modifier.weight(1f),
+                Modifier.weight(1f).semantics { stateDescription = "$elapsed / $total" },
                 enabled = state.duration > 0 && !state.buffering,
                 step = 5_000f / duration,
                 preview = { preview = it },
-                commit = { model.player.seekAt((it * duration).toLong(), state) },
+                commit = { onSeek((it * duration).toLong()) },
             )
-            val right = if (remaining) "−" + durationLabel((state.duration - now).coerceAtLeast(0)) else durationLabel(state.duration)
+            val right = if (remaining) "-" + durationLabel((state.duration - now).coerceAtLeast(0)) else total
             Text(
                 right,
-                Modifier.clip(CircleShape).clickable(onClickLabel = desktopText("player.remaining")) { remaining = !remaining },
+                Modifier
+                    .width(gutter)
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClickLabel = desktopText(if (remaining) "player.total" else "player.remaining")) { remaining = !remaining }
+                    .padding(horizontal = 4.dp)
+                    .wrapContentHeight(),
                 color = subtle,
-                fontSize = 12.sp,
+                style = style,
                 maxLines = 1,
             )
         }
@@ -129,7 +171,8 @@ private fun GlassSlider(
     preview: (Float?) -> Unit,
     commit: (Float) -> Unit,
 ) {
-    var thumb by remember { mutableStateOf<Float?>(null) }
+    var held by remember { mutableStateOf(false) }
+    var lastDrag by remember { mutableStateOf<Float?>(null) }
     val onScreen by rememberUpdatedState(value)
     val onPreview by rememberUpdatedState(preview)
     val onCommit by rememberUpdatedState(commit)
@@ -139,8 +182,9 @@ private fun GlassSlider(
     val focused by interaction.collectIsFocusedAsState()
     val rail = if (enabled) remainingTrack else Color.White.copy(.20f)
     val lens = rememberLens(GlassFinish.Thumb)
-    val expand = sliderExpansion(thumb != null, hovering, focused)
-    val fraction = thumb ?: value
+    val expand = sliderExpansion(held, hovering, focused)
+    val fraction = if (held) lastDrag ?: value else value
+    val lag = dragLag(lastDrag)
     val input =
         Modifier
             .focusRequester(focus)
@@ -157,13 +201,14 @@ private fun GlassSlider(
                     val finish = onCommit
                     val radius = ThumbWidth.toPx() * thumbScale(expand.value) / 2
                     val grab = SliderGrab(down.position.x, size.width, padding, onScreen, radius)
-                    thumb = onScreen
+                    lastDrag = onScreen
+                    held = true
                     try {
                         var pointer = down
                         while (true) {
                             val position = grab.position(pointer.position.x)
                             position?.let {
-                                thumb = it
+                                lastDrag = it
                                 onPreview(it)
                             }
                             if (!pointer.pressed) {
@@ -176,7 +221,7 @@ private fun GlassSlider(
                             pointer = next
                         }
                     } finally {
-                        thumb = null
+                        held = false
                         onPreview(null)
                     }
                 }
@@ -210,8 +255,19 @@ private fun GlassSlider(
         drawLine(rail, start, end, width, StrokeCap.Round)
         if (!enabled) return@Canvas
         drawLine(Brush.horizontalGradient(trackGradient), start, point, width, StrokeCap.Round)
-        drawThumb(point, amount, focused, lens)
+        val travel = abs(lag()) * (end.x - pad)
+        val stretch = 1f + (travel / ThumbWidth.toPx() * .22f).coerceAtMost(.18f) * amount
+        drawThumb(point, amount, focused, lens, stretch)
     }
+}
+
+// Read in the draw pass. Keep the last drag target on release so the contour
+// settles naturally without following playback ticks.
+@Composable
+private fun dragLag(target: Float?): () -> Float {
+    if (target == null) return { 0f }
+    val follower = animateFloatAsState(target, spring(1f, 600f), visibilityThreshold = .0005f)
+    return { target - follower.value }
 }
 
 @Composable
@@ -235,13 +291,14 @@ private fun DrawScope.drawThumb(
     amount: Float,
     focused: Boolean,
     lens: LiveLens,
+    stretch: Float,
 ) {
     // Scale the canvas around the track value. The filter and geometry can survive the entire gesture.
     val pill = Size(ThumbWidth.toPx(), 20.dp.toPx())
     val top = point - Offset(pill.width / 2, pill.height / 2)
     val radius = CornerRadius(pill.height / 2)
     val clear = ((amount - .2f) / .8f).coerceIn(0f, 1f)
-    scale(thumbScale(amount), .57f + .43f * amount, point) {
+    scale(thumbScale(amount) * stretch, (.57f + .43f * amount) / stretch, point) {
         drawRoundRect(Color.Black.copy(.32f), top + Offset(0f, 1.5.dp.toPx()), pill, radius)
         if (clear > 0f) lens.draw(drawContext.canvas.skiaCanvas, top.x, top.y, pill.width, pill.height, density)
         drawRoundRect(accent.copy(alpha = 1f - clear), top, pill, radius)

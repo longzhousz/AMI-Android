@@ -179,9 +179,9 @@ private fun AudioPreferences(model: DesktopModel) {
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            MuteButton(model)
+            MuteButton(model, inlineLevel = true)
             VolumeSlider(model, Modifier.weight(1f))
-            Label("${(model.volume * 100).roundToInt()}%", Modifier.width(52.dp))
+            Label(model.options.volumeLabel, Modifier.width(52.dp))
         }
     }
 }

@@ -63,7 +63,7 @@ internal fun PlayerStrip(
         Row(Modifier.weight(side), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (immersive) {
                 MuteButton(model)
-                VolumeSlider(model, Modifier.width(114.dp))
+                VolumeSlider(model, Modifier.width(114.dp).volumeWheel(model))
             } else {
                 SongSummary(model, song, narrow)
             }
@@ -74,10 +74,8 @@ internal fun PlayerStrip(
         }
         Row(Modifier.weight(side), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
             if (!immersive) {
-                if (!narrow) {
-                    MuteButton(model)
-                    VolumeSlider(model, Modifier.width(86.dp))
-                }
+                MuteButton(model)
+                if (!narrow) VolumeSlider(model, Modifier.width(86.dp).volumeWheel(model))
                 Symbol(Icons.Rounded.Lyrics, desktopText("player.panel"), model.panel == Panel.Lyrics) { model.show(Panel.Lyrics.takeUnless { model.panel == it }) }
             }
             if (immersive || !narrow || model.desktopLyrics) CaptionsButton(model)
@@ -103,12 +101,6 @@ private fun RowScope.SongSummary(
         TrackTitle(song, Modifier.weight(1f))
     }
     if (song != null && !narrow) Heart(model, song)
-}
-
-@Composable
-internal fun MuteButton(model: DesktopModel) {
-    val muted = model.options.muted
-    Symbol(if (muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, desktopText(if (muted) "audio.restore" else "audio.mute"), muted, model::toggleMute)
 }
 
 @Composable
