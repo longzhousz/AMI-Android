@@ -3,9 +3,9 @@ on:
   push:
     branches: [main]
     tags: ['android-v*']
-    paths: ['app/**', 'shared/**', 'tools/netease-bridge/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', '.editorconfig', 'config/**', 'gradlew*', '.github/**']
+    paths: ['app/**', 'shared/**', 'tools/netease-bridge/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', '.editorconfig', 'config/**', 'gradlew*', '.github/**', '!.github/workflows/windows.yml', '!.github/scripts/windows-smoke.ps1']
   pull_request:
-    paths: ['app/**', 'shared/**', 'tools/netease-bridge/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', '.editorconfig', 'config/**', 'gradlew*', '.github/**']
+    paths: ['app/**', 'shared/**', 'tools/netease-bridge/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', '.editorconfig', 'config/**', 'gradlew*', '.github/**', '!.github/workflows/windows.yml', '!.github/scripts/windows-smoke.ps1']
   schedule:
     # Sunday 04:17 in China. Only run regression tests after a relevant main push.
     - cron: '17 20 * * 6'

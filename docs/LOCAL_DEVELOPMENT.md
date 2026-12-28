@@ -104,7 +104,7 @@ Release 签名仍使用 `AMI_KEYSTORE_PATH`、`AMI_KEYSTORE_PASSWORD`、`AMI_KEY
 
 交付新包统一使用下面的签名工作流。本地复现某次构建时，先确认原密钥可用，再按该次工作流摘要传入两个版本参数，例如 `./gradlew assembleMusicPreview -PamiMusicVersionName=0.6.13 -PamiMusicVersionCode=67`。完成后用 `apksigner verify --print-certs app/build/outputs/apk/musicPreview/app-musicPreview.apk` 核对 APK 的证书指纹。省略两个参数的本地和 CI 检查构建沿用源码默认版本，不用于交付。
 
-每次合并或推送到 `main` 时，GitHub Actions 自动运行 **Signed MusicPreview**，包括仅修改桌面端或文档的提交。一次推送包含多个提交时，构建该次推送的最后一个提交。也可从 `main` 手动运行。签名作业使用 `music-preview-signing` 环境的加密 Secret `AMI_MUSIC_PREVIEW_KEYSTORE_B64`，部署分支应限制为 `main`。密钥仅在签名作业中恢复。无需从 GitHub 导出签名文件到开发机。
+推送到 `main` 的变更涉及 `app/`、`shared/`、根目录 Gradle 构建脚本、`gradle.properties`、`gradle/` 或 Gradle Wrapper 时，GitHub Actions 自动运行 **Signed MusicPreview**。仅修改 Windows、CI 或文档时跳过 APK 签名，保留原有 Android 版本号。一次推送包含多个提交时，构建该次推送的最后一个提交。也可从 `main` 手动运行。签名作业使用 `music-preview-signing` 环境的加密 Secret `AMI_MUSIC_PREVIEW_KEYSTORE_B64`，部署分支应限制为 `main`。密钥仅在签名作业中恢复。无需从 GitHub 导出签名文件到开发机。
 
 每次新建签名运行，`versionName` 的补丁号和 `versionCode` 随工作流运行号一起递增。第 33 次为 `0.6.12`（66），第 34 次为 `0.6.13`（67）。即使提交相同，也要用 **Run workflow** 新建运行。**Re-run jobs** 会复用旧编号，因此在签名前停止。失败或取消的运行可能导致跳号。调整主次版本或重建工作流时，先用最后一次交付的版本核对并更新编号基准。
 
@@ -116,7 +116,7 @@ Release 签名仍使用 `AMI_KEYSTORE_PATH`、`AMI_KEYSTORE_PASSWORD`、`AMI_KEY
 
 GitHub Release 只上传 Android 签名 APK 和 Windows x64 MSI。更新说明末尾的 SHA-256 区块列出两个附件的文件名和校验值。便携 ZIP、独立校验清单和证明文件留在对应的 Actions 运行里。GitHub 自动提供的源码下载链接仍会显示。
 
-1. 选定同一个 `main` 提交，确认 **Signed MusicPreview** 和 **Windows** 均成功且各自的 `provenance` 通过。若本次提交未触发 Windows 打包，在相同的 `main` 提交上手动运行 Windows。记录两个 Actions 运行链接中 `/runs/` 后的数字 ID，以及签名任务摘要中的 APK SHA-256。
+1. 选定同一个 `main` 提交，确认 **Signed MusicPreview** 和 **Windows** 均成功且各自的 `provenance` 通过。若其中一端未自动打包，在同一 `main` 提交上手动运行缺少的工作流。记录两个 Actions 运行链接中 `/runs/` 后的数字 ID，以及签名任务摘要中的 APK SHA-256。
 2. 创建目标为该提交的 Release 草稿，使用 Android 版本对应的 `android-vX.Y.Z` 标签。写好更新说明，保留附件区为空。两端版本独立递增。
 3. 在 `main` 上手动运行 **Android**，填写 `smoke_release_tag`（草稿标签）、`upload_apk_run_id`（签名运行 ID）、`upload_windows_run_id`（Windows 运行 ID）及 `upload_apk_sha256`（64 位小写十六进制）。需要验证覆盖安装时再填写 `upgrade_from_tag`。此入口包含一轮完整发布前检查，直接从 Actions 提取成品，无需提交临时 APK 或另跑全量。
 4. 工作流在候选 APK 通过包名、版本、签名、来源验证和双系统启动检查后，核对 MSI 的来源与摘要。上传后下载复核两个文件及 GitHub 返回的 `digest`，再更新说明里的校验区块。重复运行会保留原文并复用已匹配的附件。草稿有额外附件、摘要冲突或标签指向其他提交时会停止，需检查草稿。
@@ -245,9 +245,11 @@ JVM 单元测试和 Lint 无需手机；`AgentProtocol` 的规则变化用 `./gr
 
 同仓库 PR 合并后，`Clean up merged branch` 自动清理来源分支。它保留 `main`、仓库默认分支、受保护分支、合并后有新提交的分支，以及仍被其他开放 PR 使用的分支。关闭未合并的 PR 不会删除分支。此流程独立于仓库设置中的自动删除开关。
 
+仅改 `desktop/`、`.github/workflows/windows.yml` 或 `.github/scripts/windows-smoke.ps1` 时，PR 和 `main` 只跑 **Windows** 的平台检查与打包，同时修改文档或 Trellis 记录不影响这一规则。改动涉及 `shared/` 或公共构建脚本时，两端都会检查。Windows 构建仍需为多平台工程配置 Android SDK。
+
 | 触发方式 | `Android` 工作流执行内容 |
 | --- | --- |
-| 涉及应用、构建、桥接或 CI 的 PR | Debug 构建、静态检查、JVM 单元测试、桥接测试，以及 Android 13 和 17 各一次[核心设备测试](../.github/scripts/android-core-tests.txt) |
+| 涉及 Android 应用、共享代码、构建、桥接或非 Windows 专属 CI 的 PR | Debug 构建、静态检查、JVM 单元测试、桥接测试，以及 Android 13 和 17 各一次[核心设备测试](../.github/scripts/android-core-tests.txt) |
 | 涉及上述范围的 `main` 推送 | 核对合并的 PR 和测试结果。确认文件树相同且所需任务全部通过时复用，否则执行一轮日常检查 |
 | 每周日北京时间 04:17 | 检查上次周检后是否有触发过 `Android` 的 `main` 推送。有则跑全量，没有就结束，不编译也不启动模拟器 |
 | 手动运行且输入留空、向 Release 草稿上传候选包 | 完整构建与检查、ADK 助手测试、双版本全部设备测试和启动检查 |
@@ -255,7 +257,7 @@ JVM 单元测试和 Lint 无需手机；`AgentProtocol` 的规则变化用 `./gr
 | 手动选择 `device_tests_only` | 仅双版本完整设备测试及覆盖核对 |
 | 手动仅指定 `smoke_run_id` 或已发布的 `smoke_release_tag` | 仅验证已有安装包的启动和可选升级路径 |
 
-日常取包直接从对应提交已通过来源验证的 **Signed MusicPreview** 和 **Windows** 运行下载，无需额外运行完整的 `Android` 工作流或创建标签。
+日常取包直接从对应提交已通过来源验证的 **Signed MusicPreview** 或 **Windows** 运行下载，无需额外运行完整的 `Android` 工作流或创建标签。
 
 发布前仍对待发布提交做一次完整检查。发布标签的 `plan` 只看同一仓库、同一提交在 `main` 上最近一次手动 `Android` 运行的最新尝试。它核对完整构建、ADK、桥接、两个系统的全部设备分组、覆盖核对及启动测试。全部通过时在摘要中链接原运行，省去重复全量。仅跑启动或设备测试、运行未完成、检查失败或记录缺失时自动跑全量。这里复用的是源码检查结果，交付文件仍须独立验签和验证来源。
 

@@ -2,6 +2,7 @@ name: Signed MusicPreview
 on:
   push:
     branches: [main]
+    paths: ['app/**', 'shared/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', 'gradlew*']
   workflow_dispatch:
 permissions:
   contents: read
