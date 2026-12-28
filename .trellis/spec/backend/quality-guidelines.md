@@ -90,6 +90,7 @@
 
 - `main` 保留源码与当前文档，APK 只放 GitHub Releases，历史与标签保留；更新日志写 Releases，README 只作中英产品介绍和稳定入口，不写逐版日志、版本号或安装包文件名（[AGENTS.md](../../../AGENTS.md)）。
 - 发布按当前签名构建：`app/build.gradle.kts:21-30` 只在设置 `AMI_KEYSTORE_PATH` 时创建 `distribution` 签名配置，其余三个变量由环境读取；四个变量由安全环境提供，密钥、密码与本机路径不进入仓库（[本地开发](../../../docs/LOCAL_DEVELOPMENT.md)）。
+- 交付 GitHub 构建的签名 APK、MSI 和便携 ZIP 前，确认该次打包的 `provenance` 任务成功。复用 PR 测试结果时仍需对新文件生成并验证证明，详见[核验双端安装包来源](../../../docs/LOCAL_DEVELOPMENT.md#核验双端安装包来源)。
 - 覆盖安装前核对包名与证书；`INSTALL_FAILED_UPDATE_INCOMPATIBLE` 只能靠正确签名解决，不要卸载应用或清数据，否则会丢失曲库、收藏、译文和 SAF 授权（[LOCAL_DEVELOPMENT.md](../../../docs/LOCAL_DEVELOPMENT.md)）。
 - `REQUEST_INSTALL_PACKAGES` 只存在于 `app/src/musicPreview/AndroidManifest.xml:3`；改安装流程时检查各变体合并后的清单，不要把它扩散到其他构建类型。
 - 应用内更新只允许固定公开仓库 Releases 的更高版本 `AMI-Android-<version>.apk`：排除草稿、预发布和其他构建；下载后校验官方 SHA-256、本应用包名、与已安装应用相同的签名证书、更高 versionCode/versionName、minSdk，且只允许 GitHub 官方 HTTPS 对象地址的重定向，请求不携带 GitHub 登录令牌。只有用户进入设置且无其他覆盖窗口时才提示；不新增周期检查、下载进度页、通知或自动安装，安装必须走系统确认（[更新规则](../../../docs/APP_UPDATES.md)）。

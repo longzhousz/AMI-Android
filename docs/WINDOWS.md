@@ -4,7 +4,7 @@ Windows 10/11 x64 客户端与 Android 客户端独立运行。无需连接手�
 
 ## 获取和使用
 
-在 [Windows Actions](https://github.com/longzhousz/AMI-Android/actions/workflows/windows.yml) 选择通过检查的 main 提交，下载 AMI-Windows-x64 工件。解压后可用 MSI 安装，或将便携 ZIP 完整解压后运行 AMI.exe。请先对照 SHA256SUMS.txt 检查文件。下载测试工件需要登录 GitHub。
+在 [Windows Actions](https://github.com/longzhousz/AMI-Android/actions/workflows/windows.yml) 选择通过检查且 `provenance` 成功的 main 提交，下载 AMI-Windows-x64 工件。解压外层工件，对照 SHA256SUMS.txt 检查文件，并按[来源验证说明](LOCAL_DEVELOPMENT.md#核验双端安装包来源)核验 MSI 或便携 ZIP。验证后可用 MSI 安装，或将便携 ZIP 完整解压后运行 AMI.exe。下载测试工件需要登录 GitHub。
 
 1. 选择音乐目录或拖入一个文件夹。先试播一首 MP3、WAV 或 FLAC。支持的格式取决于系统解码器。CUE 文件与音频保持在原目录，同名 LRC 文件可随歌曲导入。
 2. 在曲库、专辑、艺人或本地歌单中播放。按时长排歌时可点选必选和排除项。通过队列可以调序、移除或撤销。迷你播放器可置顶。

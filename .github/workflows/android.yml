@@ -289,6 +289,9 @@ jobs:
   prepare-distribution:
     needs: plan
     if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.upload_apk_commit != '' }}
+    permissions:
+      contents: read
+      attestations: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -304,6 +307,7 @@ jobs:
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"'
       - name: Verify the candidate before testing it
         env:
+          GH_TOKEN: ${{ github.token }}
           APK_SHA256: ${{ github.event.inputs.upload_apk_sha256 }}
           RELEASE_TAG: ${{ inputs.smoke_release_tag }}
         run: |
@@ -311,6 +315,9 @@ jobs:
           test "${#apks[@]}" -eq 1
           printf '%s  %s\n' "$APK_SHA256" "${apks[0]}" | sha256sum --check
           bash .github/scripts/android-verify-music-preview-signature.sh "${apks[0]}"
+          gh attestation verify "${apks[0]}" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/music-preview.yml" \
+            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
           analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
           version=${RELEASE_TAG#android-v}
           version=${version%-preview}
