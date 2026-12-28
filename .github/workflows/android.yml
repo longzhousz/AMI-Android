@@ -21,11 +21,15 @@ on:
         required: false
         default: ''
       smoke_release_tag:
-        description: 'Check the exact APK attached to a release'
+        description: 'Published tag to test, or draft tag when providing both build run IDs'
         required: false
         default: ''
-      upload_apk_commit:
-        description: 'Commit containing the signed APK in .distribution/ (full checks before draft upload)'
+      upload_apk_run_id:
+        description: 'Signed MusicPreview run ID on main (full checks before draft upload)'
+        required: false
+        default: ''
+      upload_windows_run_id:
+        description: 'Windows run ID for the same main commit (only the MSI is attached)'
         required: false
         default: ''
       upload_apk_sha256:
@@ -71,7 +75,8 @@ jobs:
           DEVICES_ONLY: ${{ inputs.device_tests_only }}
           SMOKE_RUN: ${{ inputs.smoke_run_id }}
           RELEASE_TAG: ${{ inputs.smoke_release_tag }}
-          APK_COMMIT: ${{ inputs.upload_apk_commit }}
+          APK_RUN: ${{ inputs.upload_apk_run_id }}
+          WINDOWS_RUN: ${{ inputs.upload_windows_run_id }}
           APK_SHA256: ${{ inputs.upload_apk_sha256 }}
         run: |
           mode=full
@@ -88,11 +93,12 @@ jobs:
               mode=skip
               echo 'No new Android changes since the last weekly check.' >> "$GITHUB_STEP_SUMMARY"
             fi
-          elif [[ -n $APK_COMMIT || -n $APK_SHA256 ]]; then
+          elif [[ -n $APK_RUN || -n $WINDOWS_RUN || -n $APK_SHA256 ]]; then
             # Upload requests always require the complete suite on the release source.
             [[ $GITHUB_EVENT_NAME == workflow_dispatch && $GITHUB_REF == refs/heads/main ]]
             [[ $DEVICES_ONLY != true && -z $SMOKE_RUN ]]
-            [[ $APK_COMMIT =~ ^[a-f0-9]{40}$ && $APK_SHA256 =~ ^[a-f0-9]{64}$ ]]
+            [[ $APK_RUN =~ ^[1-9][0-9]*$ && $WINDOWS_RUN =~ ^[1-9][0-9]*$ ]]
+            [[ $APK_SHA256 =~ ^[a-f0-9]{64}$ ]]
             [[ $RELEASE_TAG =~ ^android-v[0-9]+\.[0-9]+(\.[0-9]+)?(-preview)?$ ]]
           elif [[ -n $SMOKE_RUN || -n $RELEASE_TAG ]]; then
             [[ -z $SMOKE_RUN || -z $RELEASE_TAG ]]
@@ -146,6 +152,9 @@ jobs:
       - name: Test PR and release check reuse and fallback
         if: ${{ matrix.check == 'build' }}
         run: python3 .github/scripts/test_pr_checks.py
+      - name: Test release draft contents and safeguards
+        if: ${{ matrix.check == 'build' }}
+        run: python3 .github/scripts/test_release_draft.py
       - name: Formatting, static checks and unit tests
         if: ${{ needs.plan.outputs.mode == 'core' && matrix.check == 'build' }}
         run: ./gradlew spotlessCheck detekt :shared:testAndroidHostTest testDebugUnitTest
@@ -288,8 +297,9 @@ jobs:
         run: python3 .github/scripts/android-check-test-results.py device-cases --shards "$DEVICE_TEST_SHARDS" | tee -a "$GITHUB_STEP_SUMMARY"
   prepare-distribution:
     needs: plan
-    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.upload_apk_commit != '' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.upload_apk_run_id != '' }}
     permissions:
+      actions: read
       contents: read
       attestations: read
     runs-on: ubuntu-latest
@@ -297,12 +307,18 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/checkout@v5
+      - name: Check both packaging runs belong to this main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK_RUN: ${{ inputs.upload_apk_run_id }}
+          WINDOWS_RUN: ${{ inputs.upload_windows_run_id }}
+        run: python3 .github/scripts/release_draft.py check-runs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          ref: ${{ github.event.inputs.upload_apk_commit }}
-          path: release-distribution
-          sparse-checkout: .distribution
-          persist-credentials: false
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.upload_apk_run_id }}
+          name: AMI-Android-signed-music-preview
+          path: signed
       - name: Install APK verification tools
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"'
       - name: Verify the candidate before testing it
@@ -311,22 +327,21 @@ jobs:
           APK_SHA256: ${{ github.event.inputs.upload_apk_sha256 }}
           RELEASE_TAG: ${{ inputs.smoke_release_tag }}
         run: |
-          mapfile -t apks < <(find release-distribution/.distribution -maxdepth 1 -type f -name '*.apk')
-          test "${#apks[@]}" -eq 1
-          printf '%s  %s\n' "$APK_SHA256" "${apks[0]}" | sha256sum --check
-          bash .github/scripts/android-verify-music-preview-signature.sh "${apks[0]}"
-          gh attestation verify "${apks[0]}" --repo "$GITHUB_REPOSITORY" \
+          apk=signed/app-musicPreview.apk
+          printf '%s  %s\n' "$APK_SHA256" "$apk" | sha256sum --check
+          bash .github/scripts/android-verify-music-preview-signature.sh "$apk"
+          gh attestation verify "$apk" --repo "$GITHUB_REPOSITORY" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/music-preview.yml" \
             --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
           analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
           version=${RELEASE_TAG#android-v}
           version=${version%-preview}
-          test "$("$analyzer" manifest application-id "${apks[0]}")" = com.longzhousz.ami.music
-          test "$("$analyzer" manifest version-name "${apks[0]}")" = "$version"
+          test "$("$analyzer" manifest application-id "$apk")" = com.longzhousz.ami.music
+          test "$("$analyzer" manifest version-name "$apk")" = "$version"
           filename="AMI-Android-$version.apk"
           if [[ $RELEASE_TAG == *-preview ]]; then filename="AMI-Android-$version-online-preview.apk"; fi
           mkdir verified-release
-          cp "${apks[0]}" "verified-release/$filename"
+          cp "$apk" "verified-release/$filename"
       - uses: actions/upload-artifact@v4
         with:
           name: AMI-Android-signed-distribution
@@ -339,7 +354,7 @@ jobs:
       ${{ !cancelled() && needs.plan.result == 'success' &&
           (needs.plan.outputs.mode == 'smoke' ||
            (needs.plan.outputs.mode == 'full' && needs.build.result == 'success' &&
-            (inputs.upload_apk_commit == '' || needs.prepare-distribution.result == 'success'))) }}
+            (inputs.upload_apk_run_id == '' || needs.prepare-distribution.result == 'success'))) }}
     permissions:
       actions: read
       contents: read
@@ -364,13 +379,13 @@ jobs:
           name: AMI-Android-music-preview
           path: music-preview-apk
       - name: Download the exact distribution APK
-        if: ${{ github.event.inputs.smoke_release_tag != '' && github.event.inputs.upload_apk_commit == '' }}
+        if: ${{ github.event.inputs.smoke_release_tag != '' && github.event.inputs.upload_apk_run_id == '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.inputs.smoke_release_tag }}
         run: gh release download "$RELEASE_TAG" --pattern '*.apk' --dir preview-apk
       - uses: actions/download-artifact@v4
-        if: ${{ github.event.inputs.upload_apk_commit != '' }}
+        if: ${{ github.event.inputs.upload_apk_run_id != '' }}
         with:
           name: AMI-Android-signed-distribution
           path: preview-apk
@@ -408,36 +423,31 @@ jobs:
           path: preview-smoke-results/
   upload-preview:
     needs: [plan, windows-bridge, build, device-coverage, prepare-distribution, preview-smoke]
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.mode == 'full' && inputs.upload_apk_commit != '' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.mode == 'full' && inputs.upload_apk_run_id != '' }}
     permissions:
+      actions: read
+      attestations: read
       contents: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: AMI-Android-signed-distribution
           path: verified-release
-      - name: Upload the tested APK to the release draft and verify the download
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.upload_windows_run_id }}
+          name: AMI-Windows-x64
+          path: windows
+      - name: Verify and stage only the APK and MSI with checksums in the draft notes
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           APK_SHA256: ${{ inputs.upload_apk_sha256 }}
           RELEASE_TAG: ${{ inputs.smoke_release_tag }}
-        run: |
-          apks=(verified-release/*.apk)
-          test "${#apks[@]}" -eq 1
-          printf '%s  %s\n' "$APK_SHA256" "${apks[0]}" | sha256sum --check
-          draft=$(gh release view "$RELEASE_TAG" --json isDraft,targetCommitish)
-          jq -e '.isDraft' <<< "$draft"
-          target=$(jq -r '.targetCommitish' <<< "$draft")
-          # A pre-existing tag takes precedence over a draft's target branch.
-          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$RELEASE_TAG" --jq '.[].ref')
-          if grep -Fxq "refs/tags/$RELEASE_TAG" <<< "$refs"; then target="refs/tags/$RELEASE_TAG"; fi
-          test "$(gh api "repos/$GH_REPO/commits/$target" --jq .sha)" = "$GITHUB_SHA"
-          version=${RELEASE_TAG#android-v}
-          (cd verified-release && sha256sum -- *.apk > "AMI-${version%-preview}-SHA256SUMS.txt")
-          gh release upload "$RELEASE_TAG" verified-release/* --clobber
-          gh release download "$RELEASE_TAG" --pattern '*.apk' --dir downloaded
-          downloaded=(downloaded/*.apk)
-          test "${#downloaded[@]}" -eq 1
-          printf '%s  %s\n' "$APK_SHA256" "${downloaded[0]}" | sha256sum --check
+        run: python3 .github/scripts/release_draft.py upload

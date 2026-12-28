@@ -90,6 +90,7 @@
 
 - `main` 保留源码与当前文档，APK 只放 GitHub Releases，历史与标签保留；更新日志写 Releases，README 只作中英产品介绍和稳定入口，不写逐版日志、版本号或安装包文件名（[AGENTS.md](../../../AGENTS.md)）。
 - 发布按当前签名构建：`app/build.gradle.kts:21-30` 只在设置 `AMI_KEYSTORE_PATH` 时创建 `distribution` 签名配置，其余三个变量由环境读取；四个变量由安全环境提供，密钥、密码与本机路径不进入仓库（[本地开发](../../../docs/LOCAL_DEVELOPMENT.md)）。
+- [双端 Release](../../../docs/LOCAL_DEVELOPMENT.md#准备双端-release-草稿) 的附件只保留同一 main 提交的 APK 和 MSI，SHA-256 值写入更新说明。便携 ZIP 与 TXT 校验清单保留在 Actions。
 - 交付 GitHub 构建的签名 APK、MSI 和便携 ZIP 前，确认该次打包的 `provenance` 任务成功。复用 PR 测试结果时仍需对新文件生成并验证证明，详见[核验双端安装包来源](../../../docs/LOCAL_DEVELOPMENT.md#核验双端安装包来源)。
 - 覆盖安装前核对包名与证书；`INSTALL_FAILED_UPDATE_INCOMPATIBLE` 只能靠正确签名解决，不要卸载应用或清数据，否则会丢失曲库、收藏、译文和 SAF 授权（[LOCAL_DEVELOPMENT.md](../../../docs/LOCAL_DEVELOPMENT.md)）。
 - `REQUEST_INSTALL_PACKAGES` 只存在于 `app/src/musicPreview/AndroidManifest.xml:3`；改安装流程时检查各变体合并后的清单，不要把它扩散到其他构建类型。

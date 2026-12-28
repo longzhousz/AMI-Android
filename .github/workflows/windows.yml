@@ -3,9 +3,9 @@ on:
   push:
     branches: [main]
     tags: ['windows-v*']
-    paths: ['desktop/**', 'shared/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', '.editorconfig', 'config/**', 'gradlew*', '.github/workflows/windows.yml', '.github/scripts/windows-smoke.ps1', '.github/scripts/pr_checks.py']
+    paths: ['desktop/**', 'shared/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', '.editorconfig', 'config/**', 'gradlew*', '.github/workflows/windows.yml', '.github/scripts/windows-smoke.ps1', '.github/scripts/pr_checks.py', '.github/scripts/release_draft.py']
   pull_request:
-    paths: ['desktop/**', 'shared/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', '.editorconfig', 'config/**', 'gradlew*', '.github/workflows/windows.yml', '.github/scripts/windows-smoke.ps1', '.github/scripts/pr_checks.py']
+    paths: ['desktop/**', 'shared/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', '.editorconfig', 'config/**', 'gradlew*', '.github/workflows/windows.yml', '.github/scripts/windows-smoke.ps1', '.github/scripts/pr_checks.py', '.github/scripts/release_draft.py']
   workflow_dispatch:
 permissions:
   actions: read
