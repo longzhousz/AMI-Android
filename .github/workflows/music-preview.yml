@@ -81,3 +81,49 @@ jobs:
             app/build/outputs/apk/musicPreview/app-musicPreview.apk
             app/build/outputs/apk/musicPreview/SHA256SUMS.txt
           if-no-files-found: error
+  provenance:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      # Only read this run's package. Do not check out or execute project code here.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: AMI-Android-signed-music-preview
+      - name: Check the exact signed APK against the build
+        shell: bash
+        run: |
+          sha256sum app-musicPreview.apk | diff SHA256SUMS.txt -
+      - name: Generate GitHub build provenance
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: app-musicPreview.apk
+          create-storage-record: false
+      - name: Verify the APK against this run and GitHub
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          policy=(--repo "$GITHUB_REPOSITORY" --signer-workflow "${GITHUB_WORKFLOW_REF%%@*}"
+            --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners)
+          test -s "$BUNDLE"
+          gh attestation verify app-musicPreview.apk "${policy[@]}" --bundle "$BUNDLE"
+          # The repository index can briefly lag behind the signed bundle.
+          for delay in 0 3 10; do
+            sleep "$delay"
+            if gh attestation verify app-musicPreview.apk "${policy[@]}"; then exit 0; fi
+          done
+          exit 1
+      - name: Save the verified provenance bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: AMI-Android-provenance
+          path: ${{ steps.attest.outputs.bundle-path }}
+          if-no-files-found: error

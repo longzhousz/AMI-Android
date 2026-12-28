@@ -112,7 +112,23 @@ Release 签名仍使用 `AMI_KEYSTORE_PATH`、`AMI_KEYSTORE_PASSWORD`、`AMI_KEY
 
 **正式发布前**，在版本号和源码确定后，针对同一提交运行完整的 `Android` 工作流。可在 Actions 选择 `main` 并保留所有输入默认值，或运行 `gh workflow run android.yml --ref main`。核对运行对应的提交、两项 `Device coverage`、优化包启动检查和原签名验签都通过后，再公开 Release。日常核心检查或只测设备的结果不能替代这次验证。
 
-使用工作流上传 APK 时，先创建指向待发布提交的 Release 草稿。在 `main` 上手动运行 `Android`，填写草稿标签 `smoke_release_tag`、含 `.distribution/` 的提交 `upload_apk_commit`、APK 文件摘要 `upload_apk_sha256`。需要覆盖安装验证时加上上一版标签 `upgrade_from_tag`。此入口本身会跑全量，不必再单独触发一次。它先核对文件摘要和原签名，使用候选 APK 做双版本启动检查，等完整检查通过后上传到草稿并下载复核。工作流不会自动公开草稿。绕过工作流直接在 GitHub 网页发布时，GitHub 不会代为等待检查。
+使用工作流上传 APK 时，先创建指向待发布提交的 Release 草稿。在 `main` 上手动运行 `Android`，填写草稿标签 `smoke_release_tag`、含 `.distribution/` 的提交 `upload_apk_commit`、APK 文件摘要 `upload_apk_sha256`。需要覆盖安装验证时加上上一版标签 `upgrade_from_tag`。此入口本身会跑全量，不必再单独触发一次。它先核对文件摘要、原签名和同一 `main` 提交的签名工作流证明，使用候选 APK 做双版本启动检查，等完整检查通过后上传到草稿并下载复核。工作流不会自动公开草稿。绕过工作流直接在 GitHub 网页发布时，GitHub 不会代为等待检查。
+
+### 核验双端安装包来源
+
+交付前确认打包工作流的 `provenance` 任务成功。**Signed MusicPreview** 只在 `main` 签发 APK 证明。**Windows** 在主分支、Windows 标签和手动打包时为同版本的 MSI 与便携 ZIP 签发证明。独立任务只下载本次构建的工件，核对 SHA-256，再逐文件验证本次生成的证明和 [GitHub 上的记录](https://github.com/longzhousz/AMI-Android/attestations)。验证失败时工作流失败，即使已能下载工件也不要交付。PR 测试包和 Android 回归测试夹具不签发交付证明。
+
+使用新版 [GitHub CLI](https://cli.github.com/) 登录后，在下载目录运行对应的命令。先解压 Actions 的外层工件，保留便携 ZIP 本身。将示例文件名换成实际文件名。以下命令核对 `main` 构建，检查指定版本时再加上 `--source-digest` 和完整的 Git 提交号。Windows 标签构建则把 `refs/heads/main` 换成实际的 `refs/tags/windows-vX.Y.Z`。
+
+```sh
+gh attestation verify app-musicPreview.apk --repo longzhousz/AMI-Android --signer-workflow longzhousz/AMI-Android/.github/workflows/music-preview.yml --source-ref refs/heads/main --deny-self-hosted-runners
+gh attestation verify AMI-Windows-x64-X.Y.Z.msi --repo longzhousz/AMI-Android --signer-workflow longzhousz/AMI-Android/.github/workflows/windows.yml --source-ref refs/heads/main --deny-self-hosted-runners
+gh attestation verify AMI-Windows-x64-X.Y.Z.zip --repo longzhousz/AMI-Android --signer-workflow longzhousz/AMI-Android/.github/workflows/windows.yml --source-ref refs/heads/main --deny-self-hosted-runners
+```
+
+如果网络无法下载 GitHub 的证明，可从同一次成功运行下载 `AMI-Android-provenance` 或 `AMI-Windows-provenance` 工件，解压后在上面的命令末尾加 `--bundle attestation.json`。Windows 两个包共用一份证明，仍需逐个验证。此方式核对签发时的仓库身份，首次获取信任根仍可能需要联网。
+
+证明按文件内容匹配。Release 改名不影响验证，重新压缩 ZIP 会改变摘要。此前的历史版本没有补签。来源证明用于核实构建出处，Android 仍需校验证书，Windows 仍可能提示未知发布者。
 
 ## 连接 vivo X300 / OriginOS 7
 
