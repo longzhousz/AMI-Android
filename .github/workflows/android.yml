@@ -54,12 +54,12 @@ jobs:
       mode: ${{ steps.select.outputs.mode }}
     steps:
       - uses: actions/checkout@v5
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: github.event_name == 'push'
         with:
           persist-credentials: false
-      - name: Verify the merged PR and its tested tree
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        id: pr
+      - name: Verify PR checks on main or full release checks on an Android tag
+        if: github.event_name == 'push'
+        id: prior
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/pr_checks.py android
@@ -67,7 +67,7 @@ jobs:
         id: select
         env:
           GH_TOKEN: ${{ github.token }}
-          REUSE: ${{ steps.pr.outputs.reuse }}
+          REUSE: ${{ steps.prior.outputs.reuse }}
           DEVICES_ONLY: ${{ inputs.device_tests_only }}
           SMOKE_RUN: ${{ inputs.smoke_run_id }}
           RELEASE_TAG: ${{ inputs.smoke_release_tag }}
@@ -143,7 +143,7 @@ jobs:
       - name: Check the core device report verifier
         if: ${{ matrix.check == 'build' }}
         run: python3 .github/scripts/android-check-core-log-test.py
-      - name: Test PR check reuse and fallback
+      - name: Test PR and release check reuse and fallback
         if: ${{ matrix.check == 'build' }}
         run: python3 .github/scripts/test_pr_checks.py
       - name: Formatting, static checks and unit tests

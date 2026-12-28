@@ -80,15 +80,68 @@ class ReuseChecks(unittest.TestCase):
         self.assertIsNone(self.check("windows", data))
 
     def test_api_failure_keeps_checks_enabled(self):
+        for ref in ("refs/heads/main", "refs/tags/android-v1.2.3"):
+            with self.subTest(ref=ref), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                with patch.dict(os.environ, GITHUB_EVENT_NAME="push", GITHUB_REF=ref, DEVICE_TEST_SHARDS="7",
+                                GITHUB_SHA=MERGE, GITHUB_REPOSITORY=REPO, GITHUB_OUTPUT=str(output),
+                                GITHUB_STEP_SUMMARY=str(Path(directory) / "summary")), \
+                        patch("subprocess.check_output", return_value=TREE), \
+                        patch.object(pr_checks, "api", side_effect=subprocess.TimeoutExpired("gh", 10)):
+                    pr_checks.main("android")
+                self.assertFalse(output.exists())
+
+
+class ReleaseChecks(unittest.TestCase):
+    def setUp(self):
+        self.run_info = {"id": 42, "run_attempt": 2, "event": "workflow_dispatch", "head_sha": MERGE,
+                         "path": ".github/workflows/android.yml", "head_repository": {"full_name": REPO},
+                         "head_branch": "main", "status": "completed", "conclusion": "success"}
+        names = ["plan", "windows-bridge", "build"]
+        for level in ("33", "37.0"):
+            names.extend([f"Device coverage (API {level})", f"preview-smoke ({level})"])
+            names.extend(f"Device tests (API {level}, shard {i})" for i in range(7))
+        self.jobs = [{"name": name, "conclusion": "success"} for name in names]
+        self.jobs[2]["steps"] = [
+            {"name": "Full checks and optimized builds", "conclusion": "success"},
+            {"name": "Build and exercise the ADK assistant runtime", "conclusion": "success"},
+        ]
+
+    def test_manual_release_never_reuses_checks(self):
+        with patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main"), \
+                patch.object(pr_checks, "api") as api:
+            pr_checks.main("android")
+            api.assert_not_called()
+
+    def test_tag_reuses_latest_full_attempt(self):
+        data = [{"workflow_runs": [self.run_info]}, {"jobs": self.jobs}]
         with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "output"
-            with patch.dict(os.environ, GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/main",
-                            GITHUB_SHA=MERGE, GITHUB_REPOSITORY=REPO, GITHUB_OUTPUT=str(output),
-                            GITHUB_STEP_SUMMARY=str(Path(directory) / "summary")), \
-                    patch("subprocess.check_output", return_value=TREE), \
-                    patch.object(pr_checks, "api", side_effect=subprocess.TimeoutExpired("gh", 10)):
+            output, summary = Path(directory) / "output", Path(directory) / "summary"
+            with patch.dict(os.environ, GITHUB_EVENT_NAME="push", GITHUB_REF="refs/tags/android-v1.2.3",
+                            GITHUB_SHA=MERGE, GITHUB_REPOSITORY=REPO, DEVICE_TEST_SHARDS="7",
+                            GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(summary)), \
+                    patch.object(pr_checks, "api", side_effect=data) as api:
                 pr_checks.main("android")
-            self.assertFalse(output.exists())
+            self.assertEqual(output.read_text().strip(), "reuse=true")
+            self.assertIn("/runs/42/attempts/2", summary.read_text())
+            query = api.call_args_list[0].args[0]
+            for param in ("event=workflow_dispatch", "branch=main", "head_sha=" + MERGE):
+                self.assertIn(param, query)
+            self.assertIn("/attempts/2/jobs", api.call_args.args[0])
+
+    def test_wrong_source_and_newer_failure_prevent_reuse(self):
+        for change in ({"head_sha": HEAD}, {"head_branch": "other"}, {"event": "push"},
+                       {"path": ".github/workflows/windows.yml"}, {"head_repository": {"full_name": "fork/ami"}},
+                       {"status": "in_progress"}, {"conclusion": "failure"}):
+            runs = [dict(self.run_info, **change), self.run_info]
+            with self.subTest(change=change), patch.object(pr_checks, "api", return_value={"workflow_runs": runs}):
+                self.assertIsNone(pr_checks.verified_release(REPO, MERGE, 7))
+
+    def test_partial_dispatch_cannot_replace_full_checks(self):
+        for required in self.jobs + self.jobs[2]["steps"]:
+            with self.subTest(name=required["name"]), patch.dict(required, conclusion="skipped"), \
+                    patch.object(pr_checks, "api", side_effect=[{"workflow_runs": [self.run_info]}, {"jobs": self.jobs}]):
+                self.assertIsNone(pr_checks.verified_release(REPO, MERGE, 7))
 
 
 if __name__ == "__main__":
