@@ -16,6 +16,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
 
 internal val LocalBottomSpace = compositionLocalOf { 0.dp }
+internal val LocalBrowserWidth = compositionLocalOf { 0.dp }
 internal val LocalTopSpace = compositionLocalOf { 0.dp }
 private val tabs = listOf("nav.library", "nav.likes", "nav.settings").map(::desktopText)
 private val sources = listOf("nav.local", "nav.cloud").map(::desktopText)
@@ -24,36 +25,19 @@ private val localTitles = listOf("nav.albums", "nav.songs", "nav.artists", "nav.
 private val cloudTitles = listOf("nav.lists", "nav.albums").map(::desktopText)
 
 @Composable
-internal fun Dock(
+internal fun MainRail(
     model: DesktopModel,
+    compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val icons = listOf(Icons.Rounded.LibraryMusic, Icons.Rounded.FavoriteBorder, Icons.Rounded.Tune)
-    val withIcons = tabWidth(tabs, icons = true) * tabs.size + 8.dp
-    val textOnly = tabWidth(tabs) * tabs.size + 8.dp
-    BoxWithConstraints(modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.BottomCenter) {
-        val playing = model.active != null
-        val width = if (playing && maxWidth < withIcons + 400.dp) textOnly else withIcons
-        val stacked = maxWidth < width + 400.dp
-        val controls: @Composable () -> Unit = {
-            SlidingTabs(tabs, model.page.destination.ordinal, Modifier.width(if (stacked) withIcons else width), icons = icons, onRefresh = { model.refreshTab(Destination.entries[it]) }) { model.tab(Destination.entries[it]) }
-        }
-        if (playing && stacked) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PlayerStrip(model, Modifier.widthIn(max = 580.dp).fillMaxWidth())
-                controls()
-            }
-        } else {
-            Row(
-                Modifier.widthIn(max = width + 648.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                controls()
-                if (playing) PlayerStrip(model, Modifier.weight(1f))
-            }
-        }
-    }
+    SlidingTabs(
+        tabs,
+        model.page.destination.ordinal,
+        modifier,
+        icons = listOf(Icons.Rounded.LibraryMusic, Icons.Rounded.FavoriteBorder, Icons.Rounded.Tune),
+        layout = if (compact) TabLayout.CompactRail else TabLayout.Rail,
+        onRefresh = { model.refreshTab(Destination.entries[it]) },
+    ) { model.tab(Destination.entries[it]) }
 }
 
 @Composable

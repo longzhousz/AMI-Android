@@ -19,8 +19,6 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -44,13 +42,13 @@ internal fun Artwork(
     radius: Dp = 10.dp,
     thumbnail: Boolean = radius < 12.dp,
 ) {
-    val image = coverFor(song, thumbnail)?.image
+    val image = coverFor(song, if (thumbnail) 128 else null)?.image
     val key = remember(song) { song?.sleeveKey()?.hashCode() ?: 0 }
     ArtworkImage(image, key, if (radius > 0.dp) modifier.clip(RoundedCornerShape(radius)) else modifier.clipToBounds())
 }
 
 @Composable
-private fun ArtworkImage(
+internal fun ArtworkImage(
     image: ImageBitmap?,
     key: Int,
     modifier: Modifier,
@@ -171,53 +169,6 @@ private fun ShelfCard(
         ) {
             Text(item.title, style = MaterialTheme.typography.subtitle1, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(item.subtitle, style = MaterialTheme.typography.caption, color = subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-@Composable
-internal fun FavoriteWall(songs: List<Song>) {
-    val tracks = remember(songs) { songs.take(30) }
-    val base = ink
-    val description = desktopText("library.recentCovers")
-    BoxWithConstraints(Modifier.fillMaxWidth().clipToBounds()) {
-        val height = (maxWidth * .32f).coerceIn(230.dp, 332.dp)
-        val columns = (maxWidth / 160.dp).toInt().coerceIn(3, 10).coerceAtMost(tracks.size.coerceAtLeast(1))
-        val side = maxWidth * 1.18f / columns
-        val rows = (tracks.size + columns - 1) / columns
-        Box(Modifier.fillMaxWidth().height(height)) {
-            Column(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .offset(y = (-28).dp)
-                    .requiredSize(side * columns, side * rows)
-                    .graphicsLayer { rotationZ = -9f }
-                    .clearAndSetSemantics { contentDescription = description },
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                tracks.chunked(columns).forEach { row ->
-                    Row { row.forEach { song -> Artwork(song, Modifier.size(side), 0.dp) } }
-                }
-            }
-            Box(
-                Modifier.matchParentSize().background(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(.34f),
-                        .36f to Color.Black.copy(.08f),
-                        .68f to base.copy(.48f),
-                        1f to base,
-                    ),
-                ),
-            )
-            Text(
-                desktopText("nav.likes"),
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 24.dp, bottom = 16.dp)
-                    .floatingGlass(28.dp)
-                    .padding(horizontal = 22.dp, vertical = 10.dp),
-                style = MaterialTheme.typography.h4,
-            )
         }
     }
 }

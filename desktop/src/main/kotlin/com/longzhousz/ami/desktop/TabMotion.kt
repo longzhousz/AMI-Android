@@ -6,18 +6,18 @@ import kotlin.math.abs
 
 // Logical positions are in slots. A resize or fractional DPI change never rounds the pickup point.
 internal class TabStops(
-    val width: Int,
+    val length: Int,
     val count: Int,
     density: Float,
 ) {
     init {
-        require(width > 0 && count > 0 && density > 0)
+        require(length > 0 && count > 0 && density > 0)
     }
 
-    val slot = width.toFloat() / count
+    val slot = length.toFloat() / count
     val travel = minOf(7f * density / slot, .24f)
 
-    fun hit(x: Float): Int? = if (x >= 0f && x < width) closest(x / slot - .5f) else null
+    fun hit(x: Float): Int? = if (x >= 0f && x < length) closest(x / slot - .5f) else null
 
     fun closest(position: Float): Int = (position + .5f).toInt().coerceIn(0, count - 1)
 

@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 
 @Composable
 internal fun Modifier.panelSurface(shape: Shape = MaterialTheme.shapes.medium) = clip(shape).background(panel).border(1.dp, edge, shape)
@@ -151,14 +152,14 @@ internal fun Workspace(
         val overlay = panelFocus.takeIf { covered && model.handoff == null && model.dialog == null }
         val density = LocalDensity.current
         var dockPixels by remember { mutableIntStateOf(0) }
-        val dock = with(density) { dockPixels.toDp() }
+        val dock = if (model.active == null) 0.dp else with(density) { dockPixels.toDp() }
         LaunchedEffect(model.immersive, model.handoff, model.dialog) {
             if (overlay == null && !model.searchRequested) focus.clearFocus()
         }
         Row(Modifier.fillMaxSize().focusRequester(content).focusGroup()) {
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 CompositionLocalProvider(LocalBottomSpace provides dock) {
-                    Browser(model, Modifier.align(Alignment.BottomCenter).onSizeChanged { dockPixels = it.height })
+                    Browser(model) { dockPixels = it }
                 }
                 androidx.compose.animation.AnimatedVisibility(
                     model.immersive,
@@ -268,7 +269,7 @@ private fun AnimatedContentTransitionScope<Panel?>.panelTransition(floating: Boo
 @Composable
 private fun Browser(
     model: DesktopModel,
-    dockModifier: Modifier,
+    measurePlayer: (Int) -> Unit,
 ) {
     val fade = animateFloatAsState(if (model.immersive) 0f else 1f, tween(150))
     val history = rememberSaveableStateHolder()
@@ -278,7 +279,7 @@ private fun Browser(
     val header = rememberHeader(model)
     val library = page.destination != Destination.Settings
     val top = if (library) with(density) { headerPixels.toDp() } + 16.dp else 0.dp
-    Box(
+    BoxWithConstraints(
         Modifier.fillMaxSize().trackHeader(header).layout { measurable, constraints ->
             val child = measurable.measure(constraints)
             layout(child.width, child.height) {
@@ -286,15 +287,31 @@ private fun Browser(
             }
         },
     ) {
-        CompositionLocalProvider(LocalTopSpace provides top, LocalHeader provides header) {
-            history.SaveableStateProvider(page.name) {
-                key(model.pageRevision) {
-                    PageSurface(model, page)
+        val compact = maxWidth < 900.dp || maxHeight < 480.dp || density.fontScale > 1.45f
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            MainRail(model, compact, Modifier.zIndex(1f).padding(start = 12.dp))
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                CompositionLocalProvider(LocalTopSpace provides top, LocalHeader provides header, LocalBrowserWidth provides this@BoxWithConstraints.maxWidth) {
+                    history.SaveableStateProvider(page.name) {
+                        key(model.pageRevision) {
+                            PageSurface(model, page)
+                        }
+                    }
+                }
+                if (library) FloatingHeader(model, header) { headerPixels = it }
+                if (model.active != null) {
+                    PlayerStrip(
+                        model,
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .onSizeChanged { measurePlayer(it.height) }
+                            .padding(12.dp)
+                            .widthIn(max = 752.dp)
+                            .fillMaxWidth(),
+                    )
                 }
             }
         }
-        if (library) FloatingHeader(model, header) { headerPixels = it }
-        Dock(model, dockModifier)
     }
 }
 
