@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Rect
+import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Surface
 import java.net.HttpURLConnection
 import java.net.URI
@@ -28,25 +29,33 @@ internal data class Cover(
 
 internal val LocalCover = staticCompositionLocalOf<Cover?> { null }
 
-// At most 96 small local bitmaps (~6 MiB at 128²). Never retain account artwork or URLs.
+// At most 96 local thumbnails (6 MiB at 128², 24 MiB at 256²). Never retain account artwork or URLs.
 // The scan stamp changes on media, tag, sidecar or CUE edits. Decode outside the lock.
 internal class ThumbnailCache(
     private val capacity: Int = 96,
 ) {
-    private val images = LinkedHashMap<Pair<String, String>, ImageBitmap?>(capacity, .75f, true)
+    private data class Sample(
+        val size: Int,
+        val image: ImageBitmap?,
+    )
+
+    private val images = LinkedHashMap<Pair<String, String>, Sample>(capacity, .75f, true)
 
     fun get(
         song: Song,
+        size: Int = 128,
         decode: () -> ImageBitmap?,
     ): ImageBitmap? {
         if (song.neteaseId != null || song.lyricsVersion.isEmpty()) return decode()
         val key = song.uri to song.lyricsVersion
         synchronized(images) {
-            if (images.containsKey(key)) return images[key]
+            val cached = images[key]
+            if (cached != null && (cached.size >= size || cached.image == null)) return cached.image
         }
         val image = decode()
         synchronized(images) {
-            images[key] = image
+            // A smaller list thumbnail may have finished after a high-DPI wall request.
+            if ((images[key]?.size ?: 0) < size) images[key] = Sample(size, image)
             if (images.size > capacity) images.remove(images.keys.first())
         }
         return image
@@ -77,17 +86,22 @@ private inline fun decodeCover(limit: Int, read: () -> ByteArray?): ImageBitmap?
 @Composable
 internal fun coverFor(
     song: Song?,
-    thumbnail: Boolean = false,
+    thumbnailPixels: Int? = null,
 ): Cover? {
     if (song == null) return null
     val active = LocalCover.current
     if (active?.songId == song.id) return active
-    val cover by produceState<Cover?>(null, song.id, song.cover, song.lyricsVersion, thumbnail) {
+    val cover by produceState<Cover?>(null, song.id, song.cover, song.lyricsVersion, thumbnailPixels) {
         value = null
         value =
             runInterruptible(decoders) {
-                val image = if (thumbnail) thumbnails.get(song) { decode(song, 128) } else decode(song, 768)
-                Cover(song.id, image, if (thumbnail) null else image?.tint() ?: song.sleeveTint())
+                if (thumbnailPixels == null) {
+                    val image = decode(song, 768)
+                    Cover(song.id, image, image?.tint() ?: song.sleeveTint())
+                } else {
+                    val image = thumbnails.get(song, thumbnailPixels) { decode(song, thumbnailPixels) }
+                    Cover(song.id, image, null)
+                }
             }
     }
     return cover?.takeIf { it.songId == song.id }
@@ -128,7 +142,9 @@ private fun resizeCover(
         val w = (source.width * scale).toInt().coerceAtLeast(1)
         val h = (source.height * scale).toInt().coerceAtLeast(1)
         Surface.makeRasterN32Premul(w, h).use { surface ->
-            surface.canvas.drawImageRect(source, Rect.makeWH(w.toFloat(), h.toFloat()))
+            val original = Rect.makeWH(source.width.toFloat(), source.height.toFloat())
+            val target = Rect.makeWH(w.toFloat(), h.toFloat())
+            surface.canvas.drawImageRect(source, original, target, SamplingMode.LINEAR, null, true)
             surface.makeImageSnapshot().use { it.toComposeImageBitmap() }
         }
     }

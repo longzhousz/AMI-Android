@@ -26,8 +26,8 @@ class SlidingTabsTest {
             val selections = mutableListOf<Int>()
             var selected by mutableIntStateOf(0)
             val scene =
-                ImageComposeScene(590, 120, density = Density(1.25f)) {
-                    SlidingTabs(labels, selected, icons = icons) {
+                ImageComposeScene(190, 360, density = Density(1.25f)) {
+                    SlidingTabs(labels, selected, icons = icons, layout = TabLayout.Rail) {
                         selections.add(it)
                         selected = it
                     }
@@ -35,6 +35,8 @@ class SlidingTabsTest {
             try {
                 val input = TabInput(scene)
                 val (library, likes, settings) = input.positions()
+                assertEquals(library.x, settings.x)
+                assertTrue(library.y < likes.y && likes.y < settings.y)
                 input.press(library)
                 input.move(likes)
                 input.move(settings)
@@ -43,7 +45,7 @@ class SlidingTabsTest {
                 assertEquals(listOf(1), selections)
                 input.press(likes)
                 input.move(settings)
-                input.release(settings.copy(y = 115f))
+                input.release(settings.copy(x = 155f))
                 assertEquals(listOf(1), selections)
                 input.press(settings)
                 input.move(likes)
@@ -61,8 +63,8 @@ class SlidingTabsTest {
             val refreshes = mutableListOf<Int>()
             var selected by mutableIntStateOf(0)
             val scene =
-                ImageComposeScene(500, 100) {
-                    SlidingTabs(labels, selected, icons = icons, onRefresh = { refreshes.add(it) }) { selected = it }
+                ImageComposeScene(180, 300) {
+                    SlidingTabs(labels, selected, icons = icons, layout = TabLayout.Rail, onRefresh = { refreshes.add(it) }) { selected = it }
                 }
             try {
                 val input = TabInput(scene)
@@ -82,11 +84,71 @@ class SlidingTabsTest {
                 assertEquals(listOf(1), refreshes)
                 val last = input.tabs().last()
                 assertTrue(last.config[SemanticsActions.RequestFocus].action!!.invoke())
+                input.key(Key.DirectionDown)
+                assertEquals(0, selected)
+                input.key(Key.DirectionUp)
+                assertEquals(2, selected)
+                assertEquals(listOf(1), refreshes)
+            } finally {
+                scene.close()
+            }
+        }
+
+    @Test
+    fun compactRailKeepsAccessibleNamesAndFullHeightTargetsAtLargeFontScale() =
+        runBlocking(Dispatchers.Main) {
+            var selected by mutableIntStateOf(0)
+            val scene =
+                ImageComposeScene(110, 300, density = Density(1.5f, 1.7f)) {
+                    SlidingTabs(labels, selected, icons = icons, layout = TabLayout.CompactRail) { selected = it }
+                }
+            try {
+                val input = TabInput(scene)
+                val (_, likes) = input.positions()
+                val tabs = input.tabs()
+                assertEquals(labels, tabs.map { it.config[SemanticsProperties.ContentDescription].single() })
+                assertTrue(tabs.all { it.boundsInRoot.height >= 48 * 1.5f })
+                input.click(likes.copy(x = likes.x + 25f))
+                assertEquals(1, selected)
+                assertTrue(input.tabs()[1].config[SemanticsProperties.Selected])
+            } finally {
+                scene.close()
+            }
+        }
+
+    @Test
+    fun headerTabsStillDragHorizontallyAndUseLeftAndRight() =
+        runBlocking(Dispatchers.Main) {
+            var selected by mutableIntStateOf(0)
+            val scene =
+                ImageComposeScene(500, 100) {
+                    SlidingTabs(labels, selected, icons = icons) { selected = it }
+                }
+            try {
+                val input = TabInput(scene)
+                val (first, second, last) = input.positions()
+                assertEquals(first.y, last.y)
+                assertTrue(first.x < second.x && second.x < last.x)
+                input.press(first)
+                input.move(second)
+                input.release(last.copy(y = 93f))
+                assertEquals(0, selected)
+                input.press(first)
+                input.move(second)
+                input.release(last)
+                assertEquals(2, selected)
+                assertTrue(
+                    input
+                        .tabs()
+                        .last()
+                        .config[SemanticsActions.RequestFocus]
+                        .action!!
+                        .invoke(),
+                )
                 input.key(Key.DirectionRight)
                 assertEquals(0, selected)
                 input.key(Key.DirectionLeft)
                 assertEquals(2, selected)
-                assertEquals(listOf(1), refreshes)
             } finally {
                 scene.close()
             }

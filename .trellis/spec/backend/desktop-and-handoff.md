@@ -12,14 +12,15 @@
 
 ## 窗口与页面
 
-- [Windows 界面](../../../docs/UI_DESIGN.md)复用 Android 的角色、间距和交互。窗口内始终只激活一个 `Page`，`Destination` 派生底栏位置。键盘、助手和点击均经 `DesktopModel`，切换来源和进入子页不改播放队列。
-- 用 `SlidingTabs` 处理分段手势、左右键和选中语义，用 `LocalTopSpace`、`LocalBottomSpace` 预留悬浮控件实测空间。长文和分组使用 `panelSurface`，需要从滚动内容采样的浮动组件使用 `floatingGlass`。
+- [Windows 界面](../../../docs/UI_DESIGN.md)沿用黑白配色和玻璃材质，按横向窗口组织布局。窗口内始终只激活一个 `Page`，`Destination` 决定左侧导航选中项。键盘、助手和点击均经 `DesktopModel`，切换来源和进入子页不改播放队列。
+- `SlidingTabs` 的左侧导航用纵向拖动与上下键，顶部分段及接力弹窗用横向拖动与左右键。用 `LocalTopSpace`、`LocalBottomSpace` 预留悬浮控件实测空间。长文和分组使用 `panelSurface`，需要从滚动内容采样的浮动组件使用 `floatingGlass`。
 - 后台筛选结果必须带上生成这批行的关键词。原列表与搜索结果分别保存位置，按结果对应的关键词选择位置，避免很短的旧结果覆盖原列表锚点。云端查询在请求开始时就登记归属，离开或清空时取消旧请求。
 - `Library.listening` 在数据库线程读取同一时段的按曲与分时统计，周、月、年采用共享的 `ListeningPeriod` 和左闭右开日期范围。累计记录独立保留。
+- `FavoriteWall` 仅从已加载的前 512 首选取最多 80 张专辑，按可用宽度铺满 96 dp 方格。高缩放使用 256 px 缩略图，云端图片不进入本地缩略图缓存。
 
 ### 导航和设置入口
 
-- `DesktopModel.openTab(destination: Destination)` 解析上次浏览的来源。单击底栏用 `tab`，双击用 `refreshTab`。助手「打开曲库」「打开我喜欢」走 `openTab`，明确选择歌曲列表时走 `navigate(Page.Library)`。
+- `DesktopModel.openTab(destination: Destination)` 解析上次浏览的来源。单击侧栏用 `tab`，双击用 `refreshTab`。助手「打开曲库」「打开我喜欢」走 `openTab`，明确选择歌曲列表时走 `navigate(Page.Library)`。
 - `openSetting(value: Setting?)` 与 `openReport(value: ListeningPeriod?)` 分别进入设置和报表。设置的空值表示返回分组页，报表的空值表示累计。`appearance(style: Appearance)`、`assistantShortcut(show: Boolean)` 只更新桌面偏好。旧偏好缺字段时跟随系统且关闭快捷入口。
 
 ## 数据契约

@@ -76,12 +76,16 @@ internal fun TrackList(
                 androidx.compose.ui.platform.LocalDensity.current.fontScale
                     .coerceAtLeast(1f) && !(entry != null && (model.page == Page.Albums || entry.cloud?.kind == "album"))
         val hasRoom = maxWidth >= 520.dp
+        // Keep the list aligned to the header, but let its decorative first item span behind the rail.
+        val wallWidth = if (hero) maxOf(maxWidth, LocalBrowserWidth.current) else maxWidth
+        val inset = wallWidth - maxWidth
+        val span = if (inset > 0.dp) Modifier.wrapContentWidth(Alignment.End, unbounded = true).width(wallWidth) else Modifier.fillMaxWidth()
         LazyColumn(
-            Modifier.fillMaxSize(),
+            span.fillMaxHeight(),
             state = list,
-            contentPadding = PaddingValues(top = top, bottom = bottom + 12.dp),
+            contentPadding = PaddingValues(start = inset, top = top, bottom = bottom + 12.dp),
         ) {
-            if (hero) item { FavoriteWall(songs) }
+            if (hero) item { FavoriteWall(songs, this@BoxWithConstraints.maxHeight, span, inset) }
             item {
                 ListHeading(
                     model,
