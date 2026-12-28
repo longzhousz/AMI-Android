@@ -997,6 +997,7 @@ internal fun OnlineLibraryContent(
                                             LibraryCollectionDetail(
                                                 destination.title,
                                                 destination.cover,
+                                                destination.sleeveKey(),
                                                 destination.artist,
                                                 summary?.count ?: destination.count.takeIf { it > 0 || !album },
                                                 summary?.duration,
@@ -1163,6 +1164,7 @@ internal fun OnlineCollectionShelf(
                     card.title,
                     subtitle,
                     card.cover,
+                    sleeveKey = card.sleeveKey(),
                     enabled = active,
                     onClick = { onSelect(card) },
                     modifier = Modifier.testTag("collection-${card.key}"),

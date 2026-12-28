@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -86,6 +87,8 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
@@ -194,6 +197,22 @@ class OnlineLibraryTest {
 
     private fun visible(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
 
+    private fun scrollScreenshot(name: String) {
+        // Compose can be idle before the compositor presents the new toolbar.
+        // Wait for the rendered frame and the following display tick. A direct
+        // PixelCopy of this moving glass layer can time out on API 33.
+        val view = (compose.onRoot().fetchSemanticsNode().root as ViewRootForTest).view
+        val presented = CountDownLatch(1)
+        compose.runOnIdle {
+            view.viewTreeObserver.registerFrameCommitCallback {
+                view.postOnAnimation { presented.countDown() }
+            }
+            view.invalidate()
+        }
+        check(presented.await(10, TimeUnit.SECONDS)) { "No frame committed for $name" }
+        screenshot(name, system = true)
+    }
+
     private fun screenshot(
         name: String,
         system: Boolean = false,
@@ -236,7 +255,7 @@ class OnlineLibraryTest {
         source.assertDoesNotExist()
         compass.assertDoesNotExist()
         search.assertDoesNotExist()
-        screenshot("immersion-online-shelf-hidden")
+        scrollScreenshot("immersion-online-shelf-hidden")
 
         shelf.dragLibraryContentBy((-30).dp)
         source.assertIsDisplayed()
@@ -460,10 +479,10 @@ class OnlineLibraryTest {
         list.dragLibraryContentBy(88.dp)
         search.assertDoesNotExist()
         source.assertDoesNotExist()
-        screenshot("immersion-favorites-hidden")
+        scrollScreenshot("immersion-favorites-hidden")
         list.dragLibraryContentBy((-32).dp)
         search.assertIsDisplayed()
-        screenshot("immersion-favorites-shown")
+        scrollScreenshot("immersion-favorites-shown")
 
         search.performClick()
         val field = compose.onNodeWithTag("personal-library-search")

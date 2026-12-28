@@ -57,6 +57,9 @@ collect_screenshots() {
       glass-aurora-start glass-aurora-moving glass-aurora-paused glass-aurora-still local-library-scrolled-status \
       glass-optics-light glass-optics-dark glass-navigation-idle glass-navigation-held glass-navigation-pulled \
       glass-button-idle glass-button-held glass-button-pulled glass-button-settled \
+      glass-search-ltr-empty glass-search-ltr-split glass-search-ltr-joined sleeve-list sleeve-cold sleeve-loaded \
+      glass-search-rtl-empty glass-search-rtl-split glass-search-rtl-joined \
+      immersion-online-shelf-hidden immersion-favorites-hidden immersion-favorites-shown \
       glass-action-idle glass-action-joining glass-action-waiting glass-action-retry glass-action-saved \
       glass-menu-light glass-menu-dark glass-favorites-wall empty-library library-songs favorites-songs \
       library-albums album-tracks settings-dark lyrics-immersive lyrics-large-font lyrics-untimed \
@@ -89,6 +92,12 @@ done
 if [ "$ready" != true ]; then
   echo 'Emulator user/storage did not become ready; no tests were run.' >&2
   exit 1
+fi
+# The API 33 Google image can mount storage while its launcher is still
+# blocked by a system dialog. Confirm HOME before starting any AMI test.
+if [[ $(adb shell getprop ro.build.version.sdk | tr -d '\r') == 33 ]]; then
+  mkdir -p device-screenshots
+  python3 .github/scripts/android-wait-for-window.py device-screenshots/home.xml com.google.android.apps.nexuslauncher ''
 fi
 if [[ $shard == core ]]; then
   install_core_apks

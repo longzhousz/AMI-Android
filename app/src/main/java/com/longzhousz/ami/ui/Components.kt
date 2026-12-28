@@ -3,8 +3,6 @@ package com.longzhousz.ami.ui
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -19,15 +17,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.painter.BitmapPainter
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -37,14 +28,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
-import coil.imageLoader
-import coil.memory.MemoryCache
-import coil.request.ImageRequest
-import coil.request.SuccessResult
-import coil.transition.CrossfadeTransition
-import coil.transition.Transition
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.durationLabel
@@ -53,154 +36,6 @@ import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.experience.ExperienceSurfaceRole
 import com.longzhousz.ami.core.experience.defaultSurfaceComponents
 import com.longzhousz.ami.core.isCloudSong
-import java.io.File
-
-private val CoverPalette = listOf(Color(0xFF444444), Color(0xFF707070), Color(0xFF535353), Color(0xFF898989), Color(0xFF313131))
-
-@Composable internal fun Cover(
-    path: String?,
-    title: String,
-    modifier: Modifier = Modifier,
-    animateChanges: Boolean = false,
-) {
-    val trackMillis = LocalAmiMotion.current.trackMillis
-    val imagePath =
-        com.longzhousz.ami.data.ArtworkDownloader
-            .sharedUrl(path) ?: path
-    val context = LocalContext.current
-    var previousImage by remember { mutableStateOf<MemoryCache.Key?>(null) }
-    var previousPainter by remember { mutableStateOf<Painter?>(null) }
-    var failed by remember(imagePath) { mutableStateOf(false) }
-    var cacheRetry by remember(imagePath) { mutableIntStateOf(0) }
-    val latestPath by rememberUpdatedState(imagePath)
-    val cachedPainter =
-        remember(imagePath, context) {
-            imagePath?.takeIf { it.startsWith("https://") }?.let { url ->
-                (
-                    context.imageLoader.memoryCache
-                        ?.get(MemoryCache.Key(url))
-                        ?.bitmap
-                        ?: (context.applicationContext as? com.longzhousz.ami.AmiApplication)?.artwork?.preview(url)
-                )?.let { BitmapPainter(it.asImageBitmap()) }
-            }
-        }
-    val artwork = (context.applicationContext as? com.longzhousz.ami.AmiApplication)?.artwork
-    // Only failed visible covers observe later successes; successful rows never subscribe.
-    if (failed && imagePath != null && artwork != null) {
-        val revision by artwork.revision.collectAsStateWithLifecycle()
-        LaunchedEffect(imagePath, revision) {
-            artwork.preview(imagePath)?.let {
-                previousPainter = BitmapPainter(it.asImageBitmap())
-                previousImage = MemoryCache.Key(imagePath)
-                cacheRetry = 1
-                failed = false
-            }
-        }
-    }
-    val color = CoverPalette[(title.hashCode().toLong().let { if (it < 0) -it else it } % CoverPalette.size).toInt()]
-    val fallback = imagePath == null || failed
-    val placeholder = if (fallback) Modifier.background(Brush.linearGradient(listOf(color.copy(alpha = 0.65f), color))) else Modifier
-    Box(modifier.then(placeholder), contentAlignment = Alignment.Center) {
-        if (fallback) {
-            Canvas(Modifier.fillMaxSize().padding(18.dp).semantics { contentDescription = "《$title》占位封面" }) {
-                val radius = size.minDimension * .43f
-                drawCircle(Color.White.copy(alpha = .17f), radius)
-                drawCircle(
-                    Color.White.copy(alpha = .13f),
-                    radius * .72f,
-                    style =
-                        androidx.compose.ui.graphics.drawscope
-                            .Stroke(radius * .02f),
-                )
-                drawCircle(
-                    Color.White.copy(alpha = .14f),
-                    radius * .55f,
-                    style =
-                        androidx.compose.ui.graphics.drawscope
-                            .Stroke(radius * .02f),
-                )
-                drawCircle(Color.White.copy(alpha = .6f), radius * .2f)
-                drawCircle(color, radius * .055f)
-                drawLine(
-                    Color.White.copy(alpha = .2f),
-                    Offset(size.width * .2f, size.height * .8f),
-                    Offset(size.width * .8f, size.height * .2f),
-                    radius * .025f,
-                )
-            }
-        }
-        if (imagePath != null) {
-            // Draw synchronously on re-entry, even before AsyncImage's first request frame.
-            // A tiny preview covers a full-bitmap eviction without holding the whole shelf in RAM.
-            val retained = previousPainter ?: cachedPainter
-            if (retained != null && !failed) Image(retained, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            // One request and one retained painter. Fade only after decoding succeeds, so a slow
-            // request cannot fade the old image into an empty frame; memory hits remain immediate.
-            val request =
-                remember(imagePath, context, animateChanges, cacheRetry, trackMillis) {
-                    ImageRequest
-                        .Builder(context)
-                        .data(
-                            if (imagePath.startsWith("https://")) {
-                                com.longzhousz.ami.data.ArtworkDownloader
-                                    .originalUrl(path) ?: imagePath
-                            } else {
-                                File(imagePath)
-                            },
-                        ).apply { if (imagePath.startsWith("https://")) memoryCacheKey(imagePath) }
-                        .placeholderMemoryCacheKey(previousImage ?: imagePath.takeIf { it.startsWith("https://") }?.let { MemoryCache.Key(it) })
-                        .apply {
-                            if (trackMillis > 0 && previousPainter != null && animateChanges) {
-                                transitionFactory { target, result ->
-                                    // Coil normally skips cached results. The player's prewarmed next cover
-                                    // still needs the same transition; shelf re-entry stays immediate.
-                                    if (result is SuccessResult) {
-                                        CrossfadeTransition(target, result, trackMillis)
-                                    } else {
-                                        Transition.Factory.NONE.create(target, result)
-                                    }
-                                }
-                            } else if (trackMillis > 0 && previousPainter != null) {
-                                crossfade(trackMillis)
-                            } else {
-                                crossfade(false)
-                            }
-                        }.build()
-                }
-            // A new painter starts independently; cancellation of a slow old request must not
-            // block the current cover. The retained placeholder stays outside this keyed scope.
-            key(imagePath, cacheRetry) {
-                AsyncImage(
-                    request,
-                    "《$title》封面",
-                    Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Fit,
-                    placeholder = retained,
-                    onSuccess = {
-                        if (imagePath == latestPath) {
-                            previousImage = it.result.memoryCacheKey
-                            previousPainter = it.painter
-                            failed = false
-                        }
-                    },
-                    onError = {
-                        if (imagePath == latestPath) {
-                            val preview = (context.applicationContext as? com.longzhousz.ami.AmiApplication)?.artwork?.preview(imagePath)
-                            if (preview != null) {
-                                previousPainter = BitmapPainter(preview.asImageBitmap())
-                                previousImage = MemoryCache.Key(imagePath)
-                                cacheRetry = 1
-                                failed = false
-                            } else {
-                                failed = true
-                            }
-                        }
-                    },
-                )
-            }
-        }
-    }
-}
 
 @Composable fun ActionIcon(
     icon: ImageVector,
@@ -465,7 +300,7 @@ private fun SongRowLeading(
             }
         }
     } else {
-        Cover(song.cover, song.album, Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)))
+        Cover(song, Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)))
         Spacer(Modifier.width(12.dp))
     }
 }

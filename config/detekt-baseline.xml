@@ -9,7 +9,6 @@
     <ID>CyclomaticComplexMethod:AppUpdates.kt$AppUpdates$suspend fun check()</ID>
     <ID>CyclomaticComplexMethod:CloudMusic.kt$CloudConnection.Companion$fun parse(raw: String): CloudConnection</ID>
     <ID>CyclomaticComplexMethod:CloudMusicScreen.kt$@Composable internal fun CloudMusicContent( cloud: CloudMusic, onPlay: (List&lt;CloudTrack&gt;, Int) -&gt; Unit, onDisconnect: () -&gt; Unit = {}, )</ID>
-    <ID>CyclomaticComplexMethod:Components.kt$@Composable internal fun Cover( path: String?, title: String, modifier: Modifier = Modifier, animateChanges: Boolean = false, )</ID>
     <ID>CyclomaticComplexMethod:Cue.kt$Cue$fun parse(text: String): CueSheet</ID>
     <ID>CyclomaticComplexMethod:LibraryScanner.kt$LibraryScanner$private suspend fun readSong( entry: DocumentEntry, assets: FolderAssets, includeLyrics: Boolean = true, ): SongRead</ID>
     <ID>CyclomaticComplexMethod:LibraryScanner.kt$LibraryScanner$suspend fun scan( roots: Set&lt;String&gt;, lyricRoots: Set&lt;String&gt; = emptySet(), )</ID>

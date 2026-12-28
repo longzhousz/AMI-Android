@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.cloudMediaUrl
+import com.longzhousz.ami.core.sleeveKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
@@ -112,6 +113,8 @@ private fun resizeCover(
             surface.makeImageSnapshot().use { it.toComposeImageBitmap() }
         }
     }
+
+internal fun Song.sleeveTint(): Color = gray(130 + sleeveKey().hashCode().mod(85))
 
 private fun ImageBitmap.tint(): Color {
     val pixels = toPixelMap()

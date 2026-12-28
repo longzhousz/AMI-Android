@@ -53,6 +53,7 @@ import com.longzhousz.ami.core.experience.libraryViewBeforeSources
 import com.longzhousz.ami.core.experience.searchSlots
 import com.longzhousz.ami.core.experience.showsSlot
 import com.longzhousz.ami.core.experience.surfaceSlots
+import com.longzhousz.ami.core.sleeveKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -236,6 +237,7 @@ internal fun LocalAlbumDetail(
     LibraryCollectionDetail(
         album.title,
         album.cover,
+        album.sleeveKey(),
         album.artist,
         album.songs.size,
         remember(album.songs) { album.duration },
@@ -678,6 +680,7 @@ private fun localLibrarySearchAction(
                                 album.title,
                                 album.artist.ifBlank { "专辑" },
                                 album.cover,
+                                sleeveKey = album.sleeveKey(),
                                 enabled = active,
                                 onClick = { onAlbum(album) },
                                 modifier = Modifier.testTag("local-album:${album.key}"),

@@ -33,7 +33,7 @@ spotless {
 detekt {
     toolVersion = "1.23.8"
     buildUponDefaultConfig = false
-    source.setFrom("app/src/main/java", "shared/src/commonMain/kotlin", "shared/src/jvmCommonMain/kotlin", "desktop/src/main/kotlin")
+    source.setFrom("app/src/main/java", "shared/src/commonMain/kotlin", "shared/src/jvmCommonMain/kotlin", "shared/src/composeMain/kotlin", "desktop/src/main/kotlin")
     config.setFrom("config/detekt.yml")
     baseline = file("config/detekt-baseline.xml")
 }

@@ -463,7 +463,7 @@ private fun ReportSlot(
                                     )
                                 },
                             ) {
-                                Cover(row.cover, row.title, Modifier.fillMaxWidth().aspectRatio(1f))
+                                Cover(row.cover, row.title, Modifier.fillMaxWidth().aspectRatio(1f), sleeveKey = row.key)
                                 Text(
                                     row.title,
                                     Modifier.padding(top = 8.dp),
@@ -599,7 +599,7 @@ private fun reportBars(
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Cover(row.cover, row.title, Modifier.size(44.dp).clearAndSetSemantics {})
+        Cover(row.cover, row.title, Modifier.size(44.dp).clearAndSetSemantics {}, sleeveKey = "recording:${row.key}")
         Column(Modifier.weight(1f)) {
             Text(row.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(row.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)

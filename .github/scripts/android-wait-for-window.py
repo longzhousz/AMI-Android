@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wait for the requested app window; recover only emulator System UI ANR overlays."""
+"""Wait for the requested window. Only handle known emulator infrastructure dialogs."""
 import pathlib
 import re
 import subprocess
@@ -9,6 +9,9 @@ import xml.etree.ElementTree as ET
 
 destination, package, expected_text = sys.argv[1:]
 destination = pathlib.Path(destination)
+overlays = {"System UI isn't responding"}
+if package == "com.google.android.apps.nexuslauncher" and not expected_text:
+    overlays.add("Pixel Launcher isn't responding")
 deadline = time.monotonic() + 60
 attempt = 0
 while time.monotonic() < deadline:
@@ -24,8 +27,7 @@ while time.monotonic() < deadline:
         print(f"Waiting for emulator accessibility root, attempt {attempt}", flush=True)
         time.sleep(2)
         continue
-    system_ui_anr = any(n.get("package") == "android" and n.get("text") == "System UI isn't responding" for n in nodes)
-    if system_ui_anr:
+    if any(n.get("package") == "android" and n.get("text") in overlays for n in nodes):
         evidence = destination.with_name(f"system-ui-{destination.stem}-{attempt}")
         evidence.with_suffix(".xml").write_bytes(destination.read_bytes())
         with evidence.with_suffix(".png").open("wb") as output:
@@ -36,7 +38,7 @@ while time.monotonic() < deadline:
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", button.get("bounds")))
         print("Recovering emulator System UI overlay; saved evidence:", evidence, flush=True)
         subprocess.run(["adb", "shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2)], check=True, timeout=10)
-    elif any(n.get("package") == package for n in nodes) and any(n.get("text") == expected_text for n in nodes):
+    elif any(n.get("package") == package for n in nodes) and (not expected_text or any(n.get("text") == expected_text for n in nodes)):
         sys.exit(0)
     time.sleep(2)
-raise RuntimeError(f"App window did not show {expected_text!r}; inspect {destination}")
+raise RuntimeError(f"Expected window {package} {expected_text!r} did not appear. Inspect {destination}")

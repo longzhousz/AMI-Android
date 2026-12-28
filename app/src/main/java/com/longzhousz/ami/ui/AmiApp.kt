@@ -16,7 +16,11 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
@@ -30,6 +34,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -200,7 +205,7 @@ fun AmiApp(
         val clearance = if (assistant == null) AssistantClearance() else assistantClearance(assistant, assistantSize)
         val density = LocalDensity.current
         var chromeHeight by remember(tabs, showMiniPlayer, showCustomReturn) { mutableIntStateOf(0) }
-        val floatingInset = if (chromeHeight == 0 && clearance.bottom == 0.dp) 0.dp else with(density) { chromeHeight.toDp() } + clearance.bottom + 24.dp
+        val controlsInset = if (chromeHeight == 0 && clearance.bottom == 0.dp) 0.dp else with(density) { chromeHeight.toDp() } + clearance.bottom + 24.dp
         var localLibraryRefresh by rememberSaveable { mutableIntStateOf(0) }
         var localFavoritesRefresh by rememberSaveable { mutableIntStateOf(0) }
         var onlineLibraryRefresh by rememberSaveable { mutableIntStateOf(0) }
@@ -523,7 +528,11 @@ fun AmiApp(
                             containerColor = Color.Transparent,
                             contentWindowInsets = WindowInsets.systemBars.only(WindowInsetsSides.Bottom),
                         ) { padding ->
-                            Column(Modifier.fillMaxSize().padding(padding)) {
+                            // The viewport extends behind the floating controls. Only the end
+                            // of the list needs to clear them and the system navigation strip.
+                            val bottom = padding.calculateBottomPadding()
+                            val floatingInset = controlsInset + bottom
+                            Column(Modifier.fillMaxSize().navigationEdge(bottom, floatingColors.background)) {
                                 GlassDisclosure(importing.running && localVisible && layout.hasControl("library_import")) {
                                     GlassCard(
                                         Modifier
@@ -824,7 +833,7 @@ fun AmiApp(
                     }
                 }
                 if (playerBackdrop == null && !queue) {
-                    GlassSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = floatingInset))
+                    GlassSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = controlsInset))
                 }
                 MaterialTheme(colorScheme = floatingColors) {
                     Column(
@@ -883,7 +892,7 @@ fun AmiApp(
                         { fullPlayer = false },
                         lift = playerLift,
                         miniCover = miniCoverBounds,
-                        sharedCover = { Cover(current.cover, current.album, it) },
+                        sharedCover = { Cover(current, it) },
                         onSystemBars = { status, navigation ->
                             playerOverStatusBar = status
                             playerOverNavigationBar = navigation
@@ -993,6 +1002,23 @@ fun AmiApp(
     }
 }
 
+private fun Modifier.navigationEdge(
+    inset: Dp,
+    color: Color,
+): Modifier {
+    if (inset <= 0.dp) return this
+    return drawWithCache {
+        val height = (inset + 12.dp).toPx().coerceAtMost(size.height)
+        val top = Offset(0f, size.height - height)
+        val edge = Size(size.width, height)
+        val fade = Brush.verticalGradient(listOf(color.copy(alpha = 0f), color), startY = top.y, endY = size.height)
+        onDrawWithContent {
+            drawContent()
+            drawRect(fade, top, edge)
+        }
+    }
+}
+
 @Composable
 private fun AssistantSystemNavigation(
     model: AmiViewModel,
@@ -1067,8 +1093,7 @@ private fun assistantPage(
             Row(Modifier.weight(1f).then(liftHandle), verticalAlignment = Alignment.CenterVertically) {
                 val flight = LocalPlayerCoverFlight.current
                 Cover(
-                    song.cover,
-                    song.album,
+                    song,
                     Modifier
                         .size(46.dp)
                         .onGloballyPositioned { onCoverBounds(it.boundsInRoot()) }

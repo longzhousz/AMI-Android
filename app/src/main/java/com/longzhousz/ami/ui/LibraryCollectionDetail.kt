@@ -27,6 +27,7 @@ import com.longzhousz.ami.core.experience.surfaceSlots
 internal fun LibraryCollectionDetail(
     title: String,
     cover: String?,
+    sleeveKey: String,
     artist: String,
     trackCount: Int?,
     duration: Long?,
@@ -64,6 +65,7 @@ internal fun LibraryCollectionDetail(
                                     LibraryCollectionArtwork(
                                         title,
                                         cover,
+                                        sleeveKey,
                                         artist,
                                         trackCount,
                                         duration,
@@ -86,7 +88,7 @@ internal fun LibraryCollectionDetail(
                                 }
 
                                 "collection_summary" -> {
-                                    LibraryCollectionArtwork(title, cover, artist, trackCount, duration, Modifier, showCover = false, showMetadata = true)
+                                    LibraryCollectionArtwork(title, cover, sleeveKey, artist, trackCount, duration, Modifier, showCover = false, showMetadata = true)
                                 }
 
                                 else -> {
@@ -99,7 +101,7 @@ internal fun LibraryCollectionDetail(
             } else {
                 if (showCover || showMetadata) {
                     item(key = "collection-header") {
-                        LibraryCollectionArtwork(title, cover, artist, trackCount, duration, coverModifier, showCover, showMetadata)
+                        LibraryCollectionArtwork(title, cover, sleeveKey, artist, trackCount, duration, coverModifier, showCover, showMetadata)
                     }
                 }
                 if (layout.hasControl("album_content")) tracks()
@@ -153,6 +155,7 @@ private fun LibraryCollectionToolbar(
 private fun LibraryCollectionArtwork(
     title: String,
     cover: String?,
+    sleeveKey: String,
     artist: String,
     trackCount: Int?,
     duration: Long?,
@@ -179,6 +182,7 @@ private fun LibraryCollectionArtwork(
                     .aspectRatio(1f)
                     .then(coverModifier)
                     .testTag("collection-cover"),
+                sleeveKey = sleeveKey,
             )
         }
         if (hasCaption) {

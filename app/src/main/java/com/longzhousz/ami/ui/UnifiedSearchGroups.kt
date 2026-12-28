@@ -51,7 +51,7 @@ internal fun LazyListScope.localMatches(
     }
     if (onCollection != null) {
         items(if (expanded) albums else albums.take(PREVIEW_COLLECTIONS), key = { "local-album:${it.key}" }) { album ->
-            SearchCollectionRow(album.title, album.artist, album.cover) { onCollection(album) }
+            SearchCollectionRow(album.title, album.artist, album.cover, album.sleeveKey()) { onCollection(album) }
         }
     }
     if (!expanded && (songs.size > count || (onCollection != null && albums.size > PREVIEW_COLLECTIONS))) item { TextButton(onClick = onExpand) { Text(stringResource(R.string.unified_more_local)) } }
@@ -93,7 +93,7 @@ internal fun LazyListScope.cloudMatches(
     }
     if (onCollection != null) {
         items(if (expanded) collections else collections.take(PREVIEW_COLLECTIONS), key = { "collection:${it.key}" }) { collection ->
-            SearchCollectionRow(collection.title, collection.artist, collection.cover) { onCollection(collection) }
+            SearchCollectionRow(collection.title, collection.artist, collection.cover, collection.sleeveKey()) { onCollection(collection) }
         }
     }
     if (!expanded && (count < tracks.size || (onCollection != null && collections.size > PREVIEW_COLLECTIONS))) item { TextButton(onClick = onExpand) { Text(stringResource(R.string.unified_more_cloud)) } }
@@ -159,6 +159,7 @@ private fun SearchCollectionRow(
     title: String,
     artist: String,
     cover: String?,
+    sleeveKey: String,
     onClick: () -> Unit,
 ) {
     Row(
@@ -170,7 +171,7 @@ private fun SearchCollectionRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Cover(cover, title, Modifier.size(44.dp))
+        Cover(cover, title, Modifier.size(44.dp), sleeveKey = sleeveKey)
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
