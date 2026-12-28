@@ -293,7 +293,7 @@ class AssistantTest {
 
     @Test
     fun assistantOpensAndClosesStudioWithoutChangingPlaybackAndSearchReturnsToLibrary() =
-        withModel {
+        withModel(withFiles = true) {
             while (active == null) delay(5)
             val song = player.state.value.id
             assertEquals(desktopText("player.opened"), assistant.command("打开播放页"))
@@ -313,8 +313,29 @@ class AssistantTest {
         }
 
     @Test
-    fun visibleDestinationsAndAppearanceUseTheSameLocalIntentsAsClicks() =
+    fun assistantUsesCloudCategoriesAndPromptsForMusicBeforeLocalCommands() =
         withModel {
+            val queue = player.state.value.queue
+            for (command in listOf("打开歌曲", "打开艺人", "音乐库按时长排序", "恢复音乐库顺序")) {
+                assertEquals(desktopText("nav.importFirst"), assistant.command(command))
+            }
+            assertNull(order)
+            assistant.command("打开专辑")
+            assertEquals(Page.Online, page)
+            assertTrue(cloudAlbums)
+            assistant.command("打开歌单")
+            assertEquals(Page.Online, page)
+            assertFalse(cloudAlbums)
+            assistant.command("打开我喜欢")
+            assertEquals(Page.CloudLikes, page)
+            assistant.command("打开曲库")
+            assertEquals(Page.Online, page)
+            assertEquals(queue, player.state.value.queue)
+        }
+
+    @Test
+    fun visibleDestinationsAndAppearanceUseTheSameLocalIntentsAsClicks() =
+        withModel(withFiles = true) {
             val queue = player.state.value.queue
             assistant.command("打开歌曲")
             assertEquals(Page.Library, page)
@@ -343,7 +364,7 @@ class AssistantTest {
 
     @Test
     fun displayCommandsNeverSortThePlayingQueue() =
-        withModel {
+        withModel(withFiles = true) {
             val queue = player.state.value.queue
             assistant.command("音乐库按时长排序")
             assertEquals(TrackOrder(TrackField.Duration), order)
@@ -352,6 +373,14 @@ class AssistantTest {
             assistant.command("恢复音乐库顺序")
             assertNull(order)
             assistant.command("定位当前歌曲")
+            assertEquals(player.state.value.id, locateId)
+        }
+
+    @Test
+    fun locatingAnUnindexedSongWithoutLocalMusicOpensTheQueue() =
+        withModel {
+            assistant.command("定位当前歌曲")
+            assertEquals(Page.Online, page)
             assertEquals(Panel.Queue, panel)
         }
 

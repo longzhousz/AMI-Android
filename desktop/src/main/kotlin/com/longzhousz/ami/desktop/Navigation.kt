@@ -133,7 +133,7 @@ internal fun LibraryHeader(
     val canSearch = !detail && ready
     val categories = canSearch && !likes
     val modes = if (page.cloud) cloudTitles else localTitles
-    val sourceWidth = tabWidth(sources) * sources.size + 8.dp
+    val sourceWidth = if (model.hasLocalMusic) tabWidth(sources) * sources.size + 8.dp else 0.dp
     val viewWidth = tabWidth(modes) * modes.size + 8.dp
     val actions = if (model.options.assistantShortcut) 160.dp else 104.dp
     BoxWithConstraints(modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
@@ -144,12 +144,8 @@ internal fun LibraryHeader(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (detail) {
-                    Symbol(Icons.AutoMirrored.Rounded.ArrowBack, desktopText("nav.back"), floating = true) { model.back() }
-                } else {
-                    SlidingTabs(sources, if (page.cloud) 1 else 0) { model.switchSource(it == 1) }
-                    if (categories && !stacked) LibraryModes(model, modes)
-                }
+                LibrarySource(model)
+                if (categories && !stacked) LibraryModes(model, modes)
                 Spacer(Modifier.weight(1f))
                 if (canSearch) SearchToggle(model)
                 LibraryMenu(model)
@@ -164,6 +160,27 @@ internal fun LibraryHeader(
                 LibrarySearch(model)
             }
         }
+    }
+}
+
+@Composable
+private fun LibrarySource(model: DesktopModel) {
+    if (model.inDetail) {
+        Symbol(Icons.AutoMirrored.Rounded.ArrowBack, desktopText("nav.back"), floating = true) { model.back() }
+    } else if (model.hasLocalMusic) {
+        SlidingTabs(sources, if (model.page.cloud) 1 else 0) { model.switchSource(it == 1) }
+    }
+}
+
+@Composable
+internal fun LocalLibraryAction(
+    model: DesktopModel,
+    label: String,
+) {
+    if (model.hasLocalMusic) {
+        Action(label, Icons.Rounded.LibraryMusic, true) { model.navigate(Page.Library) }
+    } else {
+        Action(Setting.Folders.label, Icons.Rounded.FolderOpen, true) { model.openSetting(Setting.Folders) }
     }
 }
 
@@ -229,16 +246,18 @@ private fun LibraryModes(
 
 @Composable
 private fun LibraryMenu(model: DesktopModel) {
-    val frame = LocalFrame.current
     val cloud = model.page.cloud
     key(model.page, model.selection) {
         MoreMenu { close ->
-            if (!cloud) {
+            if (!cloud || !model.hasLocalMusic) {
+                val frame = LocalFrame.current
                 MenuAction(desktopText("nav.folder"), Icons.Rounded.CreateNewFolder, close) { chooseFolder(frame, model) }
                 if (model.data.roots.isNotEmpty()) {
-                    MenuAction(desktopText("nav.refresh"), Icons.Rounded.Refresh, close, model::refresh)
+                    val refresh = if (cloud) "nav.rescan" else "nav.refresh"
+                    MenuAction(desktopText(refresh), Icons.Rounded.Refresh, close, model::refresh)
                 }
-            } else if (model.cloudUser != null) {
+            }
+            if (cloud && model.cloudUser != null) {
                 MenuAction(desktopText("nav.refresh"), Icons.Rounded.Refresh, close) {
                     if (model.cloudPage != null && model.page == Page.Online) {
                         model.online(model.cloudCollection, model.cloudQuery)

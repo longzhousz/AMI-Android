@@ -195,7 +195,7 @@ private fun PreviewActions(
         } else if (tab != Selection.Sequence) {
             Action(desktopText("buttons.reroll"), Icons.Rounded.Refresh, true) { buttons.act { reroll(draft.revision, it) } }
         } else {
-            Action(desktopText("buttons.goLibrary"), Icons.Rounded.LibraryMusic, true) { model.navigate(Page.Library) }
+            LocalLibraryAction(model, desktopText("buttons.goLibrary"))
         }
     }
 }

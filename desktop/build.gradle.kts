@@ -86,6 +86,9 @@ compose.desktop {
                 iconFile.set(project.file("ami.ico"))
                 upgradeUuid = "15b45bb0-55b4-4bfc-947e-5711a416e3ea"
                 perUserInstall = true
+                // Keep the MSI in its own per-user folder. jpackage recursively
+                // removes INSTALLDIR on uninstall, including any unrelated files.
+                dirChooser = false
                 menu = true
                 shortcut = true
             }

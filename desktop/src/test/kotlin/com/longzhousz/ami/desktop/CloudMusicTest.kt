@@ -62,6 +62,49 @@ class CloudMusicTest {
     }
 
     @Test
+    fun emptyLibraryRestoresTheCloudSessionWithoutRequestingANewLogin() =
+        runBlocking(Dispatchers.Main) {
+            val home = temporary.newFolder()
+            val saved = Secrets().apply { save("""{"cookie":"MUSIC_U=test","uid":"12","nickname":"Fixture"}""") }
+            val transport =
+                NeteaseTransport(webForm = { it }, open = { address ->
+                    val body =
+                        when (URI(address).path) {
+                            "/weapi/w/nuser/account/get" -> profile
+                            "/weapi/song/like/get" -> """{"code":200,"ids":[]}"""
+                            "/weapi/user/playlist" -> """{"code":200,"playlist":[],"more":false}"""
+                            "/weapi/album/sublist" -> """{"code":200,"data":[{"id":111,"name":"Record","size":1}],"hasMore":false}"""
+                            else -> error("Unexpected fixture request")
+                        }
+                    Response(address, body)
+                })
+            val model =
+                DesktopModel(
+                    home,
+                    browser = LoginBrowser { fail("Should reuse the saved session") },
+                    cloudFactory = { CloudMusic(home.toPath(), saved, transport) },
+                )
+            try {
+                withTimeout(6000) {
+                    while (model.busy || model.cloudBusy) delay(5)
+                    assertEquals("Fixture", model.cloudUser)
+                    assertFalse(model.hasLocalMusic)
+                    assertEquals(Page.Online, model.page)
+                    model.navigate(Page.Albums)
+                    while (model.cloudBusy) delay(5)
+                    assertEquals("Record", model.cloudLists.single().title)
+                    model.navigate(Page.Lists)
+                    assertTrue(model.cloudLists.isEmpty())
+                    model.focusSearch()
+                    assertTrue(model.searchRequested)
+                    assertEquals(Page.Online, model.page)
+                }
+            } finally {
+                model.shutdown()
+            }
+        }
+
+    @Test
     fun closingCloudSearchAndLeavingLikesCannotReplaceTheSelectedAlbumShelf() =
         runBlocking(Dispatchers.Main) {
             val search = CountDownLatch(1)
@@ -115,6 +158,9 @@ class CloudMusicTest {
                     Response(address, body)
                 })
             val home = temporary.newFolder()
+            val local = temporary.newFolder()
+            local.silence()
+            Library(home).use { it.scan(local) }
             val model =
                 DesktopModel(
                     home,
@@ -130,6 +176,8 @@ class CloudMusicTest {
                 assertTrue(withContext(Dispatchers.IO) { gate.await(6, TimeUnit.SECONDS) })
             }
             try {
+                withTimeout(6000) { while (model.busy) delay(5) }
+                assertEquals(Page.Albums, model.page)
                 model.switchSource(true)
                 settled()
                 assertEquals("Fixture", model.cloudUser)

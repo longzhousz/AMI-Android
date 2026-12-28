@@ -142,6 +142,7 @@ private fun ApplicationScope.AmiWindow(
         }
         CompositionLocalProvider(LocalFrame provides window, LocalCover provides cover) {
             DesktopTheme(vivid = model.immersive, appearance = model.pageAppearance) {
+                WindowsTitleBar(window)
                 Workspace(model)
             }
         }
@@ -172,29 +173,6 @@ private fun ApplicationScope.AmiWindow(
         }
         MediaTray(model, icon, open, finish)
     }
-}
-
-@Composable
-private fun ApplicationScope.MediaTray(
-    model: DesktopModel,
-    icon: BitmapPainter,
-    open: () -> Unit,
-    finish: () -> Unit,
-) {
-    Tray(icon, tooltip = "AMI", onAction = open, menu = {
-        Item(desktopText("floating.main"), onClick = open)
-        Item(desktopText("floating.mini")) { model.showMini(true) }
-        Item(desktopText("floating.playback"), onClick = model.player::toggle)
-        Item(desktopText("player.upcoming"), onClick = model.player::next)
-        Separator()
-        Item(desktopText(if (model.desktopLyrics) "floating.close" else "floating.open")) { model.showDesktopLyrics(!model.desktopLyrics) }
-        if (model.desktopLyrics && canLockLyrics()) {
-            Item(desktopText(if (model.lyricsLocked) "floating.unlock" else "floating.lock")) { model.lockLyrics(!model.lyricsLocked) }
-        }
-        Item(desktopText("floating.reset"), onClick = model::resetWindows)
-        Separator()
-        Item(desktopText("floating.quit"), onClick = finish)
-    })
 }
 
 internal val LocalFrame = staticCompositionLocalOf<Frame> { error("缺少窗口") }
