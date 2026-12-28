@@ -76,6 +76,43 @@ class AppUpdateTest {
         }
     }
 
+    @Test fun apkAndMsiReleaseUsesTheApkDigestWithoutASeparateManifest() {
+        val json = release()
+        val assets = json.getJSONArray("assets")
+        val apk = assets.getJSONObject(0)
+        val msi = "AMI-Windows-x64-0.2.4.msi"
+        assets.put(
+            0,
+            JSONObject()
+                .put("name", msi)
+                .put("size", 70000000)
+                .put("digest", "sha256:" + "b".repeat(64))
+                .put("browser_download_url", "https://github.com/$UPDATE_REPO/releases/download/android-v0.2.4/$msi"),
+        )
+        assets.put(apk)
+        json.put(
+            "body",
+            """
+            <!-- ami-sha256:start -->
+            ### SHA-256
+
+            ```text
+            ${"c".repeat(64)}  AMI-Android-0.2.4.apk
+            ${"b".repeat(64)}  $msi
+            ```
+            <!-- ami-sha256:end -->
+            """.trimIndent(),
+        )
+
+        val update = AppUpdate.fromRelease(json, current)!!
+        assertEquals("AMI-Android-0.2.4.apk", update.filename)
+        assertEquals("a".repeat(64), update.digest)
+        assertNull(update.checksumsUrl)
+
+        apk.remove("digest")
+        assertNull(AppUpdate.fromRelease(json, current))
+    }
+
     @Test fun publishedChecksumManifestCanSupplyAnAbsentAssetDigest() {
         val json = release()
         json.getJSONArray("assets").getJSONObject(0).remove("digest")

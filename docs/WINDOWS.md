@@ -4,6 +4,8 @@ Windows 10/11 x64 客户端与 Android 客户端独立运行。无需连接手�
 
 ## 获取和使用
 
+日常安装可从 [GitHub 最新发布](https://github.com/longzhousz/AMI-Android/releases/latest) 下载 MSI，在更新说明的 SHA-256 区块核对摘要。历史版本的摘要见随附的 TXT 清单。需要免安装版时，从对应提交的 Actions 工件获取便携 ZIP。
+
 在 [Windows Actions](https://github.com/longzhousz/AMI-Android/actions/workflows/windows.yml) 选择通过检查且 `provenance` 成功的 main 提交，下载 AMI-Windows-x64 工件。解压外层工件，对照 SHA256SUMS.txt 检查文件，并按[来源验证说明](LOCAL_DEVELOPMENT.md#核验双端安装包来源)核验 MSI 或便携 ZIP。验证后可用 MSI 安装，或将便携 ZIP 完整解压后运行 AMI.exe。下载测试工件需要登录 GitHub。
 
 1. 选择音乐目录或拖入一个文件夹。先试播一首 MP3、WAV 或 FLAC。支持的格式取决于系统解码器。CUE 文件与音频保持在原目录，同名 LRC 文件可随歌曲导入。
@@ -150,4 +152,4 @@ Linux 可做桌面 UI 和数据验证。直接播放 Windows 音频仍需 Window
 
 从 Windows 工作流第 39 次运行开始，分支和 PR 的预览包以第 38 次运行的 `0.6.2` 为基准，每次新运行递增补丁号。重试同一次运行沿用原编号，需要新版本时请从 `main` 发起新的手动运行。打包后校验 MSI 版本，便携 ZIP 与它使用相同版本号。标签仍须与项目设置的正式版本一致，发版时选用高于已有预览包的版本，保留升级标识。
 
-初期仅上传 Actions 工件。后续独立发布采用 `windows-v*` 标签并设置 `make_latest: false`，保证 Android 更新器仍能读取最新 Android 正式版。
+[双端发布](LOCAL_DEVELOPMENT.md#准备双端-release-草稿)时，同一提交的 MSI 和 APK 共用 Android 版本标签。Windows 工作流继续生成 MSI、便携 ZIP 和校验清单，只有 MSI 附在 Release 中。

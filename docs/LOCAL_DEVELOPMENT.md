@@ -112,7 +112,15 @@ Release 签名仍使用 `AMI_KEYSTORE_PATH`、`AMI_KEYSTORE_PASSWORD`、`AMI_KEY
 
 **正式发布前**，在版本号和源码确定后，针对同一提交运行完整的 `Android` 工作流。可在 Actions 选择 `main` 并保留所有输入默认值，或运行 `gh workflow run android.yml --ref main`。核对运行对应的提交、两项 `Device coverage`、优化包启动检查和原签名验签都通过后，再公开 Release。日常核心检查或只测设备的结果不能替代这次验证。
 
-使用工作流上传 APK 时，先创建指向待发布提交的 Release 草稿。在 `main` 上手动运行 `Android`，填写草稿标签 `smoke_release_tag`、含 `.distribution/` 的提交 `upload_apk_commit`、APK 文件摘要 `upload_apk_sha256`。需要覆盖安装验证时加上上一版标签 `upgrade_from_tag`。此入口本身会跑全量，不必再单独触发一次。它先核对文件摘要、原签名和同一 `main` 提交的签名工作流证明，使用候选 APK 做双版本启动检查，等完整检查通过后上传到草稿并下载复核。工作流不会自动公开草稿。绕过工作流直接在 GitHub 网页发布时，GitHub 不会代为等待检查。
+### 准备双端 Release 草稿
+
+GitHub Release 只上传 Android 签名 APK 和 Windows x64 MSI。更新说明末尾的 SHA-256 区块列出两个附件的文件名和校验值。便携 ZIP、独立校验清单和证明文件留在对应的 Actions 运行里。GitHub 自动提供的源码下载链接仍会显示。
+
+1. 选定同一个 `main` 提交，确认 **Signed MusicPreview** 和 **Windows** 均成功且各自的 `provenance` 通过。若本次提交未触发 Windows 打包，在相同的 `main` 提交上手动运行 Windows。记录两个 Actions 运行链接中 `/runs/` 后的数字 ID，以及签名任务摘要中的 APK SHA-256。
+2. 创建目标为该提交的 Release 草稿，使用 Android 版本对应的 `android-vX.Y.Z` 标签。写好更新说明，保留附件区为空。两端版本独立递增。
+3. 在 `main` 上手动运行 **Android**，填写 `smoke_release_tag`（草稿标签）、`upload_apk_run_id`（签名运行 ID）、`upload_windows_run_id`（Windows 运行 ID）及 `upload_apk_sha256`（64 位小写十六进制）。需要验证覆盖安装时再填写 `upgrade_from_tag`。此入口包含一轮完整发布前检查，直接从 Actions 提取成品，无需提交临时 APK 或另跑全量。
+4. 工作流在候选 APK 通过包名、版本、签名、来源验证和双系统启动检查后，核对 MSI 的来源与摘要。上传后下载复核两个文件及 GitHub 返回的 `digest`，再更新说明里的校验区块。重复运行会保留原文并复用已匹配的附件。草稿有额外附件、摘要冲突或标签指向其他提交时会停止，需检查草稿。
+5. 工作流只更新草稿。确认所有检查成功、两个安装包和更新说明都正确后，再公开发布。不要手动添加 ZIP 或 TXT 附件。
 
 ### 核验双端安装包来源
 
