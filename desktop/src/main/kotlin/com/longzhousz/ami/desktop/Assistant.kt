@@ -13,7 +13,6 @@ import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.playback.playNextDestination
 import com.sun.jna.Platform
 import kotlinx.coroutines.*
-import kotlin.math.roundToInt
 
 private const val HELP = "试试「播放队列」「把队列第三首移到第一首」「把“晚风”加入队尾」「歌词找 晚风」「从我喜欢安排 30 分钟」「打开播放页」「桌面歌词」「迷你播放器」「接力播放」「音量 60%」「输出设备」或「打开我的聆听」。只有「问 AI …」会把问题发给模型。"
 private const val NO_TRACK = "请先选择一首歌。"
@@ -629,7 +628,7 @@ internal class Assistant(
     }
 
     private suspend fun outputCommand(request: String): String? {
-        if (request == "当前音量") return "音量 ${(model.volume * 100).roundToInt()}%。"
+        if (request == "当前音量") return "音量 ${model.options.volumeLabel}。"
         volume.matchEntire(request)?.let {
             val number = it.groupValues[1].ifEmpty { it.groupValues[2] }
             val value = commandNumber(number)?.takeIf { it in 0..100 } ?: return "音量范围是 0 到 100。"

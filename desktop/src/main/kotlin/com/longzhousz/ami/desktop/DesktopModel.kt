@@ -50,6 +50,7 @@ internal enum class ModelUpdate { Save, Remove }
 
 internal class DesktopModel(
     private val directory: File,
+    initialOptions: DesktopOptions = DesktopOptions(),
     aiFactory: () -> DesktopAi = { DesktopAi(directory) },
 ) {
     private val handler = CoroutineExceptionHandler { _, _ -> notice = "操作未完成，请检查文件、网络或账号权限" }
@@ -147,11 +148,10 @@ internal class DesktopModel(
     val assistant = Assistant(this, scope)
     val buttons by lazy { DesktopButtons(this, scope, directory) }
     val sourcesReady get() = !closing && !busy && localLikes.isEmpty()
-    var options by mutableStateOf(DesktopOptions())
+    var options by mutableStateOf(initialOptions)
         private set
     val volume: Float get() = options.volume
     private var saveOptions: Job? = null
-    private var optionsReady by mutableStateOf(false)
     private val mediaStatus = MutableStateFlow(MediaAvailability.Idle)
     val systemMedia = mediaStatus.asStateFlow()
     var outputs by mutableStateOf<List<OutputDevice>>(emptyList())
@@ -159,14 +159,7 @@ internal class DesktopModel(
     private var probing: Job? = null
 
     init {
-        scope.launch {
-            val saved = withContext(writer) { DesktopOptions.read(directory) }
-            if (saveOptions == null) {
-                options = saved
-                player.volume(saved.volume)
-            }
-            optionsReady = true
-        }
+        player.volume(options.volume)
         libraryTask {
             val initial = snapshot(includeStats = false)
             player.restore(PlaybackSnapshot(initial.queue, initial.currentIndex, initial.positionMs, initial.repeat, initial.shuffle), initial.songs)
@@ -295,7 +288,7 @@ internal class DesktopModel(
     fun attachMedia(window: com.sun.jna.Pointer) {
         scope.launch {
             try {
-                serveMedia(window, player, snapshotFlow { optionsReady && options.systemMedia }) { mediaStatus.value = it }
+                serveMedia(window, player, snapshotFlow { options.systemMedia }) { mediaStatus.value = it }
             } finally {
                 mediaStatus.value = MediaAvailability.Idle
             }
@@ -677,9 +670,10 @@ internal class DesktopModel(
     ) {
         if (modelUpdate != null) return
         val removing = key == ""
-        // Take the slot before launching. A second press may arrive before Compose redraws.
+        // Keep the slot until this UI event returns. With Main.immediate, a fast
+        // writer can finish before configure returns and let a second press in.
         modelUpdate = if (removing) ModelUpdate.Remove else ModelUpdate.Save
-        scope.launch {
+        scope.launch(Dispatchers.Main) {
             var saved = false
             try {
                 val (configured, selected, complete) =
@@ -808,7 +802,7 @@ internal class DesktopModel(
         pending.complete()
         pending.join()
         withContext(writer) {
-            if (optionsReady && saveOptions != null && directory.isDirectory) {
+            if (saveOptions != null && directory.isDirectory) {
                 try {
                     options.write(directory)
                 } catch (_: java.io.IOException) {

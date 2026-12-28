@@ -6,6 +6,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import kotlin.math.roundToInt
 
 internal data class WindowAnchor(
     val x: Int,
@@ -33,11 +34,12 @@ internal data class DesktopOptions(
     val lyricsAnchor: WindowAnchor? = null,
 ) {
     val volume get() = if (muted) 0f else gain
+    val volumeLabel get() = (volume * 100).roundToInt().toString() + "%"
 
     fun withVolume(level: Float): DesktopOptions =
         when {
             !level.isFinite() -> this
-            level <= 0 -> copy(muted = true)
+            level < MIN_VISIBLE_GAIN -> copy(muted = true)
             else -> copy(gain = level.coerceAtMost(1f), muted = false)
         }
 
@@ -63,6 +65,8 @@ internal data class DesktopOptions(
     }
 
     companion object {
+        // Five-point steps can leave a positive rounding residue at 0%.
+        private const val MIN_VISIBLE_GAIN = .005f
         private const val NAME = "desktop.json"
 
         fun read(home: File): DesktopOptions {
@@ -70,9 +74,13 @@ internal data class DesktopOptions(
             if (!target.isFile || target.length() !in 1..4096L) return DesktopOptions()
             return try {
                 val json = JSONObject(target.readText())
+                val gain = json.optDouble("gain").toFloat().takeIf { it in 0f..1f } ?: 1f
+                // Older clients may have persisted a near-zero gain. Load it
+                // silently and restore one step when the user unmutes.
+                val silent = gain < MIN_VISIBLE_GAIN
                 DesktopOptions(
-                    gain = json.optDouble("gain").toFloat().takeIf { it > 0f && it <= 1f } ?: 1f,
-                    muted = json.optBoolean("muted"),
+                    gain = if (silent) .05f else gain,
+                    muted = silent || json.optBoolean("muted"),
                     systemMedia = json.optBoolean("systemMedia", true),
                     pinned = json.optBoolean("pinned", true),
                     captionSize = json.optInt("captionSize", 28).coerceIn(18, 40),

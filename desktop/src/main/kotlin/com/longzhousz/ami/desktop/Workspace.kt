@@ -81,6 +81,7 @@ internal fun Symbol(
     icon: ImageVector,
     label: String,
     selected: Boolean = false,
+    modifier: Modifier = Modifier,
     action: () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
@@ -88,7 +89,7 @@ internal fun Symbol(
         IconButton(
             onClick = action,
             modifier =
-                Modifier
+                modifier
                     .size(38.dp)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .buttonFeedback(source, symbol = true)
