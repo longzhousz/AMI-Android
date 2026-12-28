@@ -121,7 +121,7 @@ private fun LazyListScope.localRanks(
         item {
             Section(desktopText("report.top"), Icons.Rounded.Headphones) {
                 Hint(desktopText(if (report.total == 0L) "report.empty" else "report.noMatches"))
-                Action(desktopText("report.open"), Icons.Rounded.LibraryMusic, true) { model.navigate(Page.Library) }
+                LocalLibraryAction(model, desktopText("report.open"))
             }
         }
         return

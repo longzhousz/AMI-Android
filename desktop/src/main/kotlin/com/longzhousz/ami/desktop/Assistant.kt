@@ -361,10 +361,12 @@ internal class Assistant(
             return ""
         }
         if (request == "恢复音乐库顺序") {
+            if (!model.hasLocalMusic) return desktopText("nav.importFirst")
             model.navigate(Page.Library)
             return desktopText("table.sorted")
         }
         val field = TrackField.entries.firstOrNull { request == "音乐库按" + desktopText(it.label) + "排序" } ?: return null
+        if (!model.hasLocalMusic) return desktopText("nav.importFirst")
         model.navigate(Page.Library)
         model.sortTracks(TrackOrder(field))
         return desktopText("table.sorted")
@@ -647,6 +649,7 @@ internal class Assistant(
             }
 
             desktopText("nav.songs") -> {
+                if (!model.hasLocalMusic) return desktopText("nav.importFirst")
                 model.navigate(Page.Library)
             }
 
@@ -661,6 +664,7 @@ internal class Assistant(
 
             else -> {
                 val page = Page.entries.firstOrNull { it.title == title } ?: return reportCommand(request)
+                if (!model.hasLocalMusic && (page == Page.Library || page == Page.Artists)) return desktopText("nav.importFirst")
                 model.navigate(page)
             }
         }

@@ -83,6 +83,7 @@ internal class DesktopModel(
     private val ai by lazy(aiFactory)
     var data by mutableStateOf(LibrarySnapshot(), referentialEqualityPolicy())
         private set
+    val hasLocalMusic get() = data.songs.isNotEmpty()
     var busy by mutableStateOf(false)
         private set
     private var scanJob: Job? = null
@@ -102,8 +103,8 @@ internal class DesktopModel(
     private val revisions = mutableStateMapOf<Page, Int>()
     val pageRevision get() = revisions[page] ?: 0
     private var localPage = Page.Albums
-    private var cloudSource = false
-    var page by mutableStateOf(Page.Albums)
+    private var cloudSource = true
+    var page by mutableStateOf(Page.Online)
         private set
     var panel by mutableStateOf<Panel?>(null)
         private set
@@ -208,7 +209,7 @@ internal class DesktopModel(
 
     init {
         player.volume(options.volume)
-        libraryTask {
+        libraryTask(initial = true) {
             val initial = snapshot(includeStats = false)
             player.restore(PlaybackSnapshot(initial.queue, initial.currentIndex, initial.positionMs, initial.repeat, initial.shuffle), initial.songs)
             initial
@@ -293,11 +294,13 @@ internal class DesktopModel(
 
     private fun libraryTask(
         success: String? = null,
+        initial: Boolean = false,
         work: Library.(LibrarySnapshot) -> LibrarySnapshot,
-    ) = libraryUpdate(success) { before -> runInterruptible(writer) { store.value.work(before) } }
+    ) = libraryUpdate(success, initial) { before -> runInterruptible(writer) { store.value.work(before) } }
 
     private fun libraryUpdate(
         success: String?,
+        initial: Boolean = false,
         update: suspend CoroutineScope.(LibrarySnapshot) -> LibrarySnapshot,
     ) {
         if (busy || closing || localLikes.isNotEmpty()) {
@@ -308,12 +311,32 @@ internal class DesktopModel(
         scope.launch {
             try {
                 val before = data
+                val visit = request
                 data = update(before)
+                if (hasLocalMusic != before.songs.isNotEmpty()) {
+                    reconcileSource(visit)
+                } else if (initial && page.cloud && visit == request && !cloudBusy) {
+                    enterCloud(openBrowser = false)
+                }
                 if (success != null) notice = success
             } finally {
                 busy = false
                 if (page == Page.Stats) updateStats()
             }
+        }
+    }
+
+    // Only the first song and the loss of the last one change which sources exist.
+    // A scan must not take the user away from a newer page, search or sign-in.
+    private fun reconcileSource(visit: Long) {
+        if (!hasLocalMusic) {
+            cloudSource = true
+            localPage = Page.Albums
+            if (!page.cloud && page.destination != Destination.Settings) {
+                displayPage(if (page == Page.Likes) Page.CloudLikes else Page.Online)
+            }
+        } else if (visit == request && page == Page.Online && !searching && !browserOpen && cloudCollection == null && cloudQuery.isEmpty()) {
+            displayPage(Page.Albums)
         }
     }
 
@@ -445,7 +468,7 @@ internal class DesktopModel(
     }
 
     fun openTab(destination: Destination) {
-        navigate(
+        changePage(
             when (destination) {
                 Destination.Library -> if (cloudSource) Page.Online else localPage
                 Destination.Likes -> if (cloudSource) Page.CloudLikes else Page.Likes
@@ -467,7 +490,7 @@ internal class DesktopModel(
     }
 
     fun switchSource(online: Boolean) {
-        if (online == page.cloud) return
+        if (!hasLocalMusic || online == page.cloud) return
         val likes = page.destination == Destination.Likes
         navigate(
             when {
@@ -518,7 +541,8 @@ internal class DesktopModel(
         if (page == Page.Online && cloudCollection != null) returnToCatalog()
         show(null)
         immersive = false
-        if (page.destination == Destination.Settings || (page.cloud && cloudUser == null)) navigate(Page.Library)
+        if (page.destination == Destination.Settings || (hasLocalMusic && page.cloud && cloudUser == null)) navigate(Page.Library)
+        if (page.cloud && cloudUser == null) return
         searching = true
         searchRequested = true
     }
@@ -540,16 +564,37 @@ internal class DesktopModel(
 
     fun selectView(target: Page) = changePage(target, keepFilter = true)
 
-    fun navigate(target: Page) = changePage(target, keepFilter = false)
+    fun navigate(target: Page) = changePage(target, openBrowser = target.cloud)
 
     private fun changePage(
-        target: Page,
-        keepFilter: Boolean,
+        requested: Page,
+        keepFilter: Boolean = false,
+        openBrowser: Boolean = false,
     ) {
         mini = false
+        immersive = false
+        if (hasLocalMusic || requested.cloud || requested.destination == Destination.Settings) {
+            displayPage(requested, keepFilter, openBrowser)
+            return
+        }
+        // The assistant can request a category directly even when the source switch is hidden.
+        if (requested == Page.Albums || requested == Page.Lists) {
+            cloudAlbums = requested == Page.Albums
+            if (page == Page.Online && cloudUser != null) {
+                cancelCloud()
+                clearCloudResult()
+            }
+        }
+        displayPage(if (requested == Page.Likes) Page.CloudLikes else Page.Online)
+    }
+
+    private fun displayPage(
+        target: Page,
+        keepFilter: Boolean = false,
+        openBrowser: Boolean = false,
+    ) {
         sortTracks(null)
         searchRequested = false
-        immersive = false
         if (page.cloud && target != page) {
             cancelCloud()
             clearCloudResult()
@@ -571,10 +616,10 @@ internal class DesktopModel(
             statsJob?.cancel()
             report = null
         }
-        if (page.cloud && !cloudBusy) enterCloud()
+        if (page.cloud && !cloudBusy) enterCloud(openBrowser)
     }
 
-    private fun enterCloud() {
+    private fun enterCloud(openBrowser: Boolean) {
         if (cloudUser != null) {
             if (page == Page.CloudLikes || catalog == null) cloudHome(cloudAlbums)
             return
@@ -594,7 +639,7 @@ internal class DesktopModel(
             if (cloudUser != null) {
                 observeFavorites()
                 loadCatalog()
-            } else {
+            } else if (openBrowser) {
                 openLogin()
             }
         }

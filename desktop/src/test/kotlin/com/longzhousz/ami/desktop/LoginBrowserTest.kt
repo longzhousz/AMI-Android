@@ -27,8 +27,13 @@ class LoginBrowserTest {
                         closed.complete(Unit)
                     }
                 }
-            val model = DesktopModel(temporary.newFolder(), browser = browser)
+            val home = temporary.newFolder()
+            val local = temporary.newFolder()
+            local.silence()
+            Library(home).use { it.scan(local) }
+            val model = DesktopModel(home, browser = browser)
             try {
+                withTimeout(5000) { while (model.busy) delay(5) }
                 model.navigate(Page.Online)
                 withTimeout(5000) { opened.await() }
                 assertTrue(model.browserOpen)

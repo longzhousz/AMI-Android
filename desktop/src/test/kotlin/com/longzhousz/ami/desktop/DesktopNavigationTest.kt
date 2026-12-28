@@ -61,6 +61,90 @@ class DesktopNavigationTest {
         }
 
     @Test
+    fun cloudStaysTheOnlySourceUntilTheFirstTrackAndReturnsAfterTheLastTrack() =
+        runBlocking(Dispatchers.Main) {
+            val folder = temporary.newFolder()
+            var opened = 0
+            val browser =
+                LoginBrowser {
+                    opened++
+                    null
+                }
+            val model = DesktopModel(temporary.newFolder(), browser = browser)
+
+            suspend fun settled() = withTimeout(6000) { while (model.busy || model.cloudBusy) delay(5) }
+            try {
+                settled()
+                assertEquals(Page.Online, model.page)
+                assertFalse(model.hasLocalMusic)
+                model.switchSource(false)
+                model.focusSearch()
+                assertEquals(Page.Online, model.page)
+                assertFalse(model.searchRequested)
+                model.scan(folder.resolve("missing"))
+                settled()
+                assertFalse(model.hasLocalMusic)
+                model.scan(folder)
+                settled()
+                assertEquals(1, model.data.roots.size)
+                assertFalse(model.hasLocalMusic)
+                assertEquals(Page.Online, model.page)
+                folder.silence()
+                model.refresh()
+                settled()
+                assertTrue(model.hasLocalMusic)
+                assertEquals(Page.Albums, model.page)
+                model.tab(Destination.Likes)
+                assertEquals(Page.Likes, model.page)
+                model.forget(folder)
+                assertNotNull(model.dialog).confirm()
+                settled()
+                assertFalse(model.hasLocalMusic)
+                assertEquals(Page.CloudLikes, model.page)
+                model.switchSource(false)
+                assertEquals(Page.CloudLikes, model.page)
+                model.openSetting(Setting.Account)
+                model.tab(Destination.Library)
+                settled()
+                model.tab(Destination.Likes)
+                settled()
+                assertEquals(Page.CloudLikes, model.page)
+                assertEquals(0, opened)
+            } finally {
+                model.shutdown()
+            }
+        }
+
+    @Test
+    fun aLateFirstImportDoesNotTakeOverSettingsAndRemovingItResetsTheNextTab() =
+        runBlocking(Dispatchers.Main) {
+            val folder = temporary.newFolder()
+            folder.silence()
+            val model = DesktopModel(temporary.newFolder(), browser = LoginBrowser { null })
+            try {
+                withTimeout(6000) {
+                    while (model.busy) delay(5)
+                    model.scan(folder)
+                    model.openSetting(Setting.Folders)
+                    while (model.busy) delay(5)
+                    assertTrue(model.hasLocalMusic)
+                    assertEquals(Setting.Folders, model.setting)
+                    model.navigate(Page.Library)
+                    model.openSetting(Setting.Folders)
+                    model.forget(folder)
+                    assertNotNull(model.dialog).confirm()
+                    while (model.busy) delay(5)
+                    assertFalse(model.hasLocalMusic)
+                    assertEquals(Setting.Folders, model.setting)
+                    model.openTab(Destination.Library)
+                    assertEquals(Page.Online, model.page)
+                }
+            } finally {
+                model.shutdown()
+            }
+        }
+
+    @Test
     fun selectingViewsRetainsTheQueryButLocatingThePlayerAndEnteringSettingsDoNot() {
         val home = temporary.newFolder()
         val music = temporary.newFolder()
@@ -173,6 +257,41 @@ class DesktopNavigationTest {
             }
         }
     }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun headerOmitsBothSourceButtonsOnCloudOnlyLibraryAndLikes() =
+        runBlocking(Dispatchers.Main) {
+            val model = DesktopModel(temporary.newFolder())
+            val folder = temporary.newFolder()
+            val scene = ImageComposeScene(820, 165) { DesktopTheme { LibraryHeader(model) } }
+            try {
+                suspend fun expectSources(visible: Boolean) {
+                    withTimeout(6000) { while (model.busy || model.cloudBusy) delay(5) }
+                    repeat(3) { scene.render(System.nanoTime()).close() }
+                    val header = scene.semanticsOwners.first().rootSemanticsNode
+                    for (label in listOf("nav.local", "nav.cloud")) {
+                        assertEquals(visible, header.displays(desktopText(label)), label)
+                    }
+                }
+
+                expectSources(false)
+                model.tab(Destination.Likes)
+                expectSources(false)
+                model.tab(Destination.Library)
+                folder.silence()
+                model.scan(folder)
+                expectSources(true)
+                model.tab(Destination.Likes)
+                expectSources(true)
+                model.forget(folder)
+                assertNotNull(model.dialog).confirm()
+                expectSources(false)
+            } finally {
+                scene.close()
+                model.shutdown()
+            }
+        }
 
     private fun SemanticsNode.findList(): SemanticsNode? = if (config.contains(SemanticsActions.ScrollToIndex)) this else children.firstNotNullOfOrNull { it.findList() }
 

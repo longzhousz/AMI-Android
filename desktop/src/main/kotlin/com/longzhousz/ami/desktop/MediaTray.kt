@@ -7,79 +7,85 @@ import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.ApplicationScope
-import androidx.compose.ui.window.MenuScope
 import androidx.compose.ui.window.Tray
-import androidx.compose.ui.window.setContent
 import com.sun.jna.Platform
-import java.awt.Font
-import java.awt.GraphicsEnvironment
-import java.awt.MenuItem
-import java.awt.PopupMenu
+import kotlinx.coroutines.*
 import java.awt.SystemTray
-import java.awt.Toolkit
 import java.awt.TrayIcon
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 
-// Windows paints AWT menus with a single physical typeface. A missing family silently
-// maps to Java's logical Dialog font, whose fallback glyphs need not be available to GDI.
-private val logicalFonts = setOf(Font.DIALOG, Font.DIALOG_INPUT, Font.SANS_SERIF, Font.SERIF, Font.MONOSPACED)
+internal class TrayAction(
+    val label: String,
+    val run: () -> Unit,
+)
 
-private fun trayFamilies() =
-    sequence {
-        yieldAll(listOf("Microsoft YaHei UI", "Microsoft YaHei", "DengXian", "SimSun", "Noto Sans CJK SC"))
-        yieldAll(GraphicsEnvironment.getLocalGraphicsEnvironment().availableFontFamilyNames.iterator())
+// A null row is a separator. Both platforms take a snapshot of the same commands.
+internal fun DesktopModel.trayActions(
+    open: () -> Unit,
+    finish: () -> Unit,
+): List<TrayAction?> =
+    buildList {
+        add(TrayAction(desktopText("floating.main"), open))
+        add(TrayAction(desktopText("floating.mini")) { showMini(true) })
+        add(TrayAction(desktopText("floating.playback"), player::toggle))
+        add(TrayAction(desktopText("player.upcoming"), player::next))
+        add(null)
+        val visible = desktopLyrics
+        add(TrayAction(desktopText(if (visible) "floating.close" else "floating.open")) { showDesktopLyrics(!visible) })
+        if (visible && canLockLyrics()) {
+            val locked = lyricsLocked
+            add(TrayAction(desktopText(if (locked) "floating.unlock" else "floating.lock")) { lockLyrics(!locked) })
+        }
+        add(TrayAction(desktopText("floating.reset"), ::resetWindows))
+        add(null)
+        add(TrayAction(desktopText("floating.quit"), finish))
     }
-
-internal fun trayFont(
-    size: Int,
-    candidates: Sequence<Font> = trayFamilies().map { Font(it, Font.PLAIN, size) },
-): Font {
-    val actions = listOf("main", "mini", "playback", "open", "close", "lock", "unlock", "reset", "quit")
-    val labels = actions.joinToString("") { desktopText("floating.$it") } + desktopText("player.upcoming")
-    return candidates.firstOrNull { it.family !in logicalFonts && it.canDisplayUpTo(labels) == -1 }
-        ?: Font(Font.DIALOG, Font.PLAIN, size)
-}
-
-internal class TrayPopup(
-    menuFont: Font,
-) : PopupMenu() {
-    init {
-        font = menuFont
-    }
-
-    // Menu.insert also calls add, including when Compose inserts the lyrics lock action.
-    override fun add(item: MenuItem): MenuItem {
-        item.font = font
-        return super.add(item)
-    }
-}
 
 @Composable
-internal fun ApplicationScope.AmiTray(
+internal fun ApplicationScope.MediaTray(
+    model: DesktopModel,
     icon: Painter,
-    onAction: () -> Unit,
-    menu: @Composable MenuScope.() -> Unit,
+    open: () -> Unit,
+    finish: () -> Unit,
 ) {
     if (!Platform.isWindows()) {
-        Tray(icon, tooltip = "AMI", onAction = onAction, menu = menu)
+        Tray(icon, tooltip = "AMI", onAction = open) {
+            for (item in model.trayActions(open, finish)) {
+                if (item == null) Separator() else Item(item.label, onClick = item.run)
+            }
+        }
         return
     }
-    val parent = rememberCompositionContext()
-    val action by rememberUpdatedState(onAction)
-    val content by rememberUpdatedState(menu)
-    DisposableEffect(icon, parent) {
+    val scope = rememberCoroutineScope()
+    val restore by rememberUpdatedState(open)
+    val quit by rememberUpdatedState(finish)
+    DisposableEffect(model, icon) {
         val tray = SystemTray.getSystemTray()
         val size = tray.trayIconSize
         val image = icon.toAwtImage(Density(1f), LayoutDirection.Ltr, Size(size.width.toFloat(), size.height.toFloat()))
-        val systemFont = Toolkit.getDefaultToolkit().getDesktopProperty("win.menu.font") as? Font
-        val popup = TrayPopup(trayFont(systemFont?.size ?: 13))
-        val entry = TrayIcon(image, "AMI", popup)
+        val entry = TrayIcon(image, "AMI")
         entry.isImageAutoSize = true
-        entry.addActionListener { action() }
-        val composition = popup.setContent(parent) { content() }
+        entry.addActionListener { restore() }
+        val listener =
+            object : MouseAdapter() {
+                var popup: Job? = null
+
+                override fun mouseReleased(event: MouseEvent) {
+                    if (event.button != MouseEvent.BUTTON3 || popup?.isActive == true) return
+                    popup =
+                        scope.launch {
+                            val actions = model.trayActions(restore, quit)
+                            val selected = withContext(Dispatchers.IO) { windowsTrayMenu(actions) }
+                            selected?.run?.invoke()
+                        }
+                }
+            }
+        entry.addMouseListener(listener)
         tray.add(entry)
         onDispose {
+            listener.popup?.cancel()
             tray.remove(entry)
-            composition.dispose()
         }
     }
 }

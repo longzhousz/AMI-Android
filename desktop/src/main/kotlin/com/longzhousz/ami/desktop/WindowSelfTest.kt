@@ -28,6 +28,8 @@ internal suspend fun windowSelfTest(model: DesktopModel) =
         val main = awaitWindow(mainWindowTitle)
         while (model.busy) delay(25)
         if (Platform.isWindows()) {
+            stage("Unicode tray menu")
+            checkTrayLabels(model.trayActions({}, {}))
             stage("System media loading")
             val hwnd = Native.getWindowPointer(main)
             try {
@@ -49,6 +51,8 @@ internal suspend fun windowSelfTest(model: DesktopModel) =
             val original = styles()
             model.lockLyrics(true)
             while (styles() != PASS_THROUGH) delay(25)
+            stage("Unicode tray menu with locked lyrics")
+            checkTrayLabels(model.trayActions({}, {}))
             stage("Lyrics pointer unlock")
             model.lockLyrics(false)
             while (styles() != original) delay(25)
