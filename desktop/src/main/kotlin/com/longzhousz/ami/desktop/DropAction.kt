@@ -7,7 +7,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Icon
-import androidx.compose.material.LocalTextStyle
+import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -23,12 +23,10 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.longzhousz.ami.motion.ActionState
 import com.longzhousz.ami.motion.DropOutline
 import com.longzhousz.ami.motion.DropPath
@@ -61,18 +59,23 @@ internal class ActionOutline : DropPath {
 private fun Modifier.droplet(
     merged: State<Float>,
     focus: State<Boolean>,
+    dark: Boolean,
 ) = drawWithCache {
     val shape = DropOutline(size.width, size.height, 9.dp.toPx(), layoutDirection == LayoutDirection.Rtl)
     val outline = ActionOutline()
     val material =
-        Brush.verticalGradient(
-            0f to gray(255),
-            .06f to gray(250).copy(.98f),
-            .2f to gray(244).copy(.93f),
-            .7f to gray(247).copy(.91f),
-            .95f to gray(231).copy(.84f),
-            1f to gray(250).copy(.93f),
-        )
+        if (!dark) {
+            Brush.verticalGradient(listOf(gray(38), gray(10)))
+        } else {
+            Brush.verticalGradient(
+                0f to gray(255),
+                .06f to gray(250).copy(.98f),
+                .2f to gray(244).copy(.93f),
+                .7f to gray(247).copy(.91f),
+                .95f to gray(231).copy(.84f),
+                1f to gray(250).copy(.93f),
+            )
+        }
     val rim =
         Brush.linearGradient(
             0f to Color.White,
@@ -89,7 +92,7 @@ private fun Modifier.droplet(
         shape.trace(outline, merged.value)
         if (focus.value) {
             drawPath(path, Color.White, style = outer)
-            drawPath(path, ink, style = inner)
+            drawPath(path, gray(16), style = inner)
         }
         drawPath(path, material)
         drawPath(path, rim, style = hairline)
@@ -112,13 +115,14 @@ internal fun DropAction(
     val ready = enabled && !merged
     val join = animateFloatAsState(if (merged) 1f else 0f, spring(.77f, 196f), label = "merge")
     val title = state.title(label, progress, success, retry)
-    val style = LocalTextStyle.current.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    val style = MaterialTheme.typography.button
     val measure = rememberTextMeasurer()
     val labelWidth =
         remember(label, progress, success, retry, measure, style) {
             listOf(label, progress, success, retry).maxOf { measure.measure(it, style, maxLines = 1).size.width }
         }
     val bodyWidth = with(LocalDensity.current) { labelWidth.toDp() + 36.dp }
+    val height = with(LocalDensity.current) { maxOf(48.dp, style.lineHeight.toDp() + 16.dp) }
     val enter = remember { Animatable(1f) }
     LaunchedEffect(state) {
         if (state != ActionState.Idle) {
@@ -130,7 +134,7 @@ internal fun DropAction(
     }
     Row(
         Modifier
-            .height(40.dp)
+            .height(height)
             .pointerHoverIcon(if (ready) PointerIcon.Hand else PointerIcon.Default)
             .graphicsLayer { alpha = if (enabled || merged) 1f else .48f }
             .semantics {
@@ -139,7 +143,7 @@ internal fun DropAction(
                 if (state != ActionState.Idle) stateDescription = title
                 if (merged) disabled()
             }.then(if (ready) Modifier.buttonFeedback(source) else Modifier)
-            .droplet(join, focus)
+            .droplet(join, focus, LocalTones.current.dark)
             .clickable(interactionSource = source, indication = null, role = Role.Button, enabled = enabled || merged) { if (ready) onClick() },
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -157,7 +161,7 @@ internal fun DropAction(
             )
         }
         Spacer(Modifier.width(9.dp))
-        Box(Modifier.size(40.dp).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(height).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
             when (state) {
                 ActionState.Pending -> {
                     CircularProgressIndicator(Modifier.size(17.dp), ink, 2.dp)

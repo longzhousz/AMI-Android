@@ -16,20 +16,24 @@ import kotlin.test.*
 class DesktopUiTest {
     @Test
     fun materialRolesAndLayeredTextRemainNeutralAndLegible() {
-        val colors = desktopColors()
-        val surfaces = listOf(colors.background, colors.surface, raisedPanel, tile.compositeOver(raisedPanel))
-        val actions = listOf(colors.primary, colors.primaryVariant, colors.secondary, colors.secondaryVariant, colors.error)
-        val content = listOf(colors.onBackground, colors.onSurface, colors.onPrimary, colors.onSecondary, colors.onError)
-        (surfaces + actions + content + listOf(edge, pendingLyric) + trackGradient).forEach(::assertNeutral)
-        for (surface in surfaces) {
-            assertReadable(colors.onSurface, surface)
-            assertReadable(subtle, surface)
-            assertReadable(pendingLyric, surface)
-            assertReadable(colors.error, surface)
+        for (tones in listOf(day, night)) {
+            with(tones) {
+                val colors = desktopColors(this)
+                val surfaces = listOf(colors.background, colors.surface, raised, tile.compositeOver(raised))
+                val actions = listOf(colors.primary, colors.primaryVariant, colors.secondary, colors.secondaryVariant, colors.error)
+                val content = listOf(colors.onBackground, colors.onSurface, colors.onPrimary, colors.onSecondary, colors.onError)
+                (surfaces + actions + content + listOf(edge, pendingLyric) + trackGradient).forEach(::assertNeutral)
+                for (surface in surfaces) {
+                    assertReadable(colors.onSurface, surface)
+                    assertReadable(subtle, surface)
+                    assertReadable(pendingLyric, surface)
+                    assertReadable(colors.error, surface)
+                }
+                assertReadable(colors.onPrimary, colors.primary)
+                assertReadable(colors.onSecondary, colors.secondary)
+                assertReadable(colors.onError, colors.error)
+            }
         }
-        assertReadable(colors.onPrimary, colors.primary)
-        assertReadable(colors.onSecondary, colors.secondary)
-        assertReadable(colors.onError, colors.error)
     }
 
     @Test
@@ -52,9 +56,11 @@ class DesktopUiTest {
                     }
                 }
                 val glass = Color.White.copy(.095f).compositeOver(brightest)
-                assertReadable(subtle, tile.compositeOver(glass))
-                assertReadable(pendingLyric, glass)
-                assertReadable(remainingTrack.compositeOver(glass), glass, minimum = 3f)
+                with(night) {
+                    assertReadable(subtle, tile.compositeOver(glass))
+                    assertReadable(pendingLyric, glass)
+                    assertReadable(remainingTrack.compositeOver(glass), glass, minimum = 3f)
+                }
                 assertEquals(original, art.toPixelMap()[0, 0])
             }
         }
@@ -138,16 +144,17 @@ class DesktopUiTest {
     @Test
     fun smallWindowsAndFractionalScalesKeepAllTargetsReachable() {
         for (scale in listOf(1f, 1.25f, 1.5f, 2f)) {
-            for (height in listOf(275, 333, 436, 589, 1100)) {
-                val pixels = (height * scale).toInt()
-                val stops = NavStops(pixels, scale)
-                assertTrue(stops.item >= 30 * scale)
-                assertTrue(stops.offsets.zipWithNext().all { (y, next) -> next >= y + stops.item })
-                for (page in Page.entries) {
-                    assertEquals(page, stops.closest(stops.offsets[page.ordinal]))
+            for (width in listOf(288, 331, 432)) {
+                val pixels = (width * scale).toInt()
+                val stops = TabStops(pixels, Destination.entries.size, scale)
+                assertTrue(stops.slot >= 48 * scale)
+                for (target in Destination.entries.indices) {
+                    val center = (target + .5f) * stops.slot
+                    assertEquals(target, stops.hit(center))
+                    assertEquals(target, stops.closest(stops.carry(center)))
                 }
-                assertEquals(0f, stops.clamp(-9999f))
-                assertEquals(pixels - stops.item, stops.clamp(9999f))
+                assertEquals(0, stops.hit(0f))
+                assertEquals(Destination.entries.lastIndex, stops.hit(pixels - .01f))
             }
         }
     }

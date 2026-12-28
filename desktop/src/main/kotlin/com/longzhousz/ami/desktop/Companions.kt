@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ShortText
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,6 +20,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -67,7 +69,7 @@ internal fun ApplicationScope.MiniWindow(
         }
         CompositionLocalProvider(LocalCover provides cover) {
             Box(Modifier.fillMaxSize().clip(RoundedCornerShape(25.dp)).moveWindow(window, model::rememberMini)) {
-                DesktopTheme(vivid = true) {
+                DesktopTheme(appearance = model.options.appearance) {
                     MiniPlayer(model)
                 }
             }
@@ -76,26 +78,30 @@ internal fun ApplicationScope.MiniWindow(
 }
 
 @Composable
-private fun MiniPlayer(model: DesktopModel) {
+internal fun MiniPlayer(model: DesktopModel) {
     Row(
-        Modifier.fillMaxSize().lens(25.dp).padding(horizontal = 14.dp),
+        Modifier.fillMaxSize().floatingGlass(24.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         val song = model.active
-        Artwork(song, Modifier.size(89.dp), 17.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Artwork(song, Modifier.size(94.dp), 15.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TrackTitle(song, Modifier.weight(1f))
-                if (song != null) Heart(model, song)
-                CaptionsButton(model)
+                if (LocalDensity.current.fontScale > 1.2f && song != null) {
+                    Label(song.title + " · " + song.artist, Modifier.weight(1f), bold = true)
+                } else {
+                    TrackTitle(song, Modifier.weight(1f))
+                }
                 val pinned = model.options.pinned
                 Symbol(Icons.Rounded.PushPin, desktopText(if (pinned) "floating.unpin" else "floating.pin"), pinned) { model.pinMini(!pinned) }
                 Symbol(Icons.Rounded.OpenInFull, desktopText("floating.main")) { model.showMini(false) }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MiniProgress(model)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                if (song != null) Heart(model, song)
                 Transport(model, mini = true)
-                Box(Modifier.weight(1f)) { Progress(model) }
+                CaptionsButton(model)
                 MuteButton(model)
             }
         }
@@ -162,7 +168,7 @@ internal fun ApplicationScope.CaptionWindow(
 }
 
 @Composable
-private fun CaptionSurface(
+internal fun CaptionSurface(
     model: DesktopModel,
     move: Modifier,
 ) {
@@ -183,7 +189,7 @@ private fun CaptionSurface(
     val player = model.player.state.collectAsState()
     val lines = model.lyrics
     val active by remember(lines, player) { derivedStateOf { Lyrics.active(lines, player.value.position) } }
-    val caption = captionAt(model.active, lines, model.translation, active)
+    val caption = captionAt(model.active, lines, model.visibleTranslation, active)
     Box(
         Modifier
             .fillMaxSize()
@@ -201,11 +207,11 @@ private fun CaptionSurface(
             },
             contentAlignment = Alignment.Center,
         ) { text ->
-            Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 23.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = if (showTools) 44.dp else 0.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 CaptionLine(text.primary, model.options.captionSize, Color.White)
                 if (model.options.secondLine) {
                     Spacer(Modifier.height(4.dp))
-                    CaptionLine(text.secondary, (model.options.captionSize * .70f).toInt(), accent)
+                    CaptionLine(text.secondary, (model.options.captionSize * .70f).toInt(), gray(216))
                 }
             }
         }
@@ -239,14 +245,14 @@ private fun CaptionLine(
 
 @Composable
 private fun CaptionTools(model: DesktopModel) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Rounded.DragIndicator, null, Modifier.padding(horizontal = 6.dp).size(19.dp), subtle)
         Hint(desktopText("floating.lyrics"))
         Spacer(Modifier.weight(1f))
         Symbol(Icons.Rounded.TextDecrease, desktopText("floating.smaller")) { model.lyricSize(-2) }
         Symbol(Icons.Rounded.TextIncrease, desktopText("floating.larger")) { model.lyricSize(2) }
         val second = model.options.secondLine
-        Symbol(Icons.Rounded.ShortText, desktopText(if (second) "floating.single" else "floating.double"), second) { model.secondLine(!second) }
+        Symbol(Icons.AutoMirrored.Rounded.ShortText, desktopText(if (second) "floating.single" else "floating.double"), second) { model.secondLine(!second) }
         if (canLockLyrics()) Symbol(Icons.Rounded.Lock, desktopText("floating.lock")) { model.lockLyrics(true) }
         Symbol(Icons.Rounded.Close, desktopText("floating.close")) { model.showDesktopLyrics(false) }
     }

@@ -158,16 +158,6 @@ class NeteaseAccount(
             .digest((if (expectedSession == null) credentials() else credentialsForSession(expectedSession)).getString("uid").toByteArray())
             .joinToString("") { "%02x".format(it) }
 
-    suspend fun loginQr(
-        onQrUrl: (String) -> Unit,
-        onScanned: () -> Unit,
-    ): String {
-        val session = likes.state.value.session
-        val cookie = web.qrCookie(onQrUrl, onScanned)
-        requireSession(session)
-        return login(cookie, session)
-    }
-
     suspend fun login(
         rawCookies: String,
         expectedSession: Long? = null,

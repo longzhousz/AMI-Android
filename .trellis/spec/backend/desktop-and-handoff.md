@@ -2,13 +2,25 @@
 
 ## 适用范围
 
-修改 Windows 曲库增量扫描、媒体会话、跨端接力或相关助手命令时使用。两个客户端拥有各自的曲库和播放会话，界面见 [Windows 使用说明](../../../docs/WINDOWS.md)。
+修改 Windows 页面、曲库增量扫描、媒体会话、跨端接力或相关助手命令时使用。两个客户端拥有各自的曲库和播放会话，界面见 [Windows 使用说明](../../../docs/WINDOWS.md)。
 
 ## 入口
 
 - 桌面库由 `Library.prepareScan(root: File?)`、`ScanRequest.read()`、`Library.commitScans(plans: List<ScanChanges>)` 完成扫描。表结构与迁移见[数据库规范](./database-guidelines.md#windows-曲库)。
 - Windows 的 `MediaPublisher.accept(frame: MediaFrame?): MediaAvailability` 接收播放快照，`MediaEvents.invoke(command, position, token)` 回传输入。原生适配器位于 `desktop/src/windows`，常规客户端逻辑仍在 Kotlin。
 - 共用入口为 `Handoff.code(song: Song, positionMs: Long): String?` 和 `suspend Handoff.match(input: String, local: List<Song>, state: PlaybackState): HandoffMatch`。界面使用 `HandoffReader.edit`、`preview`、`confirm`。双方播放器分别实现 `acceptHandoff`。
+
+## 窗口与页面
+
+- [Windows 界面](../../../docs/UI_DESIGN.md)复用 Android 的角色、间距和交互。窗口内始终只激活一个 `Page`，`Destination` 派生底栏位置。键盘、助手和点击均经 `DesktopModel`，切换来源和进入子页不改播放队列。
+- 用 `SlidingTabs` 处理分段手势、左右键和选中语义，用 `LocalTopSpace`、`LocalBottomSpace` 预留悬浮控件实测空间。长文和分组使用 `panelSurface`，需要从滚动内容采样的浮动组件使用 `floatingGlass`。
+- 后台筛选结果必须带上生成这批行的关键词。原列表与搜索结果分别保存位置，按结果对应的关键词选择位置，避免很短的旧结果覆盖原列表锚点。云端查询在请求开始时就登记归属，离开或清空时取消旧请求。
+- `Library.listening` 在数据库线程读取同一时段的按曲与分时统计，周、月、年采用共享的 `ListeningPeriod` 和左闭右开日期范围。累计记录独立保留。
+
+### 导航和设置入口
+
+- `DesktopModel.openTab(destination: Destination)` 解析上次浏览的来源。单击底栏用 `tab`，双击用 `refreshTab`。助手「打开曲库」「打开我喜欢」走 `openTab`，明确选择歌曲列表时走 `navigate(Page.Library)`。
+- `openSetting(value: Setting?)` 与 `openReport(value: ListeningPeriod?)` 分别进入设置和报表。设置的空值表示返回分组页，报表的空值表示累计。`appearance(style: Appearance)`、`assistantShortcut(show: Boolean)` 只更新桌面偏好。旧偏好缺字段时跟随系统且关闭快捷入口。
 
 ## 数据契约
 
@@ -22,6 +34,9 @@
 
 | 输入或状态 | 预期结果 |
 | --- | --- |
+| 清空搜索后迟到的上一轮结果 | 忽略结果，保留对应来源的目录和滚动位置 |
+| 切换统计范围或离开报表后旧查询返回 | 取消之前的查询，仅在范围和曲库仍匹配时展示 |
+| 关闭助手入口 | 保留 Ctrl + J 和「更多」菜单，移除按钮占位 |
 | 旧版桌面库或磁盘断开 | v1 增加空扫描标记，根目录离线保留旧快照 |
 | 系统媒体接口不可用 | 保留应用内播放，系统控制显示不可用 |
 | 在线来源、未知时长、时长超过七天、进度越界 | 不生成接力码 |
@@ -32,17 +47,26 @@
 
 ## 场景
 
+- 先浏览专辑中段，搜索仅有一个结果的关键词，再清空。完整专辑列表应回到刚才的阅读位置。键盘定位当前播放时则清空筛选，进入本地歌曲页或在线队列。
 - 已有目标时优先保留当前重复项，否则跳到首个匹配项。没有目标时追加到本地队尾。空队列从单曲开始。
 - 接收方队列中包含在线曲目时，预览必须提示替换。只有用户确认后才切换到单曲本地队列。
 - 预览后删除曲目、修改输入、替换队列或关闭对话框时，原操作不能继续修改播放器。发送方播放状态始终独立。
 
 ## 回归测试
 
+- `AssistantTest` 断言按界面名称切换页面、主题和报表后队列不变。`DesktopNavigationTest` 验证导航、滚动还原、主题、小时读数与日期范围。用 `SlidingTabsTest`、`StudioTest`、`QueuePanelTest` 验证真实指针事件与语义操作。用 `CloudMusicTest` 检查切换云端歌单、专辑和喜欢时的异步隔离。Linux 桌面截图使用合成曲库，Windows 原生宿主、音频和媒体控件仍需在 Windows 验收。
 - `LibraryTest` 检查旧库升级、短路径与断开目录、CUE、附属文件、取消、重复队列和歌单顺序。
 - `ContinuityTest` 在重复队列中移动、撤销，并验证附属歌词修改和真正清空。`SystemMediaTest` 检查元数据、暂停后恢复、失效回调和回退。Windows Actions 在安装版和便携版运行 `--self-test`。
 - `HandoffTest` 在两个目标上核对固定向量和上述匹配分支。`DesktopPlayerTest` 断言分轨位置只转换一次。`ExperienceChatHolderTest` 和 `AssistantTest` 断言用户输入的码不进聊天记录。`HandoffIntegrationTest` 检查确认前保持暂停、确认后追加并定位。
 
 ## 常见错误与修正
+
+后台筛选时，当前输入可能先于结果刷新。用最新输入 `model.query.isBlank()` 切换列表状态会让上一批短结果重置原来的位置。应把结果与关键词一起交给界面。
+
+```kotlin
+val browsing = data.query.isBlank()
+val gridState = if (browsing) grid else filtered
+```
 
 直接用发送方路径重建播放项会跨越设备授权边界，CUE 的绝对时间也可能在另一端再次加上起点。接收端用自己的曲库生成计划，在确认前重新读取当前曲库和播放状态。
 

@@ -7,6 +7,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -19,48 +21,49 @@ import org.jetbrains.skia.Rect
 import org.jetbrains.skia.RuntimeEffect
 import org.jetbrains.skia.RuntimeShaderBuilder
 
-// Local coordinates in physical pixels. Sample towards the interior, since Skiko's
-// runtime image filter doesn't expose Skia's maxSampleRadius overload.
+// Port of Android GlassOptics.kt to Skia's local, uniformly rounded backdrop.
+// The sampled layer already contains the cover and scrolling content. Only the glass is neutralized.
 private const val OPTICS = """
     uniform shader scene;
     uniform float2 halfSize;
-    uniform float2 scale;
-    uniform float2 origin;
     uniform float radius;
-    uniform float density;
-    uniform float3 surface;
-
-    half4 glass(float2 point, float slope, float shine) {
-        half4 pixel = scene.eval((point + origin) * scale);
-        float gray = dot(float3(pixel.rgb), float3(0.2126, 0.7152, 0.0722));
-        // An isolated alpha layer may contain transparent pixels. Supply a neutral base.
-        float value = surface.x + surface.y * (gray + 0.09 * (1.0 - pixel.a));
-        value += slope * surface.z + shine;
-        return half4(half3(clamp(value, 0.0, 1.0)), 1.0);
-    }
+    uniform float bevel;
+    uniform float hairline;
+    uniform float dark;
+    uniform float frosted;
+    uniform float motion;
+    uniform float opacity;
+    uniform float2 tintRange;
 
     half4 main(float2 point) {
         float2 p = point - halfSize;
-        float slope = 0.55 - 0.27*p.y/halfSize.y - 0.18*p.x/halfSize.x;
-        // Skip the curved profile over the flat interior of large panels.
-        if (abs(p.x) < halfSize.x - radius && abs(p.y) < halfSize.y - radius) {
-            return glass(point, slope, 0.0);
-        }
         float2 q = abs(p) - halfSize + radius;
-        float2 v = max(q, float2(0.0));
-        float len = length(v);
-        float depth = max(0.0, radius - len - min(max(q.x, q.y), 0.0));
-        float2 normal = len > 0.001 ? sign(p) * (v / len)
-            : (q.x > q.y ? float2(sign(p.x), 0) : float2(0, sign(p.y)));
-        float span = min(radius, 10.0 * density);
-        float bevel = 1.0 - smoothstep(0.0, span, depth);
-        float bend = span * 0.58 * bevel;
-        float light = dot(normal, float2(-0.60, -0.80));
-        float rim = 1.0 - smoothstep(0.0, 1.45 * density, depth);
-        float light2 = light * light;
-        float glint = light2 * light2 * abs(light) * (0.58 + 0.24 * light);
-        float shine = (0.073 + glint) * rim + bevel * (0.046 * light + 0.016);
-        return glass(point - normal * bend, slope, shine);
+        float2 corner = max(q, float2(0.0));
+        float arc = length(corner);
+        float depth = max(0.0, radius - arc - min(max(q.x, q.y), 0.0));
+        float2 axis = q.x > q.y ? float2(1, 0) : float2(0, 1);
+        float2 normal = sign(p) * (arc > 0.001 ? corner / max(arc, 0.001) : axis);
+
+        float edge = 1.0 - smoothstep(0.0, bevel, depth);
+        float2 bend = normal * (bevel * 0.54 * edge);
+        float2 sampleAt = halfSize + p / (1.0 + 0.12 * motion) - bend;
+        half4 pixel = scene.eval(sampleAt);
+        float tint = mix(1.0, 32.0 / 255.0, dark);
+        float luma = dot(float3(pixel.rgb), float3(0.2126, 0.7152, 0.0722)) + (1.0 - pixel.a) * tint;
+        float glare = mix(1.0 - luma, luma, dark);
+        float body = mix(luma, tint, mix(tintRange.x, tintRange.y, smoothstep(0.12, 0.88, glare)));
+
+        float2 light = normalize(float2(-0.60 + 0.92 * motion, -0.80));
+        float facing = dot(normal, light);
+        float rim = 1.0 - smoothstep(0.0, hairline, depth);
+        float spark = pow(abs(facing), 5.0) * (0.54 + 0.26 * facing);
+        float reflection = rim * (0.105 + spark) + edge * (0.025 + 0.060 * max(facing, 0.0));
+        float shade = (0.11 * rim + 0.035 * edge) * (1.0 - facing) * 0.5;
+        body *= 1.0 - shade * (1.0 - frosted);
+        body = mix(body, 1.0, mix(reflection, rim * 0.24 * dark, frosted));
+        half4 glass = half4(half3(body), 1.0);
+        if (opacity < 1.0) return mix(scene.eval(point), glass, opacity);
+        return glass;
     }
 """
 
@@ -75,40 +78,52 @@ internal val lensEffect by lazy {
 }
 
 internal enum class GlassFinish(
-    val base: Float,
-    val transmission: Float,
-    val sheen: Float,
-    val blur: Float = 0f,
+    val blur: Float,
+    val rim: Float,
+    val lightTint: ClosedFloatingPointRange<Float>,
+    val darkTint: ClosedFloatingPointRange<Float>,
+    val frosted: Boolean = false,
 ) {
-    Rail(.027f, .77f, .086f),
-    Selection(.088f, .62f, .125f),
-    Search(.06f, .22f, .064f, 1.65f),
-    Thumb(.23f, .59f, .061f),
+    Group(3f, 12f, 0.12f..0.64f, 0.12f..0.71f),
+    Floating(2f, 8f, 0.12f..0.56f, 0.12f..0.66f),
+    Selection(0f, 8f, 0.02f..0.09f, 0.02f..0.09f),
+    Search(10.25f, 12f, 0.40f..0.68f, 0.40f..0.74f, true),
+    Card(3f, 12f, 0.85f..0.85f, 0.62f..0.62f, true),
+    Thumb(0f, 10f, 0.08f..0.16f, 0.08f..0.16f),
 }
 
-// Large containers reuse the blurred album texture. Small lenses sample their current canvas.
-internal fun RuntimeShaderBuilder.configureLens(
+private fun RuntimeShaderBuilder.configureLens(
     finish: GlassFinish,
     width: Float,
     height: Float,
     radius: Float,
     density: Float,
+    dark: Boolean,
+    lift: Float,
 ) {
+    val tint = if (dark) finish.darkTint else finish.lightTint
     uniform("halfSize", width / 2, height / 2)
-    uniform("radius", minOf(radius, width / 2, height / 2))
-    uniform("density", density)
-    uniform("surface", finish.base, finish.transmission, finish.sheen)
+    uniform("radius", radius)
+    uniform("bevel", minOf(finish.rim * density, radius))
+    uniform("hairline", 1.25f * density)
+    uniform("dark", if (dark) 1f else 0f)
+    uniform("frosted", if (finish.frosted) 1f else 0f)
+    uniform("motion", if (finish == GlassFinish.Selection) lift else 0f)
+    uniform("opacity", lift)
+    uniform("tintRange", tint.start, tint.endInclusive)
 }
 
 /** The filter is local to one control. Screen position is deliberately absent from the cache key. */
 internal class LiveLens(
     private val finish: GlassFinish,
+    private val dark: Boolean = true,
 ) : AutoCloseable {
     private var filter: ImageFilter? = null
     private var layer: Canvas.SaveLayerRec? = null
     private var shape: RRect? = null
     private var lastDensity = 0f
     private var lastRadius = 0f
+    private var lastLift = 1f
     private var failed = false
 
     @Suppress("TooGenericExceptionCaught") // A Skia backend can reject constructing a runtime image filter.
@@ -117,20 +132,20 @@ internal class LiveLens(
         height: Float,
         radius: Float,
         density: Float,
+        lift: Float,
     ) {
-        if (shape?.width == width && shape?.height == height && lastRadius == radius && lastDensity == density) return
+        if (shape?.width == width && shape?.height == height && lastRadius == radius && lastDensity == density && lastLift == lift) return
         close()
         shape = RRect.makeXYWH(0f, 0f, width, height, radius)
         lastDensity = density
+        lastLift = lift
         lastRadius = radius
         if (failed) return
         val effect = lensEffect ?: return
         try {
             filter =
                 RuntimeShaderBuilder(effect).use { builder ->
-                    builder.configureLens(finish, width, height, radius, density)
-                    builder.uniform("origin", 0f, 0f)
-                    builder.uniform("scale", 1f, 1f)
+                    builder.configureLens(finish, width, height, radius, density, dark, lift)
                     val sigma = finish.blur * density
                     if (sigma > 0f) {
                         ImageFilter.makeBlur(sigma, sigma, FilterTileMode.CLAMP).use { blur ->
@@ -154,9 +169,10 @@ internal class LiveLens(
         height: Float,
         density: Float,
         radius: Float = minOf(width, height) / 2f,
+        lift: Float = 1f,
     ) {
         if (!(width > 0f && height > 0f && density > 0f && radius > 0f)) return
-        prepare(width, height, minOf(radius, width / 2, height / 2), density)
+        prepare(width, height, minOf(radius, width / 2, height / 2), density, lift.coerceIn(0f, 1f))
         val rounded = shape ?: return
         val saved = canvas.save()
         try {
@@ -172,9 +188,9 @@ internal class LiveLens(
                 Paint().use {
                     it.color =
                         when (finish) {
-                            GlassFinish.Selection -> 0xFF454545.toInt()
-                            GlassFinish.Thumb -> 0xFFE4E4E4.toInt()
-                            else -> 0xFF232323.toInt()
+                            GlassFinish.Selection -> if (dark) 0x24FFFFFF else 0x24000000
+                            GlassFinish.Thumb -> if (dark) 0xFFE4E4E4.toInt() else 0xFF181818.toInt()
+                            else -> if (dark) 0xFF232323.toInt() else 0xFFF8F8F8.toInt()
                         }
                     it.isAntiAlias = true
                     canvas.drawRRect(rounded, it)
@@ -195,7 +211,8 @@ internal class LiveLens(
 
 @Composable
 internal fun rememberLens(finish: GlassFinish): LiveLens {
-    val lens = remember(finish) { LiveLens(finish) }
+    val dark = LocalTones.current.dark
+    val lens = remember(finish, dark) { LiveLens(finish, dark) }
     DisposableEffect(lens) {
         onDispose { lens.close() }
     }
@@ -211,4 +228,15 @@ internal fun Modifier.liveLens(
     return drawBehind {
         lens.draw(drawContext.canvas.skiaCanvas, 0f, 0f, size.width, size.height, density, radius.toPx())
     }.clip(RoundedCornerShape(radius))
+}
+
+@Composable
+internal fun Modifier.floatingGlass(
+    radius: Dp = 50.dp,
+    finish: GlassFinish = GlassFinish.Group,
+): Modifier {
+    val shape = RoundedCornerShape(radius)
+    val shadowColor = Color.Black.copy(if (LocalTones.current.dark) .22f else .11f)
+    return shadow(finish.rim.dp, shape, clip = false, ambientColor = shadowColor, spotColor = shadowColor)
+        .liveLens(radius, finish)
 }

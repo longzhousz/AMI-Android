@@ -1,7 +1,6 @@
 package com.longzhousz.ami.data
 
 import com.longzhousz.ami.core.NeteaseForm
-import com.longzhousz.ami.core.neteaseCookies
 import kotlinx.coroutines.*
 import org.json.JSONException
 import org.json.JSONObject
@@ -39,66 +38,6 @@ class NeteaseTransport(
                 ?.substringAfter('=')
                 .orEmpty()
         return open("https://music.163.com/weapi/$path?csrf_token=${URLEncoder.encode(csrf, "UTF-8")}")
-    }
-
-    /** Poll only the QR key issued in this login. Session cookies come from the successful HTTPS response. */
-    internal suspend fun qrCookie(
-        onQrUrl: (String) -> Unit,
-        onScanned: () -> Unit,
-    ): String {
-        val key = post("login/qrcode/unikey", JSONObject().put("type", 1), "").getString("unikey")
-        require(key.matches(Regex("[a-zA-Z0-9_-]{1,256}"))) { "登录二维码无效，请重试" }
-        onQrUrl("https://music.163.com/login?code=$key")
-        var scanned = false
-        repeat(90) {
-            delay(1500)
-            val (code, cookie) = runInterruptible(Dispatchers.IO) { pollQr(key) }
-            when (code) {
-                800 -> {
-                    error("登录二维码已过期，请重新扫码")
-                }
-
-                801 -> {
-                    Unit
-                }
-
-                802 -> {
-                    if (!scanned) {
-                        scanned = true
-                        onScanned()
-                    }
-                }
-
-                803 -> {
-                    return neteaseCookies(cookie)
-                }
-
-                else -> {
-                    throw NeteaseRequestRejected(code)
-                }
-            }
-        }
-        error("登录二维码已过期，请重新扫码")
-    }
-
-    private fun pollQr(key: String): Pair<Int, String> {
-        val http = connection("login/qrcode/client/login", "")
-        return try {
-            val data = JSONObject().put("type", 1).put("key", key)
-            val code = read(http, data, "", qr = true).getInt("code")
-            val cookies =
-                if (code == 803) {
-                    http.headerFields.entries
-                        .filter { it.key.equals("Set-Cookie", true) }
-                        .flatMap { it.value.orEmpty() }
-                        .joinToString("; ") { it.substringBefore(';') }
-                } else {
-                    ""
-                }
-            code to cookies
-        } finally {
-            http.disconnect()
-        }
     }
 
     /** Official client protocol for account writes; the web radio endpoint is rejected. */
@@ -209,7 +148,6 @@ class NeteaseTransport(
         cookie: String,
         clientPath: String? = null,
         desktop: Boolean = false,
-        qr: Boolean = false,
         beforeSend: () -> Unit = {},
     ): JSONObject {
         require(cookie.length <= 16384 && cookie.none { it == '\r' || it == '\n' })
@@ -285,13 +223,10 @@ class NeteaseTransport(
         val form = if (clientPath == null) webForm(payload.toString()) else NeteaseForm.encodeClient(clientPath, payload.toString())
         beforeSend()
         http.outputStream.use { it.write(form.toByteArray(Charsets.UTF_8)) }
-        return readResponse(http, qr)
+        return readResponse(http)
     }
 
-    private fun readResponse(
-        http: HttpURLConnection,
-        qr: Boolean,
-    ): JSONObject {
+    private fun readResponse(http: HttpURLConnection): JSONObject {
         val status = http.responseCode
         if (status == 401) throw NeteaseLoginExpired()
         if (status != 200) throw NeteaseRequestRejected(status)
@@ -315,7 +250,6 @@ class NeteaseTransport(
             } catch (_: JSONException) {
                 error("网易云返回异常，请稍后重试")
             }
-        if (qr && result.optInt("code") in 800..803) return result
         when (result.optInt("code")) {
             200 -> return result
             301, 302, 401 -> throw NeteaseLoginExpired()

@@ -25,7 +25,7 @@ internal suspend fun windowSelfTest(model: DesktopModel) =
 
         suspend fun stage(name: String) = withContext(Dispatchers.IO) { report?.writeText(name) }
 
-        val main = awaitWindow("AMI")
+        val main = awaitWindow(mainWindowTitle)
         while (model.busy) delay(25)
         if (Platform.isWindows()) {
             stage("System media loading")

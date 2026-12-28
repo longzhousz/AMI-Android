@@ -13,6 +13,7 @@ import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.playback.playNextDestination
 import com.sun.jna.Platform
 import kotlinx.coroutines.*
+import java.time.LocalDate
 
 private const val HELP = "试试「播放队列」「把队列第三首移到第一首」「把“晚风”加入队尾」「歌词找 晚风」「从我喜欢安排 30 分钟」「打开播放页」「桌面歌词」「迷你播放器」「接力播放」「音量 60%」「输出设备」或「打开我的聆听」。只有「问 AI …」会把问题发给模型。"
 private const val NO_TRACK = "请先选择一首歌。"
@@ -597,15 +598,7 @@ internal class Assistant(
     private suspend fun local(input: String): String {
         val request = input.removePrefix("请").trim()
         buttonCommands.handle(request)?.let { return it }
-        val title = request.removePrefix("打开").removePrefix("切到").trim()
-        Page.entries.firstOrNull { it.title == title }?.let {
-            model.navigate(it)
-            return "已打开${it.title}。"
-        }
-        if (title == "歌词") {
-            model.show(Panel.Lyrics)
-            return ""
-        }
+        displayCommand(request)?.let { return it }
         if (request == "停止扫描") {
             if (model.scanProgress.value == null) return desktopText("scan.none")
             model.cancelScan()
@@ -625,6 +618,67 @@ internal class Assistant(
         if (lookup != null) return findLocal(lookup.groupValues[2].trim(), lookup.groupValues[1] == "播放")
         val scene = timed.matchEntire(request) ?: return HELP
         return plan(scene)
+    }
+
+    private fun displayCommand(request: String): String? {
+        if (request == "显示助手入口" || request == "隐藏助手入口") {
+            model.assistantShortcut(request == "显示助手入口")
+            return "已$request。"
+        }
+        val title =
+            request
+                .removePrefix("打开")
+                .removePrefix("切换到")
+                .removePrefix("切到")
+                .trim()
+        if (request != title) {
+            Appearance.entries.firstOrNull { it.label == title.removeSuffix("主题") }?.let {
+                model.appearance(it)
+                return "外观已设为${it.label}。" + desktopText("settings.themeHint")
+            }
+            Setting.entries.firstOrNull { it.label == title }?.let {
+                model.openSetting(it)
+                return "已打开$title。"
+            }
+        }
+        when (title) {
+            desktopText("nav.library") -> {
+                model.openTab(Destination.Library)
+            }
+
+            desktopText("nav.songs") -> {
+                model.navigate(Page.Library)
+            }
+
+            desktopText("nav.likes") -> {
+                model.openTab(Destination.Likes)
+            }
+
+            "歌词" -> {
+                model.show(Panel.Lyrics)
+                return ""
+            }
+
+            else -> {
+                val page = Page.entries.firstOrNull { it.title == title } ?: return reportCommand(request)
+                model.navigate(page)
+            }
+        }
+        return "已打开$title。"
+    }
+
+    private fun reportCommand(request: String): String? {
+        val name = request.removePrefix("查看").removePrefix("打开").trim()
+        val scale =
+            when (name) {
+                "本周聆听" -> ListeningScale.WEEK
+                "本月聆听" -> ListeningScale.MONTH
+                "今年聆听" -> ListeningScale.YEAR
+                "累计聆听" -> null
+                else -> return null
+            }
+        model.openReport(scale?.let { ListeningPeriod(it, LocalDate.now()) })
+        return "已打开$name。"
     }
 
     private suspend fun outputCommand(request: String): String? {
@@ -664,7 +718,7 @@ internal class Assistant(
         if (matches.isEmpty()) return "本地音乐库没有找到「$term」。"
         if (play && matches.size == 1) return replace(matches, library)
         model.navigate(Page.Library)
-        model.query = term
+        model.filter(term)
         return "找到 ${matches.size} 首，已在音乐库中显示。"
     }
 

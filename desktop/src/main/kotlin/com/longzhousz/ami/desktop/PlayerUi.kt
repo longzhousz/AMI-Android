@@ -8,21 +8,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.VolumeMute
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,63 +42,112 @@ internal fun controlState(playback: State<PlaybackState>): PlaybackState {
 @Composable
 internal fun PlayerStrip(
     model: DesktopModel,
-    resize: () -> Unit,
-    narrow: Boolean,
+    modifier: Modifier = Modifier,
 ) {
-    val song = model.active
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(102.dp)
-            .lens(26.dp)
-            .padding(horizontal = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // Equal side columns keep Play and the progress track stationary when the player opens.
-        val immersive = model.immersive
-        val side = if (narrow) 1.3f else 1.5f
-        Row(Modifier.weight(side), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (immersive) {
-                MuteButton(model)
-                VolumeSlider(model, Modifier.width(114.dp).volumeWheel(model))
-            } else {
-                SongSummary(model, song, narrow)
+    val song = model.active ?: return
+    BoxWithConstraints(modifier) {
+        val extraText = 112.dp * (LocalDensity.current.fontScale - 1f).coerceAtLeast(0f)
+        val wide = maxWidth >= 632.dp + extraText
+        val compact = maxWidth < 528.dp + extraText
+        Box(Modifier.matchParentSize().floatingGlass(20.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.weight(1f)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClickLabel = desktopText("player.open")) { model.showPlayer(true) }
+                        .pointerHoverIcon(PointerIcon.Hand),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Artwork(song, Modifier.size(46.dp), 9.dp)
+                    AnimatedContent(
+                        song.title to song.artist,
+                        modifier = Modifier.weight(1f).padding(start = 12.dp, end = 12.dp, bottom = 14.dp),
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    ) { (title, artist) ->
+                        Column {
+                            Label(title, bold = true)
+                            Text(artist, color = LocalTones.current.onGlass, style = MaterialTheme.typography.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                // A sibling keeps the scrubber and the open-player action separate in the accessibility tree.
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 58.dp, end = 12.dp)) { MiniProgress(model) }
             }
-        }
-        Column(Modifier.weight(1.95f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Transport(model)
-            Progress(model)
-        }
-        Row(Modifier.weight(side), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
-            if (!immersive) {
-                MuteButton(model)
-                if (!narrow) VolumeSlider(model, Modifier.width(86.dp).volumeWheel(model))
-                Symbol(Icons.Rounded.Lyrics, desktopText("player.panel"), model.panel == Panel.Lyrics) { model.show(Panel.Lyrics.takeUnless { model.panel == it }) }
-            }
-            if (immersive || !narrow || model.desktopLyrics) CaptionsButton(model)
-            Symbol(Icons.Rounded.QueueMusic, desktopText("player.queue"), model.panel == Panel.Queue) { model.show(Panel.Queue.takeUnless { model.panel == it }) }
-            Symbol(Icons.Rounded.PictureInPictureAlt, desktopText("floating.mini"), action = resize)
+            if (!compact) Heart(model, song)
+            MiniTransport(model, compact)
+            if (!compact) MuteButton(model)
+            if (wide) VolumeSlider(model, Modifier.width(86.dp).volumeWheel(model))
+            QueueButton(model)
+            PlayerMenu(model, compact = compact)
         }
     }
 }
 
 @Composable
-private fun RowScope.SongSummary(
+private fun MiniTransport(
     model: DesktopModel,
-    song: Song?,
-    narrow: Boolean,
+    compact: Boolean,
 ) {
-    val open = desktopText("player.open")
-    Row(
-        Modifier.weight(1f).clickable(onClickLabel = open) { model.showPlayer(true) },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Artwork(song, Modifier.size(if (narrow) 48.dp else 62.dp).clip(RoundedCornerShape(10.dp)))
-        TrackTitle(song, Modifier.weight(1f))
+    val player = model.player
+    val state = controlState(player.state.collectAsState())
+    Row(Modifier.background(tile, CircleShape), verticalAlignment = Alignment.CenterVertically) {
+        if (!compact) Symbol(Icons.Rounded.SkipPrevious, desktopText("player.previous"), action = player::previous)
+        Box(contentAlignment = Alignment.Center) {
+            Symbol(if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, desktopText(if (state.playing) "player.pause" else "player.play"), action = player::toggle)
+            if (state.buffering) CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 2.dp)
+        }
+        Symbol(Icons.Rounded.SkipNext, desktopText("player.upcoming"), action = player::next)
     }
-    if (song != null && !narrow) Heart(model, song)
+}
+
+@Composable
+internal fun QueueButton(
+    model: DesktopModel,
+    floating: Boolean = false,
+) {
+    Symbol(Icons.AutoMirrored.Rounded.QueueMusic, desktopText("player.queue"), model.panel == Panel.Queue, floating = floating) {
+        model.show(Panel.Queue.takeUnless { model.panel == it })
+    }
+}
+
+@Composable
+internal fun PlayerMenu(
+    model: DesktopModel,
+    floating: Boolean = false,
+    compact: Boolean = false,
+) {
+    MoreMenu(floating) { close ->
+        val state = controlState(model.player.state.collectAsState())
+        val details =
+            listOfNotNull(
+                state.currentIndex?.let { desktopText("player.at").format(it + 1, state.queue.size) },
+                model.active?.format?.takeIf { it.isNotBlank() },
+            )
+        if (details.isNotEmpty()) Hint(details.joinToString(" · "), Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+        if (compact) {
+            MenuAction(desktopText("player.previous"), Icons.Rounded.SkipPrevious, close, model.player::previous)
+            MenuAction(desktopText(if (model.options.muted) "audio.restore" else "audio.mute"), Icons.AutoMirrored.Rounded.VolumeMute, close, model::toggleMute)
+        }
+        if (!model.immersive) {
+            MenuAction(desktopText("player.open"), Icons.Rounded.OpenInFull, close) { model.showPlayer(true) }
+            MenuAction(desktopText("player.panel"), Icons.Rounded.Lyrics, close) { model.show(Panel.Lyrics.takeUnless { model.panel == it }) }
+        }
+        MenuAction(desktopText(if (model.desktopLyrics) "floating.close" else "floating.open"), Icons.Rounded.Subtitles, close) {
+            model.showDesktopLyrics(!model.desktopLyrics)
+        }
+        MenuAction(desktopText("floating.mini"), Icons.Rounded.PictureInPictureAlt, close) { model.showMini(true) }
+        MenuAction(desktopText("table.locate"), Icons.Rounded.MyLocation, close, model::locateSong)
+        MenuAction(desktopText("handoff.title"), Icons.Rounded.Devices, close, model::openHandoff)
+        if (!model.immersive) {
+            Divider(color = edge)
+            ModeChoices(model, PlayMode.from(state.shuffle, state.repeat), close)
+        }
+    }
 }
 
 @Composable
@@ -118,26 +165,36 @@ internal fun TrackTitle(
 internal fun Transport(
     model: DesktopModel,
     mini: Boolean = false,
+    compact: Boolean = false,
 ) {
     val player = model.player
     val state = controlState(player.state.collectAsState())
-    val mode = PlayMode.from(state.shuffle, state.repeat)
     val source = remember { MutableInteractionSource() }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (mini) 0.dp else 5.dp)) {
-        if (!mini) Symbol(Icons.Rounded.Shuffle, "随机播放", state.shuffle) { player.mode(if (state.shuffle) PlayMode.Loop else PlayMode.Shuffle) }
-        Symbol(Icons.Rounded.SkipPrevious, "上一首", action = player::previous)
+    val size =
+        if (mini) {
+            48.dp
+        } else if (compact) {
+            64.dp
+        } else {
+            80.dp
+        }
+    Row(
+        if (mini) Modifier else Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (mini) Arrangement.Start else Arrangement.SpaceBetween,
+    ) {
+        if (!mini) model.active?.let { Heart(model, it) }
+        Symbol(Icons.Rounded.SkipPrevious, desktopText("player.previous"), action = player::previous)
         IconButton(
             onClick = {
-                if (state.id == null && model.data.songs.isNotEmpty()) {
-                    player.play(model.data.songs)
-                } else if (state.id == null) {
-                    model.notice = "请先从音乐库选择歌曲"
-                } else {
-                    player.toggle()
+                when {
+                    state.id != null -> player.toggle()
+                    model.data.songs.isNotEmpty() -> player.play(model.data.songs)
+                    else -> model.notice = desktopText("player.choose")
                 }
             },
             Modifier
-                .size(44.dp)
+                .size(size)
                 .pointerHoverIcon(PointerIcon.Hand)
                 .buttonFeedback(source)
                 .background(accent, CircleShape)
@@ -146,16 +203,12 @@ internal fun Transport(
         ) {
             when {
                 state.buffering -> CircularProgressIndicator(Modifier.size(22.dp), ink, 2.dp)
-                state.playing -> Icon(Icons.Rounded.Pause, "暂停", tint = ink)
-                else -> Icon(Icons.Rounded.PlayArrow, "播放", tint = ink)
+                state.playing -> Icon(Icons.Rounded.Pause, desktopText("player.pause"), Modifier.size(size * .52f), tint = ink)
+                else -> Icon(Icons.Rounded.PlayArrow, desktopText("player.play"), Modifier.size(size * .52f), tint = ink)
             }
         }
-        Symbol(Icons.Rounded.SkipNext, "下一首", action = player::next)
-        if (!mini) {
-            Symbol(if (mode == PlayMode.One) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, "单曲循环", mode == PlayMode.One) {
-                player.mode(if (mode == PlayMode.One) PlayMode.Loop else PlayMode.One)
-            }
-        }
+        Symbol(Icons.Rounded.SkipNext, desktopText("player.upcoming"), action = player::next)
+        if (!mini) QueueButton(model)
     }
 }
 
@@ -168,6 +221,11 @@ internal fun PanelBody(
 ) {
     Column(modifier.padding(14.dp).then(overlay?.group() ?: Modifier)) {
         overlay?.Start()
+        if (showing == Panel.Queue) {
+            QueuePanel(model, overlay)
+            overlay?.End()
+            return@Column
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(showing.title, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
             if (showing == Panel.Assistant && !model.assistant.welcome) {
@@ -180,20 +238,12 @@ internal fun PanelBody(
                 Symbol(Icons.Rounded.Close, "关闭") { if (model.panel == showing) model.show(null) }
             }
         }
-        Divider(Modifier.padding(vertical = 10.dp), color = edge)
-        when (showing) {
-            Panel.Queue -> {
-                QueuePanel(model, overlay)
-            }
-
-            Panel.Assistant -> {
-                AssistantPanel(model)
-            }
-
-            Panel.Lyrics -> {
-                LaunchedEffect(overlay) { overlay?.close?.requestFocus() }
-                LyricsView(model, Modifier.fillMaxWidth().weight(1f), large = false)
-            }
+        Spacer(Modifier.height(8.dp))
+        if (showing == Panel.Assistant) {
+            AssistantPanel(model)
+        } else {
+            LaunchedEffect(overlay) { overlay?.close?.requestFocus() }
+            LyricsView(model, Modifier.fillMaxWidth().weight(1f), large = false)
         }
         overlay?.End()
     }

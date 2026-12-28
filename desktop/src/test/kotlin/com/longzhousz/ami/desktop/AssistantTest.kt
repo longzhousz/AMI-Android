@@ -3,6 +3,7 @@ package com.longzhousz.ami.desktop
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.ui.text.TextRange
 import com.longzhousz.ami.DisplayedQueue
+import com.longzhousz.ami.core.ListeningScale
 import com.longzhousz.ami.core.PlaybackSnapshot
 import com.longzhousz.ami.core.Song
 import kotlinx.coroutines.Dispatchers
@@ -309,6 +310,35 @@ class AssistantTest {
             assertEquals(Page.Library, page)
             assertEquals(song, player.state.value.id)
             assertFalse(player.state.value.playing)
+        }
+
+    @Test
+    fun visibleDestinationsAndAppearanceUseTheSameLocalIntentsAsClicks() =
+        withModel {
+            val queue = player.state.value.queue
+            assistant.command("打开歌曲")
+            assertEquals(Page.Library, page)
+            assistant.command("打开我喜欢")
+            assertEquals(Page.Likes, page)
+            assistant.command("打开曲库")
+            assertEquals(Page.Library, page)
+            assistant.command("打开外观")
+            assertEquals(Setting.Appearance, setting)
+            assistant.command("切换到深色主题")
+            assertEquals(Appearance.Dark, options.appearance)
+            assistant.command("切换到跟随系统")
+            assertEquals(Appearance.System, options.appearance)
+            assistant.command("显示助手入口")
+            assertTrue(options.assistantShortcut)
+            assistant.command("隐藏助手入口")
+            assertFalse(options.assistantShortcut)
+            assistant.command("查看本周聆听")
+            assertEquals(Page.Stats, page)
+            assertEquals(ListeningScale.WEEK, period?.scale)
+            assistant.command("查看累计聆听")
+            assertNull(period)
+            assertEquals(queue, player.state.value.queue)
+            assertNull(assistant.confirmation)
         }
 
     @Test

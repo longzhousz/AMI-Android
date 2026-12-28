@@ -59,7 +59,7 @@ internal fun MuteButton(
             desktopText(if (muted) "audio.restore" else "audio.mute"),
             muted,
             input.semantics { stateDescription = level },
-            model::toggleMute,
+            action = model::toggleMute,
         )
         if (!inlineLevel) VolumeBadge(level)
     }

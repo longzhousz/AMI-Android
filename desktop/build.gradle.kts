@@ -39,7 +39,7 @@ if (windowsHost && mediaBridge.get()) {
         tasks.register<Exec>("compileWindowsMedia") {
             val sources = layout.projectDirectory.dir("src/windows")
             val output = mediaResources.get().dir("windows-x64")
-            inputs.dir(sources)
+            inputs.files(sources.file("build.cmd"), sources.file("MediaControls.cpp"))
             outputs.dir(mediaResources)
             workingDir(temporaryDir)
             commandLine("cmd.exe", "/d", "/c", sources.file("build.cmd").asFile.absolutePath, output.asFile.absolutePath)
@@ -47,10 +47,36 @@ if (windowsHost && mediaBridge.get()) {
     sourceSets.main { resources.srcDir(compileWindowsMedia) }
 }
 
+// Place the WebView2 host beside the application's resources, never in a user cache.
+val loginResources = layout.buildDirectory.dir("generated/loginResources")
+val includeLogin = windowsHost || providers.gradleProperty("amiWindowsLogin").orNull == "true"
+if (includeLogin) {
+    val compileWindowsLogin =
+        tasks.register<Exec>("compileWindowsLogin") {
+            val sources = layout.projectDirectory.dir("src/windows/login")
+            val output = loginResources.get().dir("common/login").asFile
+            inputs.dir(sources)
+            inputs.file("ami.ico")
+            outputs.dir(output)
+            commandLine(
+                "dotnet",
+                "build",
+                sources.file("AmiLogin.csproj").asFile.absolutePath,
+                "-c",
+                "Release",
+                "-o",
+                output.absolutePath,
+                "-p:BaseIntermediateOutputPath=${temporaryDir.invariantSeparatorsPath}/obj/",
+            )
+        }
+    tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(compileWindowsLogin) }
+}
+
 compose.desktop {
     application {
         mainClass = "com.longzhousz.ami.desktop.MainKt"
         nativeDistributions {
+            if (includeLogin) appResourcesRootDir.set(loginResources)
             targetFormats(TargetFormat.Msi)
             packageName = "AMI"
             packageVersion = providers.gradleProperty("amiWindowsVersion").getOrElse("0.6.2")

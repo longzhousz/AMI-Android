@@ -2,12 +2,18 @@ package com.longzhousz.ami.desktop
 
 import com.longzhousz.ami.data.AccountSecret
 import com.longzhousz.ami.data.NeteaseAudioUnavailable
+import com.longzhousz.ami.data.NeteaseRequestRejected
 import com.longzhousz.ami.data.NeteaseTransport
 import com.sun.jna.Platform
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
@@ -21,6 +27,8 @@ import kotlin.test.*
 class CloudMusicTest {
     @get:Rule
     val temporary = TemporaryFolder()
+
+    private val profile = """{"code":200,"profile":{"userId":12,"nickname":"Fixture"}}"""
 
     private class Secrets : AccountSecret {
         var value = ""
@@ -37,15 +45,12 @@ class CloudMusicTest {
     private class Response(
         address: String,
         private val text: String,
-        private val headers: Map<String, List<String>> = emptyMap(),
     ) : HttpURLConnection(URI(address).toURL()) {
         override fun connect() = Unit
 
         override fun usingProxy() = false
 
         override fun disconnect() = Unit
-
-        override fun getHeaderFields() = headers
 
         override fun getResponseCode() = 200
 
@@ -57,12 +62,135 @@ class CloudMusicTest {
     }
 
     @Test
-    fun qrLoginUsesOnlyConfirmedCookiesAndNeverSendsThemToAudioHosts() =
+    fun closingCloudSearchAndLeavingLikesCannotReplaceTheSelectedAlbumShelf() =
+        runBlocking(Dispatchers.Main) {
+            val search = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val likes = CountDownLatch(1)
+            val finish = CountDownLatch(1)
+            val heart = CountDownLatch(1)
+            val save = CountDownLatch(1)
+            val transport =
+                NeteaseTransport(webForm = { it }, open = { address ->
+                    val body =
+                        when (URI(address).path) {
+                            "/weapi/w/nuser/account/get" -> {
+                                profile
+                            }
+
+                            "/weapi/song/like/get" -> {
+                                """{"code":200,"ids":[42]}"""
+                            }
+
+                            "/weapi/user/playlist" -> {
+                                """{"code":200,"playlist":[{"id":321,"name":"Hearts","specialType":5,"trackCount":1}],"more":false}"""
+                            }
+
+                            "/weapi/album/sublist" -> {
+                                """{"code":200,"data":[{"id":111,"name":"Record","size":1}],"hasMore":false}"""
+                            }
+
+                            "/weapi/cloudsearch/pc" -> {
+                                search.countDown()
+                                check(release.await(6, TimeUnit.SECONDS))
+                                """{"code":200,"result":{"songs":[{"id":42,"name":"Fixture","dt":12000}],"songCount":1}}"""
+                            }
+
+                            "/weapi/v6/playlist/detail" -> {
+                                likes.countDown()
+                                check(finish.await(6, TimeUnit.SECONDS))
+                                """{"code":200,"playlist":{"trackIds":[]}}"""
+                            }
+
+                            "/eapi/song/like" -> {
+                                heart.countDown()
+                                check(save.await(6, TimeUnit.SECONDS))
+                                """{"code":200,"playlistId":321}"""
+                            }
+
+                            else -> {
+                                error("Unexpected fixture request")
+                            }
+                        }
+                    Response(address, body)
+                })
+            val home = temporary.newFolder()
+            val model =
+                DesktopModel(
+                    home,
+                    browser = LoginBrowser { confirm -> confirm("MUSIC_U=test") },
+                    cloudFactory = { CloudMusic(home.toPath(), Secrets(), transport) },
+                )
+
+            suspend fun settled() {
+                withTimeout(6000) { while (model.cloudBusy) delay(5) }
+            }
+
+            suspend fun awaitCall(gate: CountDownLatch) {
+                assertTrue(withContext(Dispatchers.IO) { gate.await(6, TimeUnit.SECONDS) })
+            }
+            try {
+                model.switchSource(true)
+                settled()
+                assertEquals("Fixture", model.cloudUser)
+                model.cloudHome(true)
+                settled()
+                val record = model.cloudLists.single()
+                assertEquals("album", record.kind)
+                model.focusSearch()
+                model.filter("Fixture")
+                model.online(text = model.cloudInput)
+                awaitCall(search)
+                model.closeSearch()
+                assertFalse(model.cloudBusy)
+                release.countDown()
+                model.tab(Destination.Likes)
+                awaitCall(likes)
+                assertEquals(Page.CloudLikes, model.page)
+                model.tab(Destination.Library)
+                finish.countDown()
+                settled()
+                assertTrue(model.cloudAlbums)
+                assertEquals(record, model.cloudLists.single())
+                assertNull(model.cloudCollection)
+                assertEquals("", model.cloudQuery)
+                assertNull(model.cloudPage)
+
+                model.focusSearch()
+                model.filter("Fixture")
+                model.online(text = model.cloudInput)
+                settled()
+                val song = assertNotNull(model.cloudPage).songs.single()
+                assertTrue(model.liked(song))
+                model.filter("")
+                assertTrue(model.searching)
+                assertNull(model.cloudPage)
+                assertEquals("", model.cloudQuery)
+                model.favorite(song, false)
+                awaitCall(heart)
+                model.switchSource(false)
+                save.countDown()
+                withTimeout(6000) { while (model.cloudLikes.pending.isNotEmpty() || model.liked(song)) delay(5) }
+                assertEquals(Page.Albums, model.page)
+                assertNull(model.cloudPage)
+                assertEquals(record, model.cloudLists.single())
+                model.logout()
+                settled()
+                assertFalse(model.cloudLikes.ready)
+                assertTrue(model.cloudLists.isEmpty())
+            } finally {
+                release.countDown()
+                finish.countDown()
+                save.countDown()
+                model.shutdown()
+            }
+        }
+
+    @Test
+    fun webLoginUsesOnlyConfirmedCookiesAndNeverSendsThemToAudioHosts() =
         runTest {
             val path = temporary.newFolder().toPath()
             val secret = Secrets()
-            var scanned = false
-            var poll = 0
             var access = 320_000
             var downloads = 0
             val song = """{"id":42,"name":"fixture","dt":12000,"ar":[{"name":"test"}]}"""
@@ -72,9 +200,7 @@ class CloudMusicTest {
                     if (route.startsWith("/eapi/")) assertEquals("interfacepc.music.163.com", URI(address).host)
                     val body =
                         when (route) {
-                            "/weapi/login/qrcode/unikey" -> """{"code":200,"unikey":"fixture_key"}"""
-                            "/weapi/login/qrcode/client/login" -> """{"code":${if (poll++ == 0) 802 else 803}}"""
-                            "/weapi/w/nuser/account/get" -> """{"code":200,"profile":{"userId":12,"nickname":"Fixture"}}"""
+                            "/weapi/w/nuser/account/get" -> profile
                             "/weapi/song/like/get" -> """{"code":200,"ids":[42]}"""
                             "/eapi/song/like" -> """{"code":200,"playlistId":321}"""
                             "/weapi/user/playlist" -> """{"code":200,"playlist":[{"id":321,"name":"Hearts","specialType":5,"trackCount":1}],"more":false}"""
@@ -86,7 +212,7 @@ class CloudMusicTest {
                             "/eapi/song/enhance/player/url/v1" -> """{"code":200,"data":[{"id":42,"url":"https://m7.music.126.net/test","type":"flac","level":"jyeffect","size":4,"md5":"098f6bcd4621d373cade4e832627b4f6"}]}"""
                             else -> error("Unexpected route")
                         }
-                    Response(address, body, mapOf("Set-Cookie" to listOf("MUSIC_U=test; Secure", "__csrf=fixture; Secure", "unrelated=discard")))
+                    Response(address, body)
                 })
             lateinit var media: Response
             val cache =
@@ -97,12 +223,12 @@ class CloudMusicTest {
             CloudMusic(path, secret, transport, cache).use { cloud ->
                 assertNull(cloud.status())
                 val username =
-                    cloud.login({ assertEquals("https://music.163.com/login?code=fixture_key", it) }) {
+                    cloud.loginWeb { confirm ->
                         assertFalse(secret.configured())
-                        scanned = true
+                        confirm("MUSIC_U=test; __csrf=fixture; unrelated=discard")
                     }
-                assertTrue(scanned)
                 assertEquals("Fixture", username)
+                cloud.prepareLibrary()
                 assertEquals(username, cloud.status())
                 assertEquals("MUSIC_U=test; __csrf=fixture", JSONObject(secret.value).getString("cookie"))
                 val list = cloud.playlists().single()
@@ -145,57 +271,127 @@ class CloudMusicTest {
         }
 
     @Test
-    fun expiredQrDoesNotAdoptPendingCookies() =
+    fun closedBrowserOrMissingCookieNeverStartsAnAccountRequest() =
         runTest {
-            val secrets = Secrets()
-            val transport =
-                NeteaseTransport(webForm = { it }, open = { url ->
-                    val result = if ("unikey" in url) """{"code":200,"unikey":"key"}""" else """{"code":800}"""
-                    Response(url, result, mapOf("Set-Cookie" to listOf("MUSIC_U=discard")))
-                })
-            CloudMusic(temporary.newFolder().toPath(), secrets, transport).use { cloud ->
-                assertFailsWith<IllegalStateException> { cloud.login({}) }
-                assertFalse(secrets.configured())
+            val secret = Secrets()
+            val transport = NeteaseTransport(open = { fail("No credentials to verify") })
+            CloudMusic(temporary.newFolder().toPath(), secret, transport).use { cloud ->
+                assertNull(cloud.loginWeb { null })
+                val result =
+                    cloud.loginWeb { confirm ->
+                        assertFailsWith<IllegalArgumentException> { confirm("") }
+                        assertFailsWith<IllegalArgumentException> { confirm("__csrf=discard; MUSIC_U=") }
+                        assertFailsWith<IllegalArgumentException> { confirm("MUSIC_U=test\r\nInjected: value") }
+                        null
+                    }
+                assertNull(result)
+                assertFalse(secret.configured())
             }
         }
 
     @Test
-    fun logoutInvalidatesAnInFlightQrSignIn() =
+    fun browserCanRetryWithoutSavingRejectedOrUnverifiedCredentials() =
         runTest {
-            val secrets = Secrets()
-            var scans = 0
-            val signedOut = CountDownLatch(1)
+            val secret = Secrets()
+            val replies = ArrayDeque(listOf("""{"code":503}""", """{"code":200}""", profile))
+            val transport =
+                NeteaseTransport(webForm = { it }, open = { address ->
+                    assertEquals("/weapi/w/nuser/account/get", URI(address).path)
+                    Response(address, replies.removeFirst())
+                })
+            CloudMusic(temporary.newFolder().toPath(), secret, transport).use { cloud ->
+                val name =
+                    cloud.loginWeb { confirm ->
+                        assertFailsWith<NeteaseRequestRejected> { confirm("MUSIC_U=rejected") }
+                        assertFalse(secret.configured())
+                        assertFailsWith<IllegalStateException> { confirm("MUSIC_U=unverified") }
+                        assertFalse(secret.configured())
+                        confirm("MUSIC_U=accepted")
+                    }
+                assertEquals("Fixture", name)
+                assertEquals("MUSIC_U=accepted", JSONObject(secret.value).getString("cookie"))
+            }
+        }
+
+    @Test
+    fun webLoginPersistsOnlyTheVerifiedSessionAndRestoresFavorites() =
+        runTest {
+            val path = temporary.newFolder().toPath()
+            val secret = Secrets()
+            val requests = mutableMapOf<String, Response>()
+            val transport =
+                NeteaseTransport(webForm = { it }, open = { address ->
+                    val uri = URI(address)
+                    assertEquals("https", uri.scheme)
+                    assertEquals("music.163.com", uri.rawAuthority)
+                    assertFalse("web_session" in address)
+                    val body =
+                        when (uri.path) {
+                            "/weapi/w/nuser/account/get" -> profile
+                            "/weapi/song/like/get" -> """{"code":200,"ids":[42]}"""
+                            else -> error("Unexpected route")
+                        }
+                    Response(address, body).also { requests[uri.path] = it }
+                })
+            CloudMusic(path, secret, transport).use { cloud ->
+                val cookie = "MUSIC_U=web_session; __csrf=fixture; NMTID=fixture_id"
+                assertEquals("Fixture", cloud.loginWeb { confirm -> confirm("unrelated=ignore; $cookie") })
+                assertFalse(requests.containsKey("/weapi/song/like/get"))
+                assertEquals(cookie, requests.getValue("/weapi/w/nuser/account/get").getRequestProperty("Cookie"))
+                assertEquals(mapOf("cookie" to cookie, "uid" to "12", "nickname" to "Fixture"), JSONObject(secret.value).toMap())
+                cloud.prepareLibrary()
+                assertTrue(requests.values.none { it.instanceFollowRedirects })
+                assertEquals(setOf("42"), cloud.favoriteIds)
+            }
+            CloudMusic(path, secret, transport).use { restored ->
+                assertEquals("Fixture", restored.status())
+                assertEquals(setOf("42"), restored.favoriteIds)
+            }
+        }
+
+    @Test
+    fun logoutInvalidatesAnOpenBrowserBeforeConfirmation() =
+        runTest {
+            val secret = Secrets()
+            val transport = NeteaseTransport(open = { fail("The browser belongs to a previous session") })
+            CloudMusic(temporary.newFolder().toPath(), secret, transport).use { cloud ->
+                val opened = CompletableDeferred<Unit>()
+                val proceed = CompletableDeferred<Unit>()
+                val login =
+                    async {
+                        cloud.loginWeb { confirm ->
+                            opened.complete(Unit)
+                            proceed.await()
+                            confirm("MUSIC_U=stale")
+                        }
+                    }
+                opened.await()
+                cloud.logout()
+                proceed.complete(Unit)
+                assertFailsWith<CancellationException> { login.await() }
+                assertFalse(secret.configured())
+            }
+        }
+
+    @Test
+    fun cancellationDuringProfileVerificationDoesNotSaveCredentials() =
+        runTest {
+            val secret = Secrets()
+            val requested = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
             val transport =
                 NeteaseTransport(webForm = { it }, open = { url ->
-                    val result =
-                        when {
-                            "unikey" in url -> {
-                                """{"code":200,"unikey":"key"}"""
-                            }
-
-                            "client/login" in url -> {
-                                if (scans++ == 0) {
-                                    """{"code":802}"""
-                                } else {
-                                    check(signedOut.await(5, TimeUnit.SECONDS))
-                                    """{"code":803}"""
-                                }
-                            }
-
-                            else -> {
-                                """{"code":200,"profile":{"userId":123,"nickname":"Fixture"}}"""
-                            }
-                        }
-                    Response(url, result, mapOf("Set-Cookie" to listOf("MUSIC_U=discard")))
+                    requested.complete(Unit)
+                    check(release.await(5, TimeUnit.SECONDS))
+                    Response(url, profile)
                 })
-            CloudMusic(temporary.newFolder().toPath(), secrets, transport).use { cloud ->
-                val scanned = CompletableDeferred<Unit>()
-                val login = async { cloud.login({}) { scanned.complete(Unit) } }
-                scanned.await()
-                cloud.logout()
-                signedOut.countDown()
+            CloudMusic(temporary.newFolder().toPath(), secret, transport).use { cloud ->
+                val login = async { cloud.loginWeb { confirm -> confirm("MUSIC_U=cancelled") } }
+                requested.await()
+                login.cancel()
+                release.countDown()
                 assertFailsWith<CancellationException> { login.await() }
-                assertFalse(secrets.configured())
+                assertFalse(secret.configured())
             }
         }
 
