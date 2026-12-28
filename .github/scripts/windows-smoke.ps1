@@ -36,6 +36,10 @@ function Invoke-Installer([string]$mode, [IO.FileInfo]$package) {
 if ($msi[0].Length -eq 0 -or !(Test-Path -PathType Leaf "$dist/app/AMI/AMI.exe")) { throw "Incomplete Windows package" }
 if (!$PackageOnly) {
     Invoke-AmiSelfTest "$dist/app/AMI/AMI.exe"
+    # Probe registration using the same read-only lookup as the standalone recovery tool.
+    $helper = Join-Path $env:RUNNER_TEMP 'ami-uninstall'
+    dotnet build desktop/src/windows/uninstall/AmiUninstall.csproj -c Release -o "$helper" "-p:BaseIntermediateOutputPath=$helper/obj/"
+    if ($LASTEXITCODE) { throw "Failed to compile the AMI uninstall helper" }
     $previous = Get-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'previous.msi')
     Invoke-Installer '/i' $previous
     $remove = $previous
@@ -50,6 +54,8 @@ if (!$PackageOnly) {
         if (!$installed) { throw "Installed AMI launcher not found" }
         $config = Join-Path (Split-Path $installed) 'app/AMI.cfg'
         if (!(Select-String -Path $config -Pattern "jpackage.app-version=$version" -SimpleMatch -Quiet)) { throw "MSI upgrade did not replace the runtime" }
+        $probe = Start-Process "$helper/AmiUninstall.exe" -ArgumentList "--check $version" -PassThru -Wait
+        if ($probe.ExitCode -ne 0) { throw "Installer registration did not identify AMI $version" }
         Invoke-AmiSelfTest $installed
     } finally {
         Invoke-Installer '/x' $remove

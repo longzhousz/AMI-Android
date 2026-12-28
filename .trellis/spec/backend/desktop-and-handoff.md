@@ -16,6 +16,7 @@
 - `SlidingTabs` 的左侧导航用纵向拖动与上下键，顶部分段及接力弹窗用横向拖动与左右键。用 `LocalTopSpace`、`LocalBottomSpace` 预留悬浮控件实测空间。长文和分组使用 `panelSurface`，需要从滚动内容采样的浮动组件使用 `floatingGlass`。
 - 后台筛选结果必须带上生成这批行的关键词。原列表与搜索结果分别保存位置，按结果对应的关键词选择位置，避免很短的旧结果覆盖原列表锚点。云端查询在请求开始时就登记归属，离开或清空时取消旧请求。
 - `Library.listening` 在数据库线程读取同一时段的按曲与分时统计，周、月、年采用共享的 `ListeningPeriod` 和左闭右开日期范围。累计记录独立保留。
+- `WindowsTitleBar` 跟随主窗口的 `LocalTones` 设置原生标题栏，高对比度时恢复系统色。通知区用 `TrayPopup` 为静态项和动态新增项指定同一套支持中文的字体。
 - `FavoriteWall` 仅从已加载的前 512 首选取最多 80 张专辑，按可用宽度铺满 96 dp 方格。高缩放使用 256 px 缩略图，云端图片不进入本地缩略图缓存。
 
 ### 导航和设置入口
@@ -52,6 +53,11 @@
 - 已有目标时优先保留当前重复项，否则跳到首个匹配项。没有目标时追加到本地队尾。空队列从单曲开始。
 - 接收方队列中包含在线曲目时，预览必须提示替换。只有用户确认后才切换到单曲本地队列。
 - 预览后删除曲目、修改输入、替换队列或关闭对话框时，原操作不能继续修改播放器。发送方播放状态始终独立。
+
+## Windows 卸载
+
+- [独立助手](../../../desktop/src/windows/uninstall)仅用 MSI 的 UpgradeCode 和系统登记信息识别当前用户的唯一安装，核对名称、发布者和版本。禁止从注册表执行命令行、静默卸载、修改卷权限或清除回滚文件。
+- `AmiUninstall.exe --check <版本>` 只验证安装登记。Windows 升级冒烟测试调用这一入口，真正的交互式卸载仍由用户确认。单独编译可在仓库根运行 `dotnet build desktop/src/windows/uninstall/AmiUninstall.csproj -c Release -o artifacts/Windows/helper -p:BaseIntermediateOutputPath=../../../build/uninstall/obj/`。
 
 ## 回归测试
 

@@ -142,6 +142,7 @@ private fun ApplicationScope.AmiWindow(
         }
         CompositionLocalProvider(LocalFrame provides window, LocalCover provides cover) {
             DesktopTheme(vivid = model.immersive, appearance = model.pageAppearance) {
+                WindowsTitleBar(window)
                 Workspace(model)
             }
         }
@@ -181,7 +182,7 @@ private fun ApplicationScope.MediaTray(
     open: () -> Unit,
     finish: () -> Unit,
 ) {
-    Tray(icon, tooltip = "AMI", onAction = open, menu = {
+    AmiTray(icon, onAction = open, menu = {
         Item(desktopText("floating.main"), onClick = open)
         Item(desktopText("floating.mini")) { model.showMini(true) }
         Item(desktopText("floating.playback"), onClick = model.player::toggle)
