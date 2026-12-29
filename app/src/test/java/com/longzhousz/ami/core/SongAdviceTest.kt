@@ -125,6 +125,34 @@ class SongAdviceTest {
     }
 
     @Test
+    fun exclusionsApplyToWholeListsWithoutSwallowingPositiveReferencesOrHidingQuestions() {
+        val third = """{"title":"远岸","artist":"西岸","reason":"平稳的钢琴声。"}"""
+        val response = picks(first, second, third)
+
+        fun request(text: String) = requireNotNull(SongBrief.from("AI 选歌 $text"))
+
+        fun titles(text: String) = request(text).parse(response)?.songs?.map { it.title }
+
+        assertEquals(listOf("远岸"), titles("推荐两首，别选《晨间》、 《回声》"))
+        assertEquals(listOf("远岸"), titles("排除歌手「北岸」和「南岸」"))
+        assertEquals(listOf("晨间"), titles("不要推荐《回声》以及《远岸》，可以有《晨间》"))
+        assertEquals(listOf("回声"), titles("排除艺人「北岸」，避开《远岸》"))
+        assertEquals(listOf("回声", "远岸"), titles("去掉《晨间》，我喜欢《回声》"))
+        assertEquals(listOf("回声", "远岸"), titles("排除《晨间》和「西岸」")) // An artist needs an explicit label.
+        assertNull(titles("不要《晨间》和《回声》或《远岸》"))
+        val recent = request("根据我的听歌记录推荐，不要《晨间》和《回声》")
+        assertTrue(requireNotNull(recent.clarification()).canPickRecent)
+        assertNull(request("像《回声》一样，排除《晨间》").clarification())
+        val local = request("和这首歌类似的，排除艺人「北岸」")
+        val song = Song("fixture", "file:///fixture", folder = "private", title = "云上", artist = "合成")
+        val draft = requireNotNull(local.clarification { song }).references.single().draft
+        assertTrue(draft.endsWith("排除艺人「北岸」"))
+        val confirmed = requireNotNull(SongBrief.from(draft))
+        assertNull(confirmed.clarification())
+        assertEquals(listOf("回声", "远岸"), requireNotNull(confirmed.parse(response)).songs.map { it.title })
+    }
+
+    @Test
     fun neverForwardPotentialCredentialsOrPrivatePathsInEitherDirection() {
         for (value in listOf(
             "D:\\archive\\secret",

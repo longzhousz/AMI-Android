@@ -37,7 +37,41 @@ private val refersToSong =
     Regex("""(?:[跟和像按]|参考|基于|类似于?)(?:这首歌?|当前这首歌?|当前歌曲?|现在(?:听|播)的(?:这首歌?)?|正在(?:听|播放)的(?:这首歌?)?|刚才那首歌?)(?:相似|近似|接近|类似|一样|风格|差不多|的|[，,。！？]|$)""")
 private val refersToHistory =
     Regex("""(?:参考|根据|基于|按照?)(?:我(?:最近|平时)?的?)?(?:听歌记录|听歌历史|收听历史|播放历史|最近播放|聆听数据|聆听记录)""")
-private val namedExclusion = Regex("""(?:排除|不要|去掉|避开|不含|别选)\s*《([^《》]{1,75})》""")
+private val excludeNames = Regex("""(?:排除|不要|去掉|避开|不含|别选)(?:再?推荐|听)?\s*(歌曲|曲目|歌手|艺人)?\s*$""")
+private val nameSeparator = Regex("""\s*(?:、|，|,|和|及|以及|或)\s*""")
+
+/** Only extend a negative clause across adjacent, explicitly quoted names of the same kind. */
+private class ExcludedMusic(
+    text: String,
+) {
+    private val titles = mutableSetOf<String>()
+    private val artists = mutableSetOf<String>()
+    val remaining: String
+
+    init {
+        var end = 0
+        var previous: Char? = null
+        remaining =
+            namedEntity.replace(text) { match ->
+                val prefix = text.substring(end, match.range.first)
+                end = match.range.last + 1
+                val mark = match.value.first()
+                val exclude =
+                    when (excludeNames.find(prefix)?.groupValues?.get(1)) {
+                        "歌手", "艺人" -> mark == '「'
+                        "", "曲目", "歌曲" -> mark == '《'
+                        else -> previous == mark && nameSeparator.matches(prefix)
+                    }
+                previous = mark.takeIf { exclude }
+                if (!exclude) return@replace match.value
+                val names = if (mark == '《') titles else artists
+                names.add(MusicQuery.normalize(match.value.substring(1, match.value.lastIndex)))
+                ""
+            }
+    }
+
+    fun allows(identity: Pair<String, String>) = identity.first !in titles && identity.second !in artists
+}
 
 private fun suggestionLimit(text: String): Int {
     val requirements = text.replace(namedEntity, "")
@@ -87,13 +121,17 @@ class SongBrief private constructor(
 ) {
     val valid get() = text.length in 1..maxRequirement && safeMusicText(text) && Handoff.request(text) == null
 
+    private val excluded by lazy { ExcludedMusic(text) }
+
     /** Resolve missing context locally. No extra data or model request is needed to ask this. */
     fun clarification(current: () -> Song? = { null }): SongAdvice? {
-        if (!valid || text.any { it in "《「“\"" }) return null
-        if (refersToHistory.containsMatchIn(text)) {
+        if (!valid) return null
+        val request = excluded.remaining
+        if (request.any { it in "《「“\"" }) return null
+        if (refersToHistory.containsMatchIn(request)) {
             return SongAdvice(this, emptyList(), "听歌记录不会自动发送。可以先在本机挑一首最近常听的歌作参考，或修改要求。", canPickRecent = true)
         }
-        if (!refersToSong.containsMatchIn(text)) return null
+        if (!refersToSong.containsMatchIn(request)) return null
         val seed = current()?.let { referenceDraft(it.title, it.artist, text) }
         val question =
             if (seed == null) {
@@ -141,14 +179,13 @@ class SongBrief private constructor(
         reference.find(text)?.destructured?.let { (artist, title) ->
             seen.add(MusicQuery.normalize(title) to MusicQuery.normalize(artist))
         }
-        val excluded = namedExclusion.findAll(text).map { MusicQuery.normalize(it.groupValues[1]) }.toSet()
         val limit = suggestionLimit(text)
         val items =
             buildList {
                 for (i in 0 until results.length()) {
                     val item = results.optJSONObject(i)?.song() ?: continue
                     val key = item.identity
-                    if (key.first !in excluded && seen.add(key)) add(item)
+                    if (excluded.allows(key) && seen.add(key)) add(item)
                     if (size == limit) break
                 }
             }
