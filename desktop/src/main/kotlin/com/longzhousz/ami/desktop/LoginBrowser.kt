@@ -19,7 +19,17 @@ internal class WindowsLoginBrowser(
         withContext(Dispatchers.IO) {
             val window = start()
             val result = CompletableDeferred<String?>()
-            val listener = launch { window.exchange(result, confirm) }
+            val listener =
+                launch {
+                    try {
+                        window.exchange(result, confirm)
+                    } catch (failure: IOException) {
+                        // Closing the pipes can interrupt even the first handshake write.
+                        // An I/O error in a live session still has to reach the caller.
+                        ensureActive()
+                        throw failure
+                    }
+                }
             var verified = false
             try {
                 result.await().also { verified = it != null }

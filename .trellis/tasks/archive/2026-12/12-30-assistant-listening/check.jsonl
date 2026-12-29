@@ -1,0 +1,9 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "检查与测试"}
+{"file": ".trellis/spec/backend/ami-experiences.md", "reason": "助手对话与授权"}
+{"file": ".trellis/spec/backend/harness-kernel.md", "reason": "可见批次与确认"}
+{"file": ".trellis/spec/backend/desktop-assistant-buttons.md", "reason": "Windows 行为与播放保护"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "取消及失败恢复"}
+{"file": ".trellis/spec/backend/assistant-discovery.md", "reason": "查歌、统计与参考曲请求"}
+{"file": ".trellis/spec/backend/desktop-and-handoff.md", "reason": "登录窗口取消"}
+{"file": ".trellis/spec/backend/online-library-search.md", "reason": "可用来源与查找"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "聆听汇总与边界"}

@@ -70,6 +70,21 @@ class ExperienceSystemToolsTest {
             model.repository.listeningStats.write(listOf(ListeningSlice(track, LocalDate.now(), 5, 1234L)))
             val tools = ExperienceSystemTools(model)
             val origin = model.experienceRuntime.context()
+            val question = ListeningQuestion(ListeningSpan.WEEK, ListeningTopic.SONGS)
+            val direct = tools.listeningBrief(question) { true }
+            assertEquals("system_stats_ready", direct.code)
+            assertEquals(1234L, direct.listening?.figures?.totalMillis)
+            assertEquals(
+                "System fixture",
+                direct.listening
+                    ?.ranking
+                    ?.single()
+                    ?.title,
+            )
+            assertEquals(0, direct.body.length())
+            assertEquals("stale_page", tools.listeningBrief(question) { false }.code)
+            var active = true
+            assertNull(tools.listeningBrief(question) { active.also { active = false } }.listening)
             val stats = tools.execute(arguments("stats_week"), origin) { true }
             assertEquals("system_stats_ready", stats.code)
             assertEquals(1234L, stats.body.getLong("totalMillis"))

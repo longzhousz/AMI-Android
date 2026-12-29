@@ -22,7 +22,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 
-internal const val QQ_MUSIC_SKILLS_SOURCE = "qqmusic"
+internal const val QQ_MUSIC_SKILLS_SOURCE = com.longzhousz.ami.MusicSource.QQ_MUSIC
 internal const val QQ_MUSIC_KEY_REJECTED = "qq_music_key_rejected"
 internal const val QQ_MUSIC_RATE_LIMITED = "qq_music_rate_limited"
 internal const val QQ_MUSIC_SEARCH_FAILED = "qq_music_search_failed"

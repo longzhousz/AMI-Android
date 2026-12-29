@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FastForward
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.*
@@ -52,7 +54,13 @@ internal fun ExperienceChatHolder.fillPlaybackExample(
     text: String,
     onEditTerm: () -> Unit,
 ) {
-    if (!state.value.canReplyToPlayback(draft.value != null)) return
+    if (!state.value.canReplyToMessage(draft.value != null)) return
+    if (text.startsWith("AI 选歌 ")) {
+        val start = if (text.startsWith("AI 选歌 参考「")) text.length else "AI 选歌 ".length
+        updateDraft(accountSession, text, start, text.length)
+        if (draft.value?.accountSession == accountSession) onEditTerm()
+        return
+    }
     val opening = text.indexOfAny(charArrayOf('《', '「'))
     if (opening < 0) {
         updateDraft(accountSession, text, text.length, text.length)
@@ -67,12 +75,22 @@ internal fun ExperienceChatHolder.fillPlaybackExample(
 @Composable
 internal fun AssistantPlaybackExamples(
     initiallyExpanded: Boolean = false,
+    modelReady: Boolean = false,
+    similarDraft: String? = null,
     fillDraft: (String) -> Unit,
 ) {
     var expanded by remember(initiallyExpanded) { mutableStateOf(initiallyExpanded) }
     Column(Modifier.padding(start = 4.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(stringResource(R.string.assistant_examples), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(if (modelReady) R.string.assistant_model_examples else R.string.assistant_examples), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            ExampleChip(Icons.Rounded.Search, stringResource(R.string.assistant_example_search), fillDraft)
+            if (modelReady) {
+                ExampleChip(Icons.Rounded.AutoAwesome, stringResource(R.string.assistant_example_advice), fillDraft)
+                if (similarDraft != null) {
+                    ExampleChip(Icons.Rounded.Equalizer, similarDraft, fillDraft, stringResource(R.string.assistant_similar))
+                }
+            }
+            ExampleChip(Icons.Rounded.Schedule, stringResource(R.string.assistant_example_listening), fillDraft)
             ExampleChip(Icons.Rounded.GraphicEq, stringResource(R.string.assistant_example_now), fillDraft)
             ExampleChip(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(R.string.assistant_example_queue), fillDraft)
             ExampleChip(Icons.Rounded.Lyrics, stringResource(R.string.assistant_example_replay), fillDraft)
@@ -106,10 +124,11 @@ private fun ExampleChip(
     image: ImageVector,
     text: String,
     fillDraft: (String) -> Unit,
+    label: String = text,
 ) {
     SuggestionChip(
         onClick = { fillDraft(text) },
-        label = { Text(text) },
+        label = { Text(label) },
         icon = { Icon(image, null, Modifier.size(18.dp)) },
     )
 }
@@ -180,13 +199,14 @@ internal fun AssistantPlaybackChoices(
 }
 
 @Composable
-private fun PlaybackChoice(
+internal fun PlaybackChoice(
     label: String,
     request: String,
     icon: ImageVector,
     tag: String,
     enabled: Boolean,
     subtitle: String = "",
+    subtitleLines: Int = 1,
     current: Boolean = false,
     onClick: () -> Unit,
 ) {
@@ -213,7 +233,7 @@ private fun PlaybackChoice(
                 overflow = TextOverflow.Ellipsis,
             )
             if (subtitle.isNotEmpty()) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis)
             }
         }
         Icon(icon, null, Modifier.size(20.dp), tint = colors.primary.copy(alpha = if (enabled) 1f else .38f))

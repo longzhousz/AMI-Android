@@ -12,6 +12,8 @@ internal class DesktopSources(
     private val titles by lazy { data.playlistIds.entries.associate { (title, id) -> id to title } }
     private val albums by lazy { albumsOf(data.songs).associateBy { digest(it.key) } }
 
+    fun albums(): Collection<Album> = albums.values
+
     fun description(source: SceneSourceRef): String = if (source.kind == SceneSourceKind.ALBUM) source.title + " " + albums[source.id]?.artist.orEmpty() else source.title
 
     fun list(): List<SceneSourceRef> =

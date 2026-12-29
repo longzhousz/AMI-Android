@@ -1,5 +1,9 @@
 package com.longzhousz.ami.desktop
 
+import com.longzhousz.ami.ListeningQuestion
+import com.longzhousz.ami.core.ListeningBrief
+import com.longzhousz.ami.core.ListeningBriefQuery
+import com.longzhousz.ami.core.ListeningEntry
 import com.longzhousz.ami.core.ListeningPeriod
 import com.longzhousz.ami.core.LyricLine
 import com.longzhousz.ami.core.NeteaseLyrics
@@ -212,6 +216,18 @@ class Library(
         val keys = historyKeys ?: db.historyKeys(songs).also { historyKeys = it }
         return db.stats(keys, period)
     }
+
+    internal fun listeningBrief(
+        question: ListeningQuestion,
+        today: LocalDate = LocalDate.now(),
+    ): ListeningBrief =
+        db.transaction {
+            val query = ListeningBriefQuery(question, today)
+            val brief = db.rows(query.totalsSql, *query.bounds) { row -> query.summary { name -> row.getLong(name) } }.single()
+            val sql = query.rankingSql(brief) ?: return@transaction brief
+            val rows = db.rows(sql, *query.rankBounds) { row -> ListeningEntry(row.getString(1), row.getString(2), row.getLong(3)) }
+            brief.copy(ranking = rows)
+        }
 
     internal fun listening(
         current: LibrarySnapshot,

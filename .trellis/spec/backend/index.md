@@ -37,6 +37,7 @@
 | --- | --- | --- |
 | [目录结构](./directory-structure.md) | 包职责、依赖方向、状态持有者、命名、新代码落点、测试位置 | 已整理 |
 | [数据库规范](./database-guidelines.md) | 手写 SQLite、迁移、事务、查询模式、数据不变量 | 已整理 |
+| [双端助手的查歌、聆听和选歌](./assistant-discovery.md) | 来源、统计、AI 输入、模型候选和播放校验 | 已整理 |
 | [Windows 助手和双端听歌按钮](./desktop-assistant-buttons.md) | 交互结果、草稿修订、听歌按钮与文件写入 | 已整理 |
 | [Windows 播放与本地接力](./desktop-and-handoff.md) | 窗口导航、曲库与聆听报表、增量重扫、系统回调、接力码、队列保护和助手隐私 | 已整理 |
 | [错误处理](./error-handling.md) | ErrorJournal、取消传播、账号隔离、失败回滚、诊断边界 | 已整理 |

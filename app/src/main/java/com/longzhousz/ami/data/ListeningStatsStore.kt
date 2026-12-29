@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
+import com.longzhousz.ami.ListeningQuestion
 import com.longzhousz.ami.core.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -207,16 +208,32 @@ class ListeningStatsStore(
         if (lost) sql.execSQL("INSERT OR REPLACE INTO listening_status(singleton,incomplete) VALUES(1,1)")
     }
 
+    internal suspend fun brief(
+        question: ListeningQuestion,
+        today: LocalDate = LocalDate.now(),
+    ): ListeningBrief =
+        withFlushedSnapshot {
+            val sql = db.readableDatabase
+            val query = ListeningBriefQuery(question, today)
+            val brief =
+                sql.rawQuery(query.totalsSql, query.bounds).use { cursor ->
+                    check(cursor.moveToFirst())
+                    query.summary(synchronized(state) { incomplete }) { name -> cursor.getLong(cursor.getColumnIndexOrThrow(name)) }
+                }
+            val rankingSql = query.rankingSql(brief) ?: return@withFlushedSnapshot brief
+            val rows =
+                sql.rawQuery(rankingSql, query.rankBounds).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) add(ListeningEntry(cursor.getString(0), cursor.getString(1), cursor.getLong(2)))
+                    }
+                }
+            brief.copy(ranking = rows)
+        }
+
     suspend fun report(
         period: ListeningPeriod,
         today: LocalDate = LocalDate.now(),
-    ): ListeningReport =
-        withContext(Dispatchers.IO) {
-            writer.withLock {
-                flushPending()
-                db.transaction { readReport(period, today) }
-            }
-        }
+    ): ListeningReport = withFlushedSnapshot { readReport(period, today) }
 
     internal suspend fun <T> withFlushedSnapshot(block: () -> T): T =
         withContext(Dispatchers.IO) {

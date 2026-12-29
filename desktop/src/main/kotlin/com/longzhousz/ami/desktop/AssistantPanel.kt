@@ -32,14 +32,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.DisplayedLyricTimes
 import com.longzhousz.ami.DisplayedQueue
+import com.longzhousz.ami.MusicSource
+import com.longzhousz.ami.core.SongBrief
 import com.longzhousz.ami.core.durationLabel
 import com.longzhousz.ami.core.scenes.SceneState
+import com.longzhousz.ami.core.similarMusicDraft
+import com.longzhousz.ami.parseMusicLookup
+import com.longzhousz.ami.requestsOffline
+import com.longzhousz.ami.safeMusicText
 
 @Composable
 internal fun ColumnScope.AssistantPanel(model: DesktopModel) {
     val assistant = model.assistant
     val turn = assistant.generation
     val results = assistant.results
+    val advice = assistant.advice.current
+    val listening = assistant.listening
+    val music = assistant.music.page
+    val currentMusic = music?.valid(model) == true
     val stale = results != null && !assistant.valid(results, controlState(model.player.state.collectAsState()))
     val scroll = remember(turn) { ScrollState(0) }
     Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -50,6 +60,22 @@ internal fun ColumnScope.AssistantPanel(model: DesktopModel) {
             when {
                 assistant.welcome -> {
                     Shortcuts(model, turn)
+                }
+
+                advice != null -> {
+                    AdviceCard(model, advice, turn)
+                }
+
+                listening != null -> {
+                    AssistantListening(model, listening, turn)
+                }
+
+                music != null -> {
+                    if (currentMusic) {
+                        key(music) { AssistantMusicRows(assistant, music) }
+                    } else {
+                        Hint(desktopText("music.changed"))
+                    }
                 }
 
                 results != null && stale -> {
@@ -68,8 +94,28 @@ internal fun ColumnScope.AssistantPanel(model: DesktopModel) {
         }
         VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.fillMaxHeight().align(Alignment.CenterEnd))
     }
-    if (results != null && !stale && (results.page.nextOffset != null || results.page.previousOffset != null)) PageBar(assistant, results)
+    AssistantPagination(assistant, results.takeUnless { stale }, music.takeIf { currentMusic })
     AssistantInput(model, turn)
+}
+
+@Composable
+private fun AssistantPagination(
+    assistant: Assistant,
+    results: AssistantResults?,
+    music: MusicPage?,
+) {
+    if (results != null && (results.page.nextOffset != null || results.page.previousOffset != null)) {
+        val page = results.page
+        val range = desktopText("chat.range").format(results.offset + 1, page.nextOffset ?: results.count, results.count)
+        PageBar(range, page.previousOffset != null, page.nextOffset != null) { assistant.more(results, it) }
+    }
+    if (music != null && (music.previous || music.next)) {
+        val turn = assistant.generation
+        val range = desktopText("chat.range").format(music.offset + 1, music.end, music.matches.items.size)
+        PageBar(range, music.previous, music.next) { forward ->
+            assistant.onTurn(turn) { chooseMusic(music, if (forward) "下一页" else "上一页") }
+        }
+    }
 }
 
 @Composable
@@ -98,11 +144,20 @@ private fun Shortcuts(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        Shortcut("music.find", Icons.Rounded.Search) { type("搜一下 ") }
         Shortcut("chat.progress", Icons.Rounded.GraphicEq) { run("播放进度") }
         Shortcut("chat.playlist", Icons.AutoMirrored.Rounded.QueueMusic) { run("播放队列") }
         Shortcut("chat.time", Icons.Rounded.FavoriteBorder) { run("从我喜欢安排 30 分钟") }
+        if (model.hasKey) {
+            Shortcut("advice.title", Icons.Rounded.AutoAwesome) { type("AI 选歌 ") }
+            val track = model.active
+            val similar = remember(track?.title, track?.artist) { track?.let { similarMusicDraft(it.title, it.artist) } }
+            if (similar != null) Shortcut("advice.similar", Icons.Rounded.Equalizer) { type(similar) }
+        }
+        Shortcut("chat.listening", Icons.Rounded.GraphicEq) { run("本周听了多久") }
         Shortcut(if (expanded) "chat.less" else "chat.more", Icons.Rounded.ExpandMore, rotation) { expanded = !expanded }
         if (expanded) {
+            Shortcut("music.findAlbum", Icons.Rounded.Album) { type("找专辑 ") }
             Shortcut("chat.findTrack", Icons.AutoMirrored.Rounded.ManageSearch) { type("队列里找 ") }
             Shortcut("chat.findWords", Icons.Rounded.Lyrics) { type("歌词找 ") }
             Shortcut("chat.mini", Icons.Rounded.PictureInPictureAlt) { run("迷你播放器") }
@@ -118,8 +173,41 @@ private fun Shortcuts(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Hint(desktopText("chat.privacy"), Modifier.weight(1f))
-        Action(desktopText("chat.cloud"), Icons.Rounded.AutoAwesome) { type("问 AI ") }
+        val source = desktopText(if (model.activeSource == MusicSource.LOCAL) "nav.local" else "nav.cloud")
+        Hint(desktopText("chat.privacy").format(source), Modifier.weight(1f))
+        if (model.hasKey) {
+            Action(desktopText("chat.cloud"), Icons.Rounded.AutoAwesome) { type("问 AI ") }
+        } else {
+            Action(desktopText("chat.configure"), Icons.Rounded.Settings) { assistant.onTurn(turn) { openAiSettings() } }
+        }
+    }
+}
+
+/** Rewriting a missed command always stops in the editor, including when an AI key exists. */
+@Composable
+private fun DraftChoices(
+    model: DesktopModel,
+    turn: Long,
+) {
+    val assistant = model.assistant
+    val input = assistant.question
+    val search = remember(input) { parseMusicLookup("搜一下 $input")?.takeIf { it.query == input && !it.album && it.source == null } }
+    val safe = remember(input) { safeMusicText(input) && !privateText.containsMatchIn(input) }
+
+    fun type(text: String) = assistant.onTurn(turn) { suggest(text) }
+
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Shortcut("chat.modify", Icons.Rounded.Edit) { type(input) }
+        if (search != null) {
+            Shortcut("chat.byName", Icons.Rounded.Search) { type("搜一下《$input》") }
+        }
+        if (model.hasKey && safe) {
+            val advice = "AI 选歌 $input"
+            val ask = "问 AI $input"
+            if (advice.length <= 1200) Shortcut("advice.title", Icons.Rounded.AutoAwesome) { type(advice) }
+            if (ask.length <= 8000) Shortcut("chat.cloud", Icons.Rounded.AutoAwesome) { type(ask) }
+        }
+        Shortcut("chat.home", Icons.Rounded.Widgets) { assistant.onTurn(turn) { home() } }
     }
 }
 
@@ -221,6 +309,10 @@ private fun ColumnScope.Answer(
             )
         }
     }
+    if (assistant.unmatched) {
+        DraftChoices(model, turn)
+        return
+    }
     val prompt = assistant.confirmation.takeUnless { assistant.draftPromptExpired(scenes.draft) }
     if (prompt != null) {
         Column(Modifier.fillMaxWidth().background(tile, RoundedCornerShape(20.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -231,8 +323,24 @@ private fun ColumnScope.Answer(
             }
         }
     } else {
+        if (assistant.canFollowUp) {
+            Action(desktopText("chat.followUp"), Icons.AutoMirrored.Rounded.Reply) { assistant.onTurn(turn) { suggest("追问 AI ") } }
+        }
+        AiRecovery(model, turn)
+        MusicLoginAction(model, turn)
         if (model.page == Page.Buttons) ButtonShortcuts(model, turn, scenes)
         UndoOption(model, turn)
+    }
+}
+
+@Composable
+internal fun MusicLoginAction(
+    model: DesktopModel,
+    turn: Long,
+) {
+    val assistant = model.assistant
+    if (assistant.music.loginRequired && model.cloudUser == null && !model.cloudBusy) {
+        Action(desktopText("login.open"), Icons.Rounded.AccountCircle) { assistant.onTurn(turn) { openMusicLogin() } }
     }
 }
 
@@ -331,9 +439,10 @@ private fun ResultRows(
 }
 
 @Composable
-private fun Modifier.resultRow(
+internal fun Modifier.resultRow(
     current: Boolean,
     label: String,
+    enabled: Boolean = true,
     select: () -> Unit,
 ): Modifier {
     val source = remember { MutableInteractionSource() }
@@ -342,29 +451,28 @@ private fun Modifier.resultRow(
         .clip(shape)
         .then(if (current) Modifier.background(tile).semantics { selected = true } else Modifier)
         .focusRing(source, shape)
-        .pointerHoverIcon(PointerIcon.Hand)
-        .clickable(source, LocalIndication.current, onClickLabel = label, role = Role.Button, onClick = select)
+        .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand).clickable(source, LocalIndication.current, onClickLabel = label, role = Role.Button, onClick = select) else Modifier.semantics { disabled() })
         .heightIn(min = 52.dp)
         .padding(start = 12.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
 }
 
 @Composable
 private fun PageBar(
-    assistant: Assistant,
-    results: AssistantResults,
+    range: String,
+    previous: Boolean,
+    next: Boolean,
+    move: (Boolean) -> Unit,
 ) {
-    val page = results.page
-    val range = desktopText("chat.range").format(results.offset + 1, page.nextOffset ?: results.count, results.count)
     Row(
         Modifier.fillMaxWidth().padding(top = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
-        IconButton(onClick = { assistant.more(results, false) }, enabled = page.previousOffset != null) {
+        IconButton(onClick = { move(false) }, enabled = previous) {
             Icon(Icons.Rounded.ChevronLeft, desktopText("chat.prevPage"))
         }
         Hint(range, Modifier.padding(horizontal = 12.dp))
-        IconButton(onClick = { assistant.more(results, true) }, enabled = page.nextOffset != null) {
+        IconButton(onClick = { move(true) }, enabled = next) {
             Icon(Icons.Rounded.ChevronRight, desktopText("chat.nextPage"))
         }
     }
@@ -381,6 +489,7 @@ private fun AssistantInput(
     val focus = LocalFocusManager.current
     val source = remember { MutableInteractionSource() }
     val ai = assistant.aiDraft
+    val online = assistant.searchesOnline
     LaunchedEffect(assistant.focusRevision) {
         if (model.panel == Panel.Assistant && model.handoff == null && model.dialog == null) target.requestFocus()
     }
@@ -396,8 +505,18 @@ private fun AssistantInput(
     val focused by source.collectIsFocusedAsState()
     val outline by animateColorAsState(if (focused) accent else edge, tween(180))
     val shape = RoundedCornerShape(26.dp)
-    AnimatedVisibility(ai) {
-        Hint(desktopText("chat.aiPending"), Modifier.padding(start = 12.dp, top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
+    val input = draft.text.toString().trimStart()
+    val notice =
+        when {
+            ai && requestsOffline(input) -> "chat.offlinePending"
+            ai && assistant.followUpDraft -> if (assistant.canFollowUp) "chat.followPending" else "chat.expired"
+            ai && SongBrief.starts(input) -> "advice.pending"
+            ai -> "chat.aiPending"
+            online -> "music.remote"
+            else -> null
+        }
+    AnimatedContent(notice, label = "assistant privacy notice") { text ->
+        if (text != null) Hint(desktopText(text), Modifier.padding(start = 12.dp, top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
     }
     Row(
         Modifier

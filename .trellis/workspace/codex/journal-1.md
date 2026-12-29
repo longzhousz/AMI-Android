@@ -119,3 +119,51 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 5: 双端助手查歌、聆听问答与选歌建议
+<!-- trellis-session: v=2 fp=a3dcee1ccdeb61cf -->
+
+**Date**: 2026-12-30
+**Task**: 双端助手查歌、聆听问答与选歌建议
+**Branch**: `codex/assistant-music-discovery`
+
+### Summary
+
+按用户指定来源查找和核对歌曲，从本机记录回答聆听问题。选歌建议和最近常听参考由用户主动发送，写明不要联网时不调用模型。
+
+### Main Changes
+
+- 共用查歌、序号、日期和排除条件的解析。版本选择绑定可见的真实结果，失效后提示重新查询。
+- Android 收紧只读工具和中断后的重试。Windows 支持可编辑草稿、显式追问和按来源独立查歌，修复取消登录竞态。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `88e8bd2` | feat(assistant): search real music sources and select only visible versions |
+| `dcdc33e` | feat(assistant): connect listening reports and opt-in recommendations to music searches |
+| `8841b8c` | fix(windows): preserve cancellation if the login handshake is interrupted |
+| `29a39c5` | feat(assistant): guide reference choices, protect follow-ups and recover unsent drafts |
+| `c0becec` | fix(assistant): bind model searches to the requested music source |
+| `6567015` | feat(assistant): enforce explicit song and artist exclusions before offering suggestions |
+| `68f2f36` | feat(assistant): show precise listening time and shares with end-to-end offline checks |
+| `eadd8a7` | fix(assistant): respect offline requests and trailing source limits without repeated scans |
+| `80053ab` | fix(assistant): exclude unwanted tracks and artists from recent references |
+| `2475c50` | feat(assistant): understand conversational listening questions and clarify empty summaries |
+| `cfe2121` | chore(android): bump the standalone assistant build to 0.5.16-test (74) |
+| `a977454` | docs(assistant): explain local search, listening questions and model consent on both apps |
+
+### Testing
+
+- [OK] 本地构建和静态检查通过，Gradle 单测 735 次，ADK 2 项，桥接 7 项。已核对独立助手测试包 0.5.16-test / 74。
+- [OK] Robolectric 原生图形模式 51 次通过。
+- [待系统模拟器验证] 额外模拟密钥存储的 10 项中 9 项通过，第二层确认弹窗等待系统焦点超时。未使用真实模型密钥。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 通过 GitHub Actions 核对主分支签名、来源证明、系统模拟器全量和升级测试，验证发布草稿中的双端安装包。

@@ -15,7 +15,7 @@ import com.sun.jna.Platform
 import kotlinx.coroutines.*
 import java.time.LocalDate
 
-private const val HELP = "试试「播放队列」「把队列第三首移到第一首」「把“晚风”加入队尾」「歌词找 晚风」「从我喜欢安排 30 分钟」「打开播放页」「桌面歌词」「迷你播放器」「接力播放」「音量 60%」「输出设备」或「打开我的聆听」。只有「问 AI …」会把问题发给模型。"
+private const val HELP = "试试「搜一下《晚风》」「本周听了多久」「找专辑《夜航》」「播放队列」「把队列第三首移到第一首」「把“晚风”加入队尾」「歌词找 晚风」「从我喜欢安排 30 分钟」「打开播放页」「桌面歌词」「迷你播放器」「接力播放」「音量 60%」「输出设备」或「打开我的聆听」。「问 AI …」「追问 AI …」和「AI 选歌 …」会向模型发送要求。"
 private const val NO_TRACK = "请先选择一首歌。"
 private const val STALE = "播放内容已经变化，请重新下达指令。"
 private const val PAGE_SIZE = 8
@@ -32,16 +32,23 @@ internal class AssistantResults(
 
 internal enum class ResultAction { Play, Next, Remove }
 
-/** Commands and numbered replies stay local. The AI receives only an explicitly submitted question. */
+/** Keep the most recent visible model reply only until another turn starts. */
 internal class Assistant(
     private val model: DesktopModel,
     private val scope: CoroutineScope,
 ) {
+    var aiIssue by mutableStateOf<AiIssue?>(null)
+        private set
+    private var answer by mutableStateOf<MusicAnswer?>(null)
+    val canFollowUp get() = answer != null
+    val followUpDraft get() = aiPrefix.find(draft.text.toString().trimStart())?.groupValues?.get(1) == "追问"
     var question by mutableStateOf("")
         private set
     var reply by mutableStateOf(HELP)
         private set
-    val welcome: Boolean get() = question.isEmpty() && !busy && reply == HELP
+    val welcome: Boolean get() = !busy && reply == HELP && answer == null
+    var unmatched by mutableStateOf(false)
+        private set
     var busy by mutableStateOf(false)
         private set
     var confirmation by mutableStateOf<String?>(null)
@@ -50,11 +57,15 @@ internal class Assistant(
     private val player get() = model.player
     private val state get() = player.snapshot.state
     private val buttonCommands = ButtonCommands(model, this)
+    val music = AssistantMusic(model, this)
+    val advice = DesktopAdvice(model)
     private var previewId: String? = null
     private var proposedRevision: Long? = null
     private var pending: (suspend () -> String)? = null
     private var job: Job? = null
 
+    var listening by mutableStateOf<ListeningBrief?>(null)
+        private set
     var results by mutableStateOf<AssistantResults?>(null)
         private set
     var draft by mutableStateOf(TextFieldState())
@@ -78,8 +89,126 @@ internal class Assistant(
     val aiDraft: Boolean
         get() {
             val value = draft.text.toString().trimStart()
-            return aiPrefix.containsMatchIn(value) && Handoff.request(value) == null
+            return (aiPrefix.containsMatchIn(value) || SongBrief.starts(value)) && Handoff.request(value) == null
         }
+
+    val searchesOnline: Boolean
+        get() {
+            val input = draft.text.toString().trim()
+            if (input.length !in 2..160 || model.cloudUser == null || aiDraft) return false
+            if (parsePlaybackShortcut(input, results?.page) != null) return false
+            val lookup = parseMusicLookup(input)
+            val source = if (lookup != null) lookup.source else (explicitNamedTrackRequest(input) ?: return false).source
+            return (source ?: model.activeSource) == MusicSource.NETEASE
+        }
+
+    fun chooseMusic(
+        displayed: MusicPage,
+        command: String,
+    ) {
+        if (displayed !== music.page) return
+        sendChoice(command)
+    }
+
+    private fun readyForChoice(): Boolean {
+        if (busy || model.panel != Panel.Assistant) return false
+        if (draft.text.isBlank()) return true
+        model.notice = desktopText("chat.keep")
+        focus()
+        return false
+    }
+
+    private fun sendChoice(command: String) {
+        if (readyForChoice()) send(command)
+    }
+
+    fun openAiSettings() {
+        if (readyForChoice()) model.openSetting(Setting.Assistant)
+    }
+
+    fun askForMore(displayed: SongAdvice) {
+        if (advice.current !== displayed || displayed.songs.isEmpty() || !readyForChoice()) return
+        reset()
+        question = desktopText("advice.another")
+        execute { advice.request(displayed.another(), displayed) }
+    }
+
+    fun chooseRecent(displayed: SongAdvice) {
+        if (advice.current !== displayed || !displayed.canPickRecent || !readyForChoice()) return
+        reset()
+        question = desktopText("advice.recent")
+        execute {
+            val local = model.listeningBrief(recentReferenceQuestion)
+            currentCoroutineContext().ensureActive()
+            advice.restore(if (local == null) displayed else displayed.brief.recentChoices(local))
+            if (local == null) desktopText("chat.listeningError") else ""
+        }
+    }
+
+    fun searchSuggestion(
+        displayed: SongAdvice,
+        index: Int,
+        source: String,
+    ) {
+        if (advice.current !== displayed || model.activeSource != source || !readyForChoice()) return
+        val song = displayed.songs.getOrNull(index) ?: return
+        searchFromCard(song.lookup(source), MusicCard.Guide(displayed))
+    }
+
+    fun searchRank(
+        displayed: ListeningBrief,
+        index: Int,
+        source: String,
+    ) {
+        if (listening !== displayed || model.activeSource != source || !readyForChoice()) return
+        val request = displayed.rankLookup(index, source) ?: return
+        searchFromCard(request, MusicCard.Chart(displayed))
+    }
+
+    private fun searchFromCard(
+        request: MusicLookup,
+        parent: MusicCard,
+    ) {
+        reset()
+        question = request.query
+        execute {
+            try {
+                music.search(request, parent = parent)
+            } finally {
+                if (currentCoroutineContext().isActive && music.page == null) restoreCard(parent)
+            }
+        }
+    }
+
+    private fun restoreCard(parent: MusicCard) {
+        when (parent) {
+            is MusicCard.Guide -> advice.restore(parent.page)
+            is MusicCard.Chart -> listening = parent.brief
+        }
+    }
+
+    fun backToCard(displayed: MusicPage) {
+        val parent = displayed.parent ?: return
+        if (displayed !== music.page || !readyForChoice()) return
+        reset()
+        question = ""
+        reply = ""
+        restoreCard(parent)
+    }
+
+    fun openMusicLogin() {
+        if (!music.loginRequired || model.cloudUser != null || model.cloudBusy || !readyForChoice()) return
+        model.show(null)
+        model.navigate(Page.Online)
+    }
+
+    fun followListening(
+        displayed: ListeningBrief,
+        command: String,
+    ) {
+        if (displayed !== listening || command !in displayed.question.followUps) return
+        sendChoice(command)
+    }
 
     fun suggest(command: String) {
         if (command.isNotEmpty() && draft.text.isNotBlank()) {
@@ -94,6 +223,11 @@ internal class Assistant(
     fun submit() {
         if (draft.text.isBlank() || busy) return
         val text = draft.text.toString()
+        if (aiPrefix.matches(text.trimStart())) {
+            model.notice = desktopText("chat.addQuestion")
+            focus()
+            return
+        }
         draft = TextFieldState()
         send(text)
     }
@@ -140,16 +274,70 @@ internal class Assistant(
     fun send(text: String) {
         val input = text.trim()
         if (input.isEmpty()) return
+        if ((listening != null || advice.current != null) && displayedTrackNumber(input) != null) {
+            reply = desktopText("chat.chooseVersion")
+            return
+        }
         val previous = results
+        val found = music.page
+        val previousQuestion = listening?.question
+        val visibleAnswer = answer
         reset()
         val handoff = Handoff.request(input)
-        question = if (handoff == null) input else desktopText("handoff.title")
         if (handoff != null) {
+            question = desktopText("handoff.title")
             model.receiveHandoff(handoff)
             reply = desktopText("handoff.about")
             return
         }
-        execute { respond(input, previous) }
+        if (containsCredential(input)) return rejectQuestion("chat.private")
+        val ai = aiPrefix.find(input)
+        val brief = SongBrief.from(input)
+        if ((brief != null || ai != null) && requestsOffline(input)) return rejectQuestion("chat.offline")
+        if (brief != null) {
+            question = if (brief.valid) input else desktopText("advice.title")
+            execute { advice.request(brief) }
+            return
+        }
+        if (containsPrivateMusicTerms(input)) return rejectQuestion("music.private")
+        question = input
+        execute {
+            val stats = if (ai == null) parseListeningQuestion(input, previousQuestion) else null
+            when {
+                ai != null -> discuss(input, ai, visibleAnswer)
+                stats != null -> readListening(stats)
+                else -> respond(input, previous, found)
+            }
+        }
+    }
+
+    private fun rejectQuestion(label: String) {
+        question = ""
+        reply = desktopText(label)
+    }
+
+    private suspend fun discuss(
+        input: String,
+        prefix: MatchResult,
+        visible: MusicAnswer?,
+    ): String {
+        val prompt = input.substring(prefix.value.length)
+        if (prompt.isBlank()) return desktopText("chat.addQuestion")
+        val previous = if (prefix.groupValues[1] == "追问") visible ?: throw AiFailure(AiIssue.EXPIRED) else null
+        val result = model.discuss(prompt, previous)
+        currentCoroutineContext().ensureActive()
+        answer = result
+        return result.text
+    }
+
+    // Only failed questions arrive here. Strip the follow-up marker, preserving the user's words.
+    fun editQuestion(): String = question.removePrefix("追")
+
+    private suspend fun readListening(question: ListeningQuestion): String {
+        val brief = model.listeningBrief(question) ?: return desktopText("chat.listeningError")
+        currentCoroutineContext().ensureActive()
+        listening = brief
+        return brief.headline
     }
 
     private fun execute(action: suspend () -> String) {
@@ -163,6 +351,15 @@ internal class Assistant(
                 } catch (cancelled: CancellationException) {
                     if (generation == turn) reply = desktopText("chat.interrupted")
                     throw cancelled
+                } catch (failure: AiFailure) {
+                    if (generation == turn) {
+                        aiIssue = failure.issue
+                        if (failure.issue == AiIssue.PRIVATE) {
+                            question = ""
+                            advice.clear()
+                        }
+                        reply = desktopText(failure.issue.label)
+                    }
                 } catch (_: IllegalArgumentException) {
                     if (generation == turn) reply = "请检查输入内容后重试。"
                 } catch (_: IllegalStateException) {
@@ -184,12 +381,19 @@ internal class Assistant(
         previewId = null
         proposedRevision = null
         confirmation = null
+        aiIssue = null
+        answer = null
+        unmatched = false
+        listening = null
         results = null
+        music.clear()
+        advice.clear()
     }
 
     fun cancel() {
+        val previous = music.returnPage
         reset()
-        reply = "已取消。"
+        reply = previous?.let(music::resume) ?: "已取消。"
     }
 
     fun close() {
@@ -244,12 +448,8 @@ internal class Assistant(
     private suspend fun respond(
         input: String,
         previous: AssistantResults?,
+        found: MusicPage?,
     ): String {
-        val question = aiQuestion.matchEntire(input)?.groupValues?.get(1)
-        if (question != null) {
-            if (!model.hasKey) return "请先在设置中配置模型密钥。"
-            return model.ask(question)
-        }
         val request = input.removePrefix("请").trim()
         when (request) {
             "打开播放页", "展开播放页", "沉浸播放" -> {
@@ -291,7 +491,7 @@ internal class Assistant(
             is PlaybackShortcut.Select -> select(shortcut.number, shortcut.action)
             is PlaybackShortcut.Pick -> if (previous != null && previous.page === shortcut.page) pick(previous, shortcut.number) else STALE
             is PlaybackShortcut.Page -> turnPage(previous, shortcut)
-            null -> local(input)
+            null -> local(input, found)
         }
     }
 
@@ -597,7 +797,10 @@ internal class Assistant(
         }
     }
 
-    private suspend fun local(input: String): String {
+    private suspend fun local(
+        input: String,
+        found: MusicPage?,
+    ): String {
         val request = input.removePrefix("请").trim()
         buttonCommands.handle(request)?.let { return it }
         displayCommand(request)?.let { return it }
@@ -616,10 +819,11 @@ internal class Assistant(
         outputCommand(request)?.let { return it }
         if (request in setOf("收藏这首歌", "收藏当前歌曲")) return favorite(true)
         if (request == "取消收藏这首歌") return favorite(false)
-        val lookup = search.matchEntire(request)
-        if (lookup != null) return findLocal(lookup.groupValues[2].trim(), lookup.groupValues[1] == "播放")
-        val scene = timed.matchEntire(request) ?: return HELP
-        return plan(scene)
+        music.request(input, found)?.let { return it }
+        timed.matchEntire(request)?.let { return plan(it) }
+        if (request in setOf("快捷指令", "你能做什么", "你能做什么？", "帮助", "你会什么", "使用帮助")) return HELP
+        unmatched = true
+        return desktopText("chat.unmatched")
     }
 
     private fun displayCommand(request: String): String? {
@@ -711,21 +915,6 @@ internal class Assistant(
         }
     }
 
-    private suspend fun findLocal(
-        term: String,
-        play: Boolean,
-    ): String {
-        if (term.isBlank()) return HELP
-        val library = model.data
-        val matches = withContext(Dispatchers.Default) { selectTracks(library.songs, term) }
-        if (library !== model.data) return "曲库已更新，请重新查找。"
-        if (matches.isEmpty()) return "本地音乐库没有找到「$term」。"
-        if (play && matches.size == 1) return replace(matches, library)
-        model.navigate(Page.Library)
-        model.filter(term)
-        return "找到 ${matches.size} 首，已在音乐库中显示。"
-    }
-
     private fun LibrarySnapshot.sceneSongs(source: String): List<Song> =
         when {
             source == "我喜欢" || source == "收藏" -> {
@@ -781,10 +970,8 @@ internal class Assistant(
     }
 
     private companion object {
-        val aiPrefix = Regex("""^问\s*AI\s+""", RegexOption.IGNORE_CASE)
-        val aiQuestion = Regex("""问\s*AI\s+(.{1,8000})""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val aiPrefix = Regex("""^(追问|问)\s*AI(?:\s+|$)""", RegexOption.IGNORE_CASE)
         val volume = Regex("""(?:将|把)?音量\s*(?:设为|调到|调至)?\s*(?:百分之\s*($COMMAND_NUMBER)|($COMMAND_NUMBER)\s*[%％]?)""")
-        val search = Regex("""(查找|搜一下|搜索|播放)\s*(.{1,100})""")
         val timed = Regex("""(?:从(我喜欢|收藏|音乐库|曲库|(?:专辑|歌单)「[^」]+」)\s*)?(?:安排|选歌|排歌|听)\s*($LISTENING_TIME)(?:的歌|音乐)?(?:[，, ]*必选「([^」]{1,100})」)?(?:[，, ]*排除「([^」]{1,100})」)?""")
     }
 }

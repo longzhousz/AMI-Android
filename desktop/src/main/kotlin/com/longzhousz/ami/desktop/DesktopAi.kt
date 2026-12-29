@@ -1,9 +1,16 @@
 package com.longzhousz.ami.desktop
 
+import com.longzhousz.ami.containsCredential
+import com.longzhousz.ami.containsDevicePath
+import com.longzhousz.ami.core.Handoff
 import com.longzhousz.ami.core.ModelProvider
+import com.longzhousz.ami.core.SongAdvice
+import com.longzhousz.ami.core.SongBrief
 import com.longzhousz.ami.data.AccountSecret
 import com.longzhousz.ami.data.DeepSeekApi
 import com.longzhousz.ami.data.DeepSeekHttpApi
+import com.longzhousz.ami.data.DeepSeekHttpFailure
+import com.longzhousz.ami.data.DeepSeekResponseTooLarge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -17,7 +24,35 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
-/** One explicit request. No tools, conversation history, filenames or account metadata are attached. */
+internal enum class AiIssue(
+    val label: String,
+    val settings: Boolean = false,
+) {
+    KEY("advice.key", true),
+    AUTH("chat.auth", true),
+    STORAGE("chat.storage", true),
+    BALANCE("chat.balance"),
+    RATE_LIMIT("chat.rateLimit"),
+    SERVICE("chat.unavailable"),
+    NETWORK("chat.network"),
+    INVALID("chat.invalid"),
+    LENGTH("chat.length"),
+    PRIVATE("chat.private"),
+    EXPIRED("chat.expired"),
+}
+
+internal class AiFailure(
+    val issue: AiIssue,
+) : IllegalStateException()
+
+/** Holds exactly the visible pair. Never link to an earlier exchange or store it on disk. */
+internal class MusicAnswer(
+    val prompt: String,
+    val text: String,
+    val revision: Any,
+)
+
+/** Only an explicit follow-up may attach one pair. No tools or device state are attached. */
 class DesktopAi internal constructor(
     private val directory: File,
     private val keyStore: AccountSecret,
@@ -40,7 +75,7 @@ class DesktopAi internal constructor(
     private val selection = directory.resolve("deepseek-model.txt")
 
     @Volatile
-    private var revision = 0L
+    private var revision = Any()
 
     @Volatile
     var model: String =
@@ -57,7 +92,7 @@ class DesktopAi internal constructor(
                 Files.deleteIfExists(temp)
             }
             field = value
-            revision++
+            revision = Any()
         }
 
     fun hasKey() = keyStore.configured()
@@ -85,20 +120,39 @@ class DesktopAi internal constructor(
         val value = key.trim()
         require(validKey(value)) { "API Key 格式无效" }
         keyStore.save(value)
-        revision++
+        revision = Any()
     }
 
-    suspend fun ask(prompt: String): String {
-        require(prompt.isNotBlank() && prompt.length <= 8_000)
-        return perform { complete ->
-            complete(
-                request(
-                    "你是 AMI 的音乐问答助手。根据用户本次提供的文字回答。你无法读取或修改设备上的曲库、账号、文件或播放状态，不得声称已执行操作。",
-                    prompt,
-                ).put("max_tokens", 1800),
-            )
+    internal suspend fun recommend(brief: SongBrief): SongAdvice? {
+        val prompt = brief.prompt()
+        return perform(assistantInput = brief.text) { complete ->
+            val content = complete(request(SongBrief.instructions, prompt).put("max_tokens", 1_500))
+            brief.parse(content)
         }
     }
+
+    suspend fun ask(prompt: String): String = discuss(prompt, null).text
+
+    internal suspend fun discuss(
+        prompt: String,
+        previous: MusicAnswer?,
+    ): MusicAnswer {
+        require(prompt.isNotBlank() && prompt.length <= 8_000)
+        val session = revision
+        if (previous != null && previous.revision !== session) throw AiFailure(AiIssue.EXPIRED)
+        if (sensitive(prompt)) throw AiFailure(AiIssue.PRIVATE)
+        return perform(assistantInput = prompt) { complete ->
+            if (session !== revision) throw AiFailure(AiIssue.EXPIRED)
+            val system = "你是 AMI 的音乐问答助手。只根据提供的对话回答，追问时可参考紧邻的上一轮。涉及不确定的作品或版本时说明需要核对。你无法读取或修改曲库、账号、文件或播放状态，不得声称已执行操作。"
+            val body = request(system, prompt, previous).put("max_tokens", 1800)
+            val answer = complete(body)
+            if (answer.length > 12_000) throw AiFailure(AiIssue.LENGTH)
+            if (sensitive(answer)) throw AiFailure(AiIssue.INVALID)
+            MusicAnswer(prompt, answer, session)
+        }
+    }
+
+    private fun sensitive(value: String) = privateText.containsMatchIn(value) || containsDevicePath(value) || containsCredential(value) || !Handoff.request(value)?.code.isNullOrEmpty()
 
     suspend fun translate(lines: List<String>): List<String> {
         require(lines.size in 1..3000 && lines.all { it.length <= 4000 } && lines.sumOf { it.length } <= 200_000)
@@ -139,24 +193,80 @@ class DesktopAi internal constructor(
     private fun request(
         system: String,
         prompt: String,
+        previous: MusicAnswer? = null,
     ): JSONObject {
         require(!privateText.containsMatchIn(prompt)) { "内容含有路径或凭据，未发送" }
+        val messages = JSONArray()
+
+        fun message(
+            role: String,
+            text: String,
+        ) {
+            messages.put(JSONObject().put("role", role).put("content", text))
+        }
+        message("system", system)
+        if (previous != null) {
+            message("user", previous.prompt)
+            message("assistant", previous.text)
+        }
+        message("user", prompt)
         return JSONObject()
             .put("thinking", JSONObject().put("type", "disabled"))
             .put("stream", false)
-            .put(
-                "messages",
-                JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", system))
-                    .put(JSONObject().put("role", "user").put("content", prompt)),
-            )
+            .put("messages", messages)
     }
 
-    private suspend fun <T> perform(block: suspend (suspend (JSONObject) -> String) -> T): T =
+    private suspend fun chat(
+        secret: String,
+        body: JSONObject,
+    ): String {
+        if (body.toString().contains(secret)) throw AiFailure(AiIssue.PRIVATE)
+        val answer =
+            try {
+                api.assistantReply(secret, body)
+            } catch (failure: DeepSeekHttpFailure) {
+                val issue =
+                    when (failure.status) {
+                        401, 403 -> AiIssue.AUTH
+                        402 -> AiIssue.BALANCE
+                        429 -> AiIssue.RATE_LIMIT
+                        else -> AiIssue.SERVICE
+                    }
+                throw AiFailure(issue)
+            } catch (_: DeepSeekResponseTooLarge) {
+                throw AiFailure(AiIssue.LENGTH)
+            } catch (_: IOException) {
+                throw AiFailure(AiIssue.NETWORK)
+            } catch (_: JSONException) {
+                throw AiFailure(AiIssue.INVALID)
+            }
+        if (answer.isBlank() || answer.contains(secret)) throw AiFailure(AiIssue.INVALID)
+        return answer
+    }
+
+    private fun savedKey(): String =
+        try {
+            keyStore.read()?.takeIf { it.isNotBlank() } ?: throw AiFailure(AiIssue.KEY)
+        } catch (_: IOException) {
+            throw AiFailure(AiIssue.STORAGE)
+        } catch (_: SecurityException) {
+            throw AiFailure(AiIssue.STORAGE)
+        } catch (_: IllegalArgumentException) {
+            throw AiFailure(AiIssue.STORAGE)
+        } catch (_: com.sun.jna.platform.win32.Win32Exception) {
+            throw AiFailure(AiIssue.STORAGE)
+        }
+
+    private suspend fun <T> perform(
+        assistantInput: String? = null,
+        block: suspend (suspend (JSONObject) -> String) -> T,
+    ): T =
         withContext(Dispatchers.IO) {
             val initial = revision
             val selected = model
-            val secret = keyStore.read()?.takeIf { it.isNotBlank() } ?: error("请先在设置中保存 DeepSeek API Key")
+            val secret = savedKey()
+            // JSON serialization can escape quotes and backslashes. Also check the original editor text.
+            if (assistantInput?.contains(secret) == true) throw AiFailure(AiIssue.PRIVATE)
 
             suspend fun checkCurrent() {
                 currentCoroutineContext().ensureActive()
@@ -165,10 +275,19 @@ class DesktopAi internal constructor(
             try {
                 block { body ->
                     checkCurrent()
-                    require(!body.toString().contains(secret)) { "内容含有凭据，未发送" }
-                    val content = api.complete(secret, body.put("model", selected))
-                    checkCurrent()
-                    require(content.isNotBlank()) { "模型未返回内容" }
+                    body.put("model", selected)
+                    val content =
+                        try {
+                            if (assistantInput != null) {
+                                chat(secret, body)
+                            } else {
+                                require(!body.toString().contains(secret)) { "内容含有凭据，未发送" }
+                                api.complete(secret, body)
+                            }
+                        } finally {
+                            checkCurrent()
+                        }
+                    require(content.isNotBlank() && !content.contains(secret)) { "模型未返回可用内容" }
                     content.trim()
                 }.also { checkCurrent() }
             } catch (_: IOException) {

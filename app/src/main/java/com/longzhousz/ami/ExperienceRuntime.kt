@@ -6,6 +6,7 @@ import com.longzhousz.ami.core.CloudPlaylist
 import com.longzhousz.ami.core.ListeningPeriod
 import com.longzhousz.ami.core.ListeningScale
 import com.longzhousz.ami.core.MotionTempo
+import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.experience.ExperienceCatalog
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
@@ -258,6 +259,16 @@ internal class ExperienceRuntime(
             if (workflowSources.isNotEmpty()) add(weeklyPlaylistTool(workflowSources))
             addAll(capabilities.mapNotNull(HarnessCapability::nativeTool))
         }
+
+    override fun referenceSong(): Song? =
+        store.state.value.layout
+            .visibleReferenceSong(model.playback.currentSong.value)
+            ?.takeIf { it.id == model.player.state.value.id }
+
+    override suspend fun listeningBrief(
+        question: ListeningQuestion,
+        origin: ExperienceChatContext,
+    ): ExperienceChatReceipt = system.listeningBrief(question) { current(origin) && acceptsConfirmations(origin) }
 
     override suspend fun prepareSelectedTrack(
         track: ChatSelectedTrack,

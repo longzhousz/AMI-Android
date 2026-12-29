@@ -1,5 +1,6 @@
 package com.longzhousz.ami.desktop
 
+import com.longzhousz.ami.MusicLookup
 import com.longzhousz.ami.core.CloudPlaylist
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.SongLyrics
@@ -99,17 +100,51 @@ internal class CloudMusic(
         val expected = session
         val rows = account.request(kind, JSONObject().put("fullCatalog", true), expected).getJSONArray(kind)
         checkSession(expected)
-        return List(rows.length()) { index ->
-            val row = rows.getJSONObject(index)
-            CloudPlaylist(
-                neteaseId(row.getString("id")),
-                row.getString("title"),
-                cloudPicture(row),
-                row.getInt("count"),
-                row.getString("kind"),
-                row.optString("artist"),
-            )
-        }
+        return List(rows.length()) { index -> collection(rows.getJSONObject(index)) }
+    }
+
+    private fun collection(row: JSONObject) =
+        CloudPlaylist(
+            neteaseId(row.getString("id")),
+            row.getString("title"),
+            cloudPicture(row),
+            row.getInt("count"),
+            row.getString("kind"),
+            row.optString("artist"),
+        )
+
+    /** Preserve unavailable versions in search results so an ordinal never shifts to another recording. */
+    suspend fun lookup(
+        request: MusicLookup,
+        expected: Long,
+    ): MusicMatches {
+        val result = account.search(request.query, 0, expected, request.album)
+        checkSession(expected)
+        return result.matches(request.album)
+    }
+
+    suspend fun albumMatches(
+        album: CloudPlaylist,
+        expected: Long,
+    ): MusicMatches {
+        val result = account.request("albumTracks", JSONObject().put("id", neteaseId(album.id)).put("offset", 0), expected)
+        checkSession(expected)
+        return result.matches(albums = false)
+    }
+
+    private fun JSONObject.matches(albums: Boolean): MusicMatches {
+        val rows = getJSONArray(if (albums) "albums" else "tracks")
+        val matches =
+            List(rows.length()) { index ->
+                val row = rows.getJSONObject(index)
+                if (albums) {
+                    MusicHit.OnlineAlbum(collection(row))
+                } else {
+                    val track = cloudTrack(row)
+                    MusicHit.Track(track.song(), track.available)
+                }
+            }
+        return MusicMatches(matches, optBoolean("more"))
     }
 
     suspend fun tracks(

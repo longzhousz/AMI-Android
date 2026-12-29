@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
@@ -64,12 +65,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.longzhousz.ami.AmiViewModel
+import com.longzhousz.ami.ChatRecovery
 import com.longzhousz.ami.ExperienceChatHolder
 import com.longzhousz.ami.ExperienceChatMessage
 import com.longzhousz.ami.ExperienceChatMessageKind
 import com.longzhousz.ami.ExperienceChatState
 import com.longzhousz.ami.ExperienceManagementState
 import com.longzhousz.ami.ExperienceTrackResults
+import com.longzhousz.ami.INSPECTION_ONLY
 import com.longzhousz.ami.ONLINE_PLAY_ALREADY_DECIDED
 import com.longzhousz.ami.ONLINE_PLAY_INTENT_REQUIRED
 import com.longzhousz.ami.ONLINE_PLAY_NUMBER_MISMATCH
@@ -77,12 +80,15 @@ import com.longzhousz.ami.ONLINE_STALE_ACCOUNT
 import com.longzhousz.ami.ONLINE_STALE_RESULTS
 import com.longzhousz.ami.PLAYLIST_ORDER_REQUIRED
 import com.longzhousz.ami.R
+import com.longzhousz.ami.core.SongBrief
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayoutState
 import com.longzhousz.ami.core.experience.ExperienceLimits
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.experience.ExperienceSpacing
+import com.longzhousz.ami.currentCard
 import com.longzhousz.ami.data.ExperienceChatCode
+import com.longzhousz.ami.requestsOffline
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 
@@ -245,7 +251,8 @@ internal fun ExperienceAssistantPanel(
                 selected,
                 panelNotice,
                 management.running,
-                showExamples = !hasKey && chat.messages.isEmpty() && ExperiencePage.ASSISTANT !in layout.layout.pages,
+                modelReady = hasKey,
+                onRetryReady = { resumeTyping = true },
                 onPlaybackExample = { text ->
                     model.experienceChat.fillPlaybackExample(accountSession, text) { resumeTyping = true }
                 },
@@ -418,7 +425,7 @@ internal fun AssistantHistory(
     task: (@Composable () -> Unit)? = null,
     taskStartedAt: Long = 0L,
     retry: (() -> Unit)? = null,
-    onPlaybackReply: ((ExperienceChatMessage, String) -> Unit)? = null,
+    onMessageReply: ((ExperienceChatMessage, String) -> Unit)? = null,
     onPlaybackExample: ((String) -> Unit)? = null,
     replyEnabled: Boolean = false,
     onOpenResult: (Long, String, Int) -> Unit = { _, _, _ -> },
@@ -428,6 +435,8 @@ internal fun AssistantHistory(
     val messages = chat.messages
     val currentMessages by rememberUpdatedState(messages)
     val latestId = messages.lastOrNull()?.id ?: 0L
+    val card = chat.currentCard()
+    val search = chat.currentSearch()
     val taskAnchor = remember(messages, taskStartedAt) { messages.activeTaskMessage(taskStartedAt) }
     val latestUser = remember(messages) { messages.lastOrNull { it.kind == ExperienceChatMessageKind.USER }?.id ?: 0L }
     val showNewMessages by remember(reading, list, latestId) {
@@ -451,7 +460,14 @@ internal fun AssistantHistory(
             assistantHistoryHeader(header, task, messages.isEmpty())
             items(messages, key = { it.id }, contentType = { it.kind }) { message ->
                 Column(Modifier.fillMaxWidth().testTag("experience-message-${message.id}")) {
-                    val reply = onPlaybackReply.takeIf { message.id == latestId }
+                    val reply =
+                        onMessageReply.takeIf {
+                            when {
+                                message.searchResults != null -> message === search
+                                message.advice != null || message.listening != null -> message === card
+                                else -> message.id == latestId
+                            }
+                        }
                     AssistantMessage(message, latestUser > enteredAfter && message.id > latestUser, onOpenResult, reply, replyEnabled) {
                         val index = currentMessages.indexOfFirst { it.id == message.id }
                         if (index >= 0 && !list.isScrollInProgress) {
@@ -483,7 +499,11 @@ private fun AssistantReplyActions(
     retry: (() -> Unit)?,
     onPlaybackExample: ((String) -> Unit)?,
 ) {
-    if (retry != null) TextButton(retry) { Text(stringResource(R.string.assistant_chat_retry)) }
+    if (message.recovery == ChatRecovery.REVIEW) {
+        Text(stringResource(R.string.assistant_review_receipts), style = MaterialTheme.typography.bodyMedium)
+    } else if (retry != null) {
+        TextButton(retry, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.assistant_chat_retry)) }
+    }
     if (onPlaybackExample != null && message.offersPlaybackExamples()) {
         AssistantPlaybackExamples(initiallyExpanded = message.code == "playback_help", fillDraft = onPlaybackExample)
     }
@@ -594,12 +614,21 @@ private fun AssistantMessage(
     message: ExperienceChatMessage,
     currentTurn: Boolean,
     onOpenResult: (Long, String, Int) -> Unit,
-    onPlaybackReply: ((ExperienceChatMessage, String) -> Unit)?,
+    onMessageReply: ((ExperienceChatMessage, String) -> Unit)?,
     replyEnabled: Boolean,
     onExpandDetail: () -> Unit,
 ) {
-    if (onPlaybackReply != null && message.hasPlaybackChoices()) {
-        AssistantPlaybackChoices(message, replyEnabled) { onPlaybackReply(message, it) }
+    val choose = onMessageReply?.let { reply -> { text: String -> reply(message, text) } }
+    if (message.advice != null) {
+        AssistantAdviceCard(message.advice, replyEnabled, choose)
+        return
+    }
+    if (message.listening != null) {
+        AssistantListeningCard(message.listening, message.listeningSources, replyEnabled, choose)
+        return
+    }
+    if (choose != null && message.hasPlaybackChoices()) {
+        AssistantPlaybackChoices(message, replyEnabled, choose)
         return
     }
     val code = message.code
@@ -635,7 +664,9 @@ private fun AssistantMessage(
         }
 
         ExperienceChatMessageKind.SEARCH_RESULTS -> {
-            message.searchResults?.let { results -> AssistantSearchResults(results) { number -> onOpenResult(message.id, results.id, number) } }
+            message.searchResults?.let { results ->
+                AssistantSearchResults(results, replyEnabled, choose) { number -> onOpenResult(message.id, results.id, number) }
+            }
         }
 
         ExperienceChatMessageKind.RECEIPT, ExperienceChatMessageKind.STATUS -> {
@@ -659,6 +690,8 @@ private fun AssistantMessage(
 @Composable
 private fun AssistantSearchResults(
     results: ExperienceTrackResults,
+    enabled: Boolean,
+    onPlay: ((String) -> Unit)?,
     onOpenResult: (Int) -> Unit,
 ) {
     Column(
@@ -675,21 +708,29 @@ private fun AssistantSearchResults(
         results.sourceLabel?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         results.tracks.forEachIndexed { index, track ->
             if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))
+            val number = index + 1
+            val title = stringResource(R.string.experience_search_track, number, track.title)
+            val artist = track.artist.ifBlank { stringResource(R.string.experience_search_unknown_artist) }
+            val album = track.album.ifBlank { stringResource(R.string.experience_search_unknown_album) }
+            val isAlbum = track.kind == "album"
+            val description =
+                when {
+                    isAlbum -> stringResource(R.string.music_result_album, artist)
+                    track.canOpenInProvider && track.album.isBlank() -> artist
+                    else -> stringResource(R.string.experience_search_metadata, artist, album)
+                }
+            val metadata = if (results.sourceLabel == null && track.providerLabel.isNotBlank()) "${track.providerLabel} · $description" else description
+            val tag = "experience-search-result-$number"
+            if (onPlay != null && track.kind == "track" && track.available && !track.canOpenInProvider) {
+                val request = stringResource(R.string.assistant_search_play, number.toString())
+                PlaybackChoice(title, request, Icons.Rounded.PlayArrow, tag, enabled, subtitle = metadata, subtitleLines = 2) { onPlay(request) }
+                return@forEachIndexed
+            }
             Column(
-                Modifier.fillMaxWidth().testTag("experience-search-result-${index + 1}").semantics(mergeDescendants = true) {},
+                Modifier.fillMaxWidth().testTag(tag).semantics(mergeDescendants = true) {},
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(stringResource(R.string.experience_search_track, index + 1, track.title), style = MaterialTheme.typography.titleSmall)
-                val artist = track.artist.ifBlank { stringResource(R.string.experience_search_unknown_artist) }
-                val album = track.album.ifBlank { stringResource(R.string.experience_search_unknown_album) }
-                val isAlbum = track.kind == "album"
-                val description =
-                    when {
-                        isAlbum -> stringResource(R.string.music_result_album, artist)
-                        track.canOpenInProvider && track.album.isBlank() -> artist
-                        else -> stringResource(R.string.experience_search_metadata, artist, album)
-                    }
-                val metadata = if (results.sourceLabel == null && track.providerLabel.isNotBlank()) "${track.providerLabel} · $description" else description
+                Text(title, style = MaterialTheme.typography.titleSmall)
                 Text(
                     metadata,
                     style = MaterialTheme.typography.bodySmall,
@@ -788,6 +829,20 @@ private fun AssistantComposer(
         val draft = stored?.takeIf { it.accountSession == accountSession }
         var composition by remember { mutableStateOf<TextRange?>(null) }
         val input = TextFieldValue(draft?.text.orEmpty(), TextRange(draft?.selectionStart ?: 0, draft?.selectionEnd ?: 0), composition)
+        if (SongBrief.starts(input.text.trimStart())) {
+            val message =
+                when {
+                    requestsOffline(input.text) -> R.string.assistant_offline_pending
+                    hasKey -> R.string.assistant_advice_pending
+                    else -> R.string.assistant_advice_needs_key
+                }
+            Text(
+                stringResource(message),
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         AssistantInputDock(
             input,
             focus,
@@ -1240,12 +1295,16 @@ internal fun experienceStatus(code: String): Int =
         "saved_limit" -> R.string.experience_saved_limit
         "nothing_to_undo" -> R.string.experience_no_changes
         "no_changes", ExperienceChatCode.NO_OPERATION -> R.string.experience_no_action
-        ExperienceChatCode.MISSING_KEY, ExperienceChatCode.KEY_UNAVAILABLE -> R.string.experience_key_required
+        ExperienceChatCode.MISSING_KEY -> R.string.experience_key_required
+        ExperienceChatCode.KEY_UNAVAILABLE -> R.string.assistant_key_unavailable
         ExperienceChatCode.MODEL_REQUIRED -> R.string.experience_model_required
         ExperienceChatCode.API_AUTH -> R.string.experience_api_auth
         ExperienceChatCode.API_BALANCE -> R.string.experience_api_balance
         ExperienceChatCode.API_RATE_LIMITED -> R.string.experience_api_rate
-        ExperienceChatCode.CHAT_FAILED, ExperienceChatCode.NETWORK_ERROR, ExperienceChatCode.API_UNAVAILABLE, ExperienceChatCode.INVALID_RESPONSE -> R.string.experience_chat_failed
+        ExperienceChatCode.CHAT_FAILED -> R.string.experience_chat_failed
+        ExperienceChatCode.NETWORK_ERROR -> R.string.assistant_network_error
+        ExperienceChatCode.API_UNAVAILABLE -> R.string.assistant_service_error
+        ExperienceChatCode.INVALID_RESPONSE -> R.string.assistant_response_invalid
         "chat_cancelled" -> R.string.experience_chat_cancelled
         ExperienceChatCode.CHAT_LIMIT -> R.string.experience_chat_limit
         "line_replayed" -> R.string.experience_line_replayed
@@ -1265,7 +1324,20 @@ internal fun experienceStatus(code: String): Int =
         "playback_unavailable" -> R.string.experience_play_unavailable
         "netease_sign_in" -> R.string.experience_netease_sign_in
         "netease_unsupported" -> R.string.experience_netease_unsupported
+        else -> musicStatus(code)
+    }
+
+private fun musicStatus(code: String): Int =
+    when (code) {
         "online_search_empty" -> R.string.experience_search_empty
+        "assistant_private" -> R.string.assistant_private
+        "assistant_choose_version" -> R.string.assistant_choose_version
+        "advice_check" -> R.string.assistant_advice_check
+        "advice_invalid" -> R.string.assistant_advice_invalid
+        "music_private_terms" -> R.string.music_private_terms
+        "assistant_offline" -> R.string.assistant_offline
+        "music_clarify_source" -> R.string.music_clarify_source
+        "music_source_conflict" -> R.string.music_source_conflict
         "music_named_choose" -> R.string.music_named_choose
         "music_search_limited" -> R.string.music_search_limited
         "music_library_incomplete" -> R.string.music_library_incomplete
@@ -1278,6 +1350,7 @@ internal fun experienceStatus(code: String): Int =
         "online_track_unavailable" -> R.string.experience_search_track_unavailable
         "online_play_submitted" -> R.string.experience_search_play_submitted
         ONLINE_PLAY_ALREADY_DECIDED -> R.string.experience_search_play_already_decided
+        INSPECTION_ONLY -> R.string.assistant_inspection_only
         ONLINE_PLAY_INTENT_REQUIRED -> R.string.experience_search_play_intent_required
         ONLINE_PLAY_NUMBER_MISMATCH -> R.string.experience_search_play_number_mismatch
         else -> sceneStatusLabels[code] ?: nativeExperienceStatus(code)

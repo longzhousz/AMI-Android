@@ -3,6 +3,7 @@ package com.longzhousz.ami.desktop
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.ui.text.TextRange
 import com.longzhousz.ami.DisplayedQueue
+import com.longzhousz.ami.MusicSource
 import com.longzhousz.ami.core.ListeningScale
 import com.longzhousz.ami.core.PlaybackSnapshot
 import com.longzhousz.ami.core.Song
@@ -59,6 +60,116 @@ class AssistantTest {
         while (busy) delay(5)
         return reply
     }
+
+    @Test
+    fun searchUsesTheActiveLibraryAndOnlyAnOrdinalOnTheCurrentPageCanChangeTheQueue() =
+        withModel(withFiles = true) {
+            navigate(Page.Library)
+            filter("still browsing")
+            val before = player.state.value
+            assertEquals(desktopText("music.private"), assistant.command("搜 https://example.invalid/private"))
+            assertTrue(assistant.question.isEmpty())
+            assistant.command("搜一下 Song")
+            val first = assertNotNull(assistant.music.page)
+            assertEquals(MusicSource.LOCAL, first.catalog.id)
+            assertEquals(12, first.matches.items.size)
+            assertEquals(5, first.end)
+            assertEquals("still browsing", query)
+            assertEquals(Page.Library, page)
+            assertEquals(before, player.state.value)
+            assertEquals(desktopText("music.number"), assistant.command("第六首"))
+            assertSame(first, assistant.music.page)
+            assistant.command("下一页")
+            val second = assertNotNull(assistant.music.page)
+            assertEquals(5, second.offset)
+            assertNull(second.item(5))
+            assertNull(second.item(11))
+            assistant.chooseMusic(first, "播放第1首")
+            assertSame(second, assistant.music.page)
+            assertEquals(desktopText("music.number"), assistant.command("第一首"))
+            assertNull(assistant.confirmation)
+            assistant.suggest("我的另一条请求")
+            assistant.chooseMusic(second, "播放第6首")
+            assertEquals("我的另一条请求", assistant.draft.text.toString())
+            assertNull(assistant.confirmation)
+            assistant.suggest("")
+            val song = assertIs<MusicHit.Track>(second.item(6)).song
+            assistant.command("播放第六首")
+            val oldTurn = assistant.generation
+            assertNotNull(assistant.confirmation)
+            assistant.cancel()
+            assertSame(second, assistant.music.page)
+            assistant.onTurn(oldTurn) { confirm() }
+            assertEquals(before, player.state.value)
+            assistant.command("第６首加入队尾")
+            assertTrue(song.title in assertNotNull(assistant.confirmation))
+            assertEquals(before, player.state.value)
+            assistant.confirm()
+            while (assistant.busy) delay(5)
+            assertEquals(before.queue + song.id, player.state.value.queue)
+            assertEquals(before.id, player.state.value.id)
+            assertEquals("still browsing", query)
+        }
+
+    @Test
+    fun exactNamedPlaybackMustSurviveASecondReadabilityAndQueueCheck() =
+        withModel(withFiles = true) {
+            val before = player.state.value
+            val song = data.songs.single { it.title == "Song 7" }
+            assistant.command("用本地曲库播放《Song 7》")
+            assertTrue(song.title in assertNotNull(assistant.confirmation))
+            assertEquals(before, player.state.value)
+            assertTrue(java.io.File(song.uri).delete())
+            assistant.confirm()
+            while (assistant.busy) delay(5)
+            assertEquals(desktopText("queue.unavailable"), assistant.reply)
+            assertEquals(before, player.state.value)
+            assistant.command("播放《Song 10》")
+            assertNotNull(assistant.confirmation)
+            val another = data.songs.first { it.id != before.id && it.id != song.id }
+            assertNull(player.enqueue(another, next = false, before))
+            assistant.confirm()
+            while (assistant.busy) delay(5)
+            assertEquals(before.queue + another.id, player.state.value.queue)
+            assertFalse(player.state.value.playing)
+        }
+
+    @Test
+    fun partialNamesAndAlbumRequestsAlwaysOfferChoicesFirst() =
+        withModel(withFiles = true) {
+            val before = player.state.value
+            assistant.command("播放《Song》")
+            assertNotNull(assistant.music.page)
+            assertNull(assistant.confirmation)
+            val album = data.songs.first().album
+            assistant.command("在本地找专辑《" + album + "》")
+            val parent = assertNotNull(assistant.music.page)
+            assertIs<MusicHit.LocalAlbum>(parent.item(1))
+            assertEquals(desktopText("music.albumHint"), assistant.command("播放第一首"))
+            assistant.command("打开第一张")
+            val tracks = assertNotNull(assistant.music.page)
+            assertSame(parent, tracks.albums)
+            assertIs<MusicHit.Track>(tracks.item(1))
+            assistant.command("返回专辑结果")
+            assertSame(parent, assistant.music.page)
+            assertNull(assistant.confirmation)
+            assertEquals(before, player.state.value)
+            show(null)
+            assertNull(assistant.music.page)
+        }
+
+    @Test
+    fun noLocalSongsMeansCloudByDefaultButAnExplicitLocalOrUnsupportedSourceNeverFallsBack() =
+        withModel {
+            assertEquals(MusicSource.NETEASE, activeSource)
+            assertEquals(desktopText("music.login"), assistant.command("搜一下晚风"))
+            assertTrue(assistant.music.loginRequired)
+            assertEquals(desktopText("nav.importFirst"), assistant.command("在本地找《晚风》"))
+            assertFalse(assistant.music.loginRequired)
+            assertEquals(desktopText("music.unsupported"), assistant.command("在QQ音乐搜晚风"))
+            assertNull(assistant.music.page)
+            assertNull(assistant.confirmation)
+        }
 
     @Test
     fun firstLaunchGivesALibraryEntryInsteadOfAnEmptyPlaybackProposal() =

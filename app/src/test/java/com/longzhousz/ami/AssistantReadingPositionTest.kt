@@ -1,11 +1,17 @@
 package com.longzhousz.ami
 
+import com.longzhousz.ami.core.ListeningBrief
+import com.longzhousz.ami.core.ListeningFigures
+import com.longzhousz.ami.core.SongBrief
+import com.longzhousz.ami.core.dates
 import com.longzhousz.ami.ui.AssistantReadingPosition
 import com.longzhousz.ami.ui.AssistantReadingState
 import com.longzhousz.ami.ui.AssistantScrollTarget
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.time.LocalDate
 
 class AssistantReadingPositionTest {
     private val reading = AssistantReadingPosition(messageId = 3, offset = 17, latestReadId = 5, atEnd = false)
@@ -53,6 +59,19 @@ class AssistantReadingPositionTest {
         assertEquals(AssistantScrollTarget(0, 9), atHeading.scrollTarget(items, restore = true, follow = false, hasHeader = true))
         assertEquals(AssistantScrollTarget(2, 17), reading.scrollTarget(items, restore = true, follow = false, hasHeader = true))
         assertEquals(AssistantScrollTarget(4), reading.scrollTarget(items, restore = false, follow = true, hasHeader = true))
+    }
+
+    @Test
+    fun listeningAndRecommendationCardsOpenAtTheirHeading() {
+        val question = requireNotNull(parseListeningQuestion("本周听了多久"))
+        val report = ListeningBrief(question, question.span.dates(LocalDate.of(2026, 12, 29)), ListeningFigures(0, 0, 0, 0, 0, 0, 0, null))
+        val request = requireNotNull(SongBrief.from("AI 选歌 慢跑"))
+        val suggestions = requireNotNull(request.parse("""{"question":"更喜欢哪种节奏？"}"""))
+        val choices = AdviceOptions(suggestions, ExperienceChatContext(0L, 1L, JSONObject()))
+        val message = ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT, "", id = 6)
+        for (latest in listOf(message.copy(listening = report), message.copy(advice = choices))) {
+            assertEquals(AssistantScrollTarget(2), reading.scrollTarget(messages(4, 5) + latest, restore = false, follow = true))
+        }
     }
 
     private fun messages(vararg ids: Long) = ids.map { ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT, "same", id = it) }
