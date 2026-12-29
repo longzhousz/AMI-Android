@@ -109,6 +109,21 @@ class MusicRequestTest {
     }
 
     @Test
+    fun onlyAnExplicitSourceConstrainsTheSearchEvenWhenTheRestNeedsMoreThanAKeyword() {
+        assertEquals(MusicLookup("清晨", MusicSource.LOCAL), parseMusicLookup("只在本地搜《清晨》"))
+        assertEquals(MusicLookup("夜航", MusicSource.NETEASE), parseMusicLookup("仅在网易云查找《夜航》"))
+        assertEquals(MusicSource.LOCAL, explicitNamedTrackRequest("只用本地播放《清晨》")?.source)
+        for (request in listOf("请帮我在本地曲库找几首适合晨跑的歌", "只在本地找适合清晨的歌", "搜本地的《夜航》，然后按歌手排序", "在本地播放适合傍晚的音乐", "search only my local library for a song and then play it", "find music for studying in my local library.")) {
+            assertEquals(MusicSource.LOCAL, requestedSearchSource(request), request)
+        }
+        assertEquals(MusicSource.QQ_MUSIC, requestedSearchSource("请在QQ音乐搜适合跑步的歌"))
+        assertEquals(MusicSource.NETEASE, requestedSearchSource("从网易云找几首适合跑步的歌"))
+        for (request in listOf("搜《本地音乐》", "播放《网易云》", "搜索「QQ音乐」", "看一下我有几首本地歌", "find \"somewhere on netease\"")) {
+            assertNull(requestedSearchSource(request), request)
+        }
+    }
+
+    @Test
     fun aQuotedTitleCanContainAControlVerbButTheRestOfTheRequestCannot() {
         assertEquals("不要播放", explicitNamedTrackRequest("播放《不要播放》")?.title)
         assertEquals(NamedTrackRequest("只看看", "北岸", MusicSource.LOCAL), explicitNamedTrackRequest("在本地播放北岸的《只看看》"))

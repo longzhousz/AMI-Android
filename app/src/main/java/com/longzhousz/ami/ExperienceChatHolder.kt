@@ -1303,7 +1303,8 @@ internal class ExperienceChatHolder(
             if (arguments == null) {
                 ExperienceChatReceipt(ExperienceChatCode.INVALID_ARGUMENTS)
             } else {
-                nativeResult { host.execute(name, arguments, turn.origin) }
+                val conflict = if (name == ONLINE_SEARCH) arguments.bindSearchSource(turn.searchSource) else null
+                conflict ?: nativeResult { host.execute(name, arguments, turn.origin) }
             }
         if (name == ONLINE_SEARCH || receipt.searchResults != null) {
             checkTurn(turn)
@@ -1551,7 +1552,8 @@ internal class ExperienceChatHolder(
         val changes = if (shortcut?.isPlaybackQuery() == true) RequestedChanges.INSPECT else requestedChanges(input)
         val isolatedRequest = shortcut != null || lookup != null || searchNumber != null || namedTrack != null || listening != null || brief != null || cardHint
         val pageData = if (isolatedRequest) null else message("user", origin.info.modelPageData(MAX_RESULT_CHARS))
-        val tools get() = origin.tools
+        val searchSource = if (isolatedRequest) null else requestedSearchSource(input)
+        val tools = origin.searchTools(searchSource)
         val startedWithUnsavedChanges = origin.info.optBoolean("preview") || origin.info.optBoolean("dirty")
         val messages = mutableListOf<JSONObject>().apply { if (!isolatedRequest) add(message("user", input)) }
         var historyAttachment: JSONObject? = null

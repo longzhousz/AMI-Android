@@ -1,5 +1,6 @@
 package com.longzhousz.ami
 
+import com.longzhousz.ami.core.Handoff
 import com.longzhousz.ami.core.ListeningRank
 import com.longzhousz.ami.core.MusicTitleQuery
 import com.longzhousz.ami.core.experience.hasOnlyExperienceFields
@@ -146,6 +147,7 @@ internal class ExperienceMusicHarness(
     private fun JSONObject.musicSearch(named: MusicTitleQuery?): MusicSearch? {
         if (!hasOnlyExperienceFields("query", "limit", "source", "scope", "kind")) return null
         val query = (opt("query") as? String)?.trim()?.takeIf { it.length in 1..100 } ?: return null
+        if (!safeMusicText(query) || !Handoff.request(query)?.code.isNullOrEmpty()) return null
         val limit = if (has("limit")) jsonInt(opt("limit"), 1..10) ?: return null else 3
         val kind = optString("kind", MusicOperations.TRACK_TYPE)
         if (kind !in setOf(MusicOperations.TRACK_TYPE, MusicOperations.ALBUM_TYPE)) return null

@@ -1800,6 +1800,7 @@ class ExperienceChatHolderTest {
                 object : TestHost({ name, arguments, from ->
                     when (name) {
                         ONLINE_SEARCH -> {
+                            assertEquals(MusicSource.NETEASE, arguments.getString("source"))
                             ExperienceChatReceipt("online_search_results", results.toToolJson(), results)
                         }
 
@@ -1816,7 +1817,11 @@ class ExperienceChatHolderTest {
                 }) {
                     override val tools = experienceTools
                 }
-            host.origin = host.origin.copy(searchBatchId = "earlier-batch")
+            host.origin =
+                host.origin.copy(
+                    searchBatchId = "earlier-batch",
+                    capabilities = listOf(HarnessCapability(MusicSource.NETEASE, "网易云", MusicOperations.Search)),
+                )
             val pick = """{"batchId":"batch-two","number":2}"""
             val model =
                 ScriptedClient(
@@ -1879,6 +1884,70 @@ class ExperienceChatHolderTest {
                     .toString()
                     .contains("合成现场乙"),
             )
+        }
+
+    @Test
+    fun aModelMayRefineTheKeywordsButCannotRedirectAConstrainedSearchOrLoseTheLocalBoundary() =
+        runBlocking {
+            val observed = mutableListOf<Pair<String, String>>()
+            val host =
+                object : TestHost({ name, args, _ ->
+                    assertEquals(ONLINE_SEARCH, name)
+                    observed += args.getString("query") to args.optString("source")
+                    ExperienceChatReceipt("online_search_empty")
+                }) {
+                    override val tools = experienceTools
+                }
+            host.origin =
+                host.origin.copy(
+                    capabilities =
+                        listOf(
+                            HarnessCapability(MusicSource.LOCAL, "本地", MusicOperations.Search),
+                            HarnessCapability(MusicSource.NETEASE, "网易云", MusicOperations.Search),
+                        ),
+                )
+            val client =
+                ScriptedClient(
+                    calls(
+                        call("other", ONLINE_SEARCH, """{"query":"勿发送","source":"netease"}"""),
+                        call("web", ONLINE_SEARCH, """{"query":"勿发送","scope":"public"}"""),
+                        call("default", ONLINE_SEARCH, """{"query":"本机关键字"}"""),
+                        call("allowed", ONLINE_SEARCH, """{"query":"改词","source":"local"}"""),
+                    ),
+                    ExperienceChatReply("未找到。"),
+                    calls(call("other-turn", ONLINE_SEARCH, """{"query":"另一个问题","source":"netease"}""")),
+                    ExperienceChatReply("未找到。"),
+                    calls(call("hidden", ONLINE_SEARCH, """{"query":"隐藏的来源","source":"netease"}""")),
+                    ExperienceChatReply("未找到。"),
+                )
+            val chat = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+
+            suspend fun ask(text: String) {
+                chat.send(text)
+                chat.awaitIdle()
+            }
+            ask("只在本地找几首适合散步的歌")
+            val search =
+                client.tools
+                    .first()
+                    .map { it.getJSONObject("function") }
+                    .single { it.getString("name") == ONLINE_SEARCH }
+            val sources =
+                search
+                    .getJSONObject("parameters")
+                    .getJSONObject("properties")
+                    .getJSONObject("source")
+                    .getJSONArray("enum")
+            assertEquals(1, sources.length())
+            assertEquals("local", sources.getString(0))
+            assertEquals(2, client.requests.last().count { it.optString("role") == "tool" && SEARCH_SOURCE_CONFLICT in it.getString("content") })
+            assertEquals(listOf("本机关键字" to "local", "改词" to "local"), observed)
+            ask("在网易云找适合散步的歌")
+            assertEquals("另一个问题" to "netease", observed.last())
+            host.origin = host.origin.copy(capabilities = host.origin.capabilities.filter { it.providerId == MusicSource.NETEASE })
+            ask("只在本地找几首适合散步的歌")
+            assertTrue(client.tools.last().none { it.getJSONObject("function").getString("name") == ONLINE_SEARCH })
+            assertEquals(3, observed.size)
         }
 
     @Test

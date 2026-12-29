@@ -56,8 +56,8 @@ fun explicitOnlineTrackNumber(input: String): Int? {
 /** A bare number is meaningful only immediately below the list that offered it. */
 fun displayedTrackNumber(input: String): Int? = explicitOnlineTrackNumber(input) ?: commandNumber(input)?.takeIf { it > 0 }
 
-private val searchStart = Regex("""^$REQUEST_PREFIX$WHERE(?:只)?(搜索|搜一下|搜一搜|搜专辑|搜歌(?![单词手曲])|搜|查找|找一下|找一找|找歌(?![单词手曲])|找专辑|找|查)""", RegexOption.IGNORE_CASE)
-private val englishSearchStart = Regex("""^(?:please\s+)?(?:search|find|look up)\s+(?:(?:my\s+)?($ENGLISH_SOURCE)\s+)?(?:for\s+)?""", RegexOption.IGNORE_CASE)
+private val searchStart = Regex("""^$REQUEST_PREFIX(?:只|仅)?$WHERE(?:只)?(搜索|搜一下|搜一搜|搜专辑|搜歌(?![单词手曲])|搜|查找|找一下|找一找|找歌(?![单词手曲])|找专辑|找|查)""", RegexOption.IGNORE_CASE)
+private val englishSearchStart = Regex("""^(?:please\s+)?(?:search|find|look up)\s+(?:(?:only\s+)?(?:my\s+)?($ENGLISH_SOURCE)\s+)?(?:for\s+)?""", RegexOption.IGNORE_CASE)
 private val queueLookup = Regex("""^$REQUEST_PREFIX(?:在|从)?(?:当前)?(?:播放)?队列(?:里|中)?\s*(?:搜索|搜|查|找|看看|有|还|包含|哪)""")
 private val lyricLookupRequest = Regex("""^${REQUEST_PREFIX}在?(?:本曲|当前)?歌词(?:里|中)?\s*(?:搜|查|找)""")
 private val readOnlyPhrases =
@@ -196,8 +196,30 @@ data class NamedTrackRequest(
     val query get() = target.query
 }
 
-private val namedPlay = Regex("""^$REQUEST_PREFIX$WHERE(?:播放|我想听|放一首|来一首)\s*(.+?)[。！!]*$""", RegexOption.IGNORE_CASE)
+private val namedPlay = Regex("""^$REQUEST_PREFIX(?:只|仅)?$WHERE(?:播放|我想听|放一首|来一首)\s*(.+?)[。！!]*$""", RegexOption.IGNORE_CASE)
 private val englishNamedPlay = Regex("""^(?:please\s+)?play\s+(.+?)[.!]*$""", RegexOption.IGNORE_CASE)
+
+/** Keep the user's source restriction even when a multi-step request needs a model.
+ * Only a source qualifying the verb counts. A provider's name inside a title is literal.
+ */
+fun requestedSearchSource(input: String): String? {
+    val search = searchStart.find(input) ?: englishSearchStart.find(input)
+    val named = if (search == null) namedPlay.matchEntire(input) else null
+    val english = if (search == null && named == null) englishNamedPlay.matchEntire(input) else null
+    val after =
+        when {
+            search != null -> input.substring(search.value.length)
+            named != null -> named.groupValues[2]
+            english != null -> english.groupValues[1]
+            else -> return null
+        }
+    val prefix = (search ?: named)?.groupValues?.get(1)
+    sourceId(prefix)?.let { return it }
+    val terms = after.trim().trimEnd('。', '!', '！', '?', '？', '.')
+    val qualifier = sourceAfterVerb.find(terms) ?: trailingSource.find(terms) ?: return null
+    return sourceId(qualifier.groupValues[1])
+}
+
 private val trackByArtist = Regex("""^("[^"]+"|“[^”]+”|.+?)\s+by\s+(.+)$""", RegexOption.IGNORE_CASE)
 private val chinesePlaybackReference =
     Regex(

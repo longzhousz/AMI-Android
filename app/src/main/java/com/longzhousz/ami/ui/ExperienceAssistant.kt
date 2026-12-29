@@ -1329,6 +1329,7 @@ private fun musicStatus(code: String): Int =
         "advice_check" -> R.string.assistant_advice_check
         "advice_invalid" -> R.string.assistant_advice_invalid
         "music_private_terms" -> R.string.music_private_terms
+        "music_source_conflict" -> R.string.music_source_conflict
         "music_named_choose" -> R.string.music_named_choose
         "music_search_limited" -> R.string.music_search_limited
         "music_library_incomplete" -> R.string.music_library_incomplete

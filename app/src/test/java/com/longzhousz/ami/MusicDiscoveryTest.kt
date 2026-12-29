@@ -112,6 +112,10 @@ class MusicDiscoveryTest {
                 reads.clear()
                 return harness.search(JSONObject().put("query", q).put("kind", kind).put("source", source), 1)
             }
+            for (privateQuery in listOf("file:///tmp/demo", "D:\\secret\\track", "https://example.invalid", "Cookie: fixture", "AMI1-0000-0000-0000-0000-0000-0000")) {
+                assertEquals("invalid_arguments", find(privateQuery).code)
+                assertTrue(reads.isEmpty())
+            }
             val mixed = requireNotNull(find("个人").searchResults)
             assertEquals(listOf("local", "netease"), mixed.tracks.map { it.source })
             assertEquals(listOf("local/Personal", "netease/Personal"), reads)
