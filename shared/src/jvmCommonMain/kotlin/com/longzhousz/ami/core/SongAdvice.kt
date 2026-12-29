@@ -14,13 +14,18 @@ private val maxRequirement = 1200 - "AI 选歌 ".length
 private val selectPrefix = Regex("""^AI\s*选歌(?:[\s:：]+|$)""", RegexOption.IGNORE_CASE)
 private val whitespace = Regex("""\s+""")
 
+private fun songIdentity(
+    title: String,
+    artist: String,
+) = MusicQuery.normalize(title) to MusicQuery.normalize(artist)
+
 /** These are names proposed by the model. They have no identity in a library until a user looks them up. */
 data class SuggestedSong(
     val title: String,
     val artist: String,
     val reason: String,
 ) {
-    internal val identity get() = MusicQuery.normalize(title) to MusicQuery.normalize(artist)
+    internal val identity get() = songIdentity(title, artist)
 
     fun lookup(source: String): MusicLookup {
         require(source == MusicSource.LOCAL || source == MusicSource.NETEASE || source == MusicSource.QQ_MUSIC)
@@ -87,7 +92,9 @@ class SongReference internal constructor(
     val title: String,
     val artist: String,
     val draft: String,
-)
+) {
+    internal val identity get() = songIdentity(title, artist)
+}
 
 val recentReferenceQuestion = ListeningQuestion(ListeningSpan.DAYS_7, ListeningTopic.SONGS, limit = 5)
 
@@ -149,7 +156,8 @@ class SongBrief private constructor(
             local.ranking
                 .take(MAX_SUGGESTIONS)
                 .mapNotNull { referenceDraft(it.title, it.credit, text) }
-                .distinctBy { MusicQuery.normalize(it.title) to MusicQuery.normalize(it.artist) }
+                .filter { excluded.allows(it.identity) }
+                .distinctBy { it.identity }
         val question =
             if (choices.isEmpty()) {
                 "最近七天没有适合参考的记录。可以修改要求，写下喜欢的曲名和艺人。"
@@ -177,7 +185,7 @@ class SongBrief private constructor(
         if (results.length() !in 1..MAX_SUGGESTIONS) return null
         val seen = skip.mapTo(mutableSetOf()) { it.identity }
         reference.find(text)?.destructured?.let { (artist, title) ->
-            seen.add(MusicQuery.normalize(title) to MusicQuery.normalize(artist))
+            seen.add(songIdentity(title, artist))
         }
         val limit = suggestionLimit(text)
         val items =

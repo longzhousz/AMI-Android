@@ -6,6 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import java.time.LocalDate
 
 class SongAdviceTest {
     private val brief = requireNotNull(SongBrief.from("AI 选歌：适合早晨慢跑，避免人声"))
@@ -150,6 +151,31 @@ class SongAdviceTest {
         val confirmed = requireNotNull(SongBrief.from(draft))
         assertNull(confirmed.clarification())
         assertEquals(listOf("回声", "远岸"), requireNotNull(confirmed.parse(response)).songs.map { it.title })
+    }
+
+    @Test
+    fun recentChoicesSkipExcludedSongsAndArtistsWithoutAddingOtherHistoryToTheDraft() {
+        val recent =
+            ListeningBrief(
+                recentReferenceQuestion,
+                recentReferenceQuestion.span.dates(LocalDate.of(2026, 12, 29)),
+                ListeningFigures(120000, 3, 3, 3, 2, 1, 30000, null),
+                ranking =
+                    listOf(
+                        ListeningEntry("晨间！", "北岸", 50000),
+                        ListeningEntry("回声", "南岸", 40000),
+                        ListeningEntry("远岸", "西岸", 30000),
+                    ),
+            )
+        val text = "根据我的听歌记录推荐三首，不要《晨间》，排除歌手「南岸」"
+        val brief = requireNotNull(SongBrief.from("AI 选歌 $text"))
+        val choice = brief.recentChoices(recent).references.single()
+        assertEquals("远岸", choice.title)
+        assertEquals("AI 选歌 参考「西岸」的《远岸》，$text", choice.draft)
+        val excludeAll = requireNotNull(SongBrief.from("AI 选歌 $text 和「西岸」")).recentChoices(recent)
+        assertTrue(excludeAll.references.isEmpty())
+        assertFalse(excludeAll.canPickRecent)
+        assertTrue(requireNotNull(excludeAll.question).contains("修改要求"))
     }
 
     @Test
