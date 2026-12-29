@@ -204,3 +204,37 @@
 ### Next Steps
 
 - 在修复后的主分支重新核对双端安装包、来源证明和系统模拟器全量结果。
+
+
+## Session 7: 稳定 Android 封面墙截图并保留原断言
+<!-- trellis-session: v=2 fp=9ebfb321616ae0ee -->
+
+**Date**: 2026-12-30
+**Task**: 稳定 Android 封面墙截图并保留原断言
+**Branch**: `codex/favorites-wall-frame`
+
+### Summary
+
+Android 13 封面墙缓存检查结束后的额外强制重绘超时，上一轮候选没有公开。
+
+### Main Changes
+
+- 封面墙与滚动工具栏共用帧提交回调和系统截图。保留功能断言、时限、截图名称和原有失败处理。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a20be7f` | test(android): capture the favorites wall after its frame reaches the display |
+
+### Testing
+
+- [OK] Debug 应用字节一致，测试包 DEX 确认新的截图调用，489 条仪器用例名称保持不变。本地构建和静态检查通过。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 在同一主分支构建上完成全量验证并查看两版系统的封面墙截图。
