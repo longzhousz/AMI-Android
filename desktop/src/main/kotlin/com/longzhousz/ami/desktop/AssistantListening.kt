@@ -18,7 +18,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.MusicSource
 import com.longzhousz.ami.core.ListeningBrief
-import com.longzhousz.ami.core.listeningTimeLabel
 import com.longzhousz.ami.core.rankLookup
 import com.longzhousz.ami.followUps
 
@@ -64,7 +63,10 @@ internal fun AssistantListening(
                             Text(entry.title, style = type.subtitle2, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             if (entry.credit.isNotBlank()) Label(entry.credit, color = subtle)
                         }
-                        Text(listeningTimeLabel(entry.millis), Modifier.widthIn(max = 80.dp), style = type.caption)
+                        Column(Modifier.widthIn(max = 80.dp), horizontalAlignment = Alignment.End) {
+                            Text(entry.timeLabel, style = type.caption)
+                            Text(entry.shareLabel(brief.figures.totalMillis), style = type.caption, color = subtle)
+                        }
                         if (searches[index]) {
                             val label = desktopText("chat.chartSearch").format(target, entry.title)
                             IconButton(

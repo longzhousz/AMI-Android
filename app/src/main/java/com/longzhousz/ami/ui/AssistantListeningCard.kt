@@ -26,7 +26,6 @@ import com.longzhousz.ami.CardSource
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.ListeningBrief
 import com.longzhousz.ami.core.ListeningEntry
-import com.longzhousz.ami.core.listeningTimeLabel
 import com.longzhousz.ami.core.rankLookup
 import com.longzhousz.ami.followUps
 
@@ -140,7 +139,10 @@ private fun ListeningRow(
                 Text(entry.title, style = type.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (entry.credit.isNotBlank()) Text(entry.credit, style = type.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant)
             }
-            Text(listeningTimeLabel(entry.millis), Modifier.widthIn(max = 96.dp), style = type.labelMedium)
+            Column(Modifier.widthIn(max = 96.dp), horizontalAlignment = Alignment.End) {
+                Text(entry.timeLabel, style = type.labelMedium)
+                Text(entry.shareLabel(total), style = type.labelMedium, color = colors.onSurfaceVariant)
+            }
         }
         Box(Modifier.fillMaxWidth().height(3.dp).background(colors.outlineVariant, RoundedCornerShape(2.dp))) {
             Box(Modifier.fillMaxWidth(entry.shareOf(total)).fillMaxHeight().background(colors.onSurface, RoundedCornerShape(2.dp)))

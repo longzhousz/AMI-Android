@@ -512,8 +512,8 @@ class AmiExperienceFlowTest {
             ListeningBrief(
                 question,
                 question.span.dates(LocalDate.of(2026, 10, 7)),
-                ListeningFigures(180_000, 1, 1, 1, 2, 1, 180_000, null),
-                ranking = listOf(ListeningEntry("合成歌曲", "合成歌手", 180_000)),
+                ListeningFigures(160_000, 2, 1, 1, 2, 1, 120_000, null),
+                ranking = listOf(ListeningEntry("合成歌曲", "合成歌手", 120_000)),
                 incomplete = true,
             )
         val result =
@@ -544,7 +544,8 @@ class AmiExperienceFlowTest {
             }
         }
         compose.onNodeWithText(brief.dates.selected.label).assertExists()
-        compose.onNodeWithText(brief.headline).assertExists()
+        compose.onNodeWithText("听了 2 分 40 秒").assertExists()
+        compose.onNodeWithText("75%", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("合成歌曲", useUnmergedTree = true).assertExists()
         compose.onNodeWithText(requireNotNull(brief.caution)).assertExists()
         compose
@@ -991,6 +992,57 @@ class AmiExperienceFlowTest {
             assertEquals(callsBeforePlay, modelCalls.get())
         }
     }
+
+    @Test
+    fun localSearchAndListeningQuestionsWorkThroughTheComposerWithoutAKey() =
+        LocalLibraryFixture(InstrumentationRegistry.getInstrumentation().targetContext).use { fixture ->
+            withModel(ExperienceChatClient { _, _, _ -> error("Local questions called a model") }, keyAvailable = false, fixtureRepository = fixture.repository) { model, songs ->
+                compose.setContent { AmiApp(model, {}, {}, {}, {}, {}) }
+                openAssistant(model, ExperiencePage.LIBRARY)
+                val chat = model.experienceChat.state
+                sendWithoutKeyboard(model, "只在本地找《Agent fixture 2》")
+                val matches = checkNotNull(chat.value.currentSearch()?.searchResults)
+                assertEquals(songs[2].title, matches.tracks.single().title)
+                assertEquals(MusicSource.LOCAL, matches.tracks.single().source)
+
+                sendWithoutKeyboard(model, "9")
+                assertEquals(
+                    "online_invalid_number",
+                    chat.value.messages
+                        .last()
+                        .code,
+                )
+                assertEquals(
+                    matches.id,
+                    chat.value
+                        .currentSearch()
+                        ?.searchResults
+                        ?.id,
+                )
+
+                sendWithoutKeyboard(model, "本周听了多久")
+                val report =
+                    checkNotNull(
+                        chat.value.messages
+                            .last()
+                            .listening,
+                    )
+                assertEquals(ListeningSpan.WEEK, report.question.span)
+                assertNull(chat.value.currentSearch())
+                compose.onNodeWithTag("assistant-listening-card").assertExists()
+
+                sendWithoutKeyboard(model, "按艺人看")
+                val artists =
+                    checkNotNull(
+                        chat.value.messages
+                            .last()
+                            .listening,
+                    )
+                assertEquals(ListeningTopic.ARTISTS, artists.question.topic)
+                assertEquals(report.question.span, artists.question.span)
+                assertFalse(chat.value.messages.any { it.code == "online_play_submitted" })
+            }
+        }
 
     @Test
     fun assistantExamplesSelectOnlyTheSearchTermAndRequireAnExplicitSend() =

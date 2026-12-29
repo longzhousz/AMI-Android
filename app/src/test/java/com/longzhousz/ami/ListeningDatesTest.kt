@@ -70,6 +70,25 @@ class ListeningDatesTest {
     }
 
     @Test
+    fun shortAnswersKeepSecondsAndRankingSharesIncludeRowsNotShown() {
+        val question = ListeningQuestion(ListeningSpan.TODAY, ListeningTopic.SUMMARY)
+        val entry = ListeningEntry("日落", "北岸", 120_000)
+        val figures = ListeningFigures(160_800, 2, 1, 1, 1, 0, 0, 90_000)
+        val result = ListeningBrief(question, question.span.dates(LocalDate.of(2026, 10, 4)), figures, ranking = listOf(entry))
+        assertEquals("听了 2 分 40 秒", result.headline)
+        assertTrue(result.explanation.any { "多听了 1 分 10 秒" in it })
+        assertEquals("2 分钟", entry.timeLabel)
+        assertEquals("74.6%", entry.shareLabel(figures.totalMillis))
+        assertEquals("100%", entry.shareLabel(entry.millis))
+        assertEquals("—", entry.shareLabel(0))
+        assertEquals("<0.1%", entry.copy(millis = 1).shareLabel(figures.totalMillis))
+        assertEquals(">99.9%", entry.shareLabel(entry.millis + 1))
+        assertEquals("不足 1 秒", entry.copy(millis = 10).timeLabel)
+        assertEquals("59 分 59 秒", entry.copy(millis = 3_599_999).timeLabel)
+        assertEquals("1 小时", entry.copy(millis = 3_600_000).timeLabel)
+    }
+
+    @Test
     fun rankingLookupsUseOnlySafeDisplayNamesAndAnExplicitlyChosenSource() {
         fun query(
             topic: ListeningTopic,

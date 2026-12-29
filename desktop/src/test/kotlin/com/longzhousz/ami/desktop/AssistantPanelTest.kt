@@ -199,6 +199,9 @@ class AssistantPanelTest {
         chat.send("近七天听了多久")
         render("ranking")
         val summary = assertNotNull(chat.listening)
+        val chartText = nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+        assertTrue("听了 2 分 40 秒" in chartText)
+        assertTrue("75%" in chartText)
         val search = desktopText("chat.chartSearch").format(desktopText("nav.local"), "晚风 0")
         chat.send("第一首")
         render("chart-hint")

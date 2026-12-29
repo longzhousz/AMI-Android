@@ -7,6 +7,7 @@ import com.longzhousz.ami.MusicLookup
 import com.longzhousz.ami.MusicSource
 import com.longzhousz.ami.safeMusicText
 import java.time.LocalDate
+import kotlin.math.roundToInt
 
 /** Both ends are visible calendar dates. SQL uses the following midnight as its exclusive end. */
 data class ListeningDates(
@@ -54,12 +55,32 @@ fun ListeningSpan.dates(today: LocalDate): ListeningDatesPair {
     return ListeningDatesPair(ListeningDates(calendar.start, last), ListeningDates(previous.start, previousLast))
 }
 
+// Short answers should distinguish a two-minute track from a two-minute, forty-second total.
+private fun answerTime(millis: Long): String {
+    val seconds = millis / 1000 % 60
+    return if (millis in 60_000L until 3_600_000L && seconds > 0L) "${millis / 60_000} 分 $seconds 秒" else listeningTimeLabel(millis)
+}
+
 /** An assistant answer never contains a file path, stream URL, device identifier or a playback target. */
 data class ListeningEntry(
     val title: String,
     val credit: String,
     val millis: Long,
 ) {
+    val timeLabel get() = answerTime(millis)
+
+    /** The denominator includes all recorded listening, including entries outside the displayed top N. */
+    fun shareLabel(totalMillis: Long): String {
+        val tenths = (shareOf(totalMillis) * 1000).roundToInt()
+        return when {
+            totalMillis <= 0L -> "—"
+            tenths == 0 && millis > 0L -> "<0.1%"
+            tenths == 1000 && millis < totalMillis -> ">99.9%"
+            tenths % 10 == 0 -> "${tenths / 10}%"
+            else -> "${tenths / 10}.${tenths % 10}%"
+        }
+    }
+
     fun shareOf(totalMillis: Long): Float = if (totalMillis > 0L) (millis.toFloat() / totalMillis).coerceIn(0f, 1f) else 0f
 }
 
@@ -132,23 +153,23 @@ data class ListeningBrief(
         when {
             question.topic == ListeningTopic.COUNTS -> "没有逐次播放记录"
             figures.totalMillis == 0L -> "这段时间没有聆听记录"
-            question.topic == ListeningTopic.DISCOVERIES -> "初听 ${figures.newSongs} 首 · ${listeningTimeLabel(figures.newMillis)}"
-            else -> "听了 ${listeningTimeLabel(figures.totalMillis)}"
+            question.topic == ListeningTopic.DISCOVERIES -> "初听 ${figures.newSongs} 首 · ${answerTime(figures.newMillis)}"
+            else -> "听了 ${answerTime(figures.totalMillis)}"
         }
 
     val explanation get() =
         buildList {
             if (question.topic == ListeningTopic.COUNTS) add("AMI 只累计实际播放时长，不能据此推算播放次数。")
             if (figures.totalMillis > 0) {
-                if (question.topic == ListeningTopic.COUNTS || question.topic == ListeningTopic.DISCOVERIES) add("总时长 ${listeningTimeLabel(figures.totalMillis)}")
+                if (question.topic == ListeningTopic.COUNTS || question.topic == ListeningTopic.DISCOVERIES) add("总时长 ${answerTime(figures.totalMillis)}")
                 add(figures.collectionLabel())
-                if (figures.activeDays > 1) add("听歌日平均 ${listeningTimeLabel(figures.totalMillis / figures.activeDays)}")
+                if (figures.activeDays > 1) add("听歌日平均 ${answerTime(figures.totalMillis / figures.activeDays)}")
                 if (question.topic == ListeningTopic.DISCOVERIES) add("初听指 AMI 在这段时间首次记录到的歌。")
                 if (ranking.isEmpty() && question.topic in setOf(ListeningTopic.ARTISTS, ListeningTopic.ALBUMS)) add("歌曲署名信息不足，暂时排不出榜单。")
                 if (peaks != null) {
                     add("最长连续 ${peaks.streak} 天")
-                    add("听得最久的一天是 ${peaks.day}，共 ${listeningTimeLabel(peaks.dayMillis)}")
-                    if (peaks.hourMillis > 0) add("听歌时长最高的时段是 ${peaks.hour}:00–${peaks.hour + 1}:00，累计 ${listeningTimeLabel(peaks.hourMillis)}")
+                    add("听得最久的一天是 ${peaks.day}，共 ${answerTime(peaks.dayMillis)}")
+                    if (peaks.hourMillis > 0) add("听歌时长最高的时段是 ${peaks.hour}:00–${peaks.hour + 1}:00，累计 ${answerTime(peaks.hourMillis)}")
                 }
             }
             if (question.topic == ListeningTopic.COMPARISON || (question.topic == ListeningTopic.SUMMARY && figures.previousMillis != null)) add(comparison())
@@ -169,8 +190,8 @@ data class ListeningBrief(
         val delta = figures.totalMillis - earlier
         return when {
             earlier == 0L -> "上期（$before）没有听歌记录。"
-            delta > 0 -> "比 $before 多听了 ${listeningTimeLabel(delta)}"
-            delta < 0 -> "比 $before 少听了 ${listeningTimeLabel(-delta)}"
+            delta > 0 -> "比 $before 多听了 ${answerTime(delta)}"
+            delta < 0 -> "比 $before 少听了 ${answerTime(-delta)}"
             else -> "与 $before 听歌时长相同。"
         }
     }
