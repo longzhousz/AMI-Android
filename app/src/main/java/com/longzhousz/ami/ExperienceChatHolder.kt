@@ -1075,7 +1075,7 @@ internal class ExperienceChatHolder(
             publishReceipt(turn, ONLINE_PLAY, ExperienceChatReceipt("online_invalid_number"), continuedSearchId = results.id)
             return
         }
-        if (!track.available) {
+        if (!track.availableAtSource) {
             publishReceipt(turn, ONLINE_PLAY, ExperienceChatReceipt("online_track_unavailable"), continuedSearchId = results.id)
             return
         }

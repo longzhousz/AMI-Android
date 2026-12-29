@@ -11,15 +11,23 @@ import com.longzhousz.ami.core.experience.ExperienceLayoutState
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.harness.HarnessCapability
 import com.longzhousz.ami.core.harness.HarnessEffect
+import com.longzhousz.ami.core.harness.HarnessKernel
 import com.longzhousz.ami.core.harness.HarnessKey
 import com.longzhousz.ami.core.harness.HarnessModelBinding
 import com.longzhousz.ami.core.harness.HarnessModelTool
+import com.longzhousz.ami.core.harness.HarnessObject
+import com.longzhousz.ami.core.harness.HarnessOperation
+import com.longzhousz.ami.core.harness.HarnessProvider
+import com.longzhousz.ami.core.harness.HarnessResult
+import com.longzhousz.ami.core.harness.MusicCandidate
 import com.longzhousz.ami.core.harness.MusicOperations
+import com.longzhousz.ami.core.harness.MusicSearchPage
 import com.longzhousz.ami.data.ExperienceChatCall
 import com.longzhousz.ami.data.ExperienceChatClient
 import com.longzhousz.ami.data.ExperienceChatCode
 import com.longzhousz.ami.data.ExperienceChatReply
 import com.longzhousz.ami.data.ExperienceStore
+import com.longzhousz.ami.data.QqMusicSongPage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -2059,6 +2067,61 @@ class ExperienceChatHolderTest {
             )
             assertNull(holder.state.value.currentSearch())
             assertTrue(client.requests.isEmpty())
+        }
+
+    @Test
+    fun namedAndNumberedRequestsKeepSourceOnlyVersionsDistinctFromUnavailableTracks() =
+        runBlocking {
+            val source = "catalog"
+            var authorized = true
+            val search =
+                HarnessOperation(MusicOperations.Search) { context, query ->
+                    val name = query.query
+                    val page = if (name == "外站曲目") QqMusicSongPage("https://i2.y.qq.com/a/song/fixture") else null
+                    val target = HarnessObject(source, MusicOperations.TRACK_TYPE, name, context.account)
+                    val track = MusicCandidate(target, name, "合成艺人", "", available = name != "未授权版本", native = page)
+                    HarnessResult.Complete(MusicSearchPage(listOf(track)))
+                }
+            val provider = HarnessProvider(source, "目录", listOf(search), canReference = { _, _ -> authorized })
+            val harness = ExperienceMusicHarness(HarnessKernel(listOf(provider))) { it == 81L }
+            val host =
+                object : TestHost({ name, args, origin ->
+                    when (name) {
+                        ONLINE_SEARCH -> harness.search(args, origin.accountSession)
+                        ONLINE_PLAY -> harness.preparePlay(args, origin.accountSession, origin.searchBatchId).invoke()
+                        else -> error("Unexpected operation")
+                    }
+                }) {
+                    override val tools = experienceTools
+                }
+            val holder = ExperienceChatHolder(this, ScriptedClient(), { error("Native selection cannot call a model") }, host)
+
+            suspend fun send(text: String): ExperienceChatMessage {
+                holder.send(text)
+                holder.awaitIdle()
+                return holder.state.value.messages
+                    .last()
+            }
+            for (title in listOf("外站曲目", "目录曲目")) {
+                val selected = send("播放《$title》")
+                assertEquals(MUSIC_SOURCE_CANNOT_PLAY, selected.code)
+                assertEquals("1. $title · 合成艺人", selected.text)
+                val message = send("搜索《$title》")
+                val results = requireNotNull(message.searchResults)
+                assertFalse(results.tracks.single().available)
+                val row = results.toToolJson().getJSONArray("tracks").getJSONObject(0)
+                assertFalse(row.getBoolean("available"))
+                assertFalse(row.has("availableAtSource"))
+                assertEquals(title == "外站曲目", holder.canOpenResultPage(message.id, results.id, 1))
+                host.origin = host.origin.copy(searchBatchId = results.id)
+                assertNull(holder.replyToMessage(message, "播放第1首"))
+                assertEquals(MUSIC_SOURCE_CANNOT_PLAY, send("第一首").code)
+            }
+            assertEquals("online_track_unavailable", send("播放《未授权版本》").code)
+            val beforeRevocation = requireNotNull(send("搜索《外站曲目》").searchResults)
+            host.origin = host.origin.copy(searchBatchId = beforeRevocation.id)
+            authorized = false
+            assertEquals(ONLINE_STALE_RESULTS, send("第一首").code)
         }
 
     @Test

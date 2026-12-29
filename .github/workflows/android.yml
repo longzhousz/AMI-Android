@@ -146,9 +146,11 @@ jobs:
       - name: Check personal NetEase bridge
         if: ${{ matrix.check == 'build' }}
         run: node --test tools/netease-bridge/bridge.test.mjs tools/netease-bridge/adapter.test.mjs
-      - name: Check the core device report verifier
+      - name: Check emulator readiness and the core device report verifier
         if: ${{ matrix.check == 'build' }}
-        run: python3 .github/scripts/android-check-core-log-test.py
+        run: |
+          python3 .github/scripts/test_emulator_window.py
+          python3 .github/scripts/android-check-core-log-test.py
       - name: Test PR and release check reuse and fallback
         if: ${{ matrix.check == 'build' }}
         run: python3 .github/scripts/test_pr_checks.py

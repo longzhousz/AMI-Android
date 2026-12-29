@@ -44,6 +44,8 @@ internal data class ExperienceTrackRow(
     val kind: String = MusicOperations.TRACK_TYPE,
     val source: String = "",
     val providerLabel: String = "",
+    // The model and play button use available. A search-only source can still resolve a selection.
+    val availableAtSource: Boolean = available || canOpenInProvider,
 )
 
 internal data class ExperienceTrackResults(
@@ -601,6 +603,7 @@ internal class ExperienceMusicHarness(
                     kind = item.target.type,
                     source = source,
                     providerLabel = label,
+                    availableAtSource = item.available,
                 )
             }
         return ExperienceTrackResults(
