@@ -62,6 +62,10 @@
 - `AmiUninstall.exe --check <版本> [产品码]` 和 `--check-absent` 只读。查询失败、安装不唯一或产品不符都必须失败，不能把查询失败当作已卸载。交互式卸载仍由用户确认。单独编译可在仓库根运行 `dotnet build desktop/src/windows/uninstall/AmiUninstall.csproj -c Release -o artifacts/Windows/helper -p:BaseIntermediateOutputPath=../../../build/uninstall/obj/`。
 - 每个 Windows MSI 上传前必须移除临时下载文件，按已验证的产品码卸载，检查程序目录及登记清理、个人数据标记保留。复用 PR 时保留这一检查。完整验证还需从自选目录的低版本升级。离线回归命令为 `pwsh -NoProfile -File desktop/src/test/windows/InstallerSmokeTest.ps1`，仅模拟故障流程，真实安装需 Windows。
 
+## 取消登录窗口
+
+`WindowsLoginBrowser.open` 在第一次写入握手信息时就可能被用户关闭。读写管道抛出 `IOException` 后先在监听协程内执行 `ensureActive()`，已取消就沿用取消语义，会话仍有效则重新抛出原异常。`LoginBrowserTest` 用阻塞到关闭的输出流复现握手取消，并用仍在运行的会话验证实际写入错误可见。
+
 ## 回归测试
 
 - `AssistantTest` 断言按界面名称切换页面、主题和报表后队列不变。`DesktopNavigationTest` 验证导航、滚动还原、主题、小时读数与日期范围。用 `SlidingTabsTest`、`StudioTest`、`QueuePanelTest` 验证真实指针事件与语义操作。用 `CloudMusicTest` 检查切换云端歌单、专辑和喜欢时的异步隔离。Linux 桌面截图使用合成曲库，Windows 原生宿主、音频和媒体控件仍需在 Windows 验收。

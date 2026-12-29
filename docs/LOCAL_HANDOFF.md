@@ -1,9 +1,11 @@
 # AMI 当前交接
 
 双端迁移已接入 Kotlin Multiplatform。Android 保持原有构建变体。桌面端在 Windows Actions 编译和打包，开发、回归入口及功能边界见 [Windows 与共享模块](WINDOWS.md)。
-当前公开版为 **[AMI 0.6.6](https://github.com/longzhousz/AMI-Android/releases/tag/android-v0.6.6) / versionCode 60**，包名 `com.longzhousz.ami.music`，最低 Android 13。同签名的 0.6.x 可直接覆盖安装；从旧公开版 0.4.4 迁移时，请在旧应用导出备份，在新应用导入并重新授权音乐目录。[备份与恢复](DATA_BACKUP.md)助手独立测试线最近一次交付为 **0.5.15-test / 73**。
+公开安装包、版本和校验值见 [GitHub Releases](https://github.com/longzhousz/AMI-Android/releases)。Android 公开版包名 `com.longzhousz.ami.music`，最低 Android 13。同签名的 0.6.x 可直接覆盖安装。从旧公开版 0.4.4 迁移时，请在旧应用导出备份，在新应用导入并重新授权音乐目录。见[备份与恢复](DATA_BACKUP.md)。助手独立测试包为 `com.longzhousz.ami.assistanttest`，版本 `0.5.16-test / 74`。
 
 ## 当前方向
+
+双端助手可以按来源查歌、核对版本和询问本机聆听统计。「AI 选歌」首次只发送编辑好的要求，换一组时再附上最近推荐的曲名和艺人，最多十首。选参考曲先填草稿，播放前查真实版本。Android 明确要求只看或预览时会限制工具调用，Windows「追问 AI」只带当前一轮问答。见[双端助手契约](../.trellis/spec/backend/assistant-discovery.md)、[Android 使用说明](USER_GUIDE.md#用-ai-选歌)和 [Windows 快捷指令](WINDOWS.md#助手的快捷指令)。
 
 AMI 的应用内助手支持查歌与选曲、播放与队列控制、按来源设置红心、网易云曲库与发现、离线歌单和网易云自建歌单。指定加歌顺序时，助手在添加后自动读回，按需重排并再次核对。可以从本周聆听记录预览歌单草稿，确认后写入，取消或部分失败后核对余下项目。歌词翻译、统计、授权重扫与缓存沿用原生持有者。登录、备份恢复、文件夹授权与安装更新由原生界面接续。外部 Agent 仍通过 SAF Bridge 交换文件，旧动作沿用原格式。[使用说明](USER_GUIDE.md#ami-助手与我的体验) · [Agent Bridge](AGENT_BRIDGE.md)
 
@@ -45,6 +47,6 @@ Windows 已支持增量扫描、独立迷你窗口、桌面歌词、沉浸播放
 
 2026-12-01 在独立 API 36 模拟器上使用专用账号和真实 DeepSeek 对话验收网易云歌单。0.5.8-test 按第 2 首、第 1 首加入临时歌单，原生核对回执与独立远端读回一致，临时歌单已清理。建单、改名、加减歌曲、显式重排与删除确认另有上一版记录。[有序加歌回归](../.trellis/tasks/archive/2026-12/11-30-ami-agent-capabilities/verification.md#2026-12-01-指定加歌顺序回归) · [网易云初验](../.trellis/tasks/archive/2026-12/11-30-ami-netease-playlists/verification.md)
 
-本地安装包为 `artifacts/AMI-Android-0.6.6.apk`，文件摘要和升级核对见[本轮验收](../.trellis/tasks/archive/2026-12/12-02-interface-model-providers/verification-066.md)。签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。新包名首次启用时的数据边界见 [0.6.0 验收](../.trellis/tasks/archive/2026-12/12-02-music-package-060/verification.md)。
+历史版本 `0.6.6` 的文件摘要和升级核对见[验收记录](../.trellis/tasks/archive/2026-12/12-02-interface-model-providers/verification-066.md)。签名证书 SHA-256 为 `238e0c33d7deebc6dd873ae8f0e844cf626b873f2ddf2ea8900d4916e2dd6f39`。新包名首次启用时的数据边界见 [0.6.0 验收](../.trellis/tasks/archive/2026-12/12-02-music-package-060/verification.md)。
 
 0.4.4 的发布说明、行为清单与验证数字保留在 [0.4.4 归档](archive/LOCAL_HANDOFF_0.4.4.md)；更早记录见 Git 历史。构建、真机与测试边界见 [本地开发](LOCAL_DEVELOPMENT.md)。

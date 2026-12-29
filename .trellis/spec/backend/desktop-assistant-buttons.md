@@ -11,6 +11,14 @@
 - `SceneController` 位于共享 JVM 源集。`SceneSpec`、`SceneDraft`、`SavedScene` 和 `SceneGateway` 位于公共源集。Android 装配 `SceneMusicGateway` 和 `SceneStore`，Windows 装配 `DesktopSceneGateway` 和 `DesktopSceneStore`。
 - 桌面入口为 `SceneBoard`、`ButtonPreview` 和 `ButtonCommands`。`DesktopButtons` 在访问、异步读取和播放前检查当前曲库与用户操作。
 
+## 找歌与显式 AI 对话
+
+查歌、聆听和推荐复用[双端助手契约](assistant-discovery.md)。`MusicPage` 持有查询时的来源快照。点击、翻页和确认前校验页面、可见编号与曲库或账号。更换来源后不能用旧序号控制新的结果。
+
+`问 AI` 只带本次提问。`追问 AI` 仅允许携带当前可见的一轮问答。`DesktopAi.discuss` 校验 `MusicAnswer.revision` 引用。更改凭据或模型后返回 `EXPIRED`，不能向新配置重发旧问答。`hasKey` 只控制配置引导，调用时直接读取所选凭据。`DesktopAiTest` 覆盖初次加载时立即提问和追问过期。
+
+快捷键或按钮改写文字使用 `assistant.onTurn(turn) { suggest(text) }`，保留现有草稿。选择参考曲、修改要求及无匹配时的改写都等用户主动发送。`AssistantPanelTest` 按窄窗和宽窗验证旧回调失效。
+
 ## 数据契约
 
 - `QueueChange(song, from, to)` 中 `from` 为空代表插入，`to` 为空代表移除。移动使用最终下标。只保留最近一次修改的反向操作。点击和助手采用原队列编号，播放器内部用从 0 开始的下标。`queueRevision` 与当前项一起防止误操作。
