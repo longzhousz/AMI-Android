@@ -9,4 +9,5 @@
     <string name="music_album_retry">重新查找专辑</string>
     <string name="music_album_empty">没有找到专辑</string>
     <string name="music_search_limited">目录仍有更多结果，请补充艺人或版本再查。</string>
+    <string name="music_private_terms">请只输入歌名、艺人或专辑名。含有链接、路径或凭据的内容未发送。</string>
 </resources>

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
@@ -428,6 +429,7 @@ internal fun AssistantHistory(
     val messages = chat.messages
     val currentMessages by rememberUpdatedState(messages)
     val latestId = messages.lastOrNull()?.id ?: 0L
+    val search = chat.currentSearch()
     val taskAnchor = remember(messages, taskStartedAt) { messages.activeTaskMessage(taskStartedAt) }
     val latestUser = remember(messages) { messages.lastOrNull { it.kind == ExperienceChatMessageKind.USER }?.id ?: 0L }
     val showNewMessages by remember(reading, list, latestId) {
@@ -451,7 +453,7 @@ internal fun AssistantHistory(
             assistantHistoryHeader(header, task, messages.isEmpty())
             items(messages, key = { it.id }, contentType = { it.kind }) { message ->
                 Column(Modifier.fillMaxWidth().testTag("experience-message-${message.id}")) {
-                    val reply = onPlaybackReply.takeIf { message.id == latestId }
+                    val reply = onPlaybackReply.takeIf { if (message.searchResults != null) message === search else message.id == latestId }
                     AssistantMessage(message, latestUser > enteredAfter && message.id > latestUser, onOpenResult, reply, replyEnabled) {
                         val index = currentMessages.indexOfFirst { it.id == message.id }
                         if (index >= 0 && !list.isScrollInProgress) {
@@ -635,7 +637,10 @@ private fun AssistantMessage(
         }
 
         ExperienceChatMessageKind.SEARCH_RESULTS -> {
-            message.searchResults?.let { results -> AssistantSearchResults(results) { number -> onOpenResult(message.id, results.id, number) } }
+            message.searchResults?.let { results ->
+                val choose = onPlaybackReply?.let { reply -> { text: String -> reply(message, text) } }
+                AssistantSearchResults(results, replyEnabled, choose) { number -> onOpenResult(message.id, results.id, number) }
+            }
         }
 
         ExperienceChatMessageKind.RECEIPT, ExperienceChatMessageKind.STATUS -> {
@@ -659,6 +664,8 @@ private fun AssistantMessage(
 @Composable
 private fun AssistantSearchResults(
     results: ExperienceTrackResults,
+    enabled: Boolean,
+    onPlay: ((String) -> Unit)?,
     onOpenResult: (Int) -> Unit,
 ) {
     Column(
@@ -675,21 +682,29 @@ private fun AssistantSearchResults(
         results.sourceLabel?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         results.tracks.forEachIndexed { index, track ->
             if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))
+            val number = index + 1
+            val title = stringResource(R.string.experience_search_track, number, track.title)
+            val artist = track.artist.ifBlank { stringResource(R.string.experience_search_unknown_artist) }
+            val album = track.album.ifBlank { stringResource(R.string.experience_search_unknown_album) }
+            val isAlbum = track.kind == "album"
+            val description =
+                when {
+                    isAlbum -> stringResource(R.string.music_result_album, artist)
+                    track.canOpenInProvider && track.album.isBlank() -> artist
+                    else -> stringResource(R.string.experience_search_metadata, artist, album)
+                }
+            val metadata = if (results.sourceLabel == null && track.providerLabel.isNotBlank()) "${track.providerLabel} · $description" else description
+            val tag = "experience-search-result-$number"
+            if (onPlay != null && track.kind == "track" && track.available && !track.canOpenInProvider) {
+                val request = stringResource(R.string.assistant_search_play, number.toString())
+                PlaybackChoice(title, request, Icons.Rounded.PlayArrow, tag, enabled, subtitle = metadata, subtitleLines = 2) { onPlay(request) }
+                return@forEachIndexed
+            }
             Column(
-                Modifier.fillMaxWidth().testTag("experience-search-result-${index + 1}").semantics(mergeDescendants = true) {},
+                Modifier.fillMaxWidth().testTag(tag).semantics(mergeDescendants = true) {},
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(stringResource(R.string.experience_search_track, index + 1, track.title), style = MaterialTheme.typography.titleSmall)
-                val artist = track.artist.ifBlank { stringResource(R.string.experience_search_unknown_artist) }
-                val album = track.album.ifBlank { stringResource(R.string.experience_search_unknown_album) }
-                val isAlbum = track.kind == "album"
-                val description =
-                    when {
-                        isAlbum -> stringResource(R.string.music_result_album, artist)
-                        track.canOpenInProvider && track.album.isBlank() -> artist
-                        else -> stringResource(R.string.experience_search_metadata, artist, album)
-                    }
-                val metadata = if (results.sourceLabel == null && track.providerLabel.isNotBlank()) "${track.providerLabel} · $description" else description
+                Text(title, style = MaterialTheme.typography.titleSmall)
                 Text(
                     metadata,
                     style = MaterialTheme.typography.bodySmall,
@@ -1265,7 +1280,13 @@ internal fun experienceStatus(code: String): Int =
         "playback_unavailable" -> R.string.experience_play_unavailable
         "netease_sign_in" -> R.string.experience_netease_sign_in
         "netease_unsupported" -> R.string.experience_netease_unsupported
+        else -> musicStatus(code)
+    }
+
+private fun musicStatus(code: String): Int =
+    when (code) {
         "online_search_empty" -> R.string.experience_search_empty
+        "music_private_terms" -> R.string.music_private_terms
         "music_named_choose" -> R.string.music_named_choose
         "music_search_limited" -> R.string.music_search_limited
         "music_library_incomplete" -> R.string.music_library_incomplete

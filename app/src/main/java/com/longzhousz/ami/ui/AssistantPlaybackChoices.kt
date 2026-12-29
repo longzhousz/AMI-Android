@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.*
@@ -87,6 +88,7 @@ internal fun AssistantPlaybackExamples(
         }
         GlassDisclosure(expanded) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                ExampleChip(Icons.Rounded.Search, stringResource(R.string.assistant_example_search), fillDraft)
                 ExampleChip(Icons.Rounded.SkipPrevious, stringResource(R.string.assistant_example_previous), fillDraft)
                 ExampleChip(Icons.Rounded.SkipNext, stringResource(R.string.assistant_example_next), fillDraft)
                 ExampleChip(Icons.Rounded.FastForward, stringResource(R.string.player_fast_forward, 15), fillDraft)
@@ -180,13 +182,14 @@ internal fun AssistantPlaybackChoices(
 }
 
 @Composable
-private fun PlaybackChoice(
+internal fun PlaybackChoice(
     label: String,
     request: String,
     icon: ImageVector,
     tag: String,
     enabled: Boolean,
     subtitle: String = "",
+    subtitleLines: Int = 1,
     current: Boolean = false,
     onClick: () -> Unit,
 ) {
@@ -213,7 +216,7 @@ private fun PlaybackChoice(
                 overflow = TextOverflow.Ellipsis,
             )
             if (subtitle.isNotEmpty()) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis)
             }
         }
         Icon(icon, null, Modifier.size(20.dp), tint = colors.primary.copy(alpha = if (enabled) 1f else .38f))

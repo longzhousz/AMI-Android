@@ -316,6 +316,42 @@ class AmiExperienceFlowTest {
     }
 
     @Test
+    fun onlyTheCurrentPlayableVersionOffersAPlaybackReply() {
+        val result =
+            ExperienceTrackResults(
+                "search-batch",
+                listOf(
+                    ExperienceTrackRow("月光", "南岸", "现场版", false),
+                    ExperienceTrackRow("月光", "北岸", "录音室版", true),
+                ),
+            )
+        val source = ExperienceChatMessage(ExperienceChatMessageKind.SEARCH_RESULTS, "", searchResults = result, id = 1)
+        val choose = ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "", "music_named_choose", id = 2, continuedSearchId = result.id)
+        val chat = mutableStateOf(ExperienceChatState(listOf(source, choose)))
+        val replies = mutableListOf<Pair<Long, String>>()
+        compose.setContent {
+            AmiTheme("dark") {
+                Surface {
+                    AssistantHistory(
+                        chat.value,
+                        Modifier.fillMaxSize(),
+                        onPlaybackReply = { message, command -> replies += message.id to command },
+                        replyEnabled = true,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("experience-search-result-1").assertHasNoClickAction()
+        val playable = compose.onNodeWithTag("experience-search-result-2")
+        playable.assertHasClickAction().assertTextContains("北岸 · 录音室版").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(1L to "播放第2首"), replies)
+            chat.value = ExperienceChatState(chat.value.messages + ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT, "另一轮对话", id = 3))
+        }
+        playable.assertHasNoClickAction()
+    }
+
+    @Test
     fun assistantOpensTheOfficialPageForTheTappedCandidate() {
         val results =
             ExperienceTrackResults(
@@ -651,6 +687,7 @@ class AmiExperienceFlowTest {
                 assertFalse(state.playing)
             }
             send(model, "搜索晴夜列车")
+            assertEquals(0, modelCalls.get())
             assertEquals(
                 2,
                 model.experienceChat.state.value.messages

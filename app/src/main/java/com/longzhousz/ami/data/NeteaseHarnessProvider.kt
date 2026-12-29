@@ -20,7 +20,7 @@ import com.longzhousz.ami.core.harness.MusicSelection
 import com.longzhousz.ami.core.harness.MusicTier
 import kotlinx.coroutines.flow.last
 
-internal const val NETEASE_HARNESS_SOURCE = "netease"
+internal const val NETEASE_HARNESS_SOURCE = com.longzhousz.ami.MusicSource.NETEASE
 
 internal fun neteaseHarnessProvider(
     cloud: CloudMusic,

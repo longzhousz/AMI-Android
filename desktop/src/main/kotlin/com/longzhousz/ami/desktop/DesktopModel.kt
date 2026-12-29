@@ -1,6 +1,8 @@
 package com.longzhousz.ami.desktop
 
 import androidx.compose.runtime.*
+import com.longzhousz.ami.MusicLookup
+import com.longzhousz.ami.MusicSource
 import com.longzhousz.ami.core.*
 import com.longzhousz.ami.core.scenes.*
 import com.longzhousz.ami.data.NeteaseLoginExpired
@@ -103,7 +105,8 @@ internal class DesktopModel(
     private val revisions = mutableStateMapOf<Page, Int>()
     val pageRevision get() = revisions[page] ?: 0
     private var localPage = Page.Albums
-    private var cloudSource = true
+    private var cloudSource by mutableStateOf(true)
+    val activeSource get() = if (cloudSource || !hasLocalMusic) MusicSource.NETEASE else MusicSource.LOCAL
     var page by mutableStateOf(Page.Online)
         private set
     var panel by mutableStateOf<Panel?>(null)
@@ -829,7 +832,7 @@ internal class DesktopModel(
         }
     }
 
-    private suspend fun availableLocal(song: Song): Boolean {
+    suspend fun availableLocal(song: Song): Boolean {
         val readable = runInterruptible(Dispatchers.IO) { song.readable() }
         return readable && sourcesReady && data.positions[song.id]?.let(data.songs::getOrNull) == song
     }
@@ -1082,6 +1085,18 @@ internal class DesktopModel(
             clearCloudResult()
             withContext(NonCancellable + Dispatchers.IO) { cloud.logout() }
         }
+
+    val assistantCloudSession get() = if (cloudUser != null && !closing) cloud.likes.value.session else null
+
+    suspend fun lookupCloud(
+        request: MusicLookup,
+        session: Long,
+    ) = withContext(Dispatchers.IO) { cloud.lookup(request, session) }
+
+    suspend fun assistantAlbum(
+        album: CloudPlaylist,
+        session: Long,
+    ) = withContext(Dispatchers.IO) { cloud.albumMatches(album, session) }
 
     private fun clearCloudResult() {
         cloudPage = null

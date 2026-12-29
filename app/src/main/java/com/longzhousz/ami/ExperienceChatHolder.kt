@@ -44,6 +44,15 @@ internal data class ExperienceChatState(
     fun canReplyToPlayback(hasDraft: Boolean) = !running && confirmationLabel == null && selectedTracks.isEmpty() && !hasDraft
 
     fun previousPlaybackPage(): PlaybackPage? = if (selectedTracks.isEmpty()) messages.lastOrNull()?.playbackPage else null
+
+    /** Bare ordinals and row taps refer only to the list that is currently asking for a choice. */
+    fun currentSearch(): ExperienceChatMessage? {
+        if (selectedTracks.isNotEmpty()) return null
+        val last = messages.lastOrNull() ?: return null
+        if (last.searchResults != null) return last
+        val batch = last.continuedSearchId ?: return null
+        return messages.lastOrNull { it.searchResults?.id == batch }
+    }
 }
 
 internal data class ExperienceChatDraft(
@@ -62,6 +71,7 @@ internal data class ExperienceChatMessage(
     val id: Long = 0,
     val trackSelection: ChatTrackSelection? = null,
     val playbackPage: PlaybackPage? = null,
+    val continuedSearchId: String? = null,
 ) {
     val displayedQueue get() = playbackPage as? DisplayedQueue
     val displayedLyrics get() = playbackPage as? DisplayedLyricTimes
@@ -311,7 +321,7 @@ internal class ExperienceChatHolder(
             return
         }
         val turn = captureTurn(input, generation, handoff) ?: return
-        if (source != null && !source.allowsPlaybackReply(turn.shortcut, turn.origin)) {
+        if (source != null && !source.allowsPlaybackReply(turn.shortcut, turn.origin, turn.searchNumber)) {
             // Ignore actions the row never offered. Appending a status would discard its queue batch.
             if (source.displayedLyrics?.isCurrent(turn.origin) == false) status("stale_song")
             return
@@ -335,7 +345,8 @@ internal class ExperienceChatHolder(
     private fun canReply(source: ExperienceChatMessage): Boolean {
         val account = source.accountSession ?: return false
         val chat = _state.value
-        return chat.messages.lastOrNull() === source && chat.canReplyToPlayback(draft.value != null) && host.isAccountCurrent(account)
+        val current = if (source.searchResults != null) chat.currentSearch() else chat.messages.lastOrNull()
+        return current === source && chat.canReplyToPlayback(draft.value != null) && host.isAccountCurrent(account)
     }
 
     @MainThread
@@ -470,6 +481,10 @@ internal class ExperienceChatHolder(
         generation: Long,
         handoff: HandoffRequest?,
     ): Turn? {
+        if (handoff == null && containsPrivateMusicTerms(input)) {
+            status("music_private_terms")
+            return null
+        }
         val code =
             try {
                 val chat = _state.value
@@ -483,27 +498,8 @@ internal class ExperienceChatHolder(
                     return Turn(input, origin.copy(trackSelection = null), generation, modelConnection(), shortcut = shortcut)
                 }
                 if (shortcut is PlaybackShortcut.Pick) throw ExperienceChatFailure("stale_reference")
-                val attached =
-                    chat.selectedTracks
-                        .filter { it.accountSession == origin.accountSession }
-                        .takeIf { it.isNotEmpty() }
-                        ?.let(::ChatTrackSelection)
-                val selection =
-                    attached ?: chat.messages
-                        .lastOrNull { it.accountSession == origin.accountSession && (it.trackSelection != null || it.searchResults != null) }
-                        ?.trackSelection
-                // A playback phrase never names a recording, even when a layout selection
-                // or unavailable tool means the request must go through the regular conversation.
-                val named = if (shortcut == null) explicitNamedTrackRequest(input) else null
-                return Turn(
-                    input,
-                    origin.copy(trackSelection = selection),
-                    generation,
-                    modelConnection(),
-                    attachedTracks = attached,
-                    namedTrack = named,
-                    readOnlyPreview = shortcut?.isPlaybackQuery() ?: requestsReadOnlyPreview(input),
-                )
+                if (shortcut == null) directSearch(input, chat, origin, generation)?.let { return it }
+                return conversationTurn(input, chat, origin, generation, shortcut)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: ExperienceChatFailure) {
@@ -516,6 +512,54 @@ internal class ExperienceChatHolder(
         return null
     }
 
+    private fun conversationTurn(
+        input: String,
+        chat: ExperienceChatState,
+        origin: ExperienceChatContext,
+        generation: Long,
+        shortcut: PlaybackShortcut?,
+    ): Turn {
+        val attached =
+            chat.selectedTracks
+                .filter { it.accountSession == origin.accountSession }
+                .takeIf { it.isNotEmpty() }
+                ?.let(::ChatTrackSelection)
+        val selection =
+            attached ?: chat.messages
+                .lastOrNull { it.accountSession == origin.accountSession && (it.trackSelection != null || it.searchResults != null) }
+                ?.trackSelection
+        // A playback phrase never names a recording, even when a layout selection
+        // or unavailable tool means the request must go through the regular conversation.
+        val named = if (shortcut == null) explicitNamedTrackRequest(input) else null
+        return Turn(
+            input,
+            origin.copy(trackSelection = selection),
+            generation,
+            modelConnection(),
+            attachedTracks = attached,
+            namedTrack = named,
+            readOnlyPreview = shortcut?.isPlaybackQuery() ?: requestsReadOnlyPreview(input),
+        )
+    }
+
+    private fun directSearch(
+        input: String,
+        chat: ExperienceChatState,
+        origin: ExperienceChatContext,
+        generation: Long,
+    ): Turn? {
+        if (origin.selectedInstanceId != null || chat.selectedTracks.isNotEmpty()) return null
+        parseMusicLookup(input)?.let { lookup ->
+            return Turn(input, origin, generation, modelConnection(), lookup = lookup, readOnlyPreview = true)
+        }
+        val previous = chat.currentSearch() ?: return null
+        val number = displayedTrackNumber(input) ?: return null
+        if (origin.searchBatchId == null || previous.searchResults?.id != origin.searchBatchId || previous.accountSession != origin.accountSession) {
+            throw ExperienceChatFailure(ONLINE_STALE_RESULTS)
+        }
+        return Turn(input, origin, generation, modelConnection(), searchNumber = number)
+    }
+
     private fun visibleContext(origin: ExperienceChatContext): ExperienceChatContext {
         val batch = origin.searchBatchId ?: return origin
         val visible = _state.value.messages.any { it.accountSession == origin.accountSession && it.searchResults?.id == batch }
@@ -526,39 +570,7 @@ internal class ExperienceChatHolder(
     @Suppress("TooGenericExceptionCaught")
     private suspend fun runTurn(turn: Turn) {
         try {
-            val named = turn.namedTrack
-            val shortcut = turn.shortcut
-            when {
-                turn.origin.handoff != null -> {
-                    checkTurn(turn)
-                    val tool = turn.tools[SYSTEM_TOOL]
-                    if (tool != null) {
-                        runMutation(turn, tool, JSONObject().put("operation", "open_native").put("destination", ExperienceSystemDestination.Handoff.id))
-                    } else {
-                        publishReceipt(turn, SYSTEM_TOOL, ExperienceChatReceipt("system_navigation_unavailable"))
-                    }
-                }
-
-                turn.createSelectedPlaylist -> {
-                    createSelectedPlaylists(turn)
-                }
-
-                turn.attachmentNumber != null -> {
-                    playAttachment(turn, turn.attachmentNumber)
-                }
-
-                shortcut != null -> {
-                    runPlaybackShortcut(turn, shortcut)
-                }
-
-                named != null -> {
-                    playNamedTrack(turn, named)
-                }
-
-                else -> {
-                    runtime.run(exchange(turn, loadKey(turn)))
-                }
-            }
+            dispatchTurn(turn)
         } catch (cancelled: CancellationException) {
             if (cancelled is UserStoppedChat && turn.receipts.isEmpty() && turn.generation == requestGeneration()) status("chat_cancelled")
             throw cancelled
@@ -569,8 +581,57 @@ internal class ExperienceChatHolder(
         } catch (_: Exception) {
             reportTurnFailure(turn, ExperienceChatCode.CHAT_FAILED)
         } finally {
-            // Local commands and their queue/lyric references stay out of later provider requests.
-            if (turn.shortcut == null && turn.generation == requestGeneration()) rememberHistory(turn.summaryMessages())
+            // A later provider request must not replay the user's native commands as conversation.
+            if (!turn.nativeCommand && turn.generation == requestGeneration()) rememberHistory(turn.summaryMessages())
+        }
+    }
+
+    private suspend fun dispatchTurn(turn: Turn) {
+        val named = turn.namedTrack
+        val shortcut = turn.shortcut
+        when {
+            turn.origin.handoff != null -> {
+                checkTurn(turn)
+                val tool = turn.tools[SYSTEM_TOOL]
+                if (tool != null) {
+                    runMutation(turn, tool, JSONObject().put("operation", "open_native").put("destination", ExperienceSystemDestination.Handoff.id))
+                } else {
+                    publishReceipt(turn, SYSTEM_TOOL, ExperienceChatReceipt("system_navigation_unavailable"))
+                }
+            }
+
+            turn.createSelectedPlaylist -> {
+                createSelectedPlaylists(turn)
+            }
+
+            turn.attachmentNumber != null -> {
+                playAttachment(turn, turn.attachmentNumber)
+            }
+
+            shortcut != null -> {
+                runPlaybackShortcut(turn, shortcut)
+            }
+
+            turn.lookup != null -> {
+                if (ONLINE_SEARCH in turn.tools) {
+                    checkTurn(turn)
+                    runRead(turn, ONLINE_SEARCH, turn.lookup.arguments())
+                } else {
+                    publishReceipt(turn, ONLINE_SEARCH, ExperienceChatReceipt("music_source_unavailable"))
+                }
+            }
+
+            turn.searchNumber != null -> {
+                playSearchResult(turn, turn.searchNumber)
+            }
+
+            named != null -> {
+                playNamedTrack(turn, named)
+            }
+
+            else -> {
+                runtime.run(exchange(turn, loadKey(turn)))
+            }
         }
     }
 
@@ -845,20 +906,45 @@ internal class ExperienceChatHolder(
         val results = search.searchResults ?: return
         val number = request.reliableNumber(results)?.takeUnless { search.body.optBoolean("more") }
         if (number == null) {
-            publishReceipt(turn, ONLINE_PLAY, ExperienceChatReceipt("music_named_choose"))
+            publishReceipt(turn, ONLINE_PLAY, ExperienceChatReceipt("music_named_choose"), continuedSearchId = results.id)
             return
         }
-        val origin = visibleContext(turn.origin.copy(searchBatchId = results.id))
-        if (origin.searchBatchId == null || ONLINE_PLAY !in turn.tools) {
+        playSearchResult(turn, number, results.id)
+    }
+
+    private suspend fun playSearchResult(
+        turn: Turn,
+        number: Int,
+        batchId: String? = turn.origin.searchBatchId,
+    ) {
+        checkTurn(turn)
+        val results =
+            state.value.messages
+                .lastOrNull { it.searchResults != null && it.accountSession == turn.origin.accountSession }
+                ?.searchResults
+        if (results == null || results.id != batchId || ONLINE_PLAY !in turn.tools) {
             publishReceipt(turn, ONLINE_PLAY, ExperienceChatReceipt(ONLINE_STALE_RESULTS))
             return
         }
-        val commit = prepareMutation(ONLINE_PLAY, JSONObject().put("batchId", results.id).put("number", number), origin)
+        val track = results.tracks.getOrNull(number - 1)
+        if (track == null || track.kind != "track") {
+            publishReceipt(turn, ONLINE_PLAY, ExperienceChatReceipt("online_invalid_number"), continuedSearchId = results.id)
+            return
+        }
+        if (!track.available) {
+            publishReceipt(turn, ONLINE_PLAY, ExperienceChatReceipt("online_track_unavailable"), continuedSearchId = results.id)
+            return
+        }
+        val origin = turn.origin.copy(searchBatchId = batchId)
+        val commit = prepareMutation(ONLINE_PLAY, JSONObject().put("batchId", batchId).put("number", number), origin)
         checkTurn(turn)
         val caller = currentCoroutineContext()
         withContext(NonCancellable) {
             caller.ensureActive()
-            publishReceipt(turn, ONLINE_PLAY, nativeResult { commit() })
+            val receipt = nativeResult { commit() }
+            val detail = if (receipt.code == "online_play_submitted") listOf(track.title, track.artist).filter(String::isNotBlank).joinToString(" · ") else receipt.detail
+            val retry = results.id.takeIf { receipt.code == "online_track_unavailable" }
+            publishReceipt(turn, ONLINE_PLAY, receipt.copy(detail = detail), continuedSearchId = retry)
         }
     }
 
@@ -1071,6 +1157,7 @@ internal class ExperienceChatHolder(
         name: String,
         receipt: ExperienceChatReceipt,
         playbackPage: PlaybackPage? = null,
+        continuedSearchId: String? = null,
     ) {
         if (turn.generation != requestGeneration()) {
             settleStaleReceipt(turn, name, receipt)
@@ -1116,8 +1203,9 @@ internal class ExperienceChatHolder(
                     ExperienceChatMessageKind.RECEIPT,
                     detail,
                     display.code,
-                    accountSession = turn.origin.accountSession.takeIf { detail.isNotEmpty() || turn.shortcut != null },
+                    accountSession = turn.origin.accountSession.takeIf { detail.isNotEmpty() || turn.nativeCommand || continuedSearchId != null },
                     playbackPage = playbackPage,
+                    continuedSearchId = continuedSearchId,
                 ),
             )
         }
@@ -1196,7 +1284,7 @@ internal class ExperienceChatHolder(
         turn: Turn? = null,
     ) {
         val selection = turn?.attachedTracks
-        val account = turn?.origin?.accountSession?.takeIf { selection != null || turn.shortcut != null }
+        val account = turn?.origin?.accountSession?.takeIf { selection != null || turn.nativeCommand }
         val text = if (selection == null) input else "${selection.displaySummary()}\n$input"
         val userMessage = identify(ExperienceChatMessage(ExperienceChatMessageKind.USER, text, accountSession = account, trackSelection = selection))
         _state.update { current ->
@@ -1229,12 +1317,15 @@ internal class ExperienceChatHolder(
         val shortcut: PlaybackShortcut? = null,
         val attachedTracks: ChatTrackSelection? = null,
         val namedTrack: NamedTrackRequest? = null,
+        val lookup: MusicLookup? = null,
+        val searchNumber: Int? = null,
         private val readOnlyPreview: Boolean = false,
     ) {
-        val pageData = if (shortcut == null) message("user", origin.info.modelPageData(MAX_RESULT_CHARS)) else null
+        val nativeCommand = shortcut != null || lookup != null || searchNumber != null || namedTrack != null
+        val pageData = if (nativeCommand) null else message("user", origin.info.modelPageData(MAX_RESULT_CHARS))
         val tools get() = origin.tools
         val startedWithUnsavedChanges = origin.info.optBoolean("preview") || origin.info.optBoolean("dirty")
-        val messages = mutableListOf<JSONObject>().apply { if (shortcut == null) add(message("user", input)) }
+        val messages = mutableListOf<JSONObject>().apply { if (!nativeCommand) add(message("user", input)) }
         var historyAttachment: JSONObject? = null
         val callsById = mutableMapOf<String, CallResult>()
         val sceneCalls = mutableMapOf<CallSignature, String>()

@@ -97,6 +97,8 @@
     <string name="assistant_playback_hint">试试“播放进度”</string>
     <string name="assistant_short_hint">输入指令</string>
     <string name="assistant_examples">点选填入，无需密钥</string>
+    <string name="assistant_search_play">播放第%1$s首</string>
+    <string name="assistant_example_search">搜一下《晚风》</string>
     <string name="assistant_example_now">播放进度</string>
     <string name="assistant_example_queue">查看播放队列</string>
     <string name="assistant_example_replay">重听这一句</string>

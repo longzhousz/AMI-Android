@@ -10,8 +10,10 @@ internal fun DisplayedLyricTimes.isCurrent(origin: ExperienceChatContext) = play
 internal fun ExperienceChatMessage.allowsPlaybackReply(
     command: PlaybackShortcut?,
     origin: ExperienceChatContext,
+    searchNumber: Int? = null,
 ): Boolean {
     if (accountSession != origin.accountSession) return false
+    if (searchNumber != null) return searchResults?.allowsPlayback(origin.searchBatchId, searchNumber) == true
     return when (command) {
         is PlaybackShortcut.Select -> {
             command.action == "jump" && displayedQueue?.tracks?.any { it.number == command.number } == true
@@ -32,6 +34,14 @@ internal fun ExperienceChatMessage.allowsPlaybackReply(
             false
         }
     }
+}
+
+private fun ExperienceTrackResults.allowsPlayback(
+    batch: String?,
+    number: Int,
+): Boolean {
+    val row = tracks.getOrNull(number - 1) ?: return false
+    return id == batch && row.kind == "track" && row.available && !row.canOpenInProvider
 }
 
 internal fun ExperienceChatContext.playbackTool(action: String): ExperienceChatTool? =

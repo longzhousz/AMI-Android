@@ -20,6 +20,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URI
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.*
@@ -60,6 +61,170 @@ class CloudMusicTest {
 
         override fun getOutputStream() = ByteArrayOutputStream()
     }
+
+    @Test
+    fun assistantKeepsCloudSearchSeparateFromBrowsingAndRevokesPicksOnLogout() =
+        runBlocking(Dispatchers.Main) {
+            val home = temporary.newFolder()
+            val saved = Secrets().apply { save("""{"cookie":"MUSIC_U=test","uid":"12","nickname":"Fixture"}""") }
+            val sent = CopyOnWriteArrayList<Pair<String, Int>>()
+            val unavailable = """{"id":73,"name":"晚风","ar":[{"name":"南岸"}],"privilege":{"st":-1}}"""
+            val playable = """{"id":92,"name":"晚风","ar":[{"name":"北岸"}],"al":{"name":"夜航"},"dt":12000}"""
+            val transport =
+                NeteaseTransport(
+                    webForm = { payload ->
+                        val data = JSONObject(payload)
+                        if (data.has("s")) sent += data.getString("s") to data.getInt("type")
+                        payload
+                    },
+                    open = { address ->
+                        val body =
+                            when (URI(address).path) {
+                                "/weapi/w/nuser/account/get" -> profile
+                                "/weapi/song/like/get" -> """{"code":200,"ids":[]}"""
+                                "/weapi/user/playlist" -> """{"code":200,"playlist":[],"more":false}"""
+                                "/weapi/cloudsearch/pc" -> """{"code":200,"result":{"songs":[$unavailable,$playable],"songCount":2,"albums":[{"name":"夜航","id":81,"size":1}],"albumCount":1}}"""
+                                "/weapi/v1/album/81" -> """{"code":200,"songs":[$playable]}"""
+                                else -> error("No audio request is expected before confirmation")
+                            }
+                        Response(address, body)
+                    },
+                )
+            val model =
+                DesktopModel(
+                    home,
+                    browser = LoginBrowser { fail("A search must not start the browser") },
+                    cloudFactory = { CloudMusic(home.toPath(), saved, transport) },
+                )
+            val chat = model.assistant
+
+            suspend fun send(input: String) {
+                chat.send(input)
+                while (chat.busy) delay(5)
+            }
+            try {
+                withTimeout(15_000) {
+                    while (model.busy || model.cloudBusy) delay(5)
+                    model.focusSearch()
+                    model.filter("浏览中的搜索")
+                    model.online(text = model.cloudInput)
+                    while (model.cloudBusy) delay(5)
+                    val browserResults = assertNotNull(model.cloudPage)
+                    assertEquals(1, browserResults.songs.size)
+                    model.show(Panel.Assistant)
+                    val before = model.player.state.value
+                    chat.suggest("在本地搜私密关键词")
+                    assertFalse(chat.searchesOnline)
+                    chat.submit()
+                    while (chat.busy) delay(5)
+                    assertEquals(desktopText("nav.importFirst"), chat.reply)
+                    chat.suggest("搜一下《晚风》")
+                    assertTrue(chat.searchesOnline)
+                    chat.submit()
+                    while (chat.busy) delay(5)
+                    val page = assertNotNull(chat.music.page)
+                    assertFalse(assertIs<MusicHit.Track>(page.item(1)).available)
+                    assertEquals("北岸", page.item(2)?.artist)
+                    send("播放第1首")
+                    assertEquals(desktopText("music.unavailable"), chat.reply)
+                    assertSame(page, chat.music.page)
+                    assertNull(chat.confirmation)
+                    send("第二首")
+                    assertTrue("北岸" in assertNotNull(chat.confirmation))
+                    chat.cancel()
+                    send("在网易云找专辑《夜航》")
+                    assertIs<MusicHit.OnlineAlbum>(chat.music.page?.item(1))
+                    send("打开第一张")
+                    assertEquals(
+                        "北岸",
+                        chat.music.page
+                            ?.item(1)
+                            ?.artist,
+                    )
+                    assertSame(browserResults, model.cloudPage)
+                    assertEquals("浏览中的搜索", model.cloudInput)
+                    assertEquals("浏览中的搜索", model.cloudQuery)
+                    assertEquals(listOf("浏览中的搜索" to 1, "晚风" to 1, "夜航" to 10), sent.toList())
+                    send("１")
+                    assertTrue("夜航" in assertNotNull(chat.confirmation))
+                    assertEquals(before, model.player.state.value)
+                    model.logout()
+                    while (model.cloudBusy) delay(5)
+                    assertNull(chat.confirmation)
+                    assertNull(chat.music.page)
+                    assertFalse(page.valid(model))
+                    chat.confirm()
+                    assertEquals(before.queue, model.player.state.value.queue)
+                    assertFalse(saved.configured())
+                }
+            } finally {
+                model.shutdown()
+            }
+        }
+
+    @Test
+    fun assistantCancellationCannotReplaceANewerReplyWithLateSearchResults() =
+        runBlocking(Dispatchers.Main) {
+            val home = temporary.newFolder()
+            val saved = Secrets().apply { save("""{"cookie":"MUSIC_U=test","uid":"12","nickname":"Fixture"}""") }
+            val request = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            val returned = CompletableDeferred<Unit>()
+            val transport =
+                NeteaseTransport(webForm = { it }, open = { address ->
+                    val body =
+                        when (URI(address).path) {
+                            "/weapi/w/nuser/account/get" -> {
+                                profile
+                            }
+
+                            "/weapi/song/like/get" -> {
+                                """{"code":200,"ids":[]}"""
+                            }
+
+                            "/weapi/user/playlist" -> {
+                                """{"code":200,"playlist":[],"more":false}"""
+                            }
+
+                            "/weapi/cloudsearch/pc" -> {
+                                request.complete(Unit)
+                                check(release.await(12, TimeUnit.SECONDS))
+                                returned.complete(Unit)
+                                """{"code":200,"result":{"songs":[{"id":2,"name":"迟到的搜索"}],"songCount":1}}"""
+                            }
+
+                            else -> {
+                                error("Unexpected request")
+                            }
+                        }
+                    Response(address, body)
+                })
+            val model = DesktopModel(home, cloudFactory = { CloudMusic(home.toPath(), saved, transport) })
+            val chat = model.assistant
+            try {
+                withTimeout(15_000) {
+                    while (model.busy || model.cloudBusy) delay(5)
+                    model.show(Panel.Assistant)
+                    chat.send("播放《迟到的搜索》")
+                    request.await()
+                    model.show(null)
+                    model.show(Panel.Assistant)
+                    chat.send("当前音量")
+                    while (chat.busy) delay(5)
+                    val newer = chat.reply
+                    assertTrue("音量" in newer)
+                    release.countDown()
+                    returned.await()
+                    delay(100)
+                    assertEquals(newer, chat.reply)
+                    assertNull(chat.confirmation)
+                    assertNull(chat.music.page)
+                }
+            } finally {
+                release.countDown()
+                model.shutdown()
+            }
+        }
 
     @Test
     fun emptyLibraryRestoresTheCloudSessionWithoutRequestingANewLogin() =

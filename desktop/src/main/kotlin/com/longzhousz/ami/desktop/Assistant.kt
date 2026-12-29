@@ -15,7 +15,7 @@ import com.sun.jna.Platform
 import kotlinx.coroutines.*
 import java.time.LocalDate
 
-private const val HELP = "试试「播放队列」「把队列第三首移到第一首」「把“晚风”加入队尾」「歌词找 晚风」「从我喜欢安排 30 分钟」「打开播放页」「桌面歌词」「迷你播放器」「接力播放」「音量 60%」「输出设备」或「打开我的聆听」。只有「问 AI …」会把问题发给模型。"
+private const val HELP = "试试「搜一下《晚风》」「找专辑《夜航》」「播放队列」「把队列第三首移到第一首」「把“晚风”加入队尾」「歌词找 晚风」「从我喜欢安排 30 分钟」「打开播放页」「桌面歌词」「迷你播放器」「接力播放」「音量 60%」「输出设备」或「打开我的聆听」。只有「问 AI …」会把问题发给模型。"
 private const val NO_TRACK = "请先选择一首歌。"
 private const val STALE = "播放内容已经变化，请重新下达指令。"
 private const val PAGE_SIZE = 8
@@ -50,6 +50,7 @@ internal class Assistant(
     private val player get() = model.player
     private val state get() = player.snapshot.state
     private val buttonCommands = ButtonCommands(model, this)
+    val music = AssistantMusic(model, this)
     private var previewId: String? = null
     private var proposedRevision: Long? = null
     private var pending: (suspend () -> String)? = null
@@ -80,6 +81,29 @@ internal class Assistant(
             val value = draft.text.toString().trimStart()
             return aiPrefix.containsMatchIn(value) && Handoff.request(value) == null
         }
+
+    val searchesOnline: Boolean
+        get() {
+            val input = draft.text.toString().trim()
+            if (input.length !in 2..160 || model.cloudUser == null || aiDraft) return false
+            if (parsePlaybackShortcut(input, results?.page) != null) return false
+            val lookup = parseMusicLookup(input)
+            val source = if (lookup != null) lookup.source else (explicitNamedTrackRequest(input) ?: return false).source
+            return (source ?: model.activeSource) == MusicSource.NETEASE
+        }
+
+    fun chooseMusic(
+        displayed: MusicPage,
+        command: String,
+    ) {
+        if (busy || displayed !== music.page || model.panel != Panel.Assistant) return
+        if (draft.text.isNotBlank()) {
+            model.notice = desktopText("chat.keep")
+            focus()
+            return
+        }
+        send(command)
+    }
 
     fun suggest(command: String) {
         if (command.isNotEmpty() && draft.text.isNotBlank()) {
@@ -141,15 +165,21 @@ internal class Assistant(
         val input = text.trim()
         if (input.isEmpty()) return
         val previous = results
+        val found = music.page
         reset()
         val handoff = Handoff.request(input)
+        if (handoff == null && containsPrivateMusicTerms(input)) {
+            question = ""
+            reply = desktopText("music.private")
+            return
+        }
         question = if (handoff == null) input else desktopText("handoff.title")
         if (handoff != null) {
             model.receiveHandoff(handoff)
             reply = desktopText("handoff.about")
             return
         }
-        execute { respond(input, previous) }
+        execute { respond(input, previous, found) }
     }
 
     private fun execute(action: suspend () -> String) {
@@ -185,11 +215,13 @@ internal class Assistant(
         proposedRevision = null
         confirmation = null
         results = null
+        music.clear()
     }
 
     fun cancel() {
+        val previous = music.returnPage
         reset()
-        reply = "已取消。"
+        reply = previous?.let(music::resume) ?: "已取消。"
     }
 
     fun close() {
@@ -244,6 +276,7 @@ internal class Assistant(
     private suspend fun respond(
         input: String,
         previous: AssistantResults?,
+        found: MusicPage?,
     ): String {
         val question = aiQuestion.matchEntire(input)?.groupValues?.get(1)
         if (question != null) {
@@ -291,7 +324,7 @@ internal class Assistant(
             is PlaybackShortcut.Select -> select(shortcut.number, shortcut.action)
             is PlaybackShortcut.Pick -> if (previous != null && previous.page === shortcut.page) pick(previous, shortcut.number) else STALE
             is PlaybackShortcut.Page -> turnPage(previous, shortcut)
-            null -> local(input)
+            null -> local(input, found)
         }
     }
 
@@ -597,7 +630,10 @@ internal class Assistant(
         }
     }
 
-    private suspend fun local(input: String): String {
+    private suspend fun local(
+        input: String,
+        found: MusicPage?,
+    ): String {
         val request = input.removePrefix("请").trim()
         buttonCommands.handle(request)?.let { return it }
         displayCommand(request)?.let { return it }
@@ -616,8 +652,7 @@ internal class Assistant(
         outputCommand(request)?.let { return it }
         if (request in setOf("收藏这首歌", "收藏当前歌曲")) return favorite(true)
         if (request == "取消收藏这首歌") return favorite(false)
-        val lookup = search.matchEntire(request)
-        if (lookup != null) return findLocal(lookup.groupValues[2].trim(), lookup.groupValues[1] == "播放")
+        music.request(input, found)?.let { return it }
         val scene = timed.matchEntire(request) ?: return HELP
         return plan(scene)
     }
@@ -711,21 +746,6 @@ internal class Assistant(
         }
     }
 
-    private suspend fun findLocal(
-        term: String,
-        play: Boolean,
-    ): String {
-        if (term.isBlank()) return HELP
-        val library = model.data
-        val matches = withContext(Dispatchers.Default) { selectTracks(library.songs, term) }
-        if (library !== model.data) return "曲库已更新，请重新查找。"
-        if (matches.isEmpty()) return "本地音乐库没有找到「$term」。"
-        if (play && matches.size == 1) return replace(matches, library)
-        model.navigate(Page.Library)
-        model.filter(term)
-        return "找到 ${matches.size} 首，已在音乐库中显示。"
-    }
-
     private fun LibrarySnapshot.sceneSongs(source: String): List<Song> =
         when {
             source == "我喜欢" || source == "收藏" -> {
@@ -784,7 +804,6 @@ internal class Assistant(
         val aiPrefix = Regex("""^问\s*AI\s+""", RegexOption.IGNORE_CASE)
         val aiQuestion = Regex("""问\s*AI\s+(.{1,8000})""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         val volume = Regex("""(?:将|把)?音量\s*(?:设为|调到|调至)?\s*(?:百分之\s*($COMMAND_NUMBER)|($COMMAND_NUMBER)\s*[%％]?)""")
-        val search = Regex("""(查找|搜一下|搜索|播放)\s*(.{1,100})""")
         val timed = Regex("""(?:从(我喜欢|收藏|音乐库|曲库|(?:专辑|歌单)「[^」]+」)\s*)?(?:安排|选歌|排歌|听)\s*($LISTENING_TIME)(?:的歌|音乐)?(?:[，, ]*必选「([^」]{1,100})」)?(?:[，, ]*排除「([^」]{1,100})」)?""")
     }
 }

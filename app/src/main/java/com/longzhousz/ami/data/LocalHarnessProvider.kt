@@ -29,7 +29,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileNotFoundException
 
-internal const val LOCAL_HARNESS_SOURCE = "local"
+internal const val LOCAL_HARNESS_SOURCE = com.longzhousz.ami.MusicSource.LOCAL
 
 internal fun localHarnessProvider(
     repository: LibraryRepository,
