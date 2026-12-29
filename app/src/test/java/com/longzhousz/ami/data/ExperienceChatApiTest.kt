@@ -113,6 +113,32 @@ class ExperienceChatApiTest {
         }
 
     @Test
+    fun singleTurnRepliesKeepStatusAndRejectTruncatedOrToolResponses() =
+        runBlocking {
+            val queue =
+                ArrayDeque(
+                    listOf(
+                        Response("""{"choices":[{"finish_reason":"stop","message":{"content":"sample"}}]}"""),
+                        Response("never display this", 429),
+                        Response("""{"choices":[{"finish_reason":"length","message":{"content":"partial"}}]}"""),
+                        Response("""{"choices":[{"finish_reason":"stop","message":{"content":"answer","tool_calls":[{}]}}]}"""),
+                        Response("x".repeat(64_001)),
+                    ),
+                )
+            val api = DeepSeekHttpApi { queue.removeFirst() }
+            val body = JSONObject().put("model", "single-turn")
+
+            suspend fun next() = api.assistantReply("fixture-key", body)
+            assertEquals("sample", next())
+            val limit = runCatching { next() }.exceptionOrNull() as DeepSeekHttpFailure
+            assertEquals(429, limit.status)
+            assertNull(limit.message)
+            assertTrue(runCatching { next() }.exceptionOrNull() is DeepSeekResponseTooLarge)
+            assertTrue(runCatching { next() }.exceptionOrNull() is org.json.JSONException)
+            assertTrue(runCatching { next() }.exceptionOrNull() is DeepSeekResponseTooLarge)
+        }
+
+    @Test
     fun translationStillReadsContentAndPreservesTheOriginalFailureMessage() =
         runBlocking {
             val first = Response("""{"choices":[{"message":{"content":"translation"}}]}""")

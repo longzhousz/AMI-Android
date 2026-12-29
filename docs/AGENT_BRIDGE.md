@@ -100,6 +100,16 @@ AMI 是 agent-music-interface。Agent 通过用户显式授权的 SAF 交换文�
 
 `library.scan` 可传 `afterCurrent`；`library.scan.cancel` 取消正在进行的扫描；`library.remove` 用 `songId`；`library.roots.read` 返回文件夹的 SHA-256 标识而不返回原始 URI；`library.roots.remove` 用 `scope`（`music` 或 `lyric`）和该标识。`cache.getStats` 与 `cache.cleanupDryRun` 返回有界统计。`stats.report` 使用 `scale` 与 `anchor`，只返回聚合结果，最多十项排行。
 
+`stats.report` 也可以在同一项 `agentStats` 权限下查询相对日期。请求必须恰好提供下列三项，不能混用 `scale` 和 `anchor`。
+
+| 字段 | 取值 |
+|---|---|
+| window | TODAY、YESTERDAY、WEEK、LAST_WEEK、MONTH、LAST_MONTH、YEAR、LAST_YEAR、DAYS_7、DAYS_30 |
+| topic | SUMMARY、SONGS、ARTISTS、ALBUMS、DISCOVERIES、HABITS、COMPARISON、COUNTS |
+| limit | 1 至 5 的整数 |
+
+例如 `{"window":"WEEK","topic":"SONGS","limit":3}` 查询本周实际聆听时长前三名。响应中的 start、last、previousStart、previousLast 都是本地日期，含首尾日。正在进行的日历周期对比上一周期相同天数，最晚到上一周期的末日。previousMillis 在历史覆盖不足或 incomplete 为真时省略。ranking 仅包含名称、署名和累计毫秒数。SUMMARY 最多列一首，HABITS 提供高峰日、时段和最长连续天数。COUNTS 不返回播放次数，现有计数器只支持时长和去重曲目数。
+
 ## 确认、取消与边界
 
 `cache.cleanupApply`、`online.cache.cleanupApply`、`stats.clear`、`playlist.delete` 先返回 `requires_confirmation`，并在交换文件夹写出 `<request_id>.pending.json`。在 Agent 设置中确认或拒绝后，按当前权限处理并写最终结果，随后删除原请求。确认请求 15 分钟后超时；进程重启后遗留的 pending 文件也会在轮询中按超时或原请求缺失收尾。授权和确认由用户在原生界面完成。

@@ -41,6 +41,8 @@ internal fun ColumnScope.AssistantPanel(model: DesktopModel) {
     val assistant = model.assistant
     val turn = assistant.generation
     val results = assistant.results
+    val advice = assistant.advice.current
+    val listening = assistant.listening
     val music = assistant.music.page
     val currentMusic = music?.valid(model) == true
     val stale = results != null && !assistant.valid(results, controlState(model.player.state.collectAsState()))
@@ -53,6 +55,14 @@ internal fun ColumnScope.AssistantPanel(model: DesktopModel) {
             when {
                 assistant.welcome -> {
                     Shortcuts(model, turn)
+                }
+
+                advice != null -> {
+                    AdviceCard(model, advice, turn)
+                }
+
+                listening != null -> {
+                    AssistantListening(model, listening, turn)
                 }
 
                 music != null -> {
@@ -133,6 +143,8 @@ private fun Shortcuts(
         Shortcut("chat.progress", Icons.Rounded.GraphicEq) { run("播放进度") }
         Shortcut("chat.playlist", Icons.AutoMirrored.Rounded.QueueMusic) { run("播放队列") }
         Shortcut("chat.time", Icons.Rounded.FavoriteBorder) { run("从我喜欢安排 30 分钟") }
+        Shortcut("advice.title", Icons.Rounded.AutoAwesome) { type("AI 选歌 ") }
+        Shortcut("chat.listening", Icons.Rounded.GraphicEq) { run("本周听了多久") }
         Shortcut(if (expanded) "chat.less" else "chat.more", Icons.Rounded.ExpandMore, rotation) { expanded = !expanded }
         if (expanded) {
             Shortcut("music.findAlbum", Icons.Rounded.Album) { type("找专辑 ") }
@@ -265,16 +277,21 @@ private fun ColumnScope.Answer(
             }
         }
     } else {
-        if (assistant.music.loginRequired && model.cloudUser == null && !model.cloudBusy) {
-            Action(desktopText("login.open"), Icons.Rounded.AccountCircle) {
-                assistant.onTurn(turn) {
-                    model.show(null)
-                    model.navigate(Page.Online)
-                }
-            }
-        }
+        AiRecovery(model, turn)
+        MusicLoginAction(model, turn)
         if (model.page == Page.Buttons) ButtonShortcuts(model, turn, scenes)
         UndoOption(model, turn)
+    }
+}
+
+@Composable
+internal fun MusicLoginAction(
+    model: DesktopModel,
+    turn: Long,
+) {
+    val assistant = model.assistant
+    if (assistant.music.loginRequired && model.cloudUser == null && !model.cloudBusy) {
+        Action(desktopText("login.open"), Icons.Rounded.AccountCircle) { assistant.onTurn(turn) { openMusicLogin() } }
     }
 }
 
@@ -440,7 +457,12 @@ private fun AssistantInput(
     val outline by animateColorAsState(if (focused) accent else edge, tween(180))
     val shape = RoundedCornerShape(26.dp)
     val notice =
-        if (ai) {
+        if (ai &&
+            com.longzhousz.ami.core.SongBrief
+                .starts(draft.text.toString().trimStart())
+        ) {
+            "advice.pending"
+        } else if (ai) {
             "chat.aiPending"
         } else if (online) {
             "music.remote"

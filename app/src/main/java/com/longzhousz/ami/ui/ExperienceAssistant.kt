@@ -71,6 +71,7 @@ import com.longzhousz.ami.ExperienceChatMessageKind
 import com.longzhousz.ami.ExperienceChatState
 import com.longzhousz.ami.ExperienceManagementState
 import com.longzhousz.ami.ExperienceTrackResults
+import com.longzhousz.ami.INSPECTION_ONLY
 import com.longzhousz.ami.ONLINE_PLAY_ALREADY_DECIDED
 import com.longzhousz.ami.ONLINE_PLAY_INTENT_REQUIRED
 import com.longzhousz.ami.ONLINE_PLAY_NUMBER_MISMATCH
@@ -78,11 +79,13 @@ import com.longzhousz.ami.ONLINE_STALE_ACCOUNT
 import com.longzhousz.ami.ONLINE_STALE_RESULTS
 import com.longzhousz.ami.PLAYLIST_ORDER_REQUIRED
 import com.longzhousz.ami.R
+import com.longzhousz.ami.core.SongBrief
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayoutState
 import com.longzhousz.ami.core.experience.ExperienceLimits
 import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.experience.ExperienceSpacing
+import com.longzhousz.ami.currentCard
 import com.longzhousz.ami.data.ExperienceChatCode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
@@ -246,7 +249,7 @@ internal fun ExperienceAssistantPanel(
                 selected,
                 panelNotice,
                 management.running,
-                showExamples = !hasKey && chat.messages.isEmpty() && ExperiencePage.ASSISTANT !in layout.layout.pages,
+                modelReady = hasKey,
                 onPlaybackExample = { text ->
                     model.experienceChat.fillPlaybackExample(accountSession, text) { resumeTyping = true }
                 },
@@ -419,7 +422,7 @@ internal fun AssistantHistory(
     task: (@Composable () -> Unit)? = null,
     taskStartedAt: Long = 0L,
     retry: (() -> Unit)? = null,
-    onPlaybackReply: ((ExperienceChatMessage, String) -> Unit)? = null,
+    onMessageReply: ((ExperienceChatMessage, String) -> Unit)? = null,
     onPlaybackExample: ((String) -> Unit)? = null,
     replyEnabled: Boolean = false,
     onOpenResult: (Long, String, Int) -> Unit = { _, _, _ -> },
@@ -429,6 +432,7 @@ internal fun AssistantHistory(
     val messages = chat.messages
     val currentMessages by rememberUpdatedState(messages)
     val latestId = messages.lastOrNull()?.id ?: 0L
+    val card = chat.currentCard()
     val search = chat.currentSearch()
     val taskAnchor = remember(messages, taskStartedAt) { messages.activeTaskMessage(taskStartedAt) }
     val latestUser = remember(messages) { messages.lastOrNull { it.kind == ExperienceChatMessageKind.USER }?.id ?: 0L }
@@ -453,7 +457,14 @@ internal fun AssistantHistory(
             assistantHistoryHeader(header, task, messages.isEmpty())
             items(messages, key = { it.id }, contentType = { it.kind }) { message ->
                 Column(Modifier.fillMaxWidth().testTag("experience-message-${message.id}")) {
-                    val reply = onPlaybackReply.takeIf { if (message.searchResults != null) message === search else message.id == latestId }
+                    val reply =
+                        onMessageReply.takeIf {
+                            when {
+                                message.searchResults != null -> message === search
+                                message.advice != null || message.listening != null -> message === card
+                                else -> message.id == latestId
+                            }
+                        }
                     AssistantMessage(message, latestUser > enteredAfter && message.id > latestUser, onOpenResult, reply, replyEnabled) {
                         val index = currentMessages.indexOfFirst { it.id == message.id }
                         if (index >= 0 && !list.isScrollInProgress) {
@@ -596,12 +607,21 @@ private fun AssistantMessage(
     message: ExperienceChatMessage,
     currentTurn: Boolean,
     onOpenResult: (Long, String, Int) -> Unit,
-    onPlaybackReply: ((ExperienceChatMessage, String) -> Unit)?,
+    onMessageReply: ((ExperienceChatMessage, String) -> Unit)?,
     replyEnabled: Boolean,
     onExpandDetail: () -> Unit,
 ) {
-    if (onPlaybackReply != null && message.hasPlaybackChoices()) {
-        AssistantPlaybackChoices(message, replyEnabled) { onPlaybackReply(message, it) }
+    val choose = onMessageReply?.let { reply -> { text: String -> reply(message, text) } }
+    if (message.advice != null) {
+        AssistantAdviceCard(message.advice, replyEnabled, choose)
+        return
+    }
+    if (message.listening != null) {
+        AssistantListeningCard(message.listening, message.listeningSources, replyEnabled, choose)
+        return
+    }
+    if (choose != null && message.hasPlaybackChoices()) {
+        AssistantPlaybackChoices(message, replyEnabled, choose)
         return
     }
     val code = message.code
@@ -638,7 +658,6 @@ private fun AssistantMessage(
 
         ExperienceChatMessageKind.SEARCH_RESULTS -> {
             message.searchResults?.let { results ->
-                val choose = onPlaybackReply?.let { reply -> { text: String -> reply(message, text) } }
                 AssistantSearchResults(results, replyEnabled, choose) { number -> onOpenResult(message.id, results.id, number) }
             }
         }
@@ -803,6 +822,15 @@ private fun AssistantComposer(
         val draft = stored?.takeIf { it.accountSession == accountSession }
         var composition by remember { mutableStateOf<TextRange?>(null) }
         val input = TextFieldValue(draft?.text.orEmpty(), TextRange(draft?.selectionStart ?: 0, draft?.selectionEnd ?: 0), composition)
+        if (SongBrief.starts(input.text.trimStart())) {
+            val message = if (hasKey) R.string.assistant_advice_pending else R.string.assistant_advice_needs_key
+            Text(
+                stringResource(message),
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         AssistantInputDock(
             input,
             focus,
@@ -1286,6 +1314,10 @@ internal fun experienceStatus(code: String): Int =
 private fun musicStatus(code: String): Int =
     when (code) {
         "online_search_empty" -> R.string.experience_search_empty
+        "assistant_private" -> R.string.assistant_private
+        "assistant_choose_version" -> R.string.assistant_choose_version
+        "advice_check" -> R.string.assistant_advice_check
+        "advice_invalid" -> R.string.assistant_advice_invalid
         "music_private_terms" -> R.string.music_private_terms
         "music_named_choose" -> R.string.music_named_choose
         "music_search_limited" -> R.string.music_search_limited
@@ -1299,6 +1331,7 @@ private fun musicStatus(code: String): Int =
         "online_track_unavailable" -> R.string.experience_search_track_unavailable
         "online_play_submitted" -> R.string.experience_search_play_submitted
         ONLINE_PLAY_ALREADY_DECIDED -> R.string.experience_search_play_already_decided
+        INSPECTION_ONLY -> R.string.assistant_inspection_only
         ONLINE_PLAY_INTENT_REQUIRED -> R.string.experience_search_play_intent_required
         ONLINE_PLAY_NUMBER_MISMATCH -> R.string.experience_search_play_number_mismatch
         else -> sceneStatusLabels[code] ?: nativeExperienceStatus(code)

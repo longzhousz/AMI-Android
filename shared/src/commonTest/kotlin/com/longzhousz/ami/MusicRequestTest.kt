@@ -129,6 +129,25 @@ class MusicRequestTest {
     }
 
     @Test
+    fun privateValuesAreBlockedRegardlessOfWhichChatModeWillHandleThem() {
+        for (text in listOf(
+            "我想用这个 API Key: abc",
+            "密钥：占位",
+            "Authorization=abc",
+            "Cookie: MUSIC_U=123",
+            """{"token": "placeholder"}""",
+            "Bearer abcdefghijklmnop",
+            "AI 选歌 sk-not-a-real-key",
+        )) {
+            assertTrue(containsCredential(text), text)
+            assertFalse(safeMusicText(text), text)
+        }
+        for (text in listOf("怎么设置 API Key？", "我想改密码", "歌曲名叫 Cookie", "token 是什么意思")) {
+            assertFalse(containsCredential(text), text)
+        }
+    }
+
+    @Test
     fun previewInstructionsAreReadOnlyEvenIfTheModelWouldPlaySomething() {
         for (input in listOf("在本地找《歌》", "帮我搜晚风", "给我几个版本，先别播", "别动队列", "不要自动播放", "只预览", "preview only", "don't play anything")) {
             assertTrue(requestsReadOnlyPreview(input), input)

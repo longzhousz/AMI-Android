@@ -2,6 +2,9 @@ package com.longzhousz.ami.data
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.longzhousz.ami.ListeningQuestion
+import com.longzhousz.ami.ListeningSpan
+import com.longzhousz.ami.ListeningTopic
 import com.longzhousz.ami.core.*
 import kotlinx.coroutines.*
 import org.json.JSONObject
@@ -46,6 +49,53 @@ class ListeningStatsStoreTest {
         db.close()
         context.deleteDatabase(name)
     }
+
+    @Test fun assistantUsesTheSameCalendarTotalsAndDoesNotResurrectClearedOrIncompleteHistory() =
+        runBlocking {
+            val today = day.plusDays(3)
+            val month = ListeningPeriod(ListeningScale.MONTH, today)
+
+            suspend fun ask(topic: ListeningTopic) = store.brief(ListeningQuestion(ListeningSpan.MONTH, topic), today)
+            val empty = ask(ListeningTopic.SUMMARY)
+            assertEquals(0L, empty.figures.totalMillis)
+            assertNull(empty.figures.previousMillis)
+            assertTrue(empty.ranking.isEmpty())
+            store.write(
+                listOf(
+                    ListeningSlice(b, day.minusMonths(1), 8, 120_000),
+                    ListeningSlice(a, day, 23, 60_000),
+                    ListeningSlice(b, day.plusDays(1), 5, 60_000),
+                    ListeningSlice(a, day.plusDays(3), 6, 45_000),
+                    ListeningSlice(b, today.plusDays(1), 8, 200_000),
+                ),
+            )
+            val report = store.report(month, today)
+            val summary = ask(ListeningTopic.SUMMARY)
+            val figures = summary.figures
+            assertEquals(report.totalMillis, figures.totalMillis)
+            assertEquals(report.previousMillis, figures.previousMillis)
+            assertEquals(report.activeDays, figures.activeDays)
+            assertEquals(report.albumCount, figures.albums)
+            assertEquals(report.artistCount, figures.artists)
+            assertEquals(report.newSongs, figures.newSongs)
+            assertEquals(report.newMillis, figures.newMillis)
+            assertEquals(report.topSongs.first().title, summary.ranking.single().title)
+            assertEquals(report.topSongs.map { it.title }, ask(ListeningTopic.SONGS).ranking.map { it.title })
+            assertEquals(listOf("A"), ask(ListeningTopic.DISCOVERIES).ranking.map { it.title })
+            assertEquals(listOf("甲", "乙"), ask(ListeningTopic.ARTISTS).ranking.map { it.title })
+            assertEquals(ListeningEntry("唱片 A", "多位艺人", 165_000), ask(ListeningTopic.ALBUMS).ranking.single())
+            assertEquals(ListeningPeaks(day, 60_000, 5, 60_000, 2), ask(ListeningTopic.HABITS).peaks)
+            store.write(listOf(ListeningSlice(b, day, 12, 1000)), lost = true)
+            assertNull(ask(ListeningTopic.COMPARISON).figures.previousMillis)
+            assertTrue(ask(ListeningTopic.COMPARISON).incomplete)
+            store.clear()
+            assertEquals(empty, ask(ListeningTopic.SUMMARY))
+            store.write(listOf(ListeningSlice(a, day, 1, 10_000)))
+            val after = ask(ListeningTopic.SUMMARY)
+            assertFalse(after.incomplete)
+            assertEquals(10_000L, after.figures.totalMillis)
+            assertNull(after.figures.previousMillis)
+        }
 
     @Test fun dailyRankingsShareDenominatorsAndRemainAfterSourceDeletion() =
         runBlocking {

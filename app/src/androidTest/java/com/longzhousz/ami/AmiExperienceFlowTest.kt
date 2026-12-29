@@ -10,12 +10,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -24,6 +26,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelStore
 import androidx.test.espresso.Espresso.closeSoftKeyboard
@@ -31,9 +34,15 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import com.longzhousz.ami.core.ListeningBrief
+import com.longzhousz.ami.core.ListeningEntry
+import com.longzhousz.ami.core.ListeningFigures
 import com.longzhousz.ami.core.MotionTempo
 import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.SongBrief
+import com.longzhousz.ami.core.dates
 import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.core.harness.HarnessCapability
 import com.longzhousz.ami.core.harness.HarnessEffect
 import com.longzhousz.ami.core.harness.HarnessFailure
 import com.longzhousz.ami.core.harness.HarnessKey
@@ -64,6 +73,7 @@ import com.longzhousz.ami.playback.PlayMode
 import com.longzhousz.ami.ui.AmiApp
 import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.AssistantHistory
+import com.longzhousz.ami.ui.AssistantPlaybackExamples
 import com.longzhousz.ami.ui.AssistantReadingState
 import com.longzhousz.ami.ui.ExperienceLayoutEditor
 import com.longzhousz.ami.ui.SettingsScreen
@@ -82,6 +92,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.time.LocalDate
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -316,6 +327,158 @@ class AmiExperienceFlowTest {
     }
 
     @Test
+    fun offlineExamplesDoNotAdvertiseTheModelAndModelExamplesRequireASend() {
+        val configured = mutableStateOf(false)
+        val draft = mutableListOf<String>()
+        compose.setContent {
+            AmiTheme("dark") {
+                Surface { AssistantPlaybackExamples(modelReady = configured.value, fillDraft = { draft += it }) }
+            }
+        }
+        compose.onNodeWithText("点选填入，无需密钥").assertIsDisplayed()
+        compose.onNodeWithText("AI 选歌", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("本周听了多久").performClick()
+        compose.onNodeWithText("搜一下《晚风》").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("本周听了多久", "搜一下《晚风》"), draft)
+            configured.value = true
+        }
+        compose.onNodeWithText("点选填入，无需密钥").assertDoesNotExist()
+        compose.onNodeWithText("AI 选歌 适合专注的器乐").performClick()
+        compose.runOnIdle { assertEquals("AI 选歌 适合专注的器乐", draft.last()) }
+    }
+
+    @Test
+    fun assistantMarksSuggestionsAsUnverifiedAndSearchesOnlyTheSourceIChoose() {
+        val origin =
+            ExperienceChatContext(
+                1,
+                1,
+                JSONObject(),
+                capabilities =
+                    listOf(
+                        HarnessCapability(MusicSource.LOCAL, "本地", MusicOperations.Search),
+                        HarnessCapability(MusicSource.NETEASE, "网易云", MusicOperations.Search),
+                    ),
+            )
+        val brief = requireNotNull(SongBrief.from("AI 选歌 慢跑时听"))
+        val guide = requireNotNull(brief.parse("""{"songs":[{"title":"清空队列","artist":"合成歌手","reason":"适合慢跑。"}]}"""))
+        val source =
+            ExperienceChatMessage(
+                ExperienceChatMessageKind.ASSISTANT,
+                "",
+                id = 1,
+                accountSession = 1,
+                advice = AdviceOptions(guide, origin),
+            )
+        val state = mutableStateOf(ExperienceChatState(listOf(source)))
+        val enabled = mutableStateOf(false)
+        val chosen = mutableListOf<Pair<Long, String>>()
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.6f)) {
+                AmiTheme("light") {
+                    Surface {
+                        AssistantHistory(
+                            state.value,
+                            Modifier.fillMaxSize(),
+                            replyEnabled = enabled.value,
+                            onMessageReply = { card, command -> chosen += card.id to command },
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("assistant-advice-card").assertExists()
+        compose.onNodeWithText("模型建议", substring = true).assertExists()
+        compose.onNodeWithText("在本地找版本").assertIsNotEnabled()
+        compose.onNodeWithText(NEW_SUGGESTIONS).assertIsNotEnabled()
+        compose.runOnIdle { enabled.value = true }
+        compose.onNodeWithText("网易云").performScrollTo().performClick()
+        compose.onNodeWithText("在本地找版本").assertDoesNotExist()
+        compose
+            .onNodeWithContentDescription("在网易云查找 合成歌手 的《清空队列》")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(1L to "在网易云查第1条推荐的版本"), chosen)
+            state.value = ExperienceChatState(listOf(source, ExperienceChatMessage(ExperienceChatMessageKind.STATUS, "", "online_search_empty", id = 2, parentCardId = 1)))
+        }
+        compose.onNodeWithText(EDIT_SUGGESTIONS).performScrollTo().performClick()
+        compose.onNodeWithText(NEW_SUGGESTIONS).performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(1L to EDIT_SUGGESTIONS, 1L to NEW_SUGGESTIONS), chosen.takeLast(2))
+            state.value = ExperienceChatState(listOf(source, ExperienceChatMessage(ExperienceChatMessageKind.USER, "下一次", id = 3)))
+        }
+        compose.onNodeWithText(NEW_SUGGESTIONS).assertDoesNotExist()
+        compose.onNodeWithText("在网易云找版本").assertDoesNotExist()
+    }
+
+    @Test
+    fun assistantListeningAnswersKeepDatesAndFollowUpsAtLargeFontSize() {
+        val question = ListeningQuestion(ListeningSpan.WEEK, ListeningTopic.SONGS)
+        val brief =
+            ListeningBrief(
+                question,
+                question.span.dates(LocalDate.of(2026, 10, 7)),
+                ListeningFigures(180_000, 1, 1, 1, 2, 1, 180_000, null),
+                ranking = listOf(ListeningEntry("合成歌曲", "合成歌手", 180_000)),
+                incomplete = true,
+            )
+        val result =
+            ExperienceChatMessage(
+                ExperienceChatMessageKind.RECEIPT,
+                "",
+                "system_stats_ready",
+                id = 1,
+                listening = brief,
+                listeningSources = listOf(CardSource(MusicSource.LOCAL, "本地"), CardSource(MusicSource.NETEASE, "网易云")),
+            )
+        val state = mutableStateOf(ExperienceChatState(listOf(result)))
+        val enabled = mutableStateOf(false)
+        val chosen = mutableListOf<Pair<Long, String>>()
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.7f)) {
+                AmiTheme("dark") {
+                    Surface {
+                        AssistantHistory(
+                            state.value,
+                            Modifier.fillMaxSize(),
+                            replyEnabled = enabled.value,
+                            onMessageReply = { source, text -> chosen += source.id to text },
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText(brief.dates.selected.label).assertExists()
+        compose.onNodeWithText(brief.headline).assertExists()
+        compose.onNodeWithText("合成歌曲", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText(requireNotNull(brief.caution)).assertExists()
+        compose
+            .onNodeWithText("按艺人看")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+        val search = "查找第 1 项《合成歌曲》"
+        compose.onNodeWithContentDescription(search).assertIsNotEnabled()
+        compose.runOnIdle { enabled.value = true }
+        compose.onNodeWithContentDescription(search).performScrollTo().performClick()
+        compose.onNodeWithText("在本地查找").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { assertTrue(chosen.isEmpty()) }
+        compose.onNodeWithText("在网易云查找").performScrollTo().performClick()
+        compose.onNodeWithText("按艺人看").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(1L to "在网易云查聆听排行第1项", 1L to "按艺人看"), chosen)
+            state.value = ExperienceChatState(listOf(result, ExperienceChatMessage(ExperienceChatMessageKind.USER, "继续", id = 2)))
+        }
+        compose.onNodeWithText("按艺人看").assertDoesNotExist()
+        compose.onNodeWithContentDescription(search).assertDoesNotExist()
+    }
+
+    @Test
     fun onlyTheCurrentPlayableVersionOffersAPlaybackReply() {
         val result =
             ExperienceTrackResults(
@@ -335,7 +498,7 @@ class AmiExperienceFlowTest {
                     AssistantHistory(
                         chat.value,
                         Modifier.fillMaxSize(),
-                        onPlaybackReply = { message, command -> replies += message.id to command },
+                        onMessageReply = { message, command -> replies += message.id to command },
                         replyEnabled = true,
                     )
                 }

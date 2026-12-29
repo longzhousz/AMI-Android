@@ -19,6 +19,12 @@ interface DeepSeekApi {
         apiKey: String,
         body: JSONObject,
     ): String
+
+    /** Single-turn chat keeps HTTP status codes for recovery without exposing the response body. */
+    suspend fun assistantReply(
+        apiKey: String,
+        body: JSONObject,
+    ): String = complete(apiKey, body)
 }
 
 /** Credentials only travel to the official origin; redirects are never followed. */
@@ -43,6 +49,20 @@ class DeepSeekHttpApi(
         completionChoice(translationRequest(apiKey, "/chat/completions", body))
             .getJSONObject("message")
             .getString("content")
+
+    override suspend fun assistantReply(
+        apiKey: String,
+        body: JSONObject,
+    ): String {
+        val choice = chatChoice(apiKey, body)
+        val reply = choice.getJSONObject("message")
+        val finish = choice.optString("finish_reason")
+        if (finish == "length") throw DeepSeekResponseTooLarge()
+        if (finish !in setOf("", "stop") || reply.has("function_call") || reply.optJSONArray("tool_calls")?.length()?.let { it > 0 } == true) {
+            throw org.json.JSONException("Unexpected message type")
+        }
+        return reply.getString("content")
+    }
 
     suspend fun chatChoice(
         apiKey: String,

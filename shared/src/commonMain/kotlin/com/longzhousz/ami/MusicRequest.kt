@@ -95,13 +95,22 @@ private val nonLiteral =
 // Search providers need music terms, never a path, link or pasted credential. Quoting must not bypass this check.
 private val privateTerms =
     Regex(
-        """[\r\n\u0000-\u001F]|(?:https?|file|content|ftp)://|(?:^|[\s《“「"])(?:[a-z]:[/\\]|[/\\]{2}|/(?:home|storage|sdcard|data|users)/)""" +
-            """|(?:api[ _-]?key|password|token|cookie|密码|密钥)\s*[:=：]|(?:bearer\s+|sk-)[a-z0-9_.-]{12,}""",
+        """[\u0000-\u001F\u202A-\u202E\u2066-\u2069]|[a-z]:[/\\]|\\\\|/(?:home|storage|sdcard|data|mnt|users|workspace)/""",
         RegexOption.IGNORE_CASE,
     )
 
+private val credentialPattern =
+    Regex(
+        """(?:api[ _-]?key|authorization|music_u|password|token|cookie|密码|密钥)["']?\s*[:=：]|(?:bearer\s+|sk-)[a-z0-9_.-]{12,}""",
+        RegexOption.IGNORE_CASE,
+    )
+
+fun containsCredential(text: String): Boolean = credentialPattern.containsMatchIn(text)
+
+fun safeMusicText(input: String): Boolean = !privateTerms.containsMatchIn(input) && !containsCredential(input)
+
 fun containsPrivateMusicTerms(input: String): Boolean =
-    privateTerms.containsMatchIn(input) &&
+    !safeMusicText(input) &&
         (searchStart.containsMatchIn(input) || englishSearchStart.containsMatchIn(input) || namedPlay.containsMatchIn(input) || englishNamedPlay.containsMatchIn(input))
 
 private val quotes = mapOf('《' to '》', '「' to '」', '“' to '”', '"' to '"')
@@ -142,7 +151,7 @@ private fun searchTarget(
 
 /** A short, literal music query. Leave constraints, multi-step instructions and other tools to the conversation. */
 fun parseMusicLookup(input: String): MusicLookup? {
-    if (input.length !in 2..160 || privateTerms.containsMatchIn(input)) return null
+    if (input.length !in 2..160 || !safeMusicText(input)) return null
     val chinese = searchStart.find(input)
     val start = chinese ?: englishSearchStart.find(input) ?: return null
     val text =
@@ -199,7 +208,7 @@ private val englishPlaybackReference =
     )
 
 fun explicitNamedTrackRequest(input: String): NamedTrackRequest? {
-    if (input.length !in 3..128 || privateTerms.containsMatchIn(input)) return null
+    if (input.length !in 3..128 || !safeMusicText(input)) return null
     val chinese = namedPlay.matchEntire(input)
     val english = if (chinese == null) englishNamedPlay.matchEntire(input) ?: return null else null
     if (requestsReadOnlyPreview(input) || explicitOnlineTrackNumber(input) != null) return null

@@ -28,6 +28,11 @@ internal fun AssistantMusicRows(
     val turn = assistant.generation
 
     fun choose(text: String) = assistant.onTurn(turn) { chooseMusic(page, text) }
+    if (page.parent != null) {
+        Action(desktopText(page.parent.backLabel), Icons.AutoMirrored.Rounded.ArrowBack) {
+            assistant.onTurn(turn) { backToCard(page) }
+        }
+    }
     if (page.albums != null) {
         Action(desktopText("music.back"), Icons.AutoMirrored.Rounded.ArrowBack) { choose("返回专辑结果") }
     }

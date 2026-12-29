@@ -811,6 +811,10 @@ internal class AgentActions(
         }
 
     private suspend fun statsReport(payload: JSONObject): AgentBridge.ActionResult {
+        if (payload.has("window")) {
+            val question = payload.statsQuestion() ?: return invalidPayload()
+            return result(repository.listeningStats.brief(question).toStatsResponse())
+        }
         val value = payload.opt("scale") as? String ?: return invalidPayload()
         val scale = ListeningScale.entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: return invalidPayload()
         val date = payload.opt("anchor") as? String ?: return invalidPayload()

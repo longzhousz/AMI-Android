@@ -107,7 +107,7 @@ internal fun ColumnScope.AssistantConversationLayout(
     selected: ExperienceComponent?,
     notice: String?,
     running: Boolean,
-    showExamples: Boolean,
+    modelReady: Boolean,
     onPlaybackExample: (String) -> Unit,
     onEdit: () -> Unit,
     onManage: (String, String?) -> Unit,
@@ -118,7 +118,7 @@ internal fun ColumnScope.AssistantConversationLayout(
     val draft = model.experienceChat.draft.collectAsStateWithLifecycle()
     // Edits within an existing draft only need to recompose the input field.
     val hasDraft by remember(draft) { derivedStateOf { draft.value != null } }
-    val replyEnabled = selected == null && chat.canReplyToPlayback(hasDraft)
+    val replyEnabled = selected == null && chat.canReplyToMessage(hasDraft)
     val fillExample = onPlaybackExample.takeIf { replyEnabled && scenes.draft == null }
     var savedName by rememberSaveable(accountSession) { mutableStateOf<String?>(null) }
     val taskStart = rememberSaveable(scenes.draft?.id, accountSession) { chat.messages.lastOrNull()?.id ?: 0L }
@@ -136,7 +136,9 @@ internal fun ColumnScope.AssistantConversationLayout(
             AssistantLayoutHeader(layout, components, onEdit, { onManage("undo", null) }) {
                 AssistantTitle(false, false, selected)
             }
-            if (showExamples && fillExample != null) AssistantPlaybackExamples(fillDraft = fillExample)
+            if (chat.messages.isEmpty() && ExperiencePage.ASSISTANT !in layout.layout.pages && fillExample != null) {
+                AssistantPlaybackExamples(modelReady = modelReady, fillDraft = fillExample)
+            }
         }
     }
     val userScroll =
@@ -160,8 +162,8 @@ internal fun ColumnScope.AssistantConversationLayout(
             reading,
             enteredAfter = enteredAfter,
             header = header.takeIf { components.isNotEmpty() },
-            onPlaybackReply = { reply, text ->
-                model.experienceChat.replyToPlayback(reply, text)?.let(reading::followSentTurn)
+            onMessageReply = { reply, text ->
+                model.experienceChat.replyToMessage(reply, text)?.let(reading::followSentTurn)
             },
             replyEnabled = replyEnabled,
             onPlaybackExample = fillExample,

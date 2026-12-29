@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FastForward
@@ -53,7 +54,12 @@ internal fun ExperienceChatHolder.fillPlaybackExample(
     text: String,
     onEditTerm: () -> Unit,
 ) {
-    if (!state.value.canReplyToPlayback(draft.value != null)) return
+    if (!state.value.canReplyToMessage(draft.value != null)) return
+    if (text.startsWith("AI 选歌 ")) {
+        updateDraft(accountSession, text, "AI 选歌 ".length, text.length)
+        if (draft.value?.accountSession == accountSession) onEditTerm()
+        return
+    }
     val opening = text.indexOfAny(charArrayOf('《', '「'))
     if (opening < 0) {
         updateDraft(accountSession, text, text.length, text.length)
@@ -68,12 +74,16 @@ internal fun ExperienceChatHolder.fillPlaybackExample(
 @Composable
 internal fun AssistantPlaybackExamples(
     initiallyExpanded: Boolean = false,
+    modelReady: Boolean = false,
     fillDraft: (String) -> Unit,
 ) {
     var expanded by remember(initiallyExpanded) { mutableStateOf(initiallyExpanded) }
     Column(Modifier.padding(start = 4.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(stringResource(R.string.assistant_examples), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(if (modelReady) R.string.assistant_model_examples else R.string.assistant_examples), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            ExampleChip(Icons.Rounded.Search, stringResource(R.string.assistant_example_search), fillDraft)
+            if (modelReady) ExampleChip(Icons.Rounded.AutoAwesome, stringResource(R.string.assistant_example_advice), fillDraft)
+            ExampleChip(Icons.Rounded.Schedule, stringResource(R.string.assistant_example_listening), fillDraft)
             ExampleChip(Icons.Rounded.GraphicEq, stringResource(R.string.assistant_example_now), fillDraft)
             ExampleChip(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(R.string.assistant_example_queue), fillDraft)
             ExampleChip(Icons.Rounded.Lyrics, stringResource(R.string.assistant_example_replay), fillDraft)
@@ -88,7 +98,6 @@ internal fun AssistantPlaybackExamples(
         }
         GlassDisclosure(expanded) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                ExampleChip(Icons.Rounded.Search, stringResource(R.string.assistant_example_search), fillDraft)
                 ExampleChip(Icons.Rounded.SkipPrevious, stringResource(R.string.assistant_example_previous), fillDraft)
                 ExampleChip(Icons.Rounded.SkipNext, stringResource(R.string.assistant_example_next), fillDraft)
                 ExampleChip(Icons.Rounded.FastForward, stringResource(R.string.player_fast_forward, 15), fillDraft)

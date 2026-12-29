@@ -10,4 +10,21 @@
     <string name="music_album_empty">没有找到专辑</string>
     <string name="music_search_limited">目录仍有更多结果，请补充艺人或版本再查。</string>
     <string name="music_private_terms">请只输入歌名、艺人或专辑名。含有链接、路径或凭据的内容未发送。</string>
+    <string name="assistant_advice_title">AI 选歌</string>
+    <string name="assistant_model_examples">点选填入，修改后发送</string>
+    <string name="assistant_example_advice">AI 选歌 适合专注的器乐</string>
+    <string name="assistant_advice_hint">模型建议 · 点击查找后核对曲目和可播版本。</string>
+    <string name="assistant_advice_search">在%1$s找版本</string>
+    <string name="assistant_advice_search_label">在%1$s查找 %2$s 的《%3$s》</string>
+    <string name="assistant_private">内容中含有凭据，已停止发送。请去掉凭据后再提问。</string>
+    <string name="assistant_advice_check">请在「AI 选歌」后描述场景或偏好，整条消息最多 1200 字。请去掉链接、路径和凭据。</string>
+    <string name="assistant_advice_invalid">这次没有得到可用的新曲目。可调整要求后再试。</string>
+    <string name="assistant_advice_another_hint">换一组会发送原要求及最近推荐的曲名和艺人，最多十首。</string>
+    <string name="assistant_advice_pending">只向模型发送本次选歌要求，已选曲目和聆听记录留在本机。</string>
+    <string name="assistant_advice_needs_key">AI 选歌需要模型密钥。普通找歌和本机统计无需密钥。</string>
+    <string name="assistant_inspection_only">你只要求查看或预览，已跳过这项更改。</string>
+    <string name="assistant_choose_version">推荐和排行里的编号不能直接播放。先选来源找版本，再从搜索结果里选歌。</string>
+    <string name="assistant_rank_choices">查找第 %1$d 项《%2$s》</string>
+    <string name="assistant_rank_search">在%1$s查找</string>
+    <string name="assistant_rank_privacy">点放大镜选择来源。在线查找会发送这一项的名称和署名。</string>
 </resources>

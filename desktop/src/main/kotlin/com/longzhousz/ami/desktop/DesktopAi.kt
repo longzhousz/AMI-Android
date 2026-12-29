@@ -1,9 +1,13 @@
 package com.longzhousz.ami.desktop
 
 import com.longzhousz.ami.core.ModelProvider
+import com.longzhousz.ami.core.SongAdvice
+import com.longzhousz.ami.core.SongBrief
 import com.longzhousz.ami.data.AccountSecret
 import com.longzhousz.ami.data.DeepSeekApi
 import com.longzhousz.ami.data.DeepSeekHttpApi
+import com.longzhousz.ami.data.DeepSeekHttpFailure
+import com.longzhousz.ami.data.DeepSeekResponseTooLarge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -16,6 +20,26 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+
+internal enum class AiIssue(
+    val label: String,
+    val settings: Boolean = false,
+) {
+    KEY("advice.key", true),
+    AUTH("chat.auth", true),
+    STORAGE("chat.storage", true),
+    BALANCE("chat.balance"),
+    RATE_LIMIT("chat.rateLimit"),
+    SERVICE("chat.unavailable"),
+    NETWORK("chat.network"),
+    INVALID("chat.invalid"),
+    LENGTH("chat.length"),
+    PRIVATE("chat.private"),
+}
+
+internal class AiFailure(
+    val issue: AiIssue,
+) : IllegalStateException()
 
 /** One explicit request. No tools, conversation history, filenames or account metadata are attached. */
 class DesktopAi internal constructor(
@@ -88,9 +112,17 @@ class DesktopAi internal constructor(
         revision++
     }
 
+    internal suspend fun recommend(brief: SongBrief): SongAdvice? {
+        val prompt = brief.prompt()
+        return perform(assistant = true) { complete ->
+            val content = complete(request(SongBrief.instructions, prompt).put("max_tokens", 1_500))
+            brief.parse(content)
+        }
+    }
+
     suspend fun ask(prompt: String): String {
         require(prompt.isNotBlank() && prompt.length <= 8_000)
-        return perform { complete ->
+        return perform(assistant = true) { complete ->
             complete(
                 request(
                     "你是 AMI 的音乐问答助手。根据用户本次提供的文字回答。你无法读取或修改设备上的曲库、账号、文件或播放状态，不得声称已执行操作。",
@@ -152,11 +184,55 @@ class DesktopAi internal constructor(
             )
     }
 
-    private suspend fun <T> perform(block: suspend (suspend (JSONObject) -> String) -> T): T =
+    private suspend fun chat(
+        secret: String,
+        body: JSONObject,
+    ): String {
+        if (body.toString().contains(secret)) throw AiFailure(AiIssue.PRIVATE)
+        val answer =
+            try {
+                api.assistantReply(secret, body)
+            } catch (failure: DeepSeekHttpFailure) {
+                val issue =
+                    when (failure.status) {
+                        401, 403 -> AiIssue.AUTH
+                        402 -> AiIssue.BALANCE
+                        429 -> AiIssue.RATE_LIMIT
+                        else -> AiIssue.SERVICE
+                    }
+                throw AiFailure(issue)
+            } catch (_: DeepSeekResponseTooLarge) {
+                throw AiFailure(AiIssue.LENGTH)
+            } catch (_: IOException) {
+                throw AiFailure(AiIssue.NETWORK)
+            } catch (_: JSONException) {
+                throw AiFailure(AiIssue.INVALID)
+            }
+        if (answer.isBlank() || answer.contains(secret)) throw AiFailure(AiIssue.INVALID)
+        return answer
+    }
+
+    private fun savedKey(): String =
+        try {
+            keyStore.read()?.takeIf { it.isNotBlank() } ?: throw AiFailure(AiIssue.KEY)
+        } catch (_: IOException) {
+            throw AiFailure(AiIssue.STORAGE)
+        } catch (_: SecurityException) {
+            throw AiFailure(AiIssue.STORAGE)
+        } catch (_: IllegalArgumentException) {
+            throw AiFailure(AiIssue.STORAGE)
+        } catch (_: com.sun.jna.platform.win32.Win32Exception) {
+            throw AiFailure(AiIssue.STORAGE)
+        }
+
+    private suspend fun <T> perform(
+        assistant: Boolean = false,
+        block: suspend (suspend (JSONObject) -> String) -> T,
+    ): T =
         withContext(Dispatchers.IO) {
             val initial = revision
             val selected = model
-            val secret = keyStore.read()?.takeIf { it.isNotBlank() } ?: error("请先在设置中保存 DeepSeek API Key")
+            val secret = savedKey()
 
             suspend fun checkCurrent() {
                 currentCoroutineContext().ensureActive()
@@ -165,10 +241,19 @@ class DesktopAi internal constructor(
             try {
                 block { body ->
                     checkCurrent()
-                    require(!body.toString().contains(secret)) { "内容含有凭据，未发送" }
-                    val content = api.complete(secret, body.put("model", selected))
-                    checkCurrent()
-                    require(content.isNotBlank()) { "模型未返回内容" }
+                    body.put("model", selected)
+                    val content =
+                        try {
+                            if (assistant) {
+                                chat(secret, body)
+                            } else {
+                                require(!body.toString().contains(secret)) { "内容含有凭据，未发送" }
+                                api.complete(secret, body)
+                            }
+                        } finally {
+                            checkCurrent()
+                        }
+                    require(content.isNotBlank() && !content.contains(secret)) { "模型未返回可用内容" }
                     content.trim()
                 }.also { checkCurrent() }
             } catch (_: IOException) {

@@ -9,6 +9,8 @@ import com.longzhousz.ami.MusicLookup
 import com.longzhousz.ami.MusicSource
 import com.longzhousz.ami.NamedTrackRequest
 import com.longzhousz.ami.commandNumber
+import com.longzhousz.ami.core.ListeningBrief
+import com.longzhousz.ami.core.SongAdvice
 import com.longzhousz.ami.displayedTrackNumber
 import com.longzhousz.ami.explicitNamedTrackRequest
 import com.longzhousz.ami.parseMusicLookup
@@ -37,6 +39,22 @@ internal sealed class MusicCatalog(
         }
 }
 
+internal sealed interface MusicCard {
+    val backLabel: String
+
+    class Guide(
+        val page: SongAdvice,
+    ) : MusicCard {
+        override val backLabel = "advice.back"
+    }
+
+    class Chart(
+        val brief: ListeningBrief,
+    ) : MusicCard {
+        override val backLabel = "chat.chartBack"
+    }
+}
+
 /** Numbers are absolute within one result, but only the visible range can be chosen. */
 internal data class MusicPage(
     val request: MusicLookup,
@@ -44,6 +62,7 @@ internal data class MusicPage(
     val matches: MusicMatches,
     val offset: Int = 0,
     val albums: MusicPage? = null,
+    val parent: MusicCard? = null,
 ) {
     val end = (offset + request.limit).coerceAtMost(matches.items.size)
     val previous get() = offset > 0
@@ -85,9 +104,10 @@ internal class AssistantMusic(
         return search(MusicLookup(named.query, named.source), named)
     }
 
-    private suspend fun search(
+    suspend fun search(
         request: MusicLookup,
         named: NamedTrackRequest? = null,
+        parent: MusicCard? = null,
     ): String {
         val expected = model.player.state.value
         val catalog: MusicCatalog
@@ -115,7 +135,7 @@ internal class AssistantMusic(
             }
         }
         currentCoroutineContext().ensureActive()
-        val found = MusicPage(request, catalog, matches)
+        val found = MusicPage(request, catalog, matches, parent = parent)
         if (!found.valid(model)) return desktopText("music.changed")
         if (matches.items.isEmpty()) return desktopText("music.none").format(found.sourceLabel(), request.query)
         val unique = named?.let { matches.uniqueTrack(it.target) }

@@ -15,6 +15,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 import kotlin.test.*
@@ -23,23 +25,37 @@ import kotlin.test.*
 class AssistantPanelTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    @Test
+    @Test(timeout = 180_000)
     fun narrowAndWidePanelsKeepTheComposerAvailableAndOnlyAcceptChoicesFromTheVisiblePage() =
         runBlocking {
             val home = temporary.newFolder()
             val music = temporary.newFolder()
             repeat(11) { music.silence("晚风 $it") }
-            Library(home).use { it.scan(music) }
+            Library(home).use { library ->
+                library.scan(music)
+                val track = library.snapshot(includeStats = false).songs.single { it.title == "晚风 0" }
+                library.recordListening(track, 120_000)
+            }
             withContext(Dispatchers.Main) {
-                val model = DesktopModel(home)
+                val ai =
+                    DesktopAi(
+                        home,
+                        AiMemoryKey(),
+                        ModelFixture().apply {
+                            answer = {
+                                val row = JSONObject().put("title", "晚风 0").put("artist", "未知艺人").put("reason", "低音带来平缓的起伏。")
+                                JSONObject().put("songs", JSONArray().put(row)).toString()
+                            }
+                        },
+                    )
+                ai.setKey("fixture-key")
+                val model = DesktopModel(home) { ai }
                 try {
-                    withTimeout(30_000) {
-                        while (model.busy) delay(10)
-                        model.show(Panel.Assistant)
-                        for (width in listOf(320, 480)) {
-                            model.assistant.home()
-                            checkSearch(model, width)
-                        }
+                    withTimeout(20_000) { while (model.busy) delay(10) }
+                    model.show(Panel.Assistant)
+                    for (width in listOf(320, 480)) {
+                        model.assistant.home()
+                        checkSearch(model, width)
                     }
                 } finally {
                     model.shutdown()
@@ -63,9 +79,10 @@ class AssistantPanelTest {
             var nanos = System.nanoTime()
 
             suspend fun render(name: String) {
-                while (chat.busy) delay(8)
+                // Wait for the request, independent of the speed of software rendering on this machine.
+                withTimeout(15_000) { while (chat.busy) delay(8) }
                 repeat(3) {
-                    delay(10)
+                    delay(1)
                     nanos += 100_000_000L
                     scene.render(nanos).close()
                 }
@@ -103,9 +120,77 @@ class AssistantPanelTest {
                 model.player.state.value.queue
                     .isEmpty(),
             )
+            scene.checkStats(chat, ::render)
+            scene.checkAdvice(chat, ::render)
+            assertTrue(
+                model.player.state.value.queue
+                    .isEmpty(),
+            )
         } finally {
             scene.close()
         }
+    }
+
+    private suspend fun ImageComposeScene.checkStats(
+        chat: Assistant,
+        render: suspend (String) -> Unit,
+    ) {
+        chat.home()
+        render("welcome-again")
+        assertTrue(action(desktopText("chat.listening")).invoke())
+        render("listening")
+        assertEquals(com.longzhousz.ami.ListeningSpan.WEEK, chat.listening?.question?.span)
+        assertTrue(action("上周呢").invoke())
+        render("previous-week")
+        assertEquals(com.longzhousz.ami.ListeningSpan.LAST_WEEK, chat.listening?.question?.span)
+        assertTrue(action("按艺人看").invoke())
+        render("artists")
+        assertEquals(com.longzhousz.ami.ListeningTopic.ARTISTS, chat.listening?.question?.topic)
+        chat.send("近七天听了多久")
+        render("ranking")
+        val summary = assertNotNull(chat.listening)
+        val search = desktopText("chat.chartSearch").format(desktopText("nav.local"), "晚风 0")
+        chat.send("第一首")
+        render("chart-hint")
+        assertSame(summary, chat.listening)
+        assertEquals(desktopText("chat.chooseVersion"), chat.reply)
+        assertNull(chat.confirmation)
+        assertTrue(action(search).invoke())
+        render("rank-version")
+        assertEquals(
+            "晚风 0",
+            chat.music.page
+                ?.request
+                ?.query,
+        )
+        assertTrue(action(desktopText("chat.chartBack")).invoke())
+        render("chart-back")
+        assertSame(summary, chat.listening)
+    }
+
+    private suspend fun ImageComposeScene.checkAdvice(
+        chat: Assistant,
+        render: suspend (String) -> Unit,
+    ) {
+        chat.send("AI 选歌 慢跑")
+        render("advice")
+        assertNotNull(chat.advice.current)
+        assertNotNull(findAction(desktopText("advice.another")))
+        assertNotNull(findAction(desktopText("advice.edit")))
+        val oldTurn = chat.generation
+        val source = desktopText("nav.local")
+        assertTrue(action(desktopText("advice.searchLabel").format(source, "未知艺人", "晚风 0")).invoke())
+        render("version")
+        assertNotNull(chat.music.page)
+        assertNull(findAction(desktopText("advice.edit")))
+        chat.onTurn(oldTurn) { suggest("不应出现的旧草稿") }
+        assertTrue(chat.draft.text.isEmpty())
+        assertTrue(action(desktopText("advice.back")).invoke())
+        render("guide")
+        assertTrue(action(desktopText("advice.edit")).invoke())
+        render("edit")
+        assertEquals("AI 选歌 慢跑", chat.draft.text.toString())
+        chat.suggest("")
     }
 
     private fun ImageComposeScene.action(label: String) = checkNotNull(findAction(label)) { "Unavailable action $label" }

@@ -259,6 +259,11 @@ internal class ExperienceRuntime(
             addAll(capabilities.mapNotNull(HarnessCapability::nativeTool))
         }
 
+    override suspend fun listeningBrief(
+        question: ListeningQuestion,
+        origin: ExperienceChatContext,
+    ): ExperienceChatReceipt = system.listeningBrief(question) { current(origin) && acceptsConfirmations(origin) }
+
     override suspend fun prepareSelectedTrack(
         track: ChatSelectedTrack,
         origin: ExperienceChatContext,

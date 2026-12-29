@@ -6,6 +6,8 @@ import com.longzhousz.ami.core.ListeningPeriod
 import com.longzhousz.ami.core.ListeningScale
 import com.longzhousz.ami.core.experience.hasOnlyExperienceFields
 import com.longzhousz.ami.data.LibraryRepository
+import com.longzhousz.ami.data.statsBrief
+import com.longzhousz.ami.data.toStatsRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -121,6 +123,18 @@ internal class ExperienceSystemTools(
                 invalid()
             }
         }
+    }
+
+    /** A direct question stays on device. Keep this typed path out of the model's tool payloads. */
+    suspend fun listeningBrief(
+        question: ListeningQuestion,
+        current: () -> Boolean,
+    ): ExperienceChatReceipt {
+        if (!current()) return ExperienceChatReceipt("stale_page")
+        val result = model.library.agentActions.execute("stats.report", question.toStatsRequest())
+        if (!current()) return ExperienceChatReceipt("stale_page")
+        val data = result.data ?: return ExperienceChatReceipt("system_action_failed")
+        return ExperienceChatReceipt("system_stats_ready", listening = data.statsBrief(question))
     }
 
     private suspend fun weeklyStats(current: () -> Boolean): ExperienceChatReceipt {

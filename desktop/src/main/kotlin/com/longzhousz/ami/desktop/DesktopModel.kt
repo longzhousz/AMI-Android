@@ -1,6 +1,7 @@
 package com.longzhousz.ami.desktop
 
 import androidx.compose.runtime.*
+import com.longzhousz.ami.ListeningQuestion
 import com.longzhousz.ami.MusicLookup
 import com.longzhousz.ami.MusicSource
 import com.longzhousz.ami.core.*
@@ -356,6 +357,17 @@ internal class DesktopModel(
 
     var reportError by mutableStateOf(false)
         private set
+
+    internal suspend fun listeningBrief(question: ListeningQuestion): ListeningBrief? {
+        if (closing || busy) return null
+        val today = LocalDate.now()
+        return try {
+            runInterruptible(writer) { store.value.listeningBrief(question, today) }
+        } catch (_: java.sql.SQLException) {
+            currentCoroutineContext().ensureActive()
+            null
+        }
+    }
 
     fun updateStats() {
         if (closing || busy || page != Page.Stats) return
@@ -912,6 +924,8 @@ internal class DesktopModel(
             }
         }
     }
+
+    internal suspend fun recommend(brief: SongBrief) = withContext(Dispatchers.IO) { ai.recommend(brief) }
 
     suspend fun ask(text: String): String = withContext(Dispatchers.IO) { ai.ask(text) }
 
