@@ -1,7 +1,7 @@
 # AMI 当前交接
 
 双端迁移已接入 Kotlin Multiplatform。Android 保持原有构建变体。桌面端在 Windows Actions 编译和打包，开发、回归入口及功能边界见 [Windows 与共享模块](WINDOWS.md)。
-公开安装包、版本和校验值见 [GitHub Releases](https://github.com/longzhousz/AMI-Android/releases)。Android 公开版包名 `com.longzhousz.ami.music`，最低 Android 13。同签名的 0.6.x 可直接覆盖安装。从旧公开版 0.4.4 迁移时，请在旧应用导出备份，在新应用导入并重新授权音乐目录。见[备份与恢复](DATA_BACKUP.md)。助手独立测试包为 `com.longzhousz.ami.assistanttest`，版本 `0.5.16-test / 74`。
+公开安装包、版本和校验值见 [GitHub Releases](https://github.com/longzhousz/AMI-Android/releases)。Android 公开版包名 `com.longzhousz.ami.music`，最低 Android 13。同签名的 0.6.x 可直接覆盖安装。从旧公开版 0.4.4 迁移时，请在旧应用导出备份，在新应用导入并重新授权音乐目录。见[备份与恢复](DATA_BACKUP.md)。助手独立测试包为 `com.longzhousz.ami.assistanttest`，版本 `0.5.17-test / 75`。
 
 ## 当前方向
 
