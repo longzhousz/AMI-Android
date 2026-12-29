@@ -16,13 +16,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.longzhousz.ami.AmiViewModel
-import com.longzhousz.ami.ExperienceChatMessageKind
+import com.longzhousz.ami.ChatRecovery
 import com.longzhousz.ami.ExperienceChatState
 import com.longzhousz.ami.R
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayoutState
 import com.longzhousz.ami.core.experience.ExperiencePage
-import com.longzhousz.ami.data.ExperienceChatCode
+import com.longzhousz.ami.core.similarMusicDraft
+import com.longzhousz.ami.visibleReferenceSong
 
 /** Only this optional portion participates in edits. History, composer and recovery keep their owner. */
 @Composable
@@ -97,6 +98,23 @@ private fun stockPlayerControlLabel(
 }
 
 @Composable
+private fun AssistantIntro(
+    model: AmiViewModel,
+    layout: ExperienceLayoutState,
+    modelReady: Boolean,
+    fill: (String) -> Unit,
+) {
+    val similar =
+        if (modelReady) {
+            val song by model.playback.currentSong.collectAsStateWithLifecycle()
+            remember(song, layout.layout) { layout.layout.visibleReferenceSong(song)?.let { similarMusicDraft(it.title, it.artist) } }
+        } else {
+            null
+        }
+    AssistantPlaybackExamples(modelReady = modelReady, similarDraft = similar, fillDraft = fill)
+}
+
+@Composable
 internal fun ColumnScope.AssistantConversationLayout(
     model: AmiViewModel,
     layout: ExperienceLayoutState,
@@ -108,6 +126,7 @@ internal fun ColumnScope.AssistantConversationLayout(
     notice: String?,
     running: Boolean,
     modelReady: Boolean,
+    onRetryReady: () -> Unit,
     onPlaybackExample: (String) -> Unit,
     onEdit: () -> Unit,
     onManage: (String, String?) -> Unit,
@@ -123,10 +142,7 @@ internal fun ColumnScope.AssistantConversationLayout(
     var savedName by rememberSaveable(accountSession) { mutableStateOf<String?>(null) }
     val taskStart = rememberSaveable(scenes.draft?.id, accountSession) { chat.messages.lastOrNull()?.id ?: 0L }
     LaunchedEffect(scenes.draft?.id) { if (scenes.draft != null) savedName = null }
-    val retryInput =
-        remember(chat.messages) {
-            if (chat.messages.lastOrNull()?.code in retryableChatCodes) chat.messages.lastOrNull { it.kind == ExperienceChatMessageKind.USER }?.text else null
-        }
+    val failed = chat.messages.lastOrNull()?.takeIf { it.recovery == ChatRecovery.EDIT }
     val components = remember(layout) { runtime.editorPage(ExperiencePage.ASSISTANT, layout).displayedInstances }
     val nativeControl = selected?.let { stockPlayerControlLabel(it.type, runtime.presentedPage, layout) }
     val header: @Composable () -> Unit = {
@@ -137,7 +153,7 @@ internal fun ColumnScope.AssistantConversationLayout(
                 AssistantTitle(false, false, selected)
             }
             if (chat.messages.isEmpty() && ExperiencePage.ASSISTANT !in layout.layout.pages && fillExample != null) {
-                AssistantPlaybackExamples(modelReady = modelReady, fillDraft = fillExample)
+                AssistantIntro(model, layout, modelReady, fillExample)
             }
         }
     }
@@ -176,8 +192,8 @@ internal fun ColumnScope.AssistantConversationLayout(
                     else -> null
                 },
             retry =
-                if (!chat.running && retryInput != null && !hasDraft) {
-                    { model.experienceChat.updateDraft(accountSession, retryInput, retryInput.length, retryInput.length) }
+                if (replyEnabled && failed != null) {
+                    { if (model.experienceChat.editFailedMessage(failed)) onRetryReady() }
                 } else {
                     null
                 },
@@ -195,5 +211,3 @@ internal fun ColumnScope.AssistantConversationLayout(
         }
     }
 }
-
-private val retryableChatCodes = setOf(ExperienceChatCode.NETWORK_ERROR, ExperienceChatCode.API_RATE_LIMITED, ExperienceChatCode.API_UNAVAILABLE)

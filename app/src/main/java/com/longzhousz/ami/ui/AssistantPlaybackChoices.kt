@@ -56,7 +56,8 @@ internal fun ExperienceChatHolder.fillPlaybackExample(
 ) {
     if (!state.value.canReplyToMessage(draft.value != null)) return
     if (text.startsWith("AI 选歌 ")) {
-        updateDraft(accountSession, text, "AI 选歌 ".length, text.length)
+        val start = if (text.startsWith("AI 选歌 参考「")) text.length else "AI 选歌 ".length
+        updateDraft(accountSession, text, start, text.length)
         if (draft.value?.accountSession == accountSession) onEditTerm()
         return
     }
@@ -75,6 +76,7 @@ internal fun ExperienceChatHolder.fillPlaybackExample(
 internal fun AssistantPlaybackExamples(
     initiallyExpanded: Boolean = false,
     modelReady: Boolean = false,
+    similarDraft: String? = null,
     fillDraft: (String) -> Unit,
 ) {
     var expanded by remember(initiallyExpanded) { mutableStateOf(initiallyExpanded) }
@@ -82,7 +84,12 @@ internal fun AssistantPlaybackExamples(
         Text(stringResource(if (modelReady) R.string.assistant_model_examples else R.string.assistant_examples), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             ExampleChip(Icons.Rounded.Search, stringResource(R.string.assistant_example_search), fillDraft)
-            if (modelReady) ExampleChip(Icons.Rounded.AutoAwesome, stringResource(R.string.assistant_example_advice), fillDraft)
+            if (modelReady) {
+                ExampleChip(Icons.Rounded.AutoAwesome, stringResource(R.string.assistant_example_advice), fillDraft)
+                if (similarDraft != null) {
+                    ExampleChip(Icons.Rounded.Equalizer, similarDraft, fillDraft, stringResource(R.string.assistant_similar))
+                }
+            }
             ExampleChip(Icons.Rounded.Schedule, stringResource(R.string.assistant_example_listening), fillDraft)
             ExampleChip(Icons.Rounded.GraphicEq, stringResource(R.string.assistant_example_now), fillDraft)
             ExampleChip(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(R.string.assistant_example_queue), fillDraft)
@@ -117,10 +124,11 @@ private fun ExampleChip(
     image: ImageVector,
     text: String,
     fillDraft: (String) -> Unit,
+    label: String = text,
 ) {
     SuggestionChip(
         onClick = { fillDraft(text) },
-        label = { Text(text) },
+        label = { Text(label) },
         icon = { Icon(image, null, Modifier.size(18.dp)) },
     )
 }

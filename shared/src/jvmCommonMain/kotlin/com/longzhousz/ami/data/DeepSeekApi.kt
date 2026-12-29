@@ -58,10 +58,15 @@ class DeepSeekHttpApi(
         val reply = choice.getJSONObject("message")
         val finish = choice.optString("finish_reason")
         if (finish == "length") throw DeepSeekResponseTooLarge()
-        if (finish !in setOf("", "stop") || reply.has("function_call") || reply.optJSONArray("tool_calls")?.length()?.let { it > 0 } == true) {
+        val role = reply.opt("role")
+        val calls = reply.opt("tool_calls")
+        if (finish !in setOf("", "stop") || (role != null && role != "assistant") || !reply.isNull("function_call")) {
             throw org.json.JSONException("Unexpected message type")
         }
-        return reply.getString("content")
+        if (!reply.isNull("tool_calls") && (calls !is org.json.JSONArray || calls.length() != 0)) {
+            throw org.json.JSONException("Unexpected tool calls")
+        }
+        return reply.opt("content") as? String ?: throw org.json.JSONException("Missing text")
     }
 
     suspend fun chatChoice(

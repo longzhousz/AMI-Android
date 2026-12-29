@@ -34,7 +34,7 @@ internal class DesktopAdvice(
     ): String {
         if (!brief.valid) return desktopText("advice.check")
         try {
-            val page = model.recommend(brief)
+            val page = brief.clarification { model.active } ?: model.recommend(brief)
             currentCoroutineContext().ensureActive()
             if (page == null) return desktopText("advice.invalid")
             restore(page)

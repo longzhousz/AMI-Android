@@ -1,8 +1,15 @@
 package com.longzhousz.ami
 
+import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.core.SongAdvice
+import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.harness.MusicOperations
+import com.longzhousz.ami.core.isCloudSong
 import com.longzhousz.ami.core.rankLookup
+
+internal const val CHOOSE_RECENT = "从最近常听里选"
+
+internal fun ExperienceLayout.visibleReferenceSong(song: Song?): Song? = song?.takeIf { showsSource(if (it.isCloudSong()) MusicSource.NETEASE else MusicSource.LOCAL) }
 
 internal const val NEW_SUGGESTIONS = "让 AI 换一组"
 internal const val EDIT_SUGGESTIONS = "修改选歌要求"
@@ -33,6 +40,14 @@ internal class AdviceOptions(
 ) {
     val sources = origin.cardSources()
 
+    fun referenceCommand(index: Int) = "选第${index + 1}首作参考"
+
+    fun draftFor(command: String): String? {
+        if (command == EDIT_SUGGESTIONS) return "AI 选歌 " + guide.brief.text
+        val index = guide.references.indices.firstOrNull { referenceCommand(it) == command } ?: return null
+        return guide.references[index].draft
+    }
+
     fun lookup(command: String): MusicLookup? {
         for (source in sources) {
             val index = guide.songs.indices.firstOrNull { source.command(it) == command }
@@ -58,5 +73,3 @@ internal fun ExperienceChatState.currentCard(): ExperienceChatMessage? {
     val id = last.parentCardId ?: return null
     return messages.lastOrNull { it.id == id && (it.advice != null || it.listening != null) }
 }
-
-internal fun ExperienceChatState.currentAdvice() = currentCard()?.takeIf { it.advice != null }

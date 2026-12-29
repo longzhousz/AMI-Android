@@ -53,7 +53,9 @@ internal fun AssistantListening(
         if (brief.ranking.isNotEmpty()) {
             Divider(color = edge)
             Hint(brief.rankingLabel)
-            if (searches.any { it }) Hint(desktopText("chat.chartHint").format(target))
+            if (searches.any { it }) {
+                Hint(if (source == MusicSource.LOCAL) desktopText("chat.chartLocal") else desktopText("chat.chartHint").format(target))
+            }
             brief.ranking.forEachIndexed { index, entry ->
                 Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {

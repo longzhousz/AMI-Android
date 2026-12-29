@@ -927,7 +927,10 @@ internal class DesktopModel(
 
     internal suspend fun recommend(brief: SongBrief) = withContext(Dispatchers.IO) { ai.recommend(brief) }
 
-    suspend fun ask(text: String): String = withContext(Dispatchers.IO) { ai.ask(text) }
+    internal suspend fun discuss(
+        text: String,
+        previous: MusicAnswer?,
+    ) = withContext(Dispatchers.IO) { ai.discuss(text, previous) }
 
     fun configure(
         key: String?,

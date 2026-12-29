@@ -25,6 +25,48 @@ import kotlin.test.*
 class AssistantPanelTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test(timeout = 90_000)
+    fun withoutAKeyThePanelOffersLocalActionsAndKeepsDraftsBeforeLeavingForSettings() =
+        runBlocking(Dispatchers.Main) {
+            val home = temporary.newFolder()
+            val api = ModelFixture()
+            val model = DesktopModel(home) { DesktopAi(home, AiMemoryKey(), api) }
+            try {
+                withTimeout(20_000) { while (model.busy) delay(10) }
+                model.show(Panel.Assistant)
+                val chat = model.assistant
+                val scene =
+                    ImageComposeScene(320, 620, density = Density(1f), coroutineContext = Dispatchers.Main) {
+                        DesktopTheme(appearance = Appearance.Dark) {
+                            Column(Modifier.fillMaxSize().padding(10.dp)) { AssistantPanel(model) }
+                        }
+                    }
+                try {
+                    repeat(3) {
+                        delay(5)
+                        scene.render(System.nanoTime()).close()
+                    }
+                    assertNotNull(scene.findAction(desktopText("music.find")))
+                    assertNotNull(scene.findAction(desktopText("chat.listening")))
+                    assertNull(scene.findAction(desktopText("chat.cloud")))
+                    assertNull(scene.findAction(desktopText("advice.title")))
+                    val settings = scene.action(desktopText("chat.configure"))
+                    chat.suggest("在本地找《清晨》")
+                    assertTrue(settings.invoke())
+                    assertEquals(Panel.Assistant, model.panel)
+                    assertEquals("在本地找《清晨》", chat.draft.text.toString())
+                    chat.suggest("")
+                    assertTrue(settings.invoke())
+                    assertEquals(Setting.Assistant, model.setting)
+                    assertTrue(api.requests.isEmpty())
+                } finally {
+                    scene.close()
+                }
+            } finally {
+                model.shutdown()
+            }
+        }
+
     @Test(timeout = 180_000)
     fun narrowAndWidePanelsKeepTheComposerAvailableAndOnlyAcceptChoicesFromTheVisiblePage() =
         runBlocking {
@@ -35,6 +77,7 @@ class AssistantPanelTest {
                 library.scan(music)
                 val track = library.snapshot(includeStats = false).songs.single { it.title == "晚风 0" }
                 library.recordListening(track, 120_000)
+                library.recordListening(track.copy(id = "second-fixture", title = "云上", artist = "北岸"), 40_000)
             }
             withContext(Dispatchers.Main) {
                 val ai =
@@ -42,9 +85,13 @@ class AssistantPanelTest {
                         home,
                         AiMemoryKey(),
                         ModelFixture().apply {
-                            answer = {
-                                val row = JSONObject().put("title", "晚风 0").put("artist", "未知艺人").put("reason", "低音带来平缓的起伏。")
-                                JSONObject().put("songs", JSONArray().put(row)).toString()
+                            answer = { request ->
+                                if (request.optInt("max_tokens") == 1800) {
+                                    "先听鼓点，再试着跟着拍手。"
+                                } else {
+                                    val row = JSONObject().put("title", "晚风 0").put("artist", "未知艺人").put("reason", "低音带来平缓的起伏。")
+                                    JSONObject().put("songs", JSONArray().put(row)).toString()
+                                }
                             }
                         },
                     )
@@ -122,6 +169,9 @@ class AssistantPanelTest {
             )
             scene.checkStats(chat, ::render)
             scene.checkAdvice(chat, ::render)
+            scene.checkFollowUp(chat, ::render)
+            scene.checkDraftChoices(chat, ::render)
+            scene.checkReferences(chat, ::render)
             assertTrue(
                 model.player.state.value.queue
                     .isEmpty(),
@@ -191,6 +241,86 @@ class AssistantPanelTest {
         render("edit")
         assertEquals("AI 选歌 慢跑", chat.draft.text.toString())
         chat.suggest("")
+    }
+
+    private suspend fun ImageComposeScene.checkFollowUp(
+        chat: Assistant,
+        render: suspend (String) -> Unit,
+    ) {
+        chat.send("问 AI 如何听节拍")
+        render("music-question")
+        val follow = desktopText("chat.followUp")
+        assertTrue(action(follow).invoke())
+        render("follow")
+        assertEquals("追问 AI ", chat.draft.text.toString())
+        assertTrue(nodes().any { it.config.getOrNull(SemanticsProperties.Text)?.any { line -> line.text == desktopText("chat.followPending") } == true })
+        assertTrue(chat.canFollowUp && !chat.busy)
+        chat.suggest("")
+        chat.home()
+        render("fresh")
+        assertNull(findAction(follow))
+    }
+
+    private suspend fun ImageComposeScene.checkDraftChoices(
+        chat: Assistant,
+        render: suspend (String) -> Unit,
+    ) {
+        chat.send("回声")
+        render("unmatched")
+        assertTrue(chat.unmatched)
+        assertTrue(action(desktopText("chat.byName")).invoke())
+        assertEquals("搜一下《回声》", chat.draft.text.toString())
+        assertNull(chat.music.page)
+        assertTrue(action(desktopText("chat.cloud")).invoke())
+        assertEquals("搜一下《回声》", chat.draft.text.toString())
+        chat.suggest("")
+        assertTrue(action(desktopText("chat.cloud")).invoke())
+        assertEquals("问 AI 回声", chat.draft.text.toString())
+        assertFalse(chat.canFollowUp)
+        chat.suggest("")
+        assertTrue(action(desktopText("advice.title")).invoke())
+        assertEquals("AI 选歌 回声", chat.draft.text.toString())
+        assertNull(chat.advice.current)
+        chat.suggest("")
+        chat.send("帮助")
+        render("help")
+        assertTrue(chat.welcome)
+        assertFalse(chat.unmatched)
+        assertNull(findAction(desktopText("chat.byName")))
+    }
+
+    private suspend fun ImageComposeScene.checkReferences(
+        chat: Assistant,
+        render: suspend (String) -> Unit,
+    ) {
+        chat.send("AI 选歌 根据我的听歌记录推荐两首")
+        render("recent-prompt")
+        val prompt = assertNotNull(chat.advice.current)
+        assertTrue(prompt.references.isEmpty())
+        val promptTurn = chat.generation
+        assertTrue(action(desktopText("advice.recent")).invoke())
+        render("recent-choices")
+        assertNull(findAction(desktopText("advice.recent")))
+        val page = assertNotNull(chat.advice.current)
+        assertEquals("云上", page.references.single().title)
+        val choose = action(desktopText("advice.reference").format("云上", "北岸"))
+        chat.suggest("先写完")
+        assertTrue(choose.invoke())
+        assertEquals("先写完", chat.draft.text.toString())
+        chat.suggest("")
+        assertTrue(choose.invoke())
+        assertEquals("AI 选歌 参考「北岸」的《云上》，根据我的听歌记录推荐两首", chat.draft.text.toString())
+        assertSame(page, chat.advice.current)
+        assertTrue(chat.aiDraft)
+        chat.suggest("")
+        chat.home()
+        // The prompt is already detached. Replay a delayed action through the same turn guard.
+        chat.onTurn(promptTurn) { chooseRecent(prompt) }
+        assertTrue(choose.invoke())
+        render("after-reference")
+        assertFalse(chat.busy)
+        assertNull(chat.advice.current)
+        assertTrue(chat.draft.text.isEmpty())
     }
 
     private fun ImageComposeScene.action(label: String) = checkNotNull(findAction(label)) { "Unavailable action $label" }

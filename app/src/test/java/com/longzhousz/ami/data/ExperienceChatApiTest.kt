@@ -8,6 +8,7 @@ import com.longzhousz.ami.ExperienceChatReceipt
 import com.longzhousz.ami.ExperienceChatTool
 import com.longzhousz.ami.core.ModelProvider
 import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.similarMusicDraft
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
@@ -139,6 +140,27 @@ class ExperienceChatApiTest {
         }
 
     @Test
+    fun aSingleAnswerMustBeTextFromTheAssistantAndCannotContainMalformedTools() =
+        runBlocking {
+            suspend fun read(message: String): String {
+                val response = Response("""{"choices":[{"finish_reason":"stop","message":$message}]}""")
+                val api = DeepSeekHttpApi { response }
+                return api.assistantReply("fixture-key", JSONObject().put("model", "single-turn"))
+            }
+            assertEquals("valid", read("""{"content":"valid","role":"assistant","function_call":null,"tool_calls":[]}"""))
+            for (malformed in listOf(
+                """{"content":"fake","role":"user"}""",
+                """{"content":"fake","tool_calls":"invalid"}""",
+                """{"content":"fake","tool_calls":{"command":"play"}}""",
+                """{"content":{"command":"play"}}""",
+                """{"content":["first","second"]}""",
+                """{"content":null}""",
+            )) {
+                assertTrue(runCatching { read(malformed) }.exceptionOrNull() is org.json.JSONException)
+            }
+        }
+
+    @Test
     fun translationStillReadsContentAndPreservesTheOriginalFailureMessage() =
         runBlocking {
             val first = Response("""{"choices":[{"message":{"content":"translation"}}]}""")
@@ -191,6 +213,74 @@ class ExperienceChatApiTest {
             }
         }
 
+    private fun inspectingHost(page: String): ExperienceChatHost {
+        val inspect = ExperienceChatTool("inspect_page", "Read the page", JSONObject().put("type", "object"))
+        return object : ExperienceChatHost {
+            override fun context() = ExperienceChatContext(1, 2, JSONObject().put("page", page), tools = mapOf(inspect.name to inspect))
+
+            override suspend fun execute(
+                name: String,
+                arguments: JSONObject,
+                origin: ExperienceChatContext,
+            ): ExperienceChatReceipt = error("Unexpected tool execution")
+        }
+    }
+
+    private fun envelope(
+        provider: ModelProvider,
+        text: String,
+    ): String {
+        val value = JSONObject.quote(text)
+        return when (provider) {
+            ModelProvider.LONGCAT -> """{"object":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":$value}]}]}"""
+            ModelProvider.SPARK -> """{"code":0,"choices":[{"index":0,"message":{"role":"assistant","content":$value}}]}"""
+            ModelProvider.ZHINAO -> """{"choices":[{"index":0,"finish_reason":"","message":{"role":"assistant","content":$value}}]}"""
+            else -> """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":$value}}]}"""
+        }
+    }
+
+    @Test
+    fun everyProviderReceivesOnlyTheVisibleAdviceRequestEvenIfATrackIsAttachedAndToolsAreAvailable() =
+        runBlocking {
+            val host = inspectingHost("private-fixture")
+            val draft = requireNotNull(similarMusicDraft("清晨", "合成乐队"))
+            val attached = Song("fixture", "file:///fixture", folder = "private-fixture", title = "未发送附件", artist = "另一组署名")
+            val output = """{"songs":[{"title":"清晨","artist":"合成乐队","reason":"原曲。"},{"title":"暮色","artist":"北岸","reason":"相近的节拍。"}]}"""
+            for (provider in ModelProvider.entries) {
+                val response = Response(envelope(provider, output))
+                val api = DeepSeekHttpApi(provider) { response }
+                val key = "fixture-" + provider.id
+                val client = DeepSeekExperienceChatClient(api, provider.defaultModel.ifEmpty { "ep-fixture-123" })
+                val holder = ExperienceChatHolder(this, host, { ChatModelConnection(client, { key }, supportsTools = provider.supportsTools) }, { 0L })
+                holder.addTrack(2, attached)
+                holder.send(draft)
+                val result = withTimeout(10_000) { holder.state.first { !it.running } }
+                assertEquals(
+                    provider.id,
+                    "暮色",
+                    result.messages
+                        .last()
+                        .advice
+                        ?.guide
+                        ?.songs
+                        ?.single()
+                        ?.title,
+                )
+                assertEquals(1, result.selectedTracks.size)
+                val sent = response.upload.toString(Charsets.UTF_8.name())
+                assertFalse("未发送附件" in sent || "private-fixture" in sent || key in sent)
+                val body = JSONObject(sent)
+                assertFalse(body.has("tools") || body.has("tool_choice"))
+                val messages = body.getJSONArray(if (provider == ModelProvider.LONGCAT) "input" else "messages")
+                assertEquals(2, messages.length())
+                assertEquals("system", messages.getJSONObject(0).getString("role"))
+                assertEquals("user", messages.getJSONObject(1).getString("role"))
+                val brief = JSONObject(messages.getJSONObject(1).getString("content"))
+                assertEquals(1, brief.length())
+                assertEquals(draft.removePrefix("AI 选歌 "), brief.getString("request"))
+            }
+        }
+
     @Test
     fun everyConfiguredOriginSendsOnlyItsOwnKeyAndSupportsPlainText() =
         runBlocking {
@@ -208,13 +298,7 @@ class ExperienceChatApiTest {
                 assertNull(base.userInfo)
                 assertNull(base.query)
                 assertNull(base.fragment)
-                val raw =
-                    when (provider) {
-                        ModelProvider.LONGCAT -> """{"object":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}]}"""
-                        ModelProvider.SPARK -> """{"code":0,"choices":[{"index":0,"message":{"role":"assistant","content":"hello"}}]}"""
-                        ModelProvider.ZHINAO -> """{"choices":[{"index":0,"finish_reason":"","message":{"role":"assistant","content":"hello"}}]}"""
-                        else -> """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"hello"}}]}"""
-                    }
+                val raw = envelope(provider, "hello")
                 val response = Response(raw)
                 val api =
                     DeepSeekHttpApi(provider) { path ->
@@ -293,17 +377,7 @@ class ExperienceChatApiTest {
     @Test
     fun textOnlyChatAndResponsesKeepThePageAndAttachmentsWithoutActionInstructions() =
         runBlocking {
-            val inspect = ExperienceChatTool("inspect_page", "Read the page", JSONObject().put("type", "object"))
-            val host =
-                object : ExperienceChatHost {
-                    override fun context() = ExperienceChatContext(1, 2, JSONObject().put("page", "library"), tools = mapOf(inspect.name to inspect))
-
-                    override suspend fun execute(
-                        name: String,
-                        arguments: JSONObject,
-                        origin: ExperienceChatContext,
-                    ): ExperienceChatReceipt = error("Unexpected tool execution")
-                }
+            val host = inspectingHost("library")
             val question = "我选了哪首歌？"
             val song = Song("demo", "file:///fixture", folder = "fixture", title = "北岸")
             for (provider in listOf(ModelProvider.MOONSHOT, ModelProvider.LONGCAT)) {

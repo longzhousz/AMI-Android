@@ -109,11 +109,27 @@ class MusicRequestTest {
     }
 
     @Test
+    fun aQuotedTitleCanContainAControlVerbButTheRestOfTheRequestCannot() {
+        assertEquals("不要播放", explicitNamedTrackRequest("播放《不要播放》")?.title)
+        assertEquals(NamedTrackRequest("只看看", "北岸", MusicSource.LOCAL), explicitNamedTrackRequest("在本地播放北岸的《只看看》"))
+        assertEquals(NamedTrackRequest("Don't Play", "North", null), explicitNamedTrackRequest("""play "Don't Play" by North"""))
+        assertEquals(NamedTrackRequest("By and By Me", "North", null), explicitNamedTrackRequest("""play "By and By Me" by North"""))
+        assertEquals("Day by Day", explicitNamedTrackRequest("play \"Day by Day\"")?.title)
+        for (input in listOf("播放晚风先看看", "播放《晚风》，不要播放", "播放先看看的《回声》", "播放《只看看」", "播放《只看看》然后暂停", "play Moon without playing", "play Moon by preview only", """play "Moon" by North, don't play""")) {
+            assertNull(explicitNamedTrackRequest(input), input)
+        }
+    }
+
+    @Test
     fun privateTextIsNotForwardedAsAMusicQueryEvenInsideQuotes() {
         for (input in listOf(
             "在网易云搜《D:\\\\private\\\\song.wav》",
             "播放《/storage/emulated/0/Music/Song》",
             "search file:///home/me",
+            "搜《/tmp/private/sound.wav》",
+            "找歌《~/Library/Media/fixture》",
+            "play ../Personal/audio",
+            "search /private/voice",
             "搜《密钥：占位符》",
             "find https://example.invalid/me",
             "播放 sk-not-a-real-key-1234",
@@ -126,6 +142,20 @@ class MusicRequestTest {
         }
         assertFalse(containsPrivateMusicTerms("播放《夜的第七章》"))
         assertFalse(containsPrivateMusicTerms("如何打开 https://example.invalid"))
+    }
+
+    @Test
+    fun pastedDeviceLocationsStayPrivateWithoutMistakingArtistNamesForPaths() {
+        for (input in listOf("解释 content://fixture/12", "这个 file:///tmp/demo 是什么意思", "打开D:\\My Music\\demo", "~/Documents/private", "《/sdcard/Download/Track》", "路径 /Users/name/secret", "试听 /mnt/abc/track", "\\\\pc\\music\\track")) {
+            assertTrue(containsDevicePath(input), input)
+            assertFalse(safeMusicText(input), input)
+        }
+        for (input in listOf("解释 AC/DC 这个名字", "曲名 A/B", "4/4 拍", "音乐节 12/30", "听听 Funk / Soul")) {
+            assertFalse(containsDevicePath(input), input)
+            assertTrue(safeMusicText(input), input)
+        }
+        assertFalse(containsDevicePath("查看 https://example.invalid/guide"))
+        assertFalse(safeMusicText("查看 https://example.invalid/guide"))
     }
 
     @Test

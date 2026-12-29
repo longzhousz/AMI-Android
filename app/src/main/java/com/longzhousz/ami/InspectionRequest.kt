@@ -4,6 +4,9 @@ import org.json.JSONObject
 
 internal const val INSPECTION_ONLY = "inspection_only"
 
+internal val ExperienceChatTool.operationName: String
+    get() = nativeCapability?.key?.modelTool?.name ?: name
+
 /** The model can suggest a write but cannot grant itself permission for one. */
 internal enum class RequestedChanges(
     val guidance: String,
@@ -13,16 +16,24 @@ internal enum class RequestedChanges(
     PREVIEW("\n这轮只允许查询或预览。布局必须使用 preview=true，周歌单仅可 preview。禁止保存、播放、清理和申请执行确认。"),
     ;
 
+    fun advertises(tool: ExperienceChatTool) = !tool.mutation || allowed(tool.operationName, null)
+
     fun permits(
         name: String,
         arguments: JSONObject,
+    ): Boolean = allowed(name, arguments)
+
+    // Omit write-only tools before sending schemas. Always check actual arguments at execution.
+    private fun allowed(
+        name: String,
+        arguments: JSONObject?,
     ): Boolean {
         if (this == NORMAL) return true
         return when (name) {
-            PLAYLIST_TOOL -> arguments.opt("operation") in setOf("list", "read")
-            SYSTEM_TOOL -> arguments.opt("operation") in setOf("stats_week", "cache_preview")
-            WEEKLY_PLAYLIST_TOOL -> this == PREVIEW && arguments.opt("operation") == "preview"
-            "edit_layout" -> this == PREVIEW && arguments.opt("preview") == true
+            PLAYLIST_TOOL -> arguments == null || arguments.opt("operation") in setOf("list", "read")
+            SYSTEM_TOOL -> arguments == null || arguments.opt("operation") in setOf("stats_week", "cache_preview")
+            WEEKLY_PLAYLIST_TOOL -> this == PREVIEW && (arguments == null || arguments.opt("operation") == "preview")
+            "edit_layout" -> this == PREVIEW && (arguments == null || arguments.opt("preview") == true)
             else -> false
         }
     }

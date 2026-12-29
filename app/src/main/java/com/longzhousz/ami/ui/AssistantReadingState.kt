@@ -27,7 +27,9 @@ internal data class AssistantReadingPosition(
         if (follow && messages.isNotEmpty()) {
             val latest = messages.last()
             // Long lists open on the first option. Reopening after scrolling to the end still restores the end.
-            val choices = latest.searchResults != null || latest.hasPlaybackChoices() || latest.offersPlaybackExamples()
+            val choices =
+                latest.searchResults != null || latest.advice != null || latest.listening != null ||
+                    latest.hasPlaybackChoices() || latest.offersPlaybackExamples()
             val target = if (choices && latest.id > latestReadId) messages.lastIndex else messages.size
             return AssistantScrollTarget(firstMessage + target)
         }

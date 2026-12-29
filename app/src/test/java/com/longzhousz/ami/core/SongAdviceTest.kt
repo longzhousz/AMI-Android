@@ -55,6 +55,76 @@ class SongAdviceTest {
     }
 
     @Test
+    fun onlyUsableNamesAreOfferedAndAModelQuestionCanNeverGrantALocalRead() {
+        val unsafe = Song("fixture", "file:///fixture", folder = "private", title = "效果.wav", artist = "合成")
+
+        fun clarify(suffix: String) = requireNotNull(SongBrief.from("AI 选歌 和这首歌类似的，$suffix")?.clarification { unsafe.copy(title = "清晨") })
+        assertTrue(clarify("声".repeat(1178)).references.isEmpty())
+        assertTrue(
+            clarify("木吉他")
+                .references
+                .single()
+                .draft
+                .endsWith("木吉他"),
+        )
+        val advice = requireNotNull(SongBrief.from("AI 选歌 和这首歌类似的")?.clarification { unsafe })
+        assertTrue(advice.references.isEmpty())
+        val question = requireNotNull(brief.parse("""{"question":"从最近常听里选"}"""))
+        assertFalse(question.canPickRecent)
+        assertTrue(question.references.isEmpty())
+        assertNull(brief.parse("""{"question":"请选择","canPickRecent":true}"""))
+    }
+
+    @Test
+    fun unclearDeviceReferencesNeedANameButLiteralSongsRemainValid() {
+        for (text in listOf("和这首歌类似的", "像当前这首一样", "根据我的听歌记录推荐几首", "参考正在听的这首歌，来几首")) {
+            val page = requireNotNull(SongBrief.from("AI 选歌 $text")?.clarification())
+            assertNotNull(page.question)
+            assertTrue(page.songs.isEmpty())
+        }
+        for (text in listOf("和《这首歌》接近", "参考北岸的《清晨》", "电子舞曲", "像这首歌一样的《回声》", "类似爵士乐")) {
+            assertNull(requireNotNull(SongBrief.from("AI 选歌 $text")).clarification())
+        }
+    }
+
+    @Test
+    fun aReferenceIsAlwaysVisibleInTheDraftAndItsRecordingIsNotSuggestedAgain() {
+        val draft = requireNotNull(similarMusicDraft(" 晨间 ", " 北岸 "))
+        assertEquals("AI 选歌 参考「北岸」的《晨间》，推荐三首氛围相近的歌，排除原曲。", draft)
+        val request = requireNotNull(SongBrief.from(draft))
+        val body = JSONObject(request.prompt())
+        assertEquals(1, body.length())
+        assertEquals(draft.removePrefix("AI 选歌 "), body.getString("request"))
+        val group = requireNotNull(request.parse(picks(first, second)))
+        assertEquals(listOf("回声"), group.songs.map { it.title })
+        assertNull(group.another().parse(picks(first, second)))
+        for (name in listOf("a.flac", "C:\\私人\\test", "/sdcard/audio", "file:///test", "x\ny", "《嵌套》", "AMI1-0123", "密码=hidden")) {
+            assertNull(similarMusicDraft(name, "测试"))
+            assertNull(similarMusicDraft("测试", name))
+        }
+        assertNull(similarMusicDraft("晚间", "未知艺人"))
+        assertNull(similarMusicDraft("晚间", ""))
+        assertNull(similarMusicDraft("a".repeat(76), "测试"))
+    }
+
+    @Test
+    fun exactExclusionsAndClearCountRequestsSurviveModelMistakes() {
+        val third = second.replace("回声", "远岸")
+
+        fun titles(input: String): List<String> {
+            val request = requireNotNull(SongBrief.from("AI 选歌 $input"))
+            return requireNotNull(request.parse(picks(first, second, third))).songs.map { it.title }
+        }
+        assertEquals(listOf("晨间"), titles("推荐一首轻快的"))
+        assertEquals(listOf("晨间", "回声"), titles("想听２首慢歌"))
+        assertEquals(listOf("回声", "远岸"), titles("选两首，不要《晨间》"))
+        assertEquals(listOf("回声"), titles("给我一首歌，排除《晨间》"))
+        assertEquals(3, titles("一首中文和两首英文歌").size)
+        assertEquals(3, titles("和《一首歌》类似的歌曲").size)
+        assertEquals(3, titles("从第一首开始，来点节奏感").size)
+    }
+
+    @Test
     fun neverForwardPotentialCredentialsOrPrivatePathsInEitherDirection() {
         for (value in listOf(
             "D:\\archive\\secret",

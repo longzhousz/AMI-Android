@@ -93,11 +93,14 @@ private val nonLiteral =
     )
 
 // Search providers need music terms, never a path, link or pasted credential. Quoting must not bypass this check.
-private val privateTerms =
+private val musicLinksOrControls = Regex("""[\u0000-\u001F\u202A-\u202E\u2066-\u2069]|[a-z]:[/\\]""", RegexOption.IGNORE_CASE)
+private val devicePath =
     Regex(
-        """[\u0000-\u001F\u202A-\u202E\u2066-\u2069]|[a-z]:[/\\]|\\\\|/(?:home|storage|sdcard|data|mnt|users|workspace)/""",
+        """(?:^|[^a-z])[a-z]:[/\\]|(?:file|content):/|\\\\|/(?:home|storage|sdcard|data|mnt|users|workspace|private|var|tmp|media|volumes)/|(?:^|[\s《「“"'(])(?:\.{1,2}|~)?/[^/\s]+/""",
         RegexOption.IGNORE_CASE,
     )
+
+fun containsDevicePath(text: String): Boolean = devicePath.containsMatchIn(text)
 
 private val credentialPattern =
     Regex(
@@ -107,7 +110,7 @@ private val credentialPattern =
 
 fun containsCredential(text: String): Boolean = credentialPattern.containsMatchIn(text)
 
-fun safeMusicText(input: String): Boolean = !privateTerms.containsMatchIn(input) && !containsCredential(input)
+fun safeMusicText(input: String): Boolean = !musicLinksOrControls.containsMatchIn(input) && !containsDevicePath(input) && !containsCredential(input)
 
 fun containsPrivateMusicTerms(input: String): Boolean =
     !safeMusicText(input) &&
@@ -195,7 +198,7 @@ data class NamedTrackRequest(
 
 private val namedPlay = Regex("""^$REQUEST_PREFIX$WHERE(?:播放|我想听|放一首|来一首)\s*(.+?)[。！!]*$""", RegexOption.IGNORE_CASE)
 private val englishNamedPlay = Regex("""^(?:please\s+)?play\s+(.+?)[.!]*$""", RegexOption.IGNORE_CASE)
-private val trackByArtist = Regex("""^(.+?)\s+by\s+(.+)$""", RegexOption.IGNORE_CASE)
+private val trackByArtist = Regex("""^("[^"]+"|“[^”]+”|.+?)\s+by\s+(.+)$""", RegexOption.IGNORE_CASE)
 private val chinesePlaybackReference =
     Regex(
         """(?:(?:刚才|刚刚|现在|当前)(?:播放|选中)?的?)?(?:[上下这那]一?(?:首(?:歌曲?)?|曲|个|条)|歌曲?|音乐|曲目)(?:吧|一下)?""" +
@@ -211,18 +214,29 @@ fun explicitNamedTrackRequest(input: String): NamedTrackRequest? {
     if (input.length !in 3..128 || !safeMusicText(input)) return null
     val chinese = namedPlay.matchEntire(input)
     val english = if (chinese == null) englishNamedPlay.matchEntire(input) ?: return null else null
-    if (requestsReadOnlyPreview(input) || explicitOnlineTrackNumber(input) != null) return null
+    if (explicitOnlineTrackNumber(input) != null) return null
     val target = if (chinese != null) searchTarget(chinese.groupValues[2].trim(), chinese.groupValues[1]) else searchTarget(english!!.groupValues[1].trim(), null)
     return target?.namedTrack(chinese != null)
 }
 
+private fun literalTrack(text: String) =
+    literalText(text) && !readOnlyPhrases.containsMatchIn(text) &&
+        !chinesePlaybackReference.matches(text) && !englishPlaybackReference.matches(text)
+
 private fun SearchTarget.namedTrack(chinese: Boolean): NamedTrackRequest? {
-    val split = if (chinese) artistAndTitle.matchEntire(text) else trackByArtist.matchEntire(text)
+    // Only a complete, balanced title may contain instruction words such as "不要播放".
+    val whole = unquote(text)
+    val split =
+        when {
+            whole != null -> null
+            chinese -> artistAndTitle.matchEntire(text)
+            else -> trackByArtist.matchEntire(text)
+        }
     val raw = split?.groupValues?.get(if (chinese) 2 else 1) ?: text
-    val quoted = unquote(raw)
-    if (quoted == null && (!literalText(raw) || chinesePlaybackReference.matches(raw) || englishPlaybackReference.matches(raw))) return null
+    val quoted = whole ?: unquote(raw)
+    if (quoted == null && !literalTrack(raw)) return null
     val artist = split?.groupValues?.get(if (chinese) 1 else 2)?.trim()
-    if (artist != null && !literalText(artist)) return null
+    if (artist != null && (!literalText(artist) || readOnlyPhrases.containsMatchIn(artist))) return null
     val title = quoted ?: raw
     val named = NamedTrackRequest(title, artist, source, splitUnquoted = chinese && quoted == null && '的' in title)
     return named.takeIf { it.query.length in 1..100 && MusicQuery.normalize(title).isNotEmpty() }

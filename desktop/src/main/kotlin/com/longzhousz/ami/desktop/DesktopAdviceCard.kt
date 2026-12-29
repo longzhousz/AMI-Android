@@ -8,6 +8,7 @@ import androidx.compose.material.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -38,6 +39,7 @@ internal fun AdviceCard(
     MusicLoginAction(model, turn)
     if (page.question != null) {
         Text(requireNotNull(page.question), style = MaterialTheme.typography.subtitle1)
+        ReferenceChoices(assistant, page, turn)
     } else {
         Hint(desktopText("advice.unverified"))
         val source = model.activeSource
@@ -64,6 +66,27 @@ internal fun AdviceCard(
                 model.show(null)
                 model.navigate(Page.Online)
             }
+        }
+    }
+}
+
+@Composable
+private fun ReferenceChoices(
+    assistant: Assistant,
+    page: SongAdvice,
+    turn: Long,
+) {
+    if (page.canPickRecent) {
+        Action(desktopText("advice.recent"), Icons.Rounded.GraphicEq) { assistant.onTurn(turn) { chooseRecent(page) } }
+    }
+    for (choice in page.references) {
+        TextButton(
+            onClick = { assistant.onTurn(turn) { suggest(choice.draft) } },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+            colors = ButtonDefaults.textButtonColors(backgroundColor = tile, contentColor = accent),
+            shape = MaterialTheme.shapes.small,
+        ) {
+            Text(desktopText("advice.reference").format(choice.title, choice.artist), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -127,10 +150,16 @@ internal fun AiRecovery(
     val edit =
         when {
             brief != null -> "AI 选歌 " + brief.text
-            assistant.aiIssue != null && assistant.question.isNotBlank() -> assistant.question
+            assistant.aiIssue != null && assistant.question.isNotBlank() -> assistant.editQuestion()
             else -> return
         }
-    Action(desktopText(if (brief == null) "chat.edit" else "advice.edit"), Icons.Rounded.Edit) {
+    val label =
+        when {
+            brief != null -> "advice.edit"
+            edit != assistant.question -> "chat.fresh"
+            else -> "chat.edit"
+        }
+    Action(desktopText(label), Icons.Rounded.Edit) {
         assistant.onTurn(turn) { suggest(edit) }
     }
 }

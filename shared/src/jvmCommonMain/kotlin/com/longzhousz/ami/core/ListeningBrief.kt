@@ -95,6 +95,14 @@ data class ListeningFigures(
     val previousMillis: Long?,
 )
 
+private fun ListeningFigures.collectionLabel(): String =
+    listOfNotNull(
+        "$songs 首歌",
+        "$artists 位艺人".takeIf { artists > 0 },
+        "$albums 张专辑".takeIf { albums > 0 },
+        "$activeDays 个听歌日".takeIf { activeDays > 0 },
+    ).joinToString(" · ")
+
 data class ListeningPeaks(
     val day: LocalDate,
     val dayMillis: Long,
@@ -133,8 +141,8 @@ data class ListeningBrief(
             if (question.topic == ListeningTopic.COUNTS) add("AMI 只累计实际播放时长，不能据此推算播放次数。")
             if (figures.totalMillis > 0) {
                 if (question.topic == ListeningTopic.COUNTS || question.topic == ListeningTopic.DISCOVERIES) add("总时长 ${listeningTimeLabel(figures.totalMillis)}")
-                add("${figures.songs} 首歌 · ${figures.artists} 位艺人 · ${figures.albums} 张专辑")
-                add("听歌 ${figures.activeDays} 天，听歌日平均 ${listeningTimeLabel(figures.totalMillis / figures.activeDays.coerceAtLeast(1))}")
+                add(figures.collectionLabel())
+                if (figures.activeDays > 1) add("听歌日平均 ${listeningTimeLabel(figures.totalMillis / figures.activeDays)}")
                 if (question.topic == ListeningTopic.DISCOVERIES) add("初听指 AMI 在这段时间首次记录到的歌。")
                 if (ranking.isEmpty() && question.topic in setOf(ListeningTopic.ARTISTS, ListeningTopic.ALBUMS)) add("歌曲署名信息不足，暂时排不出榜单。")
                 if (peaks != null) {

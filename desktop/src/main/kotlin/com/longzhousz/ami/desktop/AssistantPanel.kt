@@ -35,6 +35,9 @@ import com.longzhousz.ami.DisplayedQueue
 import com.longzhousz.ami.MusicSource
 import com.longzhousz.ami.core.durationLabel
 import com.longzhousz.ami.core.scenes.SceneState
+import com.longzhousz.ami.core.similarMusicDraft
+import com.longzhousz.ami.parseMusicLookup
+import com.longzhousz.ami.safeMusicText
 
 @Composable
 internal fun ColumnScope.AssistantPanel(model: DesktopModel) {
@@ -143,7 +146,12 @@ private fun Shortcuts(
         Shortcut("chat.progress", Icons.Rounded.GraphicEq) { run("播放进度") }
         Shortcut("chat.playlist", Icons.AutoMirrored.Rounded.QueueMusic) { run("播放队列") }
         Shortcut("chat.time", Icons.Rounded.FavoriteBorder) { run("从我喜欢安排 30 分钟") }
-        Shortcut("advice.title", Icons.Rounded.AutoAwesome) { type("AI 选歌 ") }
+        if (model.hasKey) {
+            Shortcut("advice.title", Icons.Rounded.AutoAwesome) { type("AI 选歌 ") }
+            val track = model.active
+            val similar = remember(track?.title, track?.artist) { track?.let { similarMusicDraft(it.title, it.artist) } }
+            if (similar != null) Shortcut("advice.similar", Icons.Rounded.Equalizer) { type(similar) }
+        }
         Shortcut("chat.listening", Icons.Rounded.GraphicEq) { run("本周听了多久") }
         Shortcut(if (expanded) "chat.less" else "chat.more", Icons.Rounded.ExpandMore, rotation) { expanded = !expanded }
         if (expanded) {
@@ -165,7 +173,39 @@ private fun Shortcuts(
     ) {
         val source = desktopText(if (model.activeSource == MusicSource.LOCAL) "nav.local" else "nav.cloud")
         Hint(desktopText("chat.privacy").format(source), Modifier.weight(1f))
-        Action(desktopText("chat.cloud"), Icons.Rounded.AutoAwesome) { type("问 AI ") }
+        if (model.hasKey) {
+            Action(desktopText("chat.cloud"), Icons.Rounded.AutoAwesome) { type("问 AI ") }
+        } else {
+            Action(desktopText("chat.configure"), Icons.Rounded.Settings) { assistant.onTurn(turn) { openAiSettings() } }
+        }
+    }
+}
+
+/** Rewriting a missed command always stops in the editor, including when an AI key exists. */
+@Composable
+private fun DraftChoices(
+    model: DesktopModel,
+    turn: Long,
+) {
+    val assistant = model.assistant
+    val input = assistant.question
+    val search = remember(input) { parseMusicLookup("搜一下 $input")?.takeIf { it.query == input && !it.album && it.source == null } }
+    val safe = remember(input) { safeMusicText(input) && !privateText.containsMatchIn(input) }
+
+    fun type(text: String) = assistant.onTurn(turn) { suggest(text) }
+
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Shortcut("chat.modify", Icons.Rounded.Edit) { type(input) }
+        if (search != null) {
+            Shortcut("chat.byName", Icons.Rounded.Search) { type("搜一下《$input》") }
+        }
+        if (model.hasKey && safe) {
+            val advice = "AI 选歌 $input"
+            val ask = "问 AI $input"
+            if (advice.length <= 1200) Shortcut("advice.title", Icons.Rounded.AutoAwesome) { type(advice) }
+            if (ask.length <= 8000) Shortcut("chat.cloud", Icons.Rounded.AutoAwesome) { type(ask) }
+        }
+        Shortcut("chat.home", Icons.Rounded.Widgets) { assistant.onTurn(turn) { home() } }
     }
 }
 
@@ -267,6 +307,10 @@ private fun ColumnScope.Answer(
             )
         }
     }
+    if (assistant.unmatched) {
+        DraftChoices(model, turn)
+        return
+    }
     val prompt = assistant.confirmation.takeUnless { assistant.draftPromptExpired(scenes.draft) }
     if (prompt != null) {
         Column(Modifier.fillMaxWidth().background(tile, RoundedCornerShape(20.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -277,6 +321,9 @@ private fun ColumnScope.Answer(
             }
         }
     } else {
+        if (assistant.canFollowUp) {
+            Action(desktopText("chat.followUp"), Icons.AutoMirrored.Rounded.Reply) { assistant.onTurn(turn) { suggest("追问 AI ") } }
+        }
         AiRecovery(model, turn)
         MusicLoginAction(model, turn)
         if (model.page == Page.Buttons) ButtonShortcuts(model, turn, scenes)
@@ -457,17 +504,19 @@ private fun AssistantInput(
     val outline by animateColorAsState(if (focused) accent else edge, tween(180))
     val shape = RoundedCornerShape(26.dp)
     val notice =
-        if (ai &&
-            com.longzhousz.ami.core.SongBrief
-                .starts(draft.text.toString().trimStart())
-        ) {
-            "advice.pending"
-        } else if (ai) {
-            "chat.aiPending"
-        } else if (online) {
-            "music.remote"
-        } else {
-            null
+        when {
+            ai && assistant.followUpDraft -> if (assistant.canFollowUp) "chat.followPending" else "chat.expired"
+
+            ai &&
+                com.longzhousz.ami.core.SongBrief
+                    .starts(draft.text.toString().trimStart())
+            -> "advice.pending"
+
+            ai -> "chat.aiPending"
+
+            online -> "music.remote"
+
+            else -> null
         }
     AnimatedContent(notice, label = "assistant privacy notice") { text ->
         if (text != null) Hint(desktopText(text), Modifier.padding(start = 12.dp, top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })

@@ -327,16 +327,55 @@ class AmiExperienceFlowTest {
     }
 
     @Test
+    fun assistantKeepsReceiptsVisibleAndDoesNotInviteRepeatingAnInterruptedOperation() {
+        val problem =
+            ExperienceChatMessage(
+                ExperienceChatMessageKind.STATUS,
+                "",
+                ExperienceChatCode.NETWORK_ERROR,
+                id = 3,
+                accountSession = 81L,
+                recovery = ChatRecovery.REVIEW,
+            )
+        val receipt = ExperienceChatMessage(ExperienceChatMessageKind.RECEIPT, "此项已应用", "layout_applied", id = 2)
+        val state = mutableStateOf(ExperienceChatState(listOf(receipt, problem)))
+        var edits = 0
+        compose.setContent {
+            AmiTheme("dark") {
+                Surface {
+                    AssistantHistory(state.value, Modifier.fillMaxSize(), retry = { edits++ })
+                }
+            }
+        }
+        compose.onNodeWithText("此项已应用", substring = true).assertExists()
+        compose.onNodeWithText("连接中断，请检查网络。").assertExists()
+        compose.onNodeWithText("本轮已有操作结果", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("编辑后重试").assertDoesNotExist()
+        compose.runOnIdle {
+            state.value = ExperienceChatState(listOf(problem.copy(id = 4, code = ExperienceChatCode.INVALID_RESPONSE, recovery = ChatRecovery.EDIT)))
+        }
+        compose.onNodeWithText("这次回复无法使用", substring = true).assertExists()
+        compose.onNodeWithText("编辑后重试").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, edits) }
+    }
+
+    @Test
     fun offlineExamplesDoNotAdvertiseTheModelAndModelExamplesRequireASend() {
         val configured = mutableStateOf(false)
         val draft = mutableListOf<String>()
+        val similar =
+            requireNotNull(
+                com.longzhousz.ami.core
+                    .similarMusicDraft("夜航", "南岸"),
+            )
         compose.setContent {
             AmiTheme("dark") {
-                Surface { AssistantPlaybackExamples(modelReady = configured.value, fillDraft = { draft += it }) }
+                Surface { AssistantPlaybackExamples(modelReady = configured.value, similarDraft = similar, fillDraft = { draft += it }) }
             }
         }
         compose.onNodeWithText("点选填入，无需密钥").assertIsDisplayed()
         compose.onNodeWithText("AI 选歌", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("听点相似的").assertDoesNotExist()
         compose.onNodeWithText("本周听了多久").performClick()
         compose.onNodeWithText("搜一下《晚风》").performClick()
         compose.runOnIdle {
@@ -346,6 +385,57 @@ class AmiExperienceFlowTest {
         compose.onNodeWithText("点选填入，无需密钥").assertDoesNotExist()
         compose.onNodeWithText("AI 选歌 适合专注的器乐").performClick()
         compose.runOnIdle { assertEquals("AI 选歌 适合专注的器乐", draft.last()) }
+        compose.onNodeWithText("听点相似的").performClick()
+        compose.runOnIdle { assertEquals(similar, draft.last()) }
+    }
+
+    @Test
+    fun adviceOffersLocalReferencesOnlyAsDraftActionsOnTheLatestCard() {
+        val origin = ExperienceChatContext(1, 1, JSONObject())
+        val brief = requireNotNull(SongBrief.from("AI 选歌 根据我的听歌记录挑三首"))
+        val guide = requireNotNull(brief.clarification())
+        val source = ExperienceChatMessage(ExperienceChatMessageKind.ASSISTANT, "", id = 1, accountSession = 1, advice = AdviceOptions(guide, origin))
+        val state = mutableStateOf(ExperienceChatState(listOf(source)))
+        val chosen = mutableListOf<Pair<Long, String>>()
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.6f)) {
+                AmiTheme("dark") {
+                    Surface {
+                        AssistantHistory(state.value, Modifier.fillMaxSize(), replyEnabled = true, onMessageReply = { card, command -> chosen += card.id to command })
+                    }
+                }
+            }
+        }
+        compose
+            .onNodeWithText(CHOOSE_RECENT)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        val current =
+            requireNotNull(
+                SongBrief.from("AI 选歌 参考当前这首歌")?.clarification {
+                    com.longzhousz.ami.core
+                        .Song("fixture", "file:///fixture", folder = "private", title = "清晨", artist = "北岸")
+                },
+            )
+        val card = source.copy(id = 2, advice = AdviceOptions(current, origin))
+        compose.runOnIdle {
+            assertEquals(listOf(1L to CHOOSE_RECENT), chosen)
+            state.value = ExperienceChatState(listOf(source, card))
+        }
+        compose.onNodeWithText(CHOOSE_RECENT).assertDoesNotExist()
+        compose
+            .onNodeWithText("用《清晨》· 北岸 作参考")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        compose.onNodeWithText(NEW_SUGGESTIONS).assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(2L to "选第1首作参考", chosen.last())
+            state.value = ExperienceChatState(listOf(card, ExperienceChatMessage(ExperienceChatMessageKind.USER, "下一轮", id = 3)))
+        }
+        compose.onNodeWithText("用《清晨》· 北岸 作参考").assertDoesNotExist()
     }
 
     @Test

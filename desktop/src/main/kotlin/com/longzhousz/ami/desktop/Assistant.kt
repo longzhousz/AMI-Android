@@ -15,7 +15,7 @@ import com.sun.jna.Platform
 import kotlinx.coroutines.*
 import java.time.LocalDate
 
-private const val HELP = "试试「搜一下《晚风》」「本周听了多久」「找专辑《夜航》」「播放队列」「把队列第三首移到第一首」「把“晚风”加入队尾」「歌词找 晚风」「从我喜欢安排 30 分钟」「打开播放页」「桌面歌词」「迷你播放器」「接力播放」「音量 60%」「输出设备」或「打开我的聆听」。只有「问 AI …」和「AI 选歌 …」会向模型发送要求。"
+private const val HELP = "试试「搜一下《晚风》」「本周听了多久」「找专辑《夜航》」「播放队列」「把队列第三首移到第一首」「把“晚风”加入队尾」「歌词找 晚风」「从我喜欢安排 30 分钟」「打开播放页」「桌面歌词」「迷你播放器」「接力播放」「音量 60%」「输出设备」或「打开我的聆听」。「问 AI …」「追问 AI …」和「AI 选歌 …」会向模型发送要求。"
 private const val NO_TRACK = "请先选择一首歌。"
 private const val STALE = "播放内容已经变化，请重新下达指令。"
 private const val PAGE_SIZE = 8
@@ -32,18 +32,23 @@ internal class AssistantResults(
 
 internal enum class ResultAction { Play, Next, Remove }
 
-/** Commands and numbered replies stay local. The AI receives only an explicitly submitted question. */
+/** Keep the most recent visible model reply only until another turn starts. */
 internal class Assistant(
     private val model: DesktopModel,
     private val scope: CoroutineScope,
 ) {
     var aiIssue by mutableStateOf<AiIssue?>(null)
         private set
+    private var answer by mutableStateOf<MusicAnswer?>(null)
+    val canFollowUp get() = answer != null
+    val followUpDraft get() = aiPrefix.find(draft.text.toString().trimStart())?.groupValues?.get(1) == "追问"
     var question by mutableStateOf("")
         private set
     var reply by mutableStateOf(HELP)
         private set
-    val welcome: Boolean get() = question.isEmpty() && !busy && reply == HELP
+    val welcome: Boolean get() = !busy && reply == HELP && answer == null
+    var unmatched by mutableStateOf(false)
+        private set
     var busy by mutableStateOf(false)
         private set
     var confirmation by mutableStateOf<String?>(null)
@@ -128,6 +133,18 @@ internal class Assistant(
         execute { advice.request(displayed.another(), displayed) }
     }
 
+    fun chooseRecent(displayed: SongAdvice) {
+        if (advice.current !== displayed || !displayed.canPickRecent || !readyForChoice()) return
+        reset()
+        question = desktopText("advice.recent")
+        execute {
+            val local = model.listeningBrief(recentReferenceQuestion)
+            currentCoroutineContext().ensureActive()
+            advice.restore(if (local == null) displayed else displayed.brief.recentChoices(local))
+            if (local == null) desktopText("chat.listeningError") else ""
+        }
+    }
+
     fun searchSuggestion(
         displayed: SongAdvice,
         index: Int,
@@ -206,6 +223,11 @@ internal class Assistant(
     fun submit() {
         if (draft.text.isBlank() || busy) return
         val text = draft.text.toString()
+        if (aiPrefix.matches(text.trimStart())) {
+            model.notice = desktopText("chat.addQuestion")
+            focus()
+            return
+        }
         draft = TextFieldState()
         send(text)
     }
@@ -259,6 +281,7 @@ internal class Assistant(
         val previous = results
         val found = music.page
         val previousQuestion = listening?.question
+        val visibleAnswer = answer
         reset()
         val handoff = Handoff.request(input)
         if (handoff == null && containsCredential(input)) {
@@ -284,9 +307,33 @@ internal class Assistant(
             reply = desktopText("handoff.about")
             return
         }
-        val stats = parseListeningQuestion(input, previousQuestion)
-        execute { if (stats == null) respond(input, previous, found) else readListening(stats) }
+        execute {
+            val ai = aiPrefix.find(input)
+            val stats = if (ai == null) parseListeningQuestion(input, previousQuestion) else null
+            when {
+                ai != null -> discuss(input, ai, visibleAnswer)
+                stats != null -> readListening(stats)
+                else -> respond(input, previous, found)
+            }
+        }
     }
+
+    private suspend fun discuss(
+        input: String,
+        prefix: MatchResult,
+        visible: MusicAnswer?,
+    ): String {
+        val prompt = input.substring(prefix.value.length)
+        if (prompt.isBlank()) return desktopText("chat.addQuestion")
+        val previous = if (prefix.groupValues[1] == "追问") visible ?: throw AiFailure(AiIssue.EXPIRED) else null
+        val result = model.discuss(prompt, previous)
+        currentCoroutineContext().ensureActive()
+        answer = result
+        return result.text
+    }
+
+    // Only failed questions arrive here. Strip the follow-up marker, preserving the user's words.
+    fun editQuestion(): String = question.removePrefix("追")
 
     private suspend fun readListening(question: ListeningQuestion): String {
         val brief = model.listeningBrief(question) ?: return desktopText("chat.listeningError")
@@ -337,6 +384,8 @@ internal class Assistant(
         proposedRevision = null
         confirmation = null
         aiIssue = null
+        answer = null
+        unmatched = false
         listening = null
         results = null
         music.clear()
@@ -403,9 +452,6 @@ internal class Assistant(
         previous: AssistantResults?,
         found: MusicPage?,
     ): String {
-        val question = aiQuestion.matchEntire(input)?.groupValues?.get(1)
-        // The settings indicator can still be loading. The explicit request reads the current key on IO.
-        if (question != null) return model.ask(question)
         val request = input.removePrefix("请").trim()
         when (request) {
             "打开播放页", "展开播放页", "沉浸播放" -> {
@@ -776,8 +822,10 @@ internal class Assistant(
         if (request in setOf("收藏这首歌", "收藏当前歌曲")) return favorite(true)
         if (request == "取消收藏这首歌") return favorite(false)
         music.request(input, found)?.let { return it }
-        val scene = timed.matchEntire(request) ?: return HELP
-        return plan(scene)
+        timed.matchEntire(request)?.let { return plan(it) }
+        if (request in setOf("快捷指令", "你能做什么", "你能做什么？", "帮助", "你会什么", "使用帮助")) return HELP
+        unmatched = true
+        return desktopText("chat.unmatched")
     }
 
     private fun displayCommand(request: String): String? {
@@ -924,8 +972,7 @@ internal class Assistant(
     }
 
     private companion object {
-        val aiPrefix = Regex("""^问\s*AI\s+""", RegexOption.IGNORE_CASE)
-        val aiQuestion = Regex("""问\s*AI\s+(.{1,8000})""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val aiPrefix = Regex("""^(追问|问)\s*AI(?:\s+|$)""", RegexOption.IGNORE_CASE)
         val volume = Regex("""(?:将|把)?音量\s*(?:设为|调到|调至)?\s*(?:百分之\s*($COMMAND_NUMBER)|($COMMAND_NUMBER)\s*[%％]?)""")
         val timed = Regex("""(?:从(我喜欢|收藏|音乐库|曲库|(?:专辑|歌单)「[^」]+」)\s*)?(?:安排|选歌|排歌|听)\s*($LISTENING_TIME)(?:的歌|音乐)?(?:[，, ]*必选「([^」]{1,100})」)?(?:[，, ]*排除「([^」]{1,100})」)?""")
     }

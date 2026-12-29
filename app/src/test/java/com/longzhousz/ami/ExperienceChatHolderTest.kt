@@ -144,9 +144,9 @@ class ExperienceChatHolderTest {
             ask("第一首")
             assertEquals(listOf("batch-2"), plays)
             ask("AI 选歌 活泼")
-            val guide = requireNotNull(holder.state.value.currentAdvice())
+            val guide = requireNotNull(holder.state.value.currentCard())
             ask("1")
-            assertSame(guide, holder.state.value.currentAdvice())
+            assertSame(guide, holder.state.value.currentCard())
             assertEquals(1, client.requests.size)
             assertNull(holder.replyToMessage(chart, search))
             assertEquals(2, searches.size)
@@ -283,7 +283,7 @@ class ExperienceChatHolderTest {
             holder.awaitIdle()
             holder.send("AI 选歌 早晨的轻音乐")
             holder.awaitIdle()
-            val card = requireNotNull(holder.state.value.currentAdvice())
+            val card = requireNotNull(holder.state.value.currentCard())
             val guide = requireNotNull(card.advice)
             assertEquals(
                 "清空队列",
@@ -305,7 +305,7 @@ class ExperienceChatHolderTest {
             holder.awaitIdle()
             assertEquals(listOf(ONLINE_SEARCH), calls)
             assertEquals(2, client.requests.size)
-            assertSame(card, holder.state.value.currentAdvice())
+            assertSame(card, holder.state.value.currentCard())
             assertNull(holder.replyToMessage(card, EDIT_SUGGESTIONS))
             assertEquals("AI 选歌 早晨的轻音乐", holder.draft.value?.text)
             assertNull(holder.replyToMessage(card, NEW_SUGGESTIONS))
@@ -315,7 +315,7 @@ class ExperienceChatHolderTest {
             assertEquals(
                 "秋风",
                 holder.state.value
-                    .currentAdvice()
+                    .currentCard()
                     ?.advice
                     ?.guide
                     ?.songs
@@ -328,7 +328,7 @@ class ExperienceChatHolderTest {
             assertFalse(avoid.getJSONObject(0).has("reason"))
             holder.send("来介绍一下古典音乐")
             holder.awaitIdle()
-            assertNull(holder.state.value.currentAdvice())
+            assertNull(holder.state.value.currentCard())
             assertEquals(4, client.requests.size)
             val general = client.requests.last().toString()
             assertFalse("早晨的轻音乐" in general)
@@ -356,7 +356,7 @@ class ExperienceChatHolderTest {
                         ExperienceChatReceipt("bad")
                     },
                 )
-            for (input in listOf("api_key: abc", "测试 fixture-key", "AI 选歌 fixture-key")) {
+            for (input in listOf("api_key: abc", "测试 fixture-key", "AI 选歌 fixture-key", "  请检查 /storage/emulated/0/private/fixture  ", "帮我读 content://fixture/1", "解释 D:\\Private\\demo")) {
                 holder.updateDraft(81, input, input.length, input.length)
                 holder.sendDraft(81)
                 holder.awaitIdle()
@@ -420,11 +420,11 @@ class ExperienceChatHolderTest {
             )
             holder.send("AI 选歌 睡前")
             holder.awaitIdle()
-            val source = requireNotNull(holder.state.value.currentAdvice())
+            val source = requireNotNull(holder.state.value.currentCard())
             repeat(2) {
                 assertNotNull(holder.replyToMessage(source, NEW_SUGGESTIONS))
                 holder.awaitIdle()
-                assertSame(source, holder.state.value.currentAdvice())
+                assertSame(source, holder.state.value.currentCard())
                 assertEquals(
                     "advice_invalid",
                     holder.state.value.messages
@@ -434,7 +434,7 @@ class ExperienceChatHolderTest {
             }
             holder.send("AI 选歌 既要器乐又要人声")
             holder.awaitIdle()
-            val clarify = requireNotNull(holder.state.value.currentAdvice())
+            val clarify = requireNotNull(holder.state.value.currentCard())
             assertEquals("想听钢琴还是弦乐？", clarify.advice?.guide?.question)
             assertNull(holder.replyToMessage(clarify, NEW_SUGGESTIONS))
             assertTrue(client.tools.all { it.isEmpty() })
@@ -517,7 +517,11 @@ class ExperienceChatHolderTest {
             holder.send("只列出本地歌单和本周统计，不要修改。")
             holder.awaitIdle()
             assertEquals(listOf("$PLAYLIST_TOOL.list", "$SYSTEM_TOOL.stats_week"), commits)
-            assertEquals(8, holder.receiptCodes().count { it == INSPECTION_ONLY })
+            val offered = client.tools.first().map { it.getJSONObject("function").getString("name") }
+            assertTrue(PLAYLIST_TOOL in offered && SYSTEM_TOOL in offered)
+            assertFalse("manage_experience" in offered || "edit_layout" in offered || "future_action" in offered)
+            assertEquals(8, client.requests.last().count { it.optString("role") == "tool" && INSPECTION_ONLY in it.optString("content") })
+            assertEquals(1, holder.receiptCodes().count { it == INSPECTION_ONLY })
             assertNull(holder.state.value.confirmationLabel)
             assertTrue(
                 client.requests
@@ -557,10 +561,36 @@ class ExperienceChatHolderTest {
             holder.send("先预览标题放大和本周歌单，不保存。")
             holder.awaitIdle()
             assertEquals(listOf("edit_layout.", "$WEEKLY_PLAYLIST_TOOL.preview"), actions)
-            assertEquals(4, holder.receiptCodes().count { it == INSPECTION_ONLY })
+            val offered = client.tools.first().map { it.getJSONObject("function").getString("name") }
+            assertTrue("edit_layout" in offered && WEEKLY_PLAYLIST_TOOL in offered)
+            assertFalse("manage_experience" in offered)
+            assertEquals(4, client.requests.last().count { it.optString("role") == "tool" && INSPECTION_ONLY in it.optString("content") })
+            assertEquals(1, holder.receiptCodes().count { it == INSPECTION_ONLY })
             holder.send("现在保存这个布局")
             holder.awaitIdle()
             assertEquals("manage_experience.save", actions.last())
+        }
+
+    @Test
+    fun whenInspectionLeavesNoToolsAnyToolCallIsAnInvalidResponse() =
+        runBlocking {
+            val control = playbackTool("playback_control")
+            val host =
+                object : TestHost() {
+                    override val tools = listOf(control)
+                }
+            val client = ScriptedClient(calls(call("play", control.name, """{"action":"resume"}""")))
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+            holder.send("先给我看看队列里有哪些歌，不要播放")
+            holder.awaitIdle()
+            assertTrue(client.tools.single().isEmpty())
+            assertTrue(holder.receiptCodes().isEmpty())
+            assertEquals(
+                ExperienceChatCode.INVALID_RESPONSE,
+                holder.state.value.messages
+                    .last()
+                    .code,
+            )
         }
 
     @Test fun previewBlocksNativePlaybackAndQueueWritesEvenWhenTheModelInsists() =
@@ -572,7 +602,7 @@ class ExperienceChatHolderTest {
                     writes += name
                     ExperienceChatReceipt("native_submitted")
                 }) {
-                    override val tools = nativeTools
+                    override val tools = nativeTools + ExperienceChatTool("inspect_page", "Read the page", JSONObject().put("type", "object"))
                 }
             for (input in listOf("先给我看看队列里有哪些歌，不要播放", "播放音质", "队列总时长", "这首歌有红心吗？", "在歌词里找“北岸”")) {
                 val client =
@@ -2531,6 +2561,209 @@ class ExperienceChatHolderTest {
         }
 
     @Test
+    fun pickingARecentReferenceReadsOnlyOnDemandAndOnlySendsTheEditedChoice() =
+        runBlocking {
+            val lookups = mutableListOf<ListeningQuestion>()
+            val host =
+                object : TestHost() {
+                    override val tools = listOf(ExperienceChatTool(SYSTEM_TOOL, "fixture", JSONObject(), mutation = true))
+
+                    override suspend fun listeningBrief(
+                        question: ListeningQuestion,
+                        origin: ExperienceChatContext,
+                    ): ExperienceChatReceipt {
+                        lookups += question
+                        val ranking =
+                            listOf(
+                                ListeningEntry("没有选中", "别的组合", 91000),
+                                ListeningEntry("清晨", "北岸", 70000),
+                                ListeningEntry("清晨！", "北岸", 40000),
+                                ListeningEntry("隐藏.mp3", "北岸", 30000),
+                                ListeningEntry("无署名", "未知艺人", 20000),
+                            )
+                        return ExperienceChatReceipt(
+                            "system_stats_ready",
+                            listening =
+                                ListeningBrief(
+                                    question,
+                                    question.span.dates(LocalDate.of(2026, 12, 29)),
+                                    ListeningFigures(251000, 5, 3, 1, 2, 1, 20000, null),
+                                    ranking = ranking,
+                                ),
+                        )
+                    }
+                }
+            val client = ScriptedClient(ExperienceChatReply("""{"songs":[{"title":"清晨","artist":"北岸","reason":"不应重复参考曲。"},{"title":"午后","artist":"南岸","reason":"节奏轻松。"}]}"""))
+            val holder = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+            holder.send("AI 选歌 根据我的听歌记录推荐三首")
+            holder.awaitIdle()
+            val prompt = requireNotNull(holder.state.value.currentCard())
+            assertTrue(requireNotNull(prompt.advice).guide.canPickRecent)
+            assertTrue(lookups.isEmpty())
+            assertTrue(client.requests.isEmpty())
+            holder.replyToMessage(prompt, CHOOSE_RECENT)
+            holder.awaitIdle()
+            assertEquals(listOf(ListeningQuestion(ListeningSpan.DAYS_7, ListeningTopic.SONGS, 5)), lookups)
+            val choice = requireNotNull(holder.state.value.currentCard())
+            val options = requireNotNull(choice.advice)
+            assertEquals(listOf("没有选中", "清晨"), options.guide.references.map { it.title })
+            assertNull(holder.replyToMessage(prompt, CHOOSE_RECENT))
+            assertNull(holder.draft.value)
+            holder.replyToMessage(choice, options.referenceCommand(1))
+            val draft = requireNotNull(holder.draft.value).text
+            assertEquals("AI 选歌 参考「北岸」的《清晨》，根据我的听歌记录推荐三首", draft)
+            holder.replyToMessage(choice, options.referenceCommand(0))
+            assertEquals(draft, holder.draft.value?.text)
+            assertTrue(client.requests.isEmpty())
+            val edited = draft.replace("三首", "一首")
+            holder.updateDraft(81, edited, edited.length, edited.length)
+            holder.send(edited)
+            holder.awaitIdle()
+            val messages = client.requests.single()
+            assertEquals(2, messages.size)
+            val payload = JSONObject(messages.last().getString("content"))
+            assertEquals(1, payload.length())
+            assertEquals(edited.removePrefix("AI 选歌 "), payload.getString("request"))
+            assertEquals(
+                "午后",
+                holder.state.value
+                    .currentCard()
+                    ?.advice
+                    ?.guide
+                    ?.songs
+                    ?.single()
+                    ?.title,
+            )
+            assertTrue(client.tools.single().isEmpty())
+            assertNull(holder.draft.value)
+            assertNull(holder.replyToMessage(choice, options.referenceCommand(1)))
+            assertNull(holder.draft.value)
+        }
+
+    @Test
+    fun aCurrentReferenceIsFixedWhenOfferedAndNeverAutoSubmitted() =
+        runBlocking {
+            var song = Song("fixture", "file:///private", folder = "private", artist = "纸风车", title = "午后")
+            val host =
+                object : TestHost() {
+                    override fun referenceSong() = song
+                }
+            val chat = ExperienceChatHolder(this, ScriptedClient(), { error("No key expected") }, host)
+            chat.send("AI 选歌 和这首歌类似的，来两首")
+            chat.awaitIdle()
+            val page = requireNotNull(chat.state.value.currentCard())
+            val options = requireNotNull(page.advice)
+            assertEquals(
+                "午后",
+                options.guide.references
+                    .single()
+                    .title,
+            )
+            song = song.copy(title = "后来的歌")
+            chat.replyToMessage(page, options.referenceCommand(0))
+            assertEquals("AI 选歌 参考「纸风车」的《午后》，和这首歌类似的，来两首", chat.draft.value?.text)
+        }
+
+    @Test
+    fun indirectAdviceClarifiesOnDeviceWithoutLoadingAKeyOrSendingThePage() =
+        runBlocking {
+            val chat = ExperienceChatHolder(this, ScriptedClient(), { error("No key expected") }, TestHost())
+            chat.send("AI 选歌 根据我的听歌记录推荐")
+            chat.awaitIdle()
+            val result =
+                chat.state.value.messages
+                    .last()
+            assertTrue(
+                result.advice
+                    ?.guide
+                    ?.question
+                    ?.contains("听歌记录") == true,
+            )
+            chat.replyToMessage(result, EDIT_SUGGESTIONS)
+            assertEquals("AI 选歌 根据我的听歌记录推荐", chat.draft.value?.text)
+        }
+
+    @Test
+    fun anUnansweredInstructionIsNeverReplayedAndRetryOnlyRestoresItsDraft() =
+        runBlocking {
+            val sent = mutableListOf<List<JSONObject>>()
+            val client =
+                ExperienceChatClient { _, messages, _ ->
+                    sent += messages
+                    if (sent.size == 1) throw IOException("server internals")
+                    ExperienceChatReply("已收到新问题")
+                }
+            val host = TestHost()
+            val chat = ExperienceChatHolder(this, client, { "fixture-key" }, host)
+            val request = "先前指令，把页面换成竖排"
+            chat.send(request)
+            chat.awaitIdle()
+            val failed =
+                chat.state.value.messages
+                    .last()
+            assertEquals(ChatRecovery.EDIT, failed.recovery)
+            assertFalse(chat.editFailedMessage(failed.copy()))
+            assertTrue(chat.editFailedMessage(failed))
+            assertEquals(request, chat.draft.value?.text)
+            assertEquals(request.length, chat.draft.value?.selectionEnd)
+            assertEquals(1, sent.size)
+            chat.updateDraft(host.origin.accountSession, "保留草稿", 0, 3)
+            assertFalse(chat.editFailedMessage(failed))
+            assertEquals("保留草稿", chat.draft.value?.text)
+            chat.updateDraft(host.origin.accountSession, "", 0, 0)
+            chat.send("不用再改了，介绍一下三拍子")
+            chat.awaitIdle()
+            assertEquals(2, sent.size)
+            assertFalse(sent.last().toString().contains(request))
+            assertFalse(chat.editFailedMessage(failed))
+            assertNull(chat.draft.value)
+        }
+
+    @Test
+    fun cancelledPromptsCannotReappearInASecondModelRequest() =
+        runBlocking {
+            val started = CompletableDeferred<Unit>()
+            val sent = mutableListOf<List<JSONObject>>()
+            val client =
+                ExperienceChatClient { _, messages, _ ->
+                    sent += messages
+                    if (sent.size == 1) {
+                        started.complete(Unit)
+                        awaitCancellation()
+                    }
+                    ExperienceChatReply("收到")
+                }
+            val chat = ExperienceChatHolder(this, client, { "fixture-key" }, TestHost())
+            chat.send("旧话题，整理我的窗口")
+            started.await()
+            chat.cancel()
+            chat.awaitIdle()
+            chat.send("现在来聊音乐")
+            chat.awaitIdle()
+            assertEquals(2, sent.size)
+            assertFalse(sent.last().toString().contains("旧话题"))
+        }
+
+    @Test
+    fun aFailedPromptCannotBeRestoredUnderAnotherAccount() =
+        runBlocking {
+            val host =
+                object : TestHost() {
+                    override fun isAccountCurrent(session: Long) = session == origin.accountSession
+                }
+            val chat = ExperienceChatHolder(this, ExperienceChatClient { _, _, _ -> throw IOException() }, { "fixture-key" }, host)
+            chat.send("给我一些建议")
+            chat.awaitIdle()
+            val failure =
+                chat.state.value.messages
+                    .last()
+            assertEquals(ChatRecovery.EDIT, failure.recovery)
+            host.origin = host.origin.copy(accountSession = host.origin.accountSession + 1)
+            assertFalse(chat.editFailedMessage(failure))
+            assertNull(chat.draft.value)
+        }
+
+    @Test
     fun aNetworkFailureKeepsOnlyVerifiedNativeResults() =
         runBlocking {
             var requests = 0
@@ -2549,6 +2782,12 @@ class ExperienceChatHolderTest {
             holder.awaitIdle()
 
             assertTrue(applied)
+            val interrupted =
+                holder.state.value.messages
+                    .last()
+            assertEquals(ChatRecovery.REVIEW, interrupted.recovery)
+            assertFalse(holder.editFailedMessage(interrupted))
+            assertNull(holder.draft.value)
             assertEquals(listOf("layout_applied"), holder.receiptCodes())
             assertEquals(
                 ExperienceChatCode.NETWORK_ERROR,

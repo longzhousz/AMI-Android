@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.AdviceOptions
+import com.longzhousz.ami.CHOOSE_RECENT
 import com.longzhousz.ami.CardSource
 import com.longzhousz.ami.EDIT_SUGGESTIONS
 import com.longzhousz.ami.NEW_SUGGESTIONS
@@ -53,6 +54,7 @@ internal fun AssistantAdviceCard(
             Text(stringResource(R.string.assistant_advice_title), Modifier.semantics { heading() }, style = type.titleMedium)
         }
         guide.question?.let { Text(it, style = type.bodyLarge) }
+        if (reply != null) ReferenceChoices(options, enabled, reply)
         if (guide.songs.isNotEmpty()) {
             Text(stringResource(R.string.assistant_advice_hint), style = type.bodySmall, color = colors.onSurfaceVariant)
             if (reply != null && options.sources.size > 1) {
@@ -92,6 +94,22 @@ internal fun AssistantAdviceCard(
                     icon = { Icon(Icons.Rounded.Edit, null, Modifier.size(18.dp)) },
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ReferenceChoices(
+    options: AdviceOptions,
+    enabled: Boolean,
+    reply: (String) -> Unit,
+) {
+    if (options.guide.canPickRecent) {
+        SuggestionChip(onClick = { reply(CHOOSE_RECENT) }, label = { Text(CHOOSE_RECENT) }, enabled = enabled)
+    }
+    options.guide.references.forEachIndexed { index, choice ->
+        OutlinedButton(onClick = { reply(options.referenceCommand(index)) }, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text(stringResource(R.string.assistant_advice_reference, choice.title, choice.artist), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }

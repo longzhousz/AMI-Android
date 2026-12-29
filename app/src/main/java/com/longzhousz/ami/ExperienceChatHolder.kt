@@ -6,9 +6,11 @@ import com.longzhousz.ami.core.HandoffRequest
 import com.longzhousz.ami.core.ListeningBrief
 import com.longzhousz.ami.core.LyricTargets
 import com.longzhousz.ami.core.Song
+import com.longzhousz.ami.core.SongAdvice
 import com.longzhousz.ami.core.SongBrief
 import com.longzhousz.ami.core.harness.HarnessCapability
 import com.longzhousz.ami.core.modelJson
+import com.longzhousz.ami.core.recentReferenceQuestion
 import com.longzhousz.ami.data.ExperienceChatCall
 import com.longzhousz.ami.data.ExperienceChatClient
 import com.longzhousz.ami.data.ExperienceChatCode
@@ -77,10 +79,13 @@ internal data class ExperienceChatMessage(
     val advice: AdviceOptions? = null,
     val listeningSources: List<CardSource> = emptyList(),
     val parentCardId: Long? = null,
+    val recovery: ChatRecovery? = null,
 ) {
     val displayedQueue get() = playbackPage as? DisplayedQueue
     val displayedLyrics get() = playbackPage as? DisplayedLyricTimes
 }
+
+internal enum class ChatRecovery { EDIT, REVIEW }
 
 internal enum class ExperienceChatMessageKind { USER, ASSISTANT, ASSISTANT_DETAIL, SEARCH_RESULTS, RECEIPT, STATUS }
 
@@ -93,6 +98,8 @@ internal interface ExperienceChatHost {
         track: ChatSelectedTrack,
         origin: ExperienceChatContext,
     ): suspend () -> ExperienceChatReceipt = { ExperienceChatReceipt("music_source_unavailable") }
+
+    fun referenceSong(): Song? = null
 
     suspend fun listeningBrief(
         question: ListeningQuestion,
@@ -287,6 +294,20 @@ internal class ExperienceChatHolder(
             if (text.isEmpty()) null else ExperienceChatDraft(accountSession, text, selectionStart.coerceIn(0, text.length), selectionEnd.coerceIn(0, text.length))
     }
 
+    /** Restore only the exact failed prompt. Recheck the live state on tap, never automatically run it. */
+    @MainThread
+    fun editFailedMessage(failure: ExperienceChatMessage): Boolean {
+        val chat = _state.value
+        val account = failure.accountSession ?: return false
+        if (failure.recovery != ChatRecovery.EDIT || chat.messages.lastOrNull() !== failure) return false
+        if (!chat.canReplyToMessage(_draft.value != null) || !host.isAccountCurrent(account)) return false
+        val original = chat.messages.getOrNull(chat.messages.lastIndex - 1) ?: return false
+        if (original.kind != ExperienceChatMessageKind.USER || original.trackSelection != null) return false
+        val text = original.text
+        updateDraft(account, text, text.length, text.length)
+        return _draft.value != null
+    }
+
     @MainThread
     fun sendDraft(accountSession: Long): Long? {
         val input = _draft.value ?: return null
@@ -324,10 +345,13 @@ internal class ExperienceChatHolder(
         if (source != null && !canReply(source)) return
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
-        if (trimmed == EDIT_SUGGESTIONS && source != null) return editSuggestion(source)
+        source?.advice?.draftFor(trimmed)?.let { draft ->
+            updateDraft(source.accountSession ?: return, draft, draft.length, draft.length)
+            return
+        }
         val handoff = Handoff.request(trimmed)
         val input = if (handoff != null && handoff.code.isNotEmpty()) "接力播放" else trimmed
-        if (containsCredential(input)) return rejectCredential(text)
+        if (containsCredential(input) || containsDevicePath(input)) return rejectPrivateInput(text, input)
         if (input.length > MAX_USER_CHARS) {
             appendUser(input.take(MAX_USER_CHARS))
             status(ExperienceChatCode.INPUT_TOO_LONG)
@@ -337,15 +361,12 @@ internal class ExperienceChatHolder(
         startTurn(turn, text, source)
     }
 
-    private fun rejectCredential(text: String) {
+    private fun rejectPrivateInput(
+        text: String,
+        input: String,
+    ) {
         _draft.update { it?.takeUnless { draft -> draft.text == text } }
-        status("assistant_private")
-    }
-
-    private fun editSuggestion(source: ExperienceChatMessage) {
-        val guide = source.advice?.guide ?: return
-        val draft = "AI 选歌 " + guide.brief.text
-        updateDraft(source.accountSession ?: return, draft, draft.length, draft.length)
+        status(if (containsPrivateMusicTerms(input)) "music_private_terms" else "assistant_private")
     }
 
     private fun startTurn(
@@ -579,7 +600,7 @@ internal class ExperienceChatHolder(
             modelConnection(),
             attachedTracks = attached,
             namedTrack = named,
-            readOnlyPreview = shortcut?.isPlaybackQuery() ?: requestsReadOnlyPreview(input),
+            readOnlyPreview = shortcut?.isPlaybackQuery() ?: (named == null && requestsReadOnlyPreview(input)),
         )
     }
 
@@ -616,6 +637,9 @@ internal class ExperienceChatHolder(
         SongBrief.from(input)?.let { return Turn(input, isolated, generation, modelConnection(), brief = it) }
         val source = chat.currentCard()?.takeIf { it.accountSession == origin.accountSession } ?: return null
         val guide = source.advice?.guide
+        if (input == CHOOSE_RECENT && guide?.canPickRecent == true) {
+            return Turn(input, isolated, generation, modelConnection(), brief = guide.brief, parentCardId = source.id)
+        }
         if (input == NEW_SUGGESTIONS && guide != null && guide.songs.isNotEmpty()) {
             return Turn(input, isolated, generation, modelConnection(), brief = guide.another(), parentCardId = source.id)
         }
@@ -638,8 +662,10 @@ internal class ExperienceChatHolder(
     // Keep receipts already published by the host when the model or a local dependency fails.
     @Suppress("TooGenericExceptionCaught")
     private suspend fun runTurn(turn: Turn) {
+        var completed = false
         try {
             dispatchTurn(turn)
+            completed = true
         } catch (cancelled: CancellationException) {
             if (cancelled is UserStoppedChat && turn.receipts.isEmpty() && turn.generation == requestGeneration()) status("chat_cancelled")
             throw cancelled
@@ -650,8 +676,10 @@ internal class ExperienceChatHolder(
         } catch (_: Exception) {
             reportTurnFailure(turn, ExperienceChatCode.CHAT_FAILED)
         } finally {
-            // Keep native commands and opt-in song suggestions out of unrelated model requests.
-            if (turn.keepHistory && turn.generation == requestGeneration()) rememberHistory(turn.summaryMessages())
+            // Never replay an unanswered or cancelled instruction in the next model request.
+            if (turn.keepHistory && (completed || turn.receipts.isNotEmpty()) && turn.generation == requestGeneration()) {
+                rememberHistory(turn.summaryMessages())
+            }
         }
     }
 
@@ -690,15 +718,7 @@ internal class ExperienceChatHolder(
             }
 
             turn.listening != null -> {
-                checkTurn(turn)
-                val receipt =
-                    if (SYSTEM_TOOL in turn.tools) {
-                        nativeResult { host.listeningBrief(turn.listening, turn.origin) }
-                    } else {
-                        ExperienceChatReceipt("system_action_failed")
-                    }
-                checkTurn(turn)
-                publishReceipt(turn, SYSTEM_TOOL, receipt)
+                publishReceipt(turn, SYSTEM_TOOL, readListening(turn, turn.listening))
             }
 
             turn.lookup != null -> {
@@ -938,12 +958,38 @@ internal class ExperienceChatHolder(
     ) {
         currentCoroutineContext().ensureActive()
         if (turn.generation != requestGeneration()) return
-        if (turn.parentCardId != null && host.isAccountCurrent(turn.origin.accountSession)) {
-            append(ExperienceChatMessage(ExperienceChatMessageKind.STATUS, "", code, accountSession = turn.origin.accountSession, parentCardId = turn.parentCardId))
-        } else {
-            status(code)
+        val account = turn.origin.accountSession
+        if (!host.isAccountCurrent(account)) {
+            status(ONLINE_STALE_ACCOUNT)
+            return
         }
+        val recovery = turn.recovery(code)
+        append(
+            ExperienceChatMessage(
+                ExperienceChatMessageKind.STATUS,
+                "",
+                code,
+                accountSession = account.takeIf { recovery != null || turn.parentCardId != null || turn.isolatedRequest },
+                parentCardId = turn.parentCardId,
+                recovery = recovery,
+            ),
+        )
     }
+
+    private fun Turn.recovery(code: String): ChatRecovery? =
+        when {
+            code !in recoverableFailures -> null
+
+            receipts.isNotEmpty() -> ChatRecovery.REVIEW
+
+            parentCardId != null || attachedTracks != null || origin.trackSelection != null -> null
+
+            _state.value.messages
+                .lastOrNull()
+                ?.id == messageId -> ChatRecovery.EDIT
+
+            else -> null
+        }
 
     private suspend fun createSelectedPlaylists(turn: Turn) {
         val caller = currentCoroutineContext()
@@ -1042,12 +1088,49 @@ internal class ExperienceChatHolder(
         }
     }
 
+    private suspend fun readListening(
+        turn: Turn,
+        question: ListeningQuestion,
+    ): ExperienceChatReceipt {
+        checkTurn(turn)
+        val receipt =
+            if (SYSTEM_TOOL in turn.tools) {
+                nativeResult { host.listeningBrief(question, turn.origin) }
+            } else {
+                ExperienceChatReceipt("system_action_failed")
+            }
+        checkTurn(turn)
+        return receipt
+    }
+
     /** This explicit request has no tools, previous conversation, selected tracks, page or account metadata. */
     private suspend fun askForSongs(
         turn: Turn,
         brief: SongBrief,
     ) {
         checkTurn(turn)
+        val guide =
+            if (turn.input == CHOOSE_RECENT) {
+                val receipt = readListening(turn, recentReferenceQuestion)
+                val local = receipt.listening ?: return publishReceipt(turn, SYSTEM_TOOL, receipt)
+                brief.recentChoices(local)
+            } else {
+                brief.clarification(host::referenceSong) ?: requestAdvice(turn, brief)
+            }
+        append(
+            ExperienceChatMessage(
+                ExperienceChatMessageKind.ASSISTANT,
+                "",
+                accountSession = turn.origin.accountSession,
+                advice = AdviceOptions(guide, turn.origin),
+            ),
+        )
+    }
+
+    private suspend fun requestAdvice(
+        turn: Turn,
+        brief: SongBrief,
+    ): SongAdvice {
         val apiKey = loadKey(turn)
         checkTurn(turn)
         val prompt = brief.prompt()
@@ -1057,15 +1140,7 @@ internal class ExperienceChatHolder(
         checkTurn(turn)
         val text = response.content
         if (response.toolCalls.isNotEmpty() || text == null || text.contains(apiKey)) throw ExperienceChatFailure("advice_invalid")
-        val guide = brief.parse(text) ?: throw ExperienceChatFailure("advice_invalid")
-        append(
-            ExperienceChatMessage(
-                ExperienceChatMessageKind.ASSISTANT,
-                "",
-                accountSession = turn.origin.accountSession,
-                advice = AdviceOptions(guide, turn.origin),
-            ),
-        )
+        return brief.parse(text) ?: throw ExperienceChatFailure("advice_invalid")
     }
 
     // Key storage crosses filesystem and Android Keystore boundaries with different failure types.
@@ -1094,7 +1169,7 @@ internal class ExperienceChatHolder(
         apiKey: String,
     ): ExperienceTurnExchange =
         object : ExperienceTurnExchange {
-            override val tools = if (turn.connection.supportsTools) turn.tools.values.toList() else emptyList()
+            override val tools = if (turn.connection.supportsTools) turn.tools.values.filter(turn.changes::advertises) else emptyList()
             private val definitions = tools.map { it.definition() }
             private val toolChars = definitions.wireSize()
             private val system = message("system", if (tools.isEmpty()) TEXT_ONLY_PROMPT else SYSTEM_PROMPT + turn.changes.guidance)
@@ -1304,6 +1379,8 @@ internal class ExperienceChatHolder(
         if (name == ONLINE_SEARCH || results != null) {
             publishSearch(turn, name, receipt)
         } else {
+            // The provider gets one tool response per call. Announce a repeated refusal only once.
+            if (receipt.code == INSPECTION_ONLY && turn.receipts.any { it.optString("code") == INSPECTION_ONLY }) return
             turn.receipts += receipt.summary(name)
             if (name == ONLINE_PLAY) turn.nativeAnswer = true
             val display = if (turn.shortcut != null) receipt.playbackFeedback() else receipt
@@ -1515,11 +1592,7 @@ internal class ExperienceChatHolder(
             tool: ExperienceChatTool,
             arguments: JSONObject?,
         ): String? {
-            val operation =
-                tool.nativeCapability
-                    ?.key
-                    ?.modelTool
-                    ?.name ?: tool.name
+            val operation = tool.operationName
             playbackRefusal(operation, arguments)?.let { return it }
             if (arguments == null) return null
             if (!changes.permits(operation, arguments)) return INSPECTION_ONLY
@@ -1595,6 +1668,14 @@ internal class ExperienceChatHolder(
     )
 
     private companion object {
+        val recoverableFailures =
+            setOf(
+                ExperienceChatCode.NETWORK_ERROR,
+                ExperienceChatCode.API_RATE_LIMITED,
+                ExperienceChatCode.API_UNAVAILABLE,
+                ExperienceChatCode.INVALID_RESPONSE,
+                ExperienceChatCode.CHAT_LIMIT,
+            )
         const val MAX_MODEL_REQUESTS = 7
         const val MAX_TOOL_CALLS = 16
         const val MAX_HISTORY_TURNS = 8

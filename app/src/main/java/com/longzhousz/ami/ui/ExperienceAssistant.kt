@@ -65,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.longzhousz.ami.AmiViewModel
+import com.longzhousz.ami.ChatRecovery
 import com.longzhousz.ami.ExperienceChatHolder
 import com.longzhousz.ami.ExperienceChatMessage
 import com.longzhousz.ami.ExperienceChatMessageKind
@@ -250,6 +251,7 @@ internal fun ExperienceAssistantPanel(
                 panelNotice,
                 management.running,
                 modelReady = hasKey,
+                onRetryReady = { resumeTyping = true },
                 onPlaybackExample = { text ->
                     model.experienceChat.fillPlaybackExample(accountSession, text) { resumeTyping = true }
                 },
@@ -496,7 +498,11 @@ private fun AssistantReplyActions(
     retry: (() -> Unit)?,
     onPlaybackExample: ((String) -> Unit)?,
 ) {
-    if (retry != null) TextButton(retry) { Text(stringResource(R.string.assistant_chat_retry)) }
+    if (message.recovery == ChatRecovery.REVIEW) {
+        Text(stringResource(R.string.assistant_review_receipts), style = MaterialTheme.typography.bodyMedium)
+    } else if (retry != null) {
+        TextButton(retry, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.assistant_chat_retry)) }
+    }
     if (onPlaybackExample != null && message.offersPlaybackExamples()) {
         AssistantPlaybackExamples(initiallyExpanded = message.code == "playback_help", fillDraft = onPlaybackExample)
     }
@@ -1283,12 +1289,16 @@ internal fun experienceStatus(code: String): Int =
         "saved_limit" -> R.string.experience_saved_limit
         "nothing_to_undo" -> R.string.experience_no_changes
         "no_changes", ExperienceChatCode.NO_OPERATION -> R.string.experience_no_action
-        ExperienceChatCode.MISSING_KEY, ExperienceChatCode.KEY_UNAVAILABLE -> R.string.experience_key_required
+        ExperienceChatCode.MISSING_KEY -> R.string.experience_key_required
+        ExperienceChatCode.KEY_UNAVAILABLE -> R.string.assistant_key_unavailable
         ExperienceChatCode.MODEL_REQUIRED -> R.string.experience_model_required
         ExperienceChatCode.API_AUTH -> R.string.experience_api_auth
         ExperienceChatCode.API_BALANCE -> R.string.experience_api_balance
         ExperienceChatCode.API_RATE_LIMITED -> R.string.experience_api_rate
-        ExperienceChatCode.CHAT_FAILED, ExperienceChatCode.NETWORK_ERROR, ExperienceChatCode.API_UNAVAILABLE, ExperienceChatCode.INVALID_RESPONSE -> R.string.experience_chat_failed
+        ExperienceChatCode.CHAT_FAILED -> R.string.experience_chat_failed
+        ExperienceChatCode.NETWORK_ERROR -> R.string.assistant_network_error
+        ExperienceChatCode.API_UNAVAILABLE -> R.string.assistant_service_error
+        ExperienceChatCode.INVALID_RESPONSE -> R.string.assistant_response_invalid
         "chat_cancelled" -> R.string.experience_chat_cancelled
         ExperienceChatCode.CHAT_LIMIT -> R.string.experience_chat_limit
         "line_replayed" -> R.string.experience_line_replayed
