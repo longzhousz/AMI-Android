@@ -4,7 +4,12 @@ import kotlinx.coroutines.*
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.SocketTimeoutException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.*
 
 class LoginBrowserTest {
@@ -153,6 +158,55 @@ class LoginBrowserTest {
             }
             assertFalse(process.isAlive)
         }
+
+    @Test
+    fun closingDuringTheHandshakePreservesCancellationButAnActiveWriteFailureStillPropagates() =
+        runBlocking {
+            val process = InterruptedHandshake(block = true)
+            val login =
+                launch {
+                    WindowsLoginBrowser { process }.open { fail("unexpected profile") }
+                    fail("expected cancellation")
+                }
+            withTimeout(10_000) {
+                process.writing.await()
+                login.cancelAndJoin()
+            }
+            assertTrue(login.isCancelled)
+            assertFailsWith<IOException> {
+                WindowsLoginBrowser { InterruptedHandshake(block = false) }.open { fail("unexpected profile") }
+            }
+            Unit
+        }
+
+    private class InterruptedHandshake(
+        private val block: Boolean,
+    ) : Process() {
+        val writing = CompletableDeferred<Unit>()
+        private val closed = CountDownLatch(1)
+        private val sink =
+            object : OutputStream() {
+                override fun write(value: Int) {
+                    writing.complete(Unit)
+                    if (block) check(closed.await(10, TimeUnit.SECONDS))
+                    throw IOException("closed fixture pipe")
+                }
+
+                override fun close() = closed.countDown()
+            }
+
+        override fun getOutputStream(): OutputStream = sink
+
+        override fun getInputStream(): InputStream = InputStream.nullInputStream()
+
+        override fun getErrorStream(): InputStream = InputStream.nullInputStream()
+
+        override fun waitFor() = 0
+
+        override fun exitValue() = 0
+
+        override fun destroy() = sink.close()
+    }
 
     private fun fixture(mode: String): Process {
         val cp =
