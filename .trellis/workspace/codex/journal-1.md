@@ -167,3 +167,40 @@
 ### Next Steps
 
 - 通过 GitHub Actions 核对主分支签名、来源证明、系统模拟器全量和升级测试，验证发布草稿中的双端安装包。
+
+
+## Session 6: 修复只读曲目点选并等待模拟器桌面就绪
+<!-- trellis-session: v=2 fp=e415f3bd70ce78dc -->
+
+**Date**: 2026-12-30
+**Task**: 修复只读曲目点选并等待模拟器桌面就绪
+**Branch**: `codex/assistant-read-only-results`
+
+### Summary
+
+首轮发布全量检查识别出外站点歌结果归类错误和启动器弹窗遮挡。保留原断言并修复两处问题，首轮候选没有公开。
+
+### Main Changes
+
+- 区分曲目在来源侧的可用性与 AMI 内播放能力。对只读版本复核账号、批次及授权，保留原界面、模型字段和播放队列。
+- 在 Android 13 上同时检查桌面焦点和启动器状态，验证延迟弹窗处理并保留错误证据。独立 AMI Test 递增至 0.5.17-test / 75。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `7c29d22` | fix(android): resolve search-only selections before reporting track availability |
+| `ebdbc29` | fix(ci): wait for a responsive and focused Pixel Launcher on Android 13 |
+| `0cdbd58` | chore(android): bump the corrected AMI Test build to 0.5.17-test (75) |
+
+### Testing
+
+- [OK] 修复前 JVM 测试复现相同错误。修复后通过 736 次 Gradle 单测、2 项 ADK、52 次 Robolectric、两版系统各 133 项 JSON 验证、3 项模拟器启动检查、本地静态检查和测试包验签。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 在修复后的主分支重新核对双端安装包、来源证明和系统模拟器全量结果。
