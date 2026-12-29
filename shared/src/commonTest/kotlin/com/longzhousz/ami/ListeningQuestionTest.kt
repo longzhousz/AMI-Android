@@ -34,6 +34,28 @@ class ListeningQuestionTest {
     }
 
     @Test
+    fun conversationalListsAndDistinctCountsPreserveTheRequestedUnit() {
+        val examples =
+            mapOf(
+                "本周听了多少首不同的歌" to ListeningQuestion(ListeningSpan.WEEK, ListeningTopic.SUMMARY),
+                "过去30天听过多少张不重复的专辑" to ListeningQuestion(ListeningSpan.DAYS_30, ListeningTopic.SUMMARY),
+                "最近一周我最常听的歌曲有哪些" to ListeningQuestion(ListeningSpan.DAYS_7, ListeningTopic.SONGS),
+                "这周最常听的歌手都有谁" to ListeningQuestion(ListeningSpan.WEEK, ListeningTopic.ARTISTS),
+                "听得最多的五首歌" to ListeningQuestion(ListeningSpan.DAYS_7, ListeningTopic.SONGS, 5),
+                "我这个月听得最多的三个歌手" to ListeningQuestion(ListeningSpan.MONTH, ListeningTopic.ARTISTS),
+                "我听歌最多的是哪一天" to ListeningQuestion(ListeningSpan.DAYS_7, ListeningTopic.HABITS),
+                "上周的新歌有几首" to ListeningQuestion(ListeningSpan.LAST_WEEK, ListeningTopic.DISCOVERIES),
+                "我最近一周都在听什么歌" to ListeningQuestion(ListeningSpan.DAYS_7, ListeningTopic.SONGS),
+                "今年听得最多的艺人有哪些" to ListeningQuestion(ListeningSpan.YEAR, ListeningTopic.ARTISTS),
+                "我最近常听的前5首歌有哪些" to ListeningQuestion(ListeningSpan.DAYS_7, ListeningTopic.SONGS, 5),
+            )
+        for ((text, expected) in examples) assertEquals(expected, parseListeningQuestion(text), text)
+        for (text in listOf("现在在听什么歌", "在听什么歌", "都在听什么歌", "我最常听的三首专辑", "最近听的五首歌", "播放这周最常听的三首歌", "这周最常听的六首歌")) {
+            assertNull(parseListeningQuestion(text), text)
+        }
+    }
+
+    @Test
     fun inheritOnlyThePeriodOrMetricThatWasLeftOut() {
         val previous = ListeningQuestion(ListeningSpan.MONTH, ListeningTopic.ALBUMS, 4)
         assertEquals(previous.copy(span = ListeningSpan.LAST_MONTH), parseListeningQuestion("那上个月呢？", previous))

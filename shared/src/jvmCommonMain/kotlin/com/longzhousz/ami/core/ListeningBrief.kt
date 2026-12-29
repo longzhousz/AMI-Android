@@ -152,7 +152,7 @@ data class ListeningBrief(
     val headline get() =
         when {
             question.topic == ListeningTopic.COUNTS -> "没有逐次播放记录"
-            figures.totalMillis == 0L -> "这段时间没有聆听记录"
+            figures.totalMillis == 0L -> "暂无聆听记录"
             question.topic == ListeningTopic.DISCOVERIES -> "初听 ${figures.newSongs} 首 · ${answerTime(figures.newMillis)}"
             else -> "听了 ${answerTime(figures.totalMillis)}"
         }
@@ -180,7 +180,7 @@ data class ListeningBrief(
             incomplete -> "有部分记录缺失，以上仅统计已保存的时长。"
             started == null -> "开始听歌后，就能在这里查看统计。"
             started > dates.selected.last -> "AMI 从 $started 才有记录。"
-            started > dates.selected.start -> "这段时间从 $started 开始有记录。"
+            started > dates.selected.start -> "记录始于 $started。"
             else -> null
         }
 

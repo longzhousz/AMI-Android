@@ -49,21 +49,22 @@ private val questionPrefix = Regex("""^(?:那么|那)?(?:请[你问]?|麻烦你?
 private val questionEnd = Regex("""(?:呢|吧|吗|如何|怎么样)?[?？。！!]*$""")
 private val listeningDuration =
     Regex(
-        """(?:(?:一共|共|总共|累计)?(?:听歌|听音乐|听)(?:了|过)?(?:多少(?:时间|小时|分钟|首|天|位|个|张)|几(?:个?小时|分钟|首|天|位|个|张)|多长时间|多久)(?:的)?(?:歌曲?|音乐|艺人|歌手|专辑)?)""" +
+        """(?:(?:一共|共|总共|累计)?(?:听歌|听音乐|听)(?:了|过)?(?:多少(?:时间|小时|分钟|首|天|位|个|张)|几(?:个?小时|分钟|首|天|位|个|张)|多长时间|多久)(?:(?:不同|不重复)?的)?(?:歌曲?|音乐|艺人|歌手|专辑)?)""" +
             """|(?:听歌|聆听)(?:记录|统计|报告|小结|总结|总?时长|时间|概况|情况|数据)|(?:总|累计)听歌时长""",
     )
 private val listeningRanking =
     Regex(
         """(?:(?:最常听|最爱听|听[得的]?最(?:多|久|频繁)|常听)(?:的)?""" +
-            """(?:是)?(?:哪(?:些|一?[首位张个])|什么)?(歌手|艺人|音乐人|歌(?:曲)?|专辑|谁)(?:是(?:哪(?:一?[首位个张]|些)|谁|什么))?""" +
+            """(?:是)?(?:哪(?:些|一?[首位张个])|什么)?(歌手|艺人|音乐人|歌(?:曲)?|专辑|谁)(?:是(?:哪(?:一?[首位个张]|些)|谁|什么)|都?有(?:哪些|谁))?""" +
             """|(哪(?:些|一?[首位张个])(?:歌手|艺人|音乐人|歌(?:曲)?|专辑)|谁)(?:的歌)?(?:我)?(?:听得?最(?:多|久)|最常听))""",
     )
-private val rankingLimit = Regex("""前([1-5１-５一二两三四五])(首|位|张|个)""")
-private val recentDiscovery = Regex("""(?:新听(?:了|到|过)?|新发现(?:了)?|(?:第一次|首次)听(?:了|到|过)?)(?:的|哪些|几首|多少首|哪几首)?(?:新)?歌曲?|(?:听了|听过)(?:多少|几)首新歌|初听歌曲""")
+private val recentSongs = Regex("""都?(?:在听|听过|听了)(?:什么|哪些|哪几首)歌曲?""")
+private val rankingLimit = Regex("""(?:前|的)([1-5１-５一二两三四五])(首|位|张|个)""")
+private val recentDiscovery = Regex("""(?:新听(?:了|到|过)?|新发现(?:了)?|(?:第一次|首次)听(?:了|到|过)?)(?:的|哪些|几首|多少首|哪几首)?(?:新)?歌曲?|(?:听了|听过)(?:多少|几)首新歌|新歌有(?:多少|几)首|初听歌曲""")
 private val habits =
     Regex(
         """(?:一般|通常)?(?:几点|什么时候|哪个时段|哪个小时)(?:听歌|听音乐|听)(?:听?[得的])?(?:最多|最久)?|哪(?:天|一天)(?:我)?听(?:歌)?(?:得|的)?(?:最多|最久)""" +
-            """|(?:听歌|聆听)(?:习惯|高峰|时段|高峰时段|规律)|(?:最长)?连续听(?:了)?(?:多少|几)天(?:歌)?|听歌最长连续天数""",
+            """|听歌最(?:多|久)的是哪一?天|(?:听歌|聆听)(?:习惯|高峰|时段|高峰时段|规律)|(?:最长)?连续听(?:了)?(?:多少|几)天(?:歌)?|听歌最长连续天数""",
     )
 private val playbackCounts = Regex("""(?:播放|听)(?:了|过)?(?:多少|几)次(?:歌|音乐)?|(?:歌曲?|音乐)?播放次数""")
 private val compare = Regex("""(?:和|跟|比|与)(?:昨天|上周|上个月|上月|去年|上期|上一期)(?:相比|比|比较|对比)?(?:听(?:歌)?(?:得|的)?(?:多|少)了?|多听了多久|少听了多久|听了多久)?""")
@@ -140,7 +141,10 @@ fun parseListeningQuestion(
     val value = input.removePrefix(name?.first.orEmpty()).removePrefix("我").removePrefix("的")
     if (value.isEmpty()) return name?.let { previous?.copy(span = it.second) }
     val span = name?.second ?: previous?.span ?: ListeningSpan.DAYS_7
-    if ((name != null || previous != null) && span.matchesComparison(value)) return ListeningQuestion(span, ListeningTopic.COMPARISON)
+    if (name != null || previous != null) {
+        if (span.matchesComparison(value)) return ListeningQuestion(span, ListeningTopic.COMPARISON)
+        if (recentSongs.matches(value)) return ListeningQuestion(span, ListeningTopic.SONGS)
+    }
     val count = rankingLimit.find(value)
     val requested = count?.let { value.removeRange(it.range) } ?: value
     val topic = topic(requested) ?: followUpTopics[requested]?.takeIf { previous != null } ?: return null
