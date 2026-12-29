@@ -7,10 +7,25 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
+
+def launcher_ready(package):
+    # After an input timeout Android 13 can expose HOME in accessibility while
+    # the launcher ANR report is still collecting traces, before its dialog exists.
+    def dump(*args):
+        return subprocess.check_output(["adb", "shell", "dumpsys", *args], timeout=10, text=True)
+
+    processes = dump("activity", "-a", "processes", package)
+    if package not in processes or "mNotResponding=true" in processes:
+        return False
+    return any("mCurrentFocus=Window{" in line and f" {package}/" in line
+               for line in dump("window", "displays").splitlines())
+
+
 destination, package, expected_text = sys.argv[1:]
 destination = pathlib.Path(destination)
 overlays = {"System UI isn't responding"}
-if package == "com.google.android.apps.nexuslauncher" and not expected_text:
+checking_home = package == "com.google.android.apps.nexuslauncher" and not expected_text
+if checking_home:
     overlays.add("Pixel Launcher isn't responding")
 deadline = time.monotonic() + 60
 attempt = 0
@@ -39,6 +54,11 @@ while time.monotonic() < deadline:
         print("Recovering emulator System UI overlay; saved evidence:", evidence, flush=True)
         subprocess.run(["adb", "shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2)], check=True, timeout=10)
     elif any(n.get("package") == package for n in nodes) and (not expected_text or any(n.get("text") == expected_text for n in nodes)):
-        sys.exit(0)
+        try:
+            if not checking_home or launcher_ready(package):
+                sys.exit(0)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            pass
+        print(f"Waiting for a responsive, focused emulator launcher, attempt {attempt}", flush=True)
     time.sleep(2)
 raise RuntimeError(f"Expected window {package} {expected_text!r} did not appear. Inspect {destination}")
