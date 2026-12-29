@@ -197,10 +197,10 @@ class OnlineLibraryTest {
 
     private fun visible(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
 
-    private fun scrollScreenshot(name: String) {
-        // Compose can be idle before the compositor presents the new toolbar.
-        // Wait for the rendered frame and the following display tick. A direct
-        // PixelCopy of this moving glass layer can time out on API 33.
+    private fun presentedScreenshot(name: String) {
+        // A toolbar change or a wall of freshly loaded covers can still be rendering
+        // when Compose goes idle. Capture the presented frame on the next display
+        // tick without forcing a second redraw through PixelCopy on API 33.
         val view = (compose.onRoot().fetchSemanticsNode().root as ViewRootForTest).view
         val presented = CountDownLatch(1)
         compose.runOnIdle {
@@ -255,7 +255,7 @@ class OnlineLibraryTest {
         source.assertDoesNotExist()
         compass.assertDoesNotExist()
         search.assertDoesNotExist()
-        scrollScreenshot("immersion-online-shelf-hidden")
+        presentedScreenshot("immersion-online-shelf-hidden")
 
         shelf.dragLibraryContentBy((-30).dp)
         source.assertIsDisplayed()
@@ -479,10 +479,10 @@ class OnlineLibraryTest {
         list.dragLibraryContentBy(88.dp)
         search.assertDoesNotExist()
         source.assertDoesNotExist()
-        scrollScreenshot("immersion-favorites-hidden")
+        presentedScreenshot("immersion-favorites-hidden")
         list.dragLibraryContentBy((-32).dp)
         search.assertIsDisplayed()
-        scrollScreenshot("immersion-favorites-shown")
+        presentedScreenshot("immersion-favorites-shown")
 
         search.performClick()
         val field = compose.onNodeWithTag("personal-library-search")
@@ -1231,7 +1231,7 @@ class OnlineLibraryTest {
                         .orEmpty()
                 cached.tracks.take(30).all { track -> keys.any { it.key.contains(track.cover!!) } }
             }
-            screenshot("glass-favorites-wall")
+            presentedScreenshot("glass-favorites-wall")
             assertEquals("The wall reuses the loaded prefix", metadataReads, requests.count { it.first == "v3/song/detail" })
             compose.onNodeWithContentDescription("红心歌曲 235：取消喜欢").assertDoesNotExist()
             runBlocking(Dispatchers.IO) { cloud.toggleLike(cached.tracks.first()) }
