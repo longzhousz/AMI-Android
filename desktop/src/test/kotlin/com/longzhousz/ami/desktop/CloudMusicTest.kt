@@ -113,11 +113,17 @@ class CloudMusicTest {
                     assertEquals(1, browserResults.songs.size)
                     model.show(Panel.Assistant)
                     val before = model.player.state.value
-                    chat.suggest("在本地搜私密关键词")
-                    assertFalse(chat.searchesOnline)
-                    chat.submit()
-                    while (chat.busy) delay(5)
-                    assertEquals(desktopText("nav.importFirst"), chat.reply)
+                    for (local in listOf("在本地搜私密关键词", "搜私密关键词 仅限本地", "搜私密关键词，不要联网")) {
+                        chat.suggest(local)
+                        assertFalse(chat.searchesOnline)
+                        chat.submit()
+                        while (chat.busy) delay(5)
+                        assertEquals(desktopText("nav.importFirst"), chat.reply)
+                    }
+                    for (invalid in listOf("在网易云搜私密关键词，仅限本地", "搜适合通勤的歌，不要联网", "搜晚风别联网谢谢", "搜《晚风》，不要联网，只要无损")) {
+                        send(invalid)
+                        assertEquals(desktopText("music.clarifySource"), chat.reply)
+                    }
                     chat.suggest("搜一下《晚风》")
                     assertTrue(chat.searchesOnline)
                     chat.submit()

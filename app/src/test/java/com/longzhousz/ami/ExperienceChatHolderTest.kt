@@ -1887,6 +1887,46 @@ class ExperienceChatHolderTest {
         }
 
     @Test
+    fun offlineSearchAndContradictorySourcesNeverCallAModelOrAnOnlineProvider() =
+        runBlocking {
+            val searches = mutableListOf<Pair<String, String>>()
+            val host =
+                object : TestHost({ name, args, _ ->
+                    assertEquals(ONLINE_SEARCH, name)
+                    searches += args.getString("query") to args.getString("source")
+                    ExperienceChatReceipt("online_search_empty")
+                }) {
+                    override val tools = experienceTools
+                }
+            val client = ScriptedClient()
+            val holder = ExperienceChatHolder(this, client, { error("No key required") }, host)
+            for (input in listOf("搜晚风，仅限本地", "请不要联网，搜《回声》", "找一下《清晨》，不要联网")) {
+                holder.send(input)
+                holder.awaitIdle()
+            }
+            for (input in listOf("搜几首适合跑步的歌，不要联网", "搜《晚风》，不要联网，只要无损", "搜晚风别联网谢谢", "在网易云搜晚风，仅限本地", "在本地播放《回声》，只用网易云")) {
+                holder.send(input)
+                holder.awaitIdle()
+                assertEquals(
+                    "music_clarify_source",
+                    holder.state.value.messages
+                        .last()
+                        .code,
+                )
+            }
+            holder.send("AI 选歌 挑两首轻快的歌，不要联网")
+            holder.awaitIdle()
+            assertEquals(
+                "assistant_offline",
+                holder.state.value.messages
+                    .last()
+                    .code,
+            )
+            assertEquals(listOf("晚风", "回声", "清晨").map { it to MusicSource.LOCAL }, searches)
+            assertTrue(client.requests.isEmpty())
+        }
+
+    @Test
     fun aModelMayRefineTheKeywordsButCannotRedirectAConstrainedSearchOrLoseTheLocalBoundary() =
         runBlocking {
             val observed = mutableListOf<Pair<String, String>>()

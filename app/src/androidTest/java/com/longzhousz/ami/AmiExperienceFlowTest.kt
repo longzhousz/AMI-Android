@@ -1041,6 +1041,19 @@ class AmiExperienceFlowTest {
                 assertEquals(ListeningTopic.ARTISTS, artists.question.topic)
                 assertEquals(report.question.span, artists.question.span)
                 assertFalse(chat.value.messages.any { it.code == "online_play_submitted" })
+
+                val input = compose.onNodeWithTag("experience-input")
+                val notice = compose.onNodeWithText("本次不联网，消息只留在本机。")
+                input.performTextReplacement("AI 选歌 散步，不要联网")
+                notice.assertIsDisplayed()
+                input.performTextReplacement("AI 选歌 参考《不要联网》")
+                notice.assertDoesNotExist()
+                assertEquals(
+                    artists,
+                    chat.value.messages
+                        .last()
+                        .listening,
+                )
             }
         }
 

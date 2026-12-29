@@ -88,6 +88,7 @@ import com.longzhousz.ami.core.experience.ExperiencePage
 import com.longzhousz.ami.core.experience.ExperienceSpacing
 import com.longzhousz.ami.currentCard
 import com.longzhousz.ami.data.ExperienceChatCode
+import com.longzhousz.ami.requestsOffline
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 
@@ -829,7 +830,12 @@ private fun AssistantComposer(
         var composition by remember { mutableStateOf<TextRange?>(null) }
         val input = TextFieldValue(draft?.text.orEmpty(), TextRange(draft?.selectionStart ?: 0, draft?.selectionEnd ?: 0), composition)
         if (SongBrief.starts(input.text.trimStart())) {
-            val message = if (hasKey) R.string.assistant_advice_pending else R.string.assistant_advice_needs_key
+            val message =
+                when {
+                    requestsOffline(input.text) -> R.string.assistant_offline_pending
+                    hasKey -> R.string.assistant_advice_pending
+                    else -> R.string.assistant_advice_needs_key
+                }
             Text(
                 stringResource(message),
                 Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
@@ -1329,6 +1335,8 @@ private fun musicStatus(code: String): Int =
         "advice_check" -> R.string.assistant_advice_check
         "advice_invalid" -> R.string.assistant_advice_invalid
         "music_private_terms" -> R.string.music_private_terms
+        "assistant_offline" -> R.string.assistant_offline
+        "music_clarify_source" -> R.string.music_clarify_source
         "music_source_conflict" -> R.string.music_source_conflict
         "music_named_choose" -> R.string.music_named_choose
         "music_search_limited" -> R.string.music_search_limited

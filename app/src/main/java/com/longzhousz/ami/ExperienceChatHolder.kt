@@ -593,6 +593,7 @@ internal class ExperienceChatHolder(
         // A playback phrase never names a recording, even when a layout selection
         // or unavailable tool means the request must go through the regular conversation.
         val named = if (shortcut == null) explicitNamedTrackRequest(input) else null
+        if (shortcut == null && named == null && musicSearchNeedsClarification(input)) throw ExperienceChatFailure("music_clarify_source")
         return Turn(
             input,
             origin.copy(trackSelection = selection),
@@ -634,7 +635,10 @@ internal class ExperienceChatHolder(
         generation: Long,
     ): Turn? {
         val isolated = origin.copy(trackSelection = null)
-        SongBrief.from(input)?.let { return Turn(input, isolated, generation, modelConnection(), brief = it) }
+        SongBrief.from(input)?.let {
+            if (requestsOffline(input)) throw ExperienceChatFailure("assistant_offline")
+            return Turn(input, isolated, generation, modelConnection(), brief = it)
+        }
         val source = chat.currentCard()?.takeIf { it.accountSession == origin.accountSession } ?: return null
         val guide = source.advice?.guide
         if (input == CHOOSE_RECENT && guide?.canPickRecent == true) {

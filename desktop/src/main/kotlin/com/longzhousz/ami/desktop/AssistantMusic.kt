@@ -13,6 +13,7 @@ import com.longzhousz.ami.core.ListeningBrief
 import com.longzhousz.ami.core.SongAdvice
 import com.longzhousz.ami.displayedTrackNumber
 import com.longzhousz.ami.explicitNamedTrackRequest
+import com.longzhousz.ami.musicSearchNeedsClarification
 import com.longzhousz.ami.parseMusicLookup
 import com.longzhousz.ami.playback.PlaybackState
 import kotlinx.coroutines.currentCoroutineContext
@@ -100,7 +101,7 @@ internal class AssistantMusic(
     ): String? {
         if (previous != null) followUp(input, previous)?.let { return it }
         parseMusicLookup(input)?.let { return search(it) }
-        val named = explicitNamedTrackRequest(input) ?: return null
+        val named = explicitNamedTrackRequest(input) ?: return if (musicSearchNeedsClarification(input)) desktopText("music.clarifySource") else null
         return search(MusicLookup(named.query, named.source), named)
     }
 

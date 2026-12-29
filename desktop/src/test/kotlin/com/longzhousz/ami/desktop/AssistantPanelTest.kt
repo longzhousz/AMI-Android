@@ -138,8 +138,7 @@ class AssistantPanelTest {
             }
 
             render("welcome")
-            val field = scene.nodes().single { SemanticsActions.SetText in it.config }
-            assertTrue(field.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("搜一下 晚风")))
+            scene.replaceInput("搜一下 晚风")
             render("input")
             assertTrue(scene.action(desktopText("chat.send")).invoke())
             render("results")
@@ -256,7 +255,15 @@ class AssistantPanelTest {
         assertTrue(action(follow).invoke())
         render("follow")
         assertEquals("追问 AI ", chat.draft.text.toString())
-        assertTrue(nodes().any { it.config.getOrNull(SemanticsProperties.Text)?.any { line -> line.text == desktopText("chat.followPending") } == true })
+
+        fun shows(label: String) = nodes().any { it.config.getOrNull(SemanticsProperties.Text)?.any { line -> line.text == desktopText(label) } == true }
+        assertTrue(shows("chat.followPending"))
+        replaceInput("追问 AI 不要联网，节奏呢")
+        render("offline-follow")
+        assertTrue(shows("chat.offlinePending"))
+        replaceInput("AI 选歌 参考《不要联网》")
+        render("quoted-title")
+        assertTrue(shows("advice.pending"))
         assertTrue(chat.canFollowUp && !chat.busy)
         chat.suggest("")
         chat.home()
@@ -324,6 +331,11 @@ class AssistantPanelTest {
         assertFalse(chat.busy)
         assertNull(chat.advice.current)
         assertTrue(chat.draft.text.isEmpty())
+    }
+
+    private fun ImageComposeScene.replaceInput(value: String) {
+        val field = nodes().single { SemanticsActions.SetText in it.config }
+        assertTrue(field.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(value)))
     }
 
     private fun ImageComposeScene.action(label: String) = checkNotNull(findAction(label)) { "Unavailable action $label" }

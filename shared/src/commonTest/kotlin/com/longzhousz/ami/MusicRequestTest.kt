@@ -124,6 +124,63 @@ class MusicRequestTest {
     }
 
     @Test
+    fun trailingSourceIsPartOfTheInstructionUnlessItIsInsideAQuotedTitle() {
+        val local = MusicLookup("晚风", MusicSource.LOCAL)
+        for (input in listOf("搜索晚风 仅限本地", "搜晚风 仅限本地.", "搜索晚风，不要联网，只查本地", "找一下 晚风，只在本地找", "搜索《晚风》，只查本地", "搜晚风只用本地", "在本地搜晚风，只在本地曲库里找", "搜晚风，不要联网", "请不要联网，搜《晚风》", "只搜本地的晚风，禁止联网")) {
+            assertEquals(local, parseMusicLookup(input), input)
+            assertEquals(MusicSource.LOCAL, requestedSearchSource(input), input)
+        }
+        assertEquals(MusicSource.LOCAL, explicitNamedTrackRequest("播放《晚风》，只用本地")?.source)
+        assertEquals(MusicLookup("晚风", MusicSource.NETEASE), parseMusicLookup("找一下《晚风》 仅限网易云音乐"))
+        assertEquals(MusicLookup("晚风", MusicSource.QQ_MUSIC), parseMusicLookup("搜索 晚风，只在QQ音乐上找"))
+        assertEquals(MusicSource.LOCAL, requestedSearchSource("搜索适合散步的歌，只查本地。"))
+        for (literal in listOf("仅限网易云", "晚风，仅限本地", "不要联网", "只在本地")) {
+            val input = "搜《$literal》"
+            assertEquals(MusicLookup(literal), parseMusicLookup(input))
+            assertNull(requestedSearchSource(input))
+            assertFalse(musicSearchNeedsClarification(input))
+        }
+        assertEquals(MusicLookup("晚风本地版"), parseMusicLookup("搜晚风本地版"))
+    }
+
+    @Test
+    fun spacingAndRepeatedSourceHintsDoNotChangeTheQueryOrHideAConflict() {
+        val padding = " ".repeat(32)
+        assertEquals(MusicLookup("Moon", MusicSource.LOCAL), parseMusicLookup("find Moon${padding}in my local library"))
+        assertEquals(MusicLookup("晚风", MusicSource.LOCAL), parseMusicLookup("搜晚风，只用本地，只查本地，不要联网"))
+        assertEquals(MusicLookup("只用本地的歌", MusicSource.NETEASE), parseMusicLookup("搜《只用本地的歌》仅限网易云"))
+        val gap = " ".repeat(3000)
+        assertNull(requestedSearchSource("搜晚风${gap}完整版"))
+        assertEquals(MusicSource.LOCAL, requestedSearchSource("find a song${gap}on my local library"))
+        val repeat = "只查本地".repeat(800)
+        assertTrue(musicSearchNeedsClarification("在网易云搜晚风$repeat"))
+        assertEquals(MusicSource.LOCAL, requestedSearchSource("搜晚风$repeat"))
+        assertNull(requestedSearchSource("搜《晚风$repeat》"))
+    }
+
+    @Test
+    fun offlineInstructionsStillApplyInsideLongerUnquotedRequests() {
+        for (input in listOf("搜晚风别联网谢谢", "播放晚风，别联网，先给我看看", "搜《晚风》，不要联网，只要无损", "先不要联网，再帮我查歌")) {
+            assertNull(parseMusicLookup(input), input)
+            assertNull(explicitNamedTrackRequest(input), input)
+            assertTrue(musicSearchNeedsClarification(input), input)
+        }
+        assertEquals(MusicLookup("晚风", MusicSource.LOCAL), parseMusicLookup("请不要联网帮我搜《晚风》"))
+        assertFalse(musicSearchNeedsClarification("搜索《不要联网》「别联网」的两个版本"))
+    }
+
+    @Test
+    fun conflictingOrUnresolvedOfflineSearchesCannotBeDelegated() {
+        for (input in listOf("在网易云搜晚风，仅限本地", "在本地播放《晚风》，只用网易云", "搜网易云的晚风，不要联网", "请不要联网，在网易云搜晚风", "搜晚风 仅限本地 只用网易云", "搜晚风，不要联网，只查网易云", "找几首适合通勤的歌，不要联网", "不要联网，搜适合散步的音乐")) {
+            assertNull(parseMusicLookup(input), input)
+            assertNull(explicitNamedTrackRequest(input), input)
+            assertTrue(musicSearchNeedsClarification(input), input)
+        }
+        assertFalse(musicSearchNeedsClarification("只在本地找适合通勤的歌"))
+        assertFalse(musicSearchNeedsClarification("解释什么是本地和网易云"))
+    }
+
+    @Test
     fun aQuotedTitleCanContainAControlVerbButTheRestOfTheRequestCannot() {
         assertEquals("不要播放", explicitNamedTrackRequest("播放《不要播放》")?.title)
         assertEquals(NamedTrackRequest("只看看", "北岸", MusicSource.LOCAL), explicitNamedTrackRequest("在本地播放北岸的《只看看》"))

@@ -80,14 +80,25 @@ data class MusicLookup(
 )
 
 private val sourceAfterVerb = Regex("""^($SOURCE)(?:里|中|上)?的?\s*""", RegexOption.IGNORE_CASE)
-private val trailingSource = Regex("""\s+(?:on|from|in)\s+(?:my\s+)?($ENGLISH_SOURCE)$""", RegexOption.IGNORE_CASE)
+private const val NO_NETWORK = """(?:不要|禁止|不许|不用|别|不)联网"""
+private val offlinePrefix = Regex("""^$REQUEST_PREFIX$NO_NETWORK[，,\s]*""")
+private val offlineInstruction = Regex(NO_NETWORK)
+private val quotedMusic = Regex("《[^《》]*》|「[^「」]*」|“[^“”]*”|\"[^\"]*\"")
+
+// Match a single space before an English qualifier. A leading \s+ would retry every suffix of a long gap.
+private val searchQualifier =
+    Regex(
+        """(?:仅|只)(?:限于?|在|从|用|查找?|搜(?:索)?)\s*($SOURCE)(?:里|中|上)?(?:搜索|查找|搜|找)?""" +
+            """|\s(?:on|from|in)\s+(?:my\s+)?($ENGLISH_SOURCE)|$NO_NETWORK""",
+        RegexOption.IGNORE_CASE,
+    )
 private val queryCount = Regex("""^($COMMAND_NUMBER)\s*(首|张)\s*""")
 private val searchKind = Regex("""^(专辑|歌曲|单曲)(?=\s|[《「“":：])""")
 private val previewSuffix = Regex("""[，,]\s*(?:只看(?:看)?|先(?:给我)?看看|先别(?:放|播|播放)|(?:不要|不用|不)播放)\s*$""")
 private val bareSearchVerbs = setOf("找", "查")
 private val nonLiteral =
     Regex(
-        """[，。；;？?\n\r]|然后|接着|并且|并播放|再播放|并加入|不要|先别|而不是|适合|推荐|类似|歌单|歌词|歌手|队列|听歌记录|听歌统计|聆听|设置|页面|布局|按钮|指令|密钥|密码|账号|目录|文件夹|我的(?:音乐|收藏|本地|曲库|喜欢)|我喜欢的歌|这[一]?版|那[一]?版|第\s*[0-9０-９零〇一二两三四五六七八九十百千万]+\s*(?:首|项|个|条)""" +
+        """[，。；;？?\n\r]|然后|接着|并且|并播放|再播放|并加入|$NO_NETWORK|不要|先别|而不是|适合|推荐|类似|歌单|歌词|歌手|队列|听歌记录|听歌统计|聆听|设置|页面|布局|按钮|指令|密钥|密码|账号|目录|文件夹|我的(?:音乐|收藏|本地|曲库|喜欢)|我喜欢的歌|这[一]?版|那[一]?版|第\s*[0-9０-９零〇一二两三四五六七八九十百千万]+\s*(?:首|项|个|条)""" +
             """|\b(?:and then|then play|and play|do not|don't|without playing|show me first|queue|playlist|lyrics|my (?:library|music|favorites|songs)|local library|settings|page|layout|button|api key|account|password|folder)\b""",
         RegexOption.IGNORE_CASE,
     )
@@ -114,7 +125,7 @@ fun safeMusicText(input: String): Boolean = !musicLinksOrControls.containsMatchI
 
 fun containsPrivateMusicTerms(input: String): Boolean =
     !safeMusicText(input) &&
-        (searchStart.containsMatchIn(input) || englishSearchStart.containsMatchIn(input) || namedPlay.containsMatchIn(input) || englishNamedPlay.containsMatchIn(input))
+        (offlinePrefix.containsMatchIn(input) || searchStart.containsMatchIn(input) || englishSearchStart.containsMatchIn(input) || namedPlay.containsMatchIn(input) || englishNamedPlay.containsMatchIn(input))
 
 private val quotes = mapOf('《' to '》', '「' to '」', '“' to '”', '"' to '"')
 private val artistAndTitle = Regex("""^(.{1,48}?)\s*的\s*([《「“"].+)$""")
@@ -138,33 +149,51 @@ private fun searchTerms(text: String): String? {
 private data class SearchTarget(
     val text: String,
     val source: String?,
+    val conflict: Boolean,
 )
 
+/** Treat restrictions as a set. A later qualifier must never silently override an earlier one. */
 private fun searchTarget(
     text: String,
     prefix: String?,
-): SearchTarget? {
-    val leading = sourceAfterVerb.find(text)
-    val trailing = trailingSource.find(text)
-    val source = sourceId(prefix)
-    if (listOfNotNull(leading, trailing, source).size > 1) return null
-    val qualifier = leading ?: trailing ?: return SearchTarget(text, source)
-    return SearchTarget(text.removeRange(qualifier.range).trim(), sourceId(qualifier.groupValues[1]))
+    localOnly: Boolean = false,
+): SearchTarget {
+    val sources = mutableSetOf<String>()
+    sourceId(prefix)?.let(sources::add)
+    var offline = localOnly
+    // Walk just the contiguous tail of matches. A closing quote or any more words keep the name literal.
+    var end = text.length
+    for (match in searchQualifier.findAll(text).toList().asReversed()) {
+        val gap = (match.range.last + 1) until end
+        if (gap.any { !text[it].isWhitespace() && text[it] !in "，,." }) break
+        val source = sourceId(match.groupValues[1]) ?: sourceId(match.groupValues[2])
+        if (source == null) offline = true else sources.add(source)
+        end = match.range.first
+    }
+    if (offline) sources.add(MusicSource.LOCAL)
+    val body = if (end == text.length) text else text.take(end).trimEnd { it.isWhitespace() || it in "，," }
+    val leading = sourceAfterVerb.find(body)
+    sourceId(leading?.groupValues?.get(1))?.let(sources::add)
+    return SearchTarget(body.removePrefix(leading?.value.orEmpty()).trim(), sources.singleOrNull(), sources.size > 1)
 }
+
+private fun searchText(raw: String) =
+    raw
+        .trim()
+        .trimEnd('。', '！', '!')
+        .replace(previewSuffix, "")
+        .trim()
 
 /** A short, literal music query. Leave constraints, multi-step instructions and other tools to the conversation. */
 fun parseMusicLookup(input: String): MusicLookup? {
     if (input.length !in 2..160 || !safeMusicText(input)) return null
-    val chinese = searchStart.find(input)
-    val start = chinese ?: englishSearchStart.find(input) ?: return null
-    val text =
-        input
-            .substring(start.value.length)
-            .trim()
-            .trimEnd('。', '！', '!')
-            .replace(previewSuffix, "")
-            .trim()
-    val target = searchTarget(text, start.groupValues[1]) ?: return null
+    val offline = offlinePrefix.find(input)
+    val command = input.removePrefix(offline?.value.orEmpty())
+    val chinese = searchStart.find(command)
+    val start = chinese ?: englishSearchStart.find(command) ?: return null
+    val text = searchText(command.substring(start.value.length))
+    val target = searchTarget(text, start.groupValues[1], offline != null)
+    if (target.conflict) return null
     return target.lookup(chinese?.groupValues?.get(2))
 }
 
@@ -199,26 +228,30 @@ data class NamedTrackRequest(
 private val namedPlay = Regex("""^$REQUEST_PREFIX(?:只|仅)?$WHERE(?:播放|我想听|放一首|来一首)\s*(.+?)[。！!]*$""", RegexOption.IGNORE_CASE)
 private val englishNamedPlay = Regex("""^(?:please\s+)?play\s+(.+?)[.!]*$""", RegexOption.IGNORE_CASE)
 
-/** Keep the user's source restriction even when a multi-step request needs a model.
- * Only a source qualifying the verb counts. A provider's name inside a title is literal.
- */
-fun requestedSearchSource(input: String): String? {
-    val search = searchStart.find(input) ?: englishSearchStart.find(input)
-    val named = if (search == null) namedPlay.matchEntire(input) else null
-    val english = if (search == null && named == null) englishNamedPlay.matchEntire(input) else null
+/** Only qualifiers outside a literal title restrict a delegated search. */
+private fun requestedTarget(input: String): SearchTarget? {
+    val offline = offlinePrefix.find(input)
+    val command = input.removePrefix(offline?.value.orEmpty())
+    val search = searchStart.find(command) ?: englishSearchStart.find(command)
+    val named = if (search == null) namedPlay.matchEntire(command) else null
+    val english = if (search == null && named == null) englishNamedPlay.matchEntire(command) else null
     val after =
         when {
-            search != null -> input.substring(search.value.length)
+            search != null -> command.substring(search.value.length)
             named != null -> named.groupValues[2]
             english != null -> english.groupValues[1]
             else -> return null
         }
-    val prefix = (search ?: named)?.groupValues?.get(1)
-    sourceId(prefix)?.let { return it }
-    val terms = after.trim().trimEnd('。', '!', '！', '?', '？', '.')
-    val qualifier = sourceAfterVerb.find(terms) ?: trailingSource.find(terms) ?: return null
-    return sourceId(qualifier.groupValues[1])
+    return searchTarget(searchText(after).trimEnd('?', '？', '.'), (search ?: named)?.groupValues?.get(1), offline != null)
 }
+
+fun requestedSearchSource(input: String): String? = requestedTarget(input)?.source
+
+/** After literal lookup failed, ask for a simpler request instead of sending it to a model or default source. */
+fun musicSearchNeedsClarification(input: String): Boolean = requestedTarget(input)?.conflict == true || requestsOffline(input)
+
+/** Check the whole request before a network fallback, including constraints between other clauses. */
+fun requestsOffline(input: String): Boolean = offlineInstruction.containsMatchIn(input) && offlineInstruction.containsMatchIn(input.replace(quotedMusic, " "))
 
 private val trackByArtist = Regex("""^("[^"]+"|“[^”]+”|.+?)\s+by\s+(.+)$""", RegexOption.IGNORE_CASE)
 private val chinesePlaybackReference =
@@ -238,7 +271,7 @@ fun explicitNamedTrackRequest(input: String): NamedTrackRequest? {
     val english = if (chinese == null) englishNamedPlay.matchEntire(input) ?: return null else null
     if (explicitOnlineTrackNumber(input) != null) return null
     val target = if (chinese != null) searchTarget(chinese.groupValues[2].trim(), chinese.groupValues[1]) else searchTarget(english!!.groupValues[1].trim(), null)
-    return target?.namedTrack(chinese != null)
+    return if (target.conflict) null else target.namedTrack(chinese != null)
 }
 
 private fun literalTrack(text: String) =

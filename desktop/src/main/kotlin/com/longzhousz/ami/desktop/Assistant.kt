@@ -284,31 +284,24 @@ internal class Assistant(
         val visibleAnswer = answer
         reset()
         val handoff = Handoff.request(input)
-        if (handoff == null && containsCredential(input)) {
-            question = ""
-            reply = desktopText("chat.private")
-            return
-        }
-        if (handoff == null) {
-            SongBrief.from(input)?.let { brief ->
-                question = if (brief.valid) input else desktopText("advice.title")
-                execute { advice.request(brief) }
-                return
-            }
-        }
-        if (handoff == null && containsPrivateMusicTerms(input)) {
-            question = ""
-            reply = desktopText("music.private")
-            return
-        }
-        question = if (handoff == null) input else desktopText("handoff.title")
         if (handoff != null) {
+            question = desktopText("handoff.title")
             model.receiveHandoff(handoff)
             reply = desktopText("handoff.about")
             return
         }
+        if (containsCredential(input)) return rejectQuestion("chat.private")
+        val ai = aiPrefix.find(input)
+        val brief = SongBrief.from(input)
+        if ((brief != null || ai != null) && requestsOffline(input)) return rejectQuestion("chat.offline")
+        if (brief != null) {
+            question = if (brief.valid) input else desktopText("advice.title")
+            execute { advice.request(brief) }
+            return
+        }
+        if (containsPrivateMusicTerms(input)) return rejectQuestion("music.private")
+        question = input
         execute {
-            val ai = aiPrefix.find(input)
             val stats = if (ai == null) parseListeningQuestion(input, previousQuestion) else null
             when {
                 ai != null -> discuss(input, ai, visibleAnswer)
@@ -316,6 +309,11 @@ internal class Assistant(
                 else -> respond(input, previous, found)
             }
         }
+    }
+
+    private fun rejectQuestion(label: String) {
+        question = ""
+        reply = desktopText(label)
     }
 
     private suspend fun discuss(

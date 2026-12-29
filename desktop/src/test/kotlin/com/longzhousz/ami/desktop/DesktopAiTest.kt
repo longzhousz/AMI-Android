@@ -410,6 +410,16 @@ class DesktopAiTest {
                     send("追问 AI 拍子")
                     assertEquals(AiIssue.EXPIRED, chat.aiIssue)
                     assertEquals(5, api.requests.size)
+
+                    send("问 AI 什么是节奏")
+                    assertTrue(chat.canFollowUp)
+                    assertEquals(6, api.requests.size)
+                    for (offline in listOf("追问 AI 先别联网", "问 AI 不要联网，推荐两首歌", "AI 选歌 挑两首轻快的歌，不要联网")) {
+                        send(offline)
+                        assertEquals(desktopText("chat.offline"), chat.reply)
+                        assertFalse(chat.canFollowUp)
+                        assertEquals(6, api.requests.size)
+                    }
                 }
             } finally {
                 model.shutdown()

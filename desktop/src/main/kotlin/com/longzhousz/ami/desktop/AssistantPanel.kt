@@ -33,10 +33,12 @@ import androidx.compose.ui.unit.dp
 import com.longzhousz.ami.DisplayedLyricTimes
 import com.longzhousz.ami.DisplayedQueue
 import com.longzhousz.ami.MusicSource
+import com.longzhousz.ami.core.SongBrief
 import com.longzhousz.ami.core.durationLabel
 import com.longzhousz.ami.core.scenes.SceneState
 import com.longzhousz.ami.core.similarMusicDraft
 import com.longzhousz.ami.parseMusicLookup
+import com.longzhousz.ami.requestsOffline
 import com.longzhousz.ami.safeMusicText
 
 @Composable
@@ -503,19 +505,14 @@ private fun AssistantInput(
     val focused by source.collectIsFocusedAsState()
     val outline by animateColorAsState(if (focused) accent else edge, tween(180))
     val shape = RoundedCornerShape(26.dp)
+    val input = draft.text.toString().trimStart()
     val notice =
         when {
+            ai && requestsOffline(input) -> "chat.offlinePending"
             ai && assistant.followUpDraft -> if (assistant.canFollowUp) "chat.followPending" else "chat.expired"
-
-            ai &&
-                com.longzhousz.ami.core.SongBrief
-                    .starts(draft.text.toString().trimStart())
-            -> "advice.pending"
-
+            ai && SongBrief.starts(input) -> "advice.pending"
             ai -> "chat.aiPending"
-
             online -> "music.remote"
-
             else -> null
         }
     AnimatedContent(notice, label = "assistant privacy notice") { text ->
