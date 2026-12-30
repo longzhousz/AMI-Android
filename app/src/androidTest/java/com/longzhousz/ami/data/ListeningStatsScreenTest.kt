@@ -1,10 +1,8 @@
 package com.longzhousz.ami.data
 
-import android.graphics.Bitmap
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -17,13 +15,13 @@ import com.longzhousz.ami.core.*
 import com.longzhousz.ami.core.experience.ExperienceComponent
 import com.longzhousz.ami.core.experience.ExperienceLayout
 import com.longzhousz.ami.core.experience.ExperiencePage
+import com.longzhousz.ami.saveDisplayedScreen
 import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.ListeningStatsScreen
 import kotlinx.coroutines.*
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
-import java.io.File
 import java.time.LocalDate
 
 /** Synthetic listening only; these fixtures are never included in the distribution APK. */
@@ -87,9 +85,7 @@ class ListeningStatsScreenTest {
 
     private fun screenshot(name: String) {
         compose.mainClock.advanceTimeBy(600)
-        compose.waitForIdle()
-        val image = compose.onRoot().captureToImage().asAndroidBitmap()
-        File(context.filesDir, "qa/$name.png").apply { parentFile!!.mkdirs() }.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        compose.saveDisplayedScreen(name)
     }
 
     private fun ready() {

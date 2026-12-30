@@ -100,10 +100,10 @@ class InterfaceTest {
         compose.onNodeWithText("我的聆听").assertIsDisplayed()
         compose.onNodeWithText("备份与恢复").assertDoesNotExist()
         compose.onNodeWithText("周、月、年 · 回看音乐留下的足迹").assertDoesNotExist()
-        screenshot("settings-home")
+        compose.saveDisplayedScreen("settings-home")
         compose.onNodeWithText("存储与数据").performScrollTo().performClick()
         compose.onNodeWithTag("settings-storage").assertIsDisplayed()
-        screenshot("settings-storage")
+        compose.saveDisplayedScreen("settings-storage")
         compose.onNodeWithText("备份与恢复").performScrollTo().performClick()
         compose.onNodeWithText("导出数据").assertIsDisplayed()
         compose.onNodeWithText("导入恢复").assertIsDisplayed()
@@ -128,7 +128,7 @@ class InterfaceTest {
         compose.onNodeWithText("取消").performClick()
         compose.onNodeWithTag("settings-assistant").assertIsDisplayed()
         compose.onNodeWithText("Agent 与自动化").performScrollTo().assertIsDisplayed()
-        screenshot("settings-assistant")
+        compose.saveDisplayedScreen("settings-assistant")
         compose.onNodeWithContentDescription("返回设置").performClick()
         compose.onNodeWithText("我的聆听").assertIsDisplayed()
     }
@@ -248,12 +248,7 @@ class InterfaceTest {
         compose.onNodeWithContentDescription("返回设置").performClick()
         compose.onNodeWithText("我的聆听").assertIsDisplayed()
         assertEquals("The report must not request the local library", loading, model.repository.loading.value)
-        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
-        File(compose.activity.filesDir, "qa/listening-settings.png")
-            .apply {
-                parentFile!!.mkdirs()
-            }.outputStream()
-            .use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        compose.saveDisplayedScreen("listening-settings")
     }
 
     private fun openLocalLibrary() {
@@ -339,7 +334,7 @@ class InterfaceTest {
                 compose.onNodeWithTag("library-source-local").assertIsSelected()
                 compose.onNodeWithTag("library-mode-albums").assertIsSelected()
                 compose.onNodeWithText("本地专辑验证").assertIsDisplayed()
-                screenshot("local-library-albums")
+                compose.saveDisplayedScreen("local-library-albums")
                 val album =
                     model.repository.library.value.albums
                         .first { it.title == "本地专辑验证" }
@@ -394,7 +389,7 @@ class InterfaceTest {
                 compose.onNodeWithTag("library-mode-songs").assertIsSelected()
                 compose.onNodeWithText("本地来源验证").assertIsDisplayed()
                 compose.runOnIdle { model.setTheme("dark") }
-                screenshot("local-library-dark")
+                compose.saveDisplayedScreen("local-library-dark")
                 compose.onNodeWithContentDescription("设置").performClick()
                 compose.onNodeWithText("本地音乐").performScrollTo().performClick()
                 compose.onNodeWithText("浏览本地音乐").assertDoesNotExist()
@@ -890,7 +885,7 @@ class InterfaceTest {
             compose.onNodeWithText(songs[0].title).assertIsDisplayed()
             compose.onNodeWithText(songs[1].title).assertDoesNotExist()
             compose.waitUntil(10000) { compose.onAllNodesWithText("登录网易云").fetchSemanticsNodes().isEmpty() }
-            screenshot("local-favorites-tab")
+            compose.saveDisplayedScreen("local-favorites-tab")
             compose.onNodeWithContentDescription("${songs[0].title}的更多操作").performClick()
             compose.onNodeWithText("取消喜欢").performClick()
             compose.waitUntil(10000) {
@@ -915,7 +910,7 @@ class InterfaceTest {
             compose.onNodeWithContentDescription("网易云").assertDoesNotExist()
             compose.onNodeWithContentDescription("刷新网易云").assertDoesNotExist()
             compose.onNodeWithContentDescription("导入音乐文件夹").assertDoesNotExist()
-            screenshot("empty-library")
+            compose.saveDisplayedScreen("empty-library")
             compose.onNodeWithContentDescription("我喜欢").performClick()
             compose.onAllNodesWithText("我喜欢").assertCountEquals(1)
             compose.onNodeWithText("登录网易云").assertIsDisplayed()
@@ -941,7 +936,7 @@ class InterfaceTest {
             compose.onNodeWithText("默认").assertIsSelected()
             compose.onNodeWithText("完成").performClick()
             compose.onNodeWithText("外观").assertIsDisplayed()
-            screenshot("settings-dark")
+            compose.saveDisplayedScreen("settings-dark")
             compose.runOnIdle { model.setTheme("system") }
             verifyFullPlayerWindow(model)
         }
@@ -1016,7 +1011,7 @@ class InterfaceTest {
             compose.onNodeWithTag("library-mode-songs").performClick()
             compose.onNodeWithText(songs.first().title).assertIsDisplayed()
             compose.onNodeWithContentDescription("导入音乐文件夹").assertDoesNotExist()
-            screenshot("library-songs")
+            compose.saveDisplayedScreen("library-songs")
             compose.onNodeWithContentDescription("搜索本地音乐").performClick()
             compose.onNodeWithTag("library-search").performTextInput("遥远")
             compose.onNodeWithText(songs[2].title).assertIsDisplayed()
@@ -1040,20 +1035,20 @@ class InterfaceTest {
                 compose.onNodeWithText(songs.first().title).assertIsDisplayed()
             } catch (failure: AssertionError) {
                 val tree = compose.onRoot().printToString()
-                screenshot("favorites-failure")
+                compose.saveDisplayedScreen("favorites-failure")
                 throw AssertionError("${failure.message}\n$tree", failure)
             }
             compose.onNodeWithText(songs[2].title).assertIsDisplayed()
             compose.onNodeWithText(songs[1].title).assertDoesNotExist()
-            screenshot("favorites-songs")
+            compose.saveDisplayedScreen("favorites-songs")
             compose.onNodeWithContentDescription("曲库").performClick()
             compose.waitUntil(10000) { compose.onAllNodesWithTag("library-source-local").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("专辑").performClick()
-            screenshot("library-albums")
+            compose.saveDisplayedScreen("library-albums")
             compose.onNodeWithText("晚风与回声").performClick()
             compose.onNodeWithText(songs.first().title).assertIsDisplayed()
             compose.onNodeWithText("曲序").assertIsDisplayed()
-            screenshot("album-tracks")
+            compose.saveDisplayedScreen("album-tracks")
             compose.onNodeWithContentDescription("返回曲库").performClick()
             compose.onNodeWithText("歌曲").performClick()
             compose.waitUntil(30000) { model.player.state.value.connected }
@@ -1111,7 +1106,7 @@ class InterfaceTest {
             val face = compose.onNodeWithTag("player-mini-face", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             assertEquals("The handoff face must have the floating bar's left edge", mini.left, face.left, 1f)
             assertEquals("The handoff face must have the floating bar's width", mini.width, face.width, 1f)
-            screenshot("player-collapse-handoff")
+            compose.saveDisplayedScreen("player-collapse-handoff")
             compose.runOnIdle { assertFalse(compose.activity.window.isNavigationBarContrastEnforced) }
             compose.onNodeWithTag("player-header").performTouchInput {
                 moveBy(Offset(0f, -distance), delayMillis = 400)
@@ -1159,7 +1154,7 @@ class InterfaceTest {
             assertEquals(mini.left, landed.left, 1f)
             assertEquals(mini.top, landed.top, 1f)
             assertEquals(mini.width, landed.width, 1f)
-            screenshot("player-minibar-corners")
+            compose.saveDisplayedScreen("player-minibar-corners")
             compose.onNodeWithTag("mini-player").performClick()
             compose.onNodeWithTag("player-header").performTouchInput {
                 swipe(Offset(centerX, height * .4f), Offset(centerX, height + 200f), durationMillis = 300)
@@ -1251,11 +1246,6 @@ class InterfaceTest {
                 ?.findAccessibilityNodeInfosByText("System UI isn't responding")
                 ?.none { it.packageName?.toString() == "android" } == true
         }
-    }
-
-    private fun screenshot(name: String) {
-        compose.waitForIdle()
-        saveScreenshot(name, compose.onRoot().captureToImage().asAndroidBitmap())
     }
 
     private fun saveScreenshot(

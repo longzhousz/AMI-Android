@@ -238,3 +238,37 @@ Android 13 封面墙缓存检查结束后的额外强制重绘超时，上一轮
 ### Next Steps
 
 - 在同一主分支构建上完成全量验证并查看两版系统的封面墙截图。
+
+
+## Session 8: 统一 Android 仪器测试整页截图
+<!-- trellis-session: v=2 fp=ddc9b9fe5ee22abb -->
+
+**Date**: 2026-12-30
+**Task**: 统一 Android 仪器测试整页截图
+**Branch**: `codex/android-displayed-screens`
+
+### Summary
+
+在 Android 13 专辑页面复现系统图像缓冲超时，复用已在两个 API 上验证过的帧提交逻辑。
+
+### Main Changes
+
+- 共用整页留图方法，检查图片编码和写入结果，及时释放位图。保留多窗口合成截图和像素分析。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `dc05b87` | test(android): capture full-screen evidence after presentation without forcing PixelCopy |
+
+### Testing
+
+- [OK] 本地静态检查、Debug 和设备测试包构建与验签通过。对照 108 个测试与 68 处留图调用，保持断言、时钟、交互和文件名。Debug 应用文件与修改前一致。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 在主分支上复验两个系统的设备用例、整屏图片和覆盖升级。

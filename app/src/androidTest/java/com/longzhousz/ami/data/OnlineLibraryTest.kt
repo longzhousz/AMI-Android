@@ -21,7 +21,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -52,6 +51,7 @@ import com.longzhousz.ami.playback.RadioQueue
 import com.longzhousz.ami.playback.adoptOnlineQueue
 import com.longzhousz.ami.playback.onlineMediaItem
 import com.longzhousz.ami.playback.withQueueOrigin
+import com.longzhousz.ami.saveDisplayedScreen
 import com.longzhousz.ami.ui.AmiApp
 import com.longzhousz.ami.ui.AmiTheme
 import com.longzhousz.ami.ui.FloatingExperienceEntry
@@ -87,8 +87,6 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
@@ -197,35 +195,12 @@ class OnlineLibraryTest {
 
     private fun visible(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
 
-    private fun presentedScreenshot(name: String) {
-        // A toolbar change or a wall of freshly loaded covers can still be rendering
-        // when Compose goes idle. Capture the presented frame on the next display
-        // tick without forcing a second redraw through PixelCopy on API 33.
-        val view = (compose.onRoot().fetchSemanticsNode().root as ViewRootForTest).view
-        val presented = CountDownLatch(1)
-        compose.runOnIdle {
-            view.viewTreeObserver.registerFrameCommitCallback {
-                view.postOnAnimation { presented.countDown() }
-            }
-            view.invalidate()
-        }
-        check(presented.await(10, TimeUnit.SECONDS)) { "No frame committed for $name" }
-        screenshot(name, system = true)
-    }
-
     private fun screenshot(
         name: String,
-        system: Boolean = false,
+        overlay: Boolean = false,
     ) {
         compose.mainClock.advanceTimeBy(500)
-        compose.waitForIdle()
-        val bitmap =
-            if (system) {
-                requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
-            } else {
-                compose.onRoot().captureToImage().asAndroidBitmap()
-            }
-        File(context.filesDir, "qa/$name.png").apply { parentFile!!.mkdirs() }.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        compose.saveDisplayedScreen(name, overlay)
     }
 
     @Test fun onlineShelfHidesOnAQuickFlickAndRestoresItsMenusOnReversal() {
@@ -255,7 +230,7 @@ class OnlineLibraryTest {
         source.assertDoesNotExist()
         compass.assertDoesNotExist()
         search.assertDoesNotExist()
-        presentedScreenshot("immersion-online-shelf-hidden")
+        screenshot("immersion-online-shelf-hidden")
 
         shelf.dragLibraryContentBy((-30).dp)
         source.assertIsDisplayed()
@@ -263,14 +238,14 @@ class OnlineLibraryTest {
         search.assertIsDisplayed()
         compass.performClick()
         compose.onNodeWithText("网络搜索").assertIsDisplayed()
-        screenshot("immersion-online-compass", system = true)
+        screenshot("immersion-online-compass", overlay = true)
         assertTrue(InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
         compose.waitUntil(5000) { !visible("网络搜索") }
         compose.onNodeWithText("网络搜索").assertDoesNotExist()
         compass.assertIsDisplayed()
         source.performTouchInput { longClick() }
         compose.onNodeWithText("默认").assertIsSelected()
-        screenshot("immersion-online-sort", system = true)
+        screenshot("immersion-online-sort", overlay = true)
         compose.onNodeWithText("默认").performClick()
 
         shelf.performTouchInput {
@@ -479,10 +454,10 @@ class OnlineLibraryTest {
         list.dragLibraryContentBy(88.dp)
         search.assertDoesNotExist()
         source.assertDoesNotExist()
-        presentedScreenshot("immersion-favorites-hidden")
+        screenshot("immersion-favorites-hidden")
         list.dragLibraryContentBy((-32).dp)
         search.assertIsDisplayed()
-        presentedScreenshot("immersion-favorites-shown")
+        screenshot("immersion-favorites-shown")
 
         search.performClick()
         val field = compose.onNodeWithTag("personal-library-search")
@@ -1231,7 +1206,7 @@ class OnlineLibraryTest {
                         .orEmpty()
                 cached.tracks.take(30).all { track -> keys.any { it.key.contains(track.cover!!) } }
             }
-            presentedScreenshot("glass-favorites-wall")
+            screenshot("glass-favorites-wall")
             assertEquals("The wall reuses the loaded prefix", metadataReads, requests.count { it.first == "v3/song/detail" })
             compose.onNodeWithContentDescription("红心歌曲 235：取消喜欢").assertDoesNotExist()
             runBlocking(Dispatchers.IO) { cloud.toggleLike(cached.tracks.first()) }
@@ -1972,7 +1947,7 @@ class OnlineLibraryTest {
         compose.onNodeWithContentDescription("发现音乐").performClick()
         compose.onNodeWithText("网络搜索").assertIsDisplayed()
         compose.onNodeWithText("私人 FM").assertIsDisplayed()
-        screenshot("online-discovery", system = true)
+        screenshot("online-discovery", overlay = true)
         compose.onNodeWithText("每日推荐").performClick()
         compose.runOnIdle { assertEquals("daily", chosen) }
         assertFalse(requests.any { it.first in setOf("v1/radio/get", "v3/discovery/recommend/songs") })
@@ -2076,13 +2051,13 @@ class OnlineLibraryTest {
         val firstSlot = first.fetchSemanticsNode().boundsInRoot.left
         source.performTouchInput { longClick() }
         compose.onNodeWithText("默认").assertIsSelected()
-        screenshot("album-order-glass-light", system = true)
+        screenshot("album-order-glass-light", overlay = true)
         compose.onNodeWithText("随机").performClick()
         assertEquals(firstSlot, second.fetchSemanticsNode().boundsInRoot.left, 1f)
         compose.runOnIdle { theme = "dark" }
         source.performTouchInput { longClick() }
         compose.onNodeWithText("随机").assertIsSelected()
-        screenshot("album-order-glass-dark", system = true)
+        screenshot("album-order-glass-dark", overlay = true)
         compose.onNodeWithText("随机").performClick()
         assertEquals(firstSlot, first.fetchSemanticsNode().boundsInRoot.left, 1f)
     }
@@ -2286,7 +2261,7 @@ class OnlineLibraryTest {
                 val initial = first.fetchSemanticsNode().boundsInRoot
                 assertEquals("The grid must extend behind the status bar", root.boundsInRoot.top, grid.boundsInRoot.top, 1f)
                 assertTrue("The first cover must start below the status bar", initial.top >= statusHeight)
-                screenshot("shelf-status-$mode-$source-initial", system = true)
+                screenshot("shelf-status-$mode-$source-initial", overlay = true)
 
                 val distance = initial.top - statusHeight / 2f + 24f
                 compose.onNodeWithTag("online-shelf").performTouchInput {
@@ -2295,7 +2270,7 @@ class OnlineLibraryTest {
                 val scrolled = first.fetchSemanticsNode().boundsInRoot
                 assertTrue("The cover must scroll into the status-bar area: $scrolled, status=$statusHeight", scrolled.top < statusHeight)
                 assertTrue("The cover must remain visible while crossing the status bar", scrolled.bottom > statusHeight)
-                screenshot("shelf-status-$mode-$source-scrolled", system = true)
+                screenshot("shelf-status-$mode-$source-scrolled", overlay = true)
                 val bitmap = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
                 val redUnderStatus =
                     (0 until statusHeight step 2).any { y ->
