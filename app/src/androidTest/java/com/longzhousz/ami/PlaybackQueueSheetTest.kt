@@ -1,6 +1,9 @@
 package com.longzhousz.ami
 
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
@@ -8,10 +11,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toAndroidRect
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.roundToIntRect
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.core.Song
@@ -20,6 +27,7 @@ import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.concurrent.CompletableFuture
 
 @RunWith(AndroidJUnit4::class)
 class PlaybackQueueSheetTest {
@@ -299,14 +307,12 @@ class PlaybackQueueSheetTest {
             baseline.recycle()
             assertTrue("A queue over a light page must use its own dark backdrop", initialLight in 1..125)
             compose.runOnIdle { coverPath = cover.path }
+            var pending: CompletableFuture<Bitmap?>? = null
             compose.waitUntil(15000) {
-                val bitmap =
-                    try {
-                        compose.onNodeWithTag("queue-surface").captureToImage().asAndroidBitmap()
-                    } catch (_: ComposeTimeoutException) {
-                        // A redraw can time out while the sheet opens. Keep the original palette deadline.
-                        return@waitUntil false
-                    }
+                val frame = pending ?: sampleQueueSurface().also { pending = it }
+                if (!frame.isDone) return@waitUntil false
+                pending = null
+                val bitmap = frame.join() ?: return@waitUntil false
                 try {
                     val pixel = bitmap.getPixel(bitmap.width / 10, bitmap.height / 20)
                     val channels = listOf(android.graphics.Color.red(pixel), android.graphics.Color.green(pixel), android.graphics.Color.blue(pixel))
@@ -323,6 +329,35 @@ class PlaybackQueueSheetTest {
             compose.onNodeWithTag("queue-track-6").assertIsDisplayed()
         } finally {
             cover.delete()
+        }
+    }
+
+    // Sample the dialog's own pixels without forcing a second redraw on every poll.
+    // A slow API 33 buffer fence can time out before the palette deadline.
+    private fun sampleQueueSurface(): CompletableFuture<Bitmap?> {
+        val node = compose.onNodeWithTag("queue-surface").fetchSemanticsNode()
+        val (window, area) =
+            compose.runOnUiThread {
+                val view = (node.root as ViewRootForTest).view
+                val dialog = generateSequence(view.parent) { it.parent }.filterIsInstance<DialogWindowProvider>().first()
+                // Match captureToImage's root-relative crop, including the dialog's window offset.
+                val origin = IntArray(2)
+                view.getLocationInWindow(origin)
+                val bounds = node.boundsInRoot.roundToIntRect().toAndroidRect()
+                bounds.offset(origin[0], origin[1])
+                dialog.window to bounds
+            }
+        val bitmap = Bitmap.createBitmap(area.width(), area.height(), Bitmap.Config.ARGB_8888)
+        val status = CompletableFuture<Int>()
+        PixelCopy.request(window, area, bitmap, { status.complete(it) }, Handler(Looper.getMainLooper()))
+        return status.thenApply { code ->
+            if (code == PixelCopy.SUCCESS) {
+                bitmap
+            } else {
+                bitmap.recycle()
+                check(code == PixelCopy.ERROR_TIMEOUT) { "Queue PixelCopy failed: $code" }
+                null
+            }
         }
     }
 
