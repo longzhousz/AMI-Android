@@ -272,3 +272,37 @@ Android 13 封面墙缓存检查结束后的额外强制重绘超时，上一轮
 ### Next Steps
 
 - 在主分支上复验两个系统的设备用例、整屏图片和覆盖升级。
+
+
+## Session 9: 在队列调色板检查期限内处理读图超时
+<!-- trellis-session: v=2 fp=45f0579c93d6681c -->
+
+**Date**: 2026-12-30
+**Task**: 在队列调色板检查期限内处理读图超时
+**Branch**: `codex/queue-palette-sampling`
+
+### Summary
+
+在队列弹窗直接读取原始采样区域，避免反复强制重绘。
+
+### Main Changes
+
+- 只允许一个未完成的请求，系统超时可在原时限内重新取样，其他错误和不满足要求的颜色继续触发失败。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `94581f1` | test(android): sample the queue dialog within its existing palette deadline |
+
+### Testing
+
+- [OK] 本地构建和静态检查通过，调色板测试共 13 次验证，覆盖超时、缺失回调、无效来源和颜色不符。Debug 应用文件不变。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 发布前复验两个系统的设备流程、播放队列实际截图及签名升级。

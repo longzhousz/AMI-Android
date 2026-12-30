@@ -81,6 +81,7 @@
 - 仪器测试只在专用模拟器或独立测试安装运行：测试 runner 是 `RecoverySeedInstrumentation`（`app/build.gradle.kts:15`），`connectedDebugAndroidTest` 会写入夹具、清理并重建测试曲库；不要放到用户日常安装上。
 - 多设备 ADB 必须用 `-s YOUR_SERIAL` / `-s emulator-5554` 指定已授权目标；不指定序列号可能把测试数据装到错误设备。
 - 整页留图用 `ComposeTestRule.saveDisplayedScreen`。单窗口先等帧提交和下一次显示回调，再取系统截图。独立弹窗等多窗口场景用 `overlay = true` 直接获取合成画面。API 33 上强制重绘和 PixelCopy 等待缓冲区都可能超时。帧提交、截屏、编码和写入失败必须报告。颜色、对比度与几何断言保留原有的节点或根视图像素读取。
+- 在播放队列的调色板测试中，读取弹窗自身的节点区域。保留原采样位置、亮度和色差断言。系统返回 `PixelCopy.ERROR_TIMEOUT` 时只能在原 15 秒内重新取样，同一时刻最多一个未完成的读取。其他错误、未收到回调或一直未达到颜色要求都要失败。
 - 模拟器只证明布局与流程：AGSL 液态玻璃渲染、帧率、耗电、听感和 vivo 原子岛必须用真机证据（[LOCAL_DEVELOPMENT.md](../../../docs/LOCAL_DEVELOPMENT.md)、[产品约束](../../../docs/PRODUCT_CONSTRAINTS.md)）。
 - 改界面按[界面设计规范](../../../docs/UI_DESIGN.md)验收：在模拟器沿真实入口走普通点击、长按、选择、点外关闭、系统返回和快速重开；本地与网易云共用的组件分别走通；浅色、深色、大字号各检查一次；在纯色和高反差封面/文字上检查玻璃与选中态；记录设备、夹具与覆盖路径。真机流畅度与系统集成只用真机证据。
 - 设备操作边界：只在已授权目标上操作；不 root、不 `pm clear`、不卸载/清数据换取可调试状态；Preview 不用 `run-as`；登录、令牌与 API Key 只在手机界面由用户输入，不通过 ADB 输入或导出；诊断脚本只采集，不点击、不安装、不清数据、不改设置；需要 AOSP userdebug/root 的 CI 主机夹具不得在零售 X300 上运行（[本地开发](../../../docs/LOCAL_DEVELOPMENT.md)）。
