@@ -82,11 +82,6 @@ class ArtworkTransitionTest {
         )
     }
 
-    private fun screenshot(name: String) {
-        val image = compose.onRoot().captureToImage().asAndroidBitmap()
-        File(context.filesDir, "qa/$name.png").apply { parentFile!!.mkdirs() }.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
-    }
-
     @Test fun coverTravelsContinuouslyFromThumbnailAndDownwardSwipeReturnsToLyrics() {
         val song = fixture()
         compose.setContent { AmiTheme("dark") { PlayerContent(song, PlaybackState(duration = 90000), null, false, PlayerActions()) } }
@@ -94,14 +89,14 @@ class ArtworkTransitionTest {
         compose.onNodeWithContentDescription("切换到歌词").performClick()
         val small = compose.onNodeWithTag("player-cover").fetchSemanticsNode().boundsInRoot
         val large = compose.onNodeWithTag("artwork-expanded-anchor").fetchSemanticsNode().boundsInRoot
-        screenshot("player-lyrics-redesign")
+        compose.saveDisplayedScreen("player-lyrics-redesign")
         compose.mainClock.autoAdvance = false
         compose.onNodeWithContentDescription("展开专辑封面").performClick()
         compose.mainClock.advanceTimeBy(120)
         val middle = compose.onNodeWithTag("player-cover").fetchSemanticsNode().boundsInRoot
         assertTrue("Artwork should grow continuously", middle.width > small.width + 5 && middle.width < large.width - 5)
         compose.onAllNodesWithTag("player-cover").assertCountEquals(1)
-        screenshot("player-artwork-mid")
+        compose.saveDisplayedScreen("player-artwork-mid")
         compose.mainClock.advanceTimeBy(1500)
         assertEquals(
             large.width,
@@ -111,7 +106,7 @@ class ArtworkTransitionTest {
                 .boundsInRoot.width,
             2f,
         )
-        screenshot("player-artwork-expanded")
+        compose.saveDisplayedScreen("player-artwork-expanded")
         compose.mainClock.autoAdvance = true
         val bounds = compose.onNodeWithTag("player-cover").fetchSemanticsNode().boundsInRoot
         compose.onRoot().performTouchInput { swipe(bounds.center, Offset(bounds.center.x, bounds.bottom + 100f), 450) }
@@ -206,7 +201,7 @@ class ArtworkTransitionTest {
             }
         }
         compose.onNodeWithContentDescription("《回声》占位封面").assertIsDisplayed()
-        screenshot("sleeve-list")
+        compose.saveDisplayedScreen("sleeve-list")
         val album = sleeveTones("album")
         val values = album.sorted()
         assertTrue("Small sleeves need visible detail beyond the center dot", values[359] - values[40] > 45)
@@ -251,11 +246,11 @@ class ArtworkTransitionTest {
             val missing = sleeveTones("cold")
             compose.runOnIdle { path = "qa-cold-cover.png" }
             compose.waitUntil(10000) { entered.isCompleted }
-            screenshot("sleeve-cold")
+            compose.saveDisplayedScreen("sleeve-cold")
             assertTrue("Loading must keep the full sleeve", difference(missing, sleeveTones("cold")) < 3)
             release.complete(Unit)
             compose.waitUntil(10000) { coverFrame("cold").run { getPixel(width * 5 / 6, height / 2) == Color.RED } }
-            screenshot("sleeve-loaded")
+            compose.saveDisplayedScreen("sleeve-loaded")
             val frame = coverFrame("cold")
             assertEquals("Clear pixels must reveal the background", Color.BLACK, frame.getPixel(frame.width / 6, frame.height / 2))
             val half = frame.getPixel(frame.width / 2, frame.height / 2)
@@ -416,7 +411,7 @@ class ArtworkTransitionTest {
                 assertTrue("A seen cover must be visible before the full decoder returns", ((pixel shr 16) and 255) > 180 && (pixel and 255) < 100)
                 assertFalse(release.isCompleted)
             }
-            screenshot("shelf-seen-preview")
+            compose.saveDisplayedScreen("shelf-seen-preview")
         } finally {
             compose.runOnIdle { shown = false }
             release.complete(Unit)

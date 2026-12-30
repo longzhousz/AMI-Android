@@ -1,6 +1,5 @@
 package com.longzhousz.ami
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
@@ -15,7 +14,6 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.core.AudioQuality
 import com.longzhousz.ami.core.Lyrics
 import com.longzhousz.ami.core.Song
@@ -30,7 +28,6 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class LyricsPresentationTest {
@@ -117,7 +114,7 @@ class LyricsPresentationTest {
         compose.mainClock.advanceTimeBy(2000)
         assertEquals("A frozen playback clock must not keep animating words", bright, brightness(), .5)
         compose.runOnIdle { position.longValue = 4000 }
-        screenshot("lyrics-word-timing")
+        compose.saveDisplayedScreen("lyrics-word-timing")
     }
 
     @Test fun bilingualLyricsFollowSeekAndRespectManualBrowsing() {
@@ -141,7 +138,7 @@ class LyricsPresentationTest {
         compose.onNodeWithTag("lyric-2").assertIsSelected().assertIsDisplayed()
         compose.onNodeWithText(translations[2]).assertIsDisplayed()
         assertAnchored(2)
-        screenshot("lyrics-immersive")
+        compose.saveDisplayedScreen("lyrics-immersive")
         compose.onNodeWithTag("lyric-3").performClick()
         compose.runOnIdle { assertEquals(18000, sought) }
         compose.onNodeWithTag("lyric-3").assertIsSelected()
@@ -195,7 +192,7 @@ class LyricsPresentationTest {
         assertEquals(0, aiCalls)
         compose.onNodeWithContentDescription("隐藏译文").performTouchInput { longClick() }
         compose.onNodeWithText("AI 智能翻译").assertIsDisplayed()
-        screenshot("translation-sources", system = true)
+        compose.saveDisplayedScreen("translation-sources", overlay = true)
         compose.onNodeWithText("AI 智能翻译").performClick()
         compose.onNodeWithText(translations.first()).assertIsDisplayed()
         assertEquals(1, aiCalls)
@@ -260,7 +257,7 @@ class LyricsPresentationTest {
         compose.onNodeWithContentDescription("播放").assertIsDisplayed()
         compose.onNodeWithContentDescription("播放队列").assertIsDisplayed()
         compose.onNodeWithContentDescription("隐藏译文").assertIsDisplayed()
-        screenshot("lyrics-large-font")
+        compose.saveDisplayedScreen("lyrics-large-font")
     }
 
     @Test fun seekingWhileBrowsingFollowsTheNewLineBeforeThePlayerAcknowledgesIt() {
@@ -306,7 +303,7 @@ class LyricsPresentationTest {
         compose.onNodeWithText("作词: 词作者").assertIsDisplayed()
         compose.onNodeWithText(credit).assertDoesNotExist()
         compose.onNodeWithText("暂无时间轴 · 可自由滚动阅读").assertIsDisplayed()
-        screenshot("lyrics-untimed")
+        compose.saveDisplayedScreen("lyrics-untimed")
     }
 
     @Test fun playerFindsRepeatedLyricsAndSeeksOnlyTheTappedLine() {
@@ -441,15 +438,5 @@ class LyricsPresentationTest {
         val stage = compose.onNodeWithTag("lyrics-stage").fetchSemanticsNode().boundsInRoot
         val line = compose.onNodeWithTag("lyric-$index").fetchSemanticsNode().boundsInRoot
         assertTrue("Active paragraph must be inside the reading viewport", line.top >= stage.top && line.top < stage.top + stage.height * .5f)
-    }
-
-    private fun screenshot(
-        name: String,
-        system: Boolean = false,
-    ) {
-        compose.waitForIdle()
-        val bitmap = if (system) requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()) else compose.onRoot().captureToImage().asAndroidBitmap()
-        val directory = File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "qa").apply { mkdirs() }
-        File(directory, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }

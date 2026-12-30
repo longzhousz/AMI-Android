@@ -1,12 +1,10 @@
 package com.longzhousz.ami
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
@@ -17,7 +15,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import com.longzhousz.ami.core.Song
 import com.longzhousz.ami.playback.PlaybackState
 import com.longzhousz.ami.ui.AmiTheme
@@ -27,7 +24,6 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class TrackHeadingTest {
@@ -63,7 +59,7 @@ class TrackHeadingTest {
         assertFalse(titleLayout().isLineEllipsized(titleLayout().lineCount - 1))
         compose.onNodeWithContentDescription("播放").assertIsDisplayed()
         compose.onNodeWithContentDescription("播放队列").assertIsDisplayed()
-        screenshot("player-title-expanded")
+        compose.saveDisplayedScreen("player-title-expanded")
         compose.onNodeWithTag("player-track-heading").performClick()
         compose.mainClock.advanceTimeBy(64)
         compose.onNodeWithTag("player-track-heading").performClick()
@@ -82,7 +78,7 @@ class TrackHeadingTest {
         compose.onNodeWithTag("player-track-heading").performClick()
         compose.onNodeWithContentDescription("切换到歌词").performClick()
         assertTrue(titleLayout().lineCount > 1)
-        screenshot("player-title-lyrics")
+        compose.saveDisplayedScreen("player-title-lyrics")
         compose.onNodeWithTag("player-track-heading").performClick()
         assertTrue(titleLayout().isLineEllipsized(0))
         compose.onNodeWithTag("player-track-heading").performClick()
@@ -141,7 +137,7 @@ class TrackHeadingTest {
         assertFalse(layout.isLineEllipsized(layout.lineCount - 1))
         compose.onNodeWithContentDescription("播放").assertIsDisplayed()
         compose.onNodeWithContentDescription("播放队列").assertIsDisplayed()
-        screenshot("player-title-large-font")
+        compose.saveDisplayedScreen("player-title-large-font")
         compose.onNodeWithTag("player-track-title", useUnmergedTree = true).performTouchInput { swipeUp() }
         compose.onNodeWithTag("player-track-heading").performClick()
         assertEquals(1, titleLayout().lineCount)
@@ -159,12 +155,5 @@ class TrackHeadingTest {
             .onNodeWithTag("player-track-title", useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         return layouts.single()
-    }
-
-    private fun screenshot(name: String) {
-        val image = compose.onRoot().captureToImage().asAndroidBitmap()
-        val file = File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "qa/$name.png")
-        file.parentFile!!.mkdirs()
-        file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }

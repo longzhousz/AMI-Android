@@ -1,7 +1,5 @@
 package com.longzhousz.ami
 
-import android.graphics.Bitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -62,16 +60,11 @@ class CloudMusicTest {
 
     private fun visible(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
 
-    private fun screenshot(name: String) {
-        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
-        File(context.filesDir, "qa/$name.png").apply { parentFile!!.mkdirs() }.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-    }
-
     @Test fun pairingPlaylistsSearchPaginationAndPlaybackSelectionStaySimple() {
         val played = AtomicReference<Pair<List<CloudTrack>, Int>>()
         compose.setContent { AmiTheme("dark") { CloudMusicContent(cloud, { rows, index -> played.set(rows to index) }) } }
         compose.onNodeWithText("连接你的网易云音乐").assertIsDisplayed()
-        screenshot("cloud-connect")
+        compose.saveDisplayedScreen("cloud-connect")
         assertTrue(backend.requests.isEmpty())
         compose.onNodeWithTag("cloud-connect").performClick()
         compose.onNodeWithTag("cloud-address").performTextInput("http://8.8.8.8/#" + "A".repeat(43))
@@ -83,11 +76,11 @@ class CloudMusicTest {
         compose.onNodeWithTag("cloud-pair-confirm").performClick()
         compose.waitUntil(10000) { visible("晚风收藏") }
         compose.onNodeWithText("慢慢听").assertIsDisplayed()
-        screenshot("cloud-playlists")
+        compose.saveDisplayedScreen("cloud-playlists")
         compose.onNodeWithText("晚风收藏").performClick()
         compose.waitUntil(10000) { visible("把晚风留在唱片里") }
         compose.onNodeWithContentDescription("在网易云音乐中收听").assertIsDisplayed()
-        screenshot("cloud-tracks")
+        compose.saveDisplayedScreen("cloud-tracks")
         compose.onNodeWithText("把晚风留在唱片里").performClick()
         compose.runOnIdle { assertEquals("把晚风留在唱片里", played.get().first[played.get().second].title) }
         compose.onNodeWithTag("cloud-search").performTextInput("晚风")
